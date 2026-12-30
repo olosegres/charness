@@ -52,7 +52,7 @@ describe('the repository\'s own CHANGELOG', () => {
     const index = versions.indexOf('3.1.0');
     assert.deepEqual([versions[index - 1], versions[index + 1]], ['3.2.0', '3.0.0']);
     assert.match(plan.pages.get('changelog/index.html') ?? '', /href="3\.1\.0\/"/);
-    assert.match(plan.pages.get('sitemap.xml') ?? '', /changelog\/3\.1\.0\/<\/loc><lastmod>2026-10-15</);
+    assert.match(plan.pages.get('sitemap.xml') ?? '', /changelog\/3\.1\.0\/<\/loc><\/url>/);
     assert.match(plan.pages.get('changelog/3.2.0/index.html') ?? '', /href="\.\.\/3\.1\.0\/">← 3\.1\.0/);
     assert.match(plan.pages.get('changelog/3.0.0/index.html') ?? '', /href="\.\.\/3\.1\.0\/">3\.1\.0 →/);
     const page = plan.pages.get('changelog/3.1.0/index.html') ?? '';

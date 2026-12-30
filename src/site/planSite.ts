@@ -4,7 +4,7 @@
  * never asks npm or the web, so one stale guide cannot hold back a new version's page (`checkSite.ts` finds those). Pure.
  */
 import { renderChangelogIndex, renderVersionPage, changelogPath, getVersionPagePath, type ChangelogSources, type GuideLink } from './changelogPages';
-import { checkGuideReferences, findGuideLine, parseGuide, type Guide } from './guides';
+import { checkGuideReferences, checkIdentifiers, findGuideLine, parseGuide, type Guide } from './guides';
 import { getGuidePagePath, guidesPath, renderGuideIndex, renderGuidePage, type PictureSize } from './guidePages';
 import { addHomeSectionLinks, patchPageLinks } from './patchPages';
 import { createReleases, parseChangelog, parseReleaseRecords, type Release, type ReleaseRecords } from './releases';
@@ -50,6 +50,8 @@ interface GuideSource {
 }
 
 function readGuides(sources: SiteSources): GuideSource[] {
+  // Every name in a guide's folder is published: a picture by its name, the folder in the address.
+  for (const path of sources.docsFiles.filter((file) => file.startsWith(guidesPath))) checkIdentifiers(path, `docs/${path}`);
   return sources.docsFiles.flatMap((path): GuideSource[] => {
     const match = guideSourcePattern.exec(path);
     if (!match) return [];
@@ -83,14 +85,16 @@ function getPictureSize(sources: SiteSources, guide: Guide, file: string): Pictu
   throw new SiteError(`${guide.fileName}:${line}: the picture ${file} is missing or is no PNG, so it has no size`);
 }
 
-/** The pages of the sitemap with the day each last changed, where that day is known. */
+/**
+ * The pages of the sitemap. Only a guide states the day it last changed (`updated`): a version page and the lists change with a
+ * summary, a guide link or a newer neighbour that no date records, so they carry none.
+ */
 function renderSitemap(releases: readonly Release[], guides: readonly Guide[], staticPages: readonly string[]): string {
-  const newest = (days: (string | null)[]): string | null => days.filter((day) => day !== null).sort().at(-1) ?? null;
-  const urls: { path: string; day: string | null }[] = [
-    ...staticPages.map((path) => ({ path: path === indexFile ? '' : path.replace(/(^|\/)index\.html$/, '$1'), day: null })),
-    { path: changelogPath, day: newest(releases.map((release) => release.date)) },
-    ...releases.map((release) => ({ path: getVersionPagePath(release.version), day: release.date })),
-    { path: guidesPath, day: newest(guides.map((guide) => guide.updated)) },
+  const urls: { path: string; day?: string }[] = [
+    ...staticPages.map((path) => ({ path: path === indexFile ? '' : path.replace(/(^|\/)index\.html$/, '$1') })),
+    { path: changelogPath },
+    ...releases.map((release) => ({ path: getVersionPagePath(release.version) })),
+    { path: guidesPath },
     ...guides.map((guide) => ({ path: getGuidePagePath(guide.slug), day: guide.updated })),
   ];
   const lines = urls.map(({ path, day }) => `  <url><loc>${siteBaseUrl}${path}</loc>${day ? `<lastmod>${day}</lastmod>` : ''}</url>`);
@@ -106,6 +110,8 @@ function formatBrokenLink(page: string, href: string, guideSources: readonly Gui
 }
 
 export function planSite(sources: SiteSources): SitePlan {
+  // The summaries are published text a run writes, like a guide's.
+  checkIdentifiers(sources.releaseRecords, releaseRecordsFileName);
   const records = parseReleaseRecords(sources.releaseRecords, releaseRecordsFileName);
   const releases = createReleases(parseChangelog(sources.changelog, changelogFileName), records, releaseRecordsFileName);
   const guideSources = readGuides(sources);

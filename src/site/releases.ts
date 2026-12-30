@@ -48,6 +48,8 @@ export const otherChangesGroupTitle = 'Improved and fixed';
 export const firstTaggedVersion = '3.0.0';
 
 const addressWordCount = 8;
+/** A version written as a key; inside a summary its quote would be escaped. */
+const versionKeyPattern = /(?<!\\)"(\d+\.\d+\.(?:\d+|x))"\s*:/g;
 const versionPattern = /^\d+\.\d+\.\d+$/;
 const versionSectionPattern = /^## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})\s*$/;
 const earlierSectionPattern = /^## Earlier changes, shipped in the (\d+\.\d+\.x) packages\s*$/;
@@ -70,6 +72,10 @@ export type ReleaseRecords = Record<string, ReleaseRecord>;
 
 /** @description The records of `releases.json`, checked: a malformed file stops with the field it got wrong. */
 export function parseReleaseRecords(text: string, fileName: string): ReleaseRecords {
+  // `JSON.parse` keeps the last of two records of one version and drops the first without a word.
+  const keys = [...text.matchAll(versionKeyPattern)].map((match) => match[1]);
+  const repeated = keys.find((key, index) => keys.indexOf(key) !== index);
+  if (repeated !== undefined) throw new SiteError(`${fileName}: ${repeated} has two records`);
   let parsed;
   try {
     parsed = releaseRecordsSchema.safeParse(JSON.parse(text));
@@ -162,6 +168,8 @@ export function createReleases(changelogReleases: readonly Release[], records: R
   }
   for (const [version, record] of Object.entries(records)) {
     const addresses = new Set(releases.find((release) => release.version === version)?.entries.map((entry) => entry.address));
+    const repeated = record.new?.find((address, index) => record.new?.indexOf(address) !== index);
+    if (repeated !== undefined) throw new SiteError(`${recordsFileName}: ${version} names «${repeated}» twice in «new»`);
     for (const address of record.new ?? []) {
       if (!addresses.has(address)) throw new SiteError(`${recordsFileName}: ${version} has no entry «${address}»`);
     }

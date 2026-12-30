@@ -56,7 +56,7 @@ const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const mostWatchForItems = 3;
 const mostNextLinks = 2;
 /** A Telegram chat or user id, or a link into a private chat. A made-up one repeats a digit (`-1001111111111`). */
-const longNumberPattern = /(?<![\w.-])-?\d{9,}(?!\w|\.\d)/g;
+const longNumberPattern = /(?<![\d.])\d{9,}(?!\d|\.\d)/g;
 const privateChatLinkPattern = /t\.me\/c\/\d+/;
 
 interface FrontMatter {
@@ -101,6 +101,7 @@ function parseFrontMatter(text: string, fileName: string): FrontMatter {
       openList = [];
       lists.set(key, openList);
     } else if (checkIsKnownKey(singleKeys, key)) {
+      if (/^(["']).*\1$/.test(value.trim())) throw createGuideError(fileName, line, `write «${key}» without quotes around it: they would be shown`);
       values.set(key, { value: value.trim(), line });
     } else {
       throw createGuideError(fileName, line, `unknown key «${key}»`);
@@ -194,11 +195,20 @@ function getPictures(blocks: readonly BodyBlock[], fileName: string): GuidePictu
   );
 }
 
-function checkIdentifiers(text: string, fileName: string): void {
+/** A made-up number repeats one digit, alone or behind a supergroup's `100`. */
+function checkIsRealLookingNumber(digits: string): boolean {
+  return !/^(?:100)?(\d)\1+$/.test(digits);
+}
+
+/**
+ * @description The privacy gate of what the site publishes: a path into an account's folder, a real-looking chat or user id, a
+ * link into a private chat. `text` is a file's content, or a name the site publishes; the error names its line.
+ */
+export function checkIdentifiers(text: string, fileName: string): void {
   const [accountPath] = findAccountPaths(text);
   if (accountPath) throw createGuideError(fileName, accountPath.lineNumber, `a path into an account's folder (/${accountPath.rootFolder}/…)`);
   text.split('\n').forEach((line, index) => {
-    const isRealId = [...line.matchAll(longNumberPattern)].some((match) => !/^-?(?:100)?(\d)\1+$/.test(match[0]));
+    const isRealId = [...line.matchAll(longNumberPattern)].some((match) => checkIsRealLookingNumber(match[0]));
     if (isRealId || privateChatLinkPattern.test(line)) throw createGuideError(fileName, index + 1, 'a real-looking chat or user id');
   });
 }
@@ -233,6 +243,10 @@ export function parseGuide(slug: string, text: string, fileName: string): Guide 
     if (!featurePattern.test(feature.value)) throw createGuideError(fileName, feature.line, 'a feature is «<version>#<entry address>»');
   }
   const next = lists.get('next') ?? [];
+  for (const list of [features, next]) {
+    const repeated = list.find((item, index) => list.findIndex((other) => other.value === item.value) !== index);
+    if (repeated) throw createGuideError(fileName, repeated.line, `«${repeated.value}» is listed twice`);
+  }
   if (next.length < 1 || next.length > mostNextLinks) throw createGuideError(fileName, next[0]?.line ?? 1, `«next» names 1 or ${mostNextLinks} links`);
   const blocks = getBodyBlocks(body, bodyLine);
   checkStructure(blocks, fileName, bodyLine);

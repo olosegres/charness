@@ -7,28 +7,31 @@ import { changelogFileName, releaseRecordsFileName, type SiteSources } from './p
 export const repositoryRoot = path.resolve(__dirname, '..', '..');
 export const docsDir = path.join(repositoryRoot, 'docs');
 
-const pngSignature = '89504e470d0a1a0a';
-/** The signature, the IHDR chunk's length and type, then width and height. */
+/** The signature, then the IHDR chunk: its length (13), its name, width and height. */
+const pngStart = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const pngHeaderLength = 24;
 const pngWidthOffset = 16;
 const pngHeightOffset = 20;
+
+/** @description The size in pixels a PNG's header states; `null` for bytes that are no PNG or state no size. */
+export function getPngSize(bytes: Buffer): PictureSize | null {
+  if (bytes.length < pngHeaderLength || !bytes.subarray(0, pngStart.length).equals(pngStart)) return null;
+  const width = bytes.readUInt32BE(pngWidthOffset);
+  const height = bytes.readUInt32BE(pngHeightOffset);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
 
 function readRepositoryFile(filePath: string): string {
   return fs.readFileSync(path.join(repositoryRoot, filePath), 'utf8');
 }
 
-function listDocsFiles(): string[] {
+/** @description Every file under `docs/`, by its path inside it. */
+export function listDocsFiles(): string[] {
   return fs
     .readdirSync(docsDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => path.relative(docsDir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
     .sort();
-}
-
-function readPictureSize(docsPath: string): PictureSize | null {
-  const header = fs.readFileSync(path.join(docsDir, docsPath)).subarray(0, pngHeaderLength);
-  if (header.length < pngHeaderLength || header.toString('hex', 0, pngSignature.length / 2) !== pngSignature) return null;
-  return { width: header.readUInt32BE(pngWidthOffset), height: header.readUInt32BE(pngHeightOffset) };
 }
 
 /** GitHub's anchors of a file's headings; `null` when the repository has no such file. */
@@ -52,7 +55,7 @@ export function readSiteSources(): SiteSources {
     releaseRecords: readRepositoryFile(releaseRecordsFileName),
     docsFiles: listDocsFiles(),
     readDocsFile: (docsPath) => fs.readFileSync(path.join(docsDir, docsPath), 'utf8'),
-    readPictureSize,
+    readPictureSize: (docsPath) => getPngSize(fs.readFileSync(path.join(docsDir, docsPath))),
     getFileAnchors,
   };
 }

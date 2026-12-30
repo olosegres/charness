@@ -1,0 +1,175 @@
+/**
+ * @description The site's gates (`src/site/`): links resolved at the site's own address, what counts as a command, repeated
+ * values, picture headers, identifiers in names and summaries, the sitemap's dates, the README's example and the bounded reads.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+import { describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { findUncuratedVersions, findUnknownCommands } from '../site/checkSite';
+import { parseGuide } from '../site/guides';
+import { askForPage, mapWithLimit, readLimitedText } from '../site/network';
+import { planSite, type SiteSources } from '../site/planSite';
+import { parseChangelog, parseReleaseRecords } from '../site/releases';
+import { findBrokenLinks } from '../site/siteLinks';
+import { getPngSize } from '../site/siteSources';
+import { createGuideText, createSources, createSourcesWithGuide } from './siteKit';
+
+const replaced = (from: string, to: string): string => createGuideText().replace(from, to);
+const parse = (text: string) => parseGuide('ask-general', text, 'docs/guides/ask-general/index.md');
+const build = (text: string, overrides: Partial<SiteSources> = {}) => planSite(createSourcesWithGuide(text, overrides));
+/** Ten digits no placeholder is made of, composed here: no line of this public repository holds an id's shape. */
+const madeUpNumber = Array.from({ length: 10 }, (_, index) => (index * 3) % 10).join('');
+
+describe('a link is resolved at the address the site has', () => {
+  const pages = (href: string): Map<string, string> => new Map([
+    ['guides/a/index.html', `<a href="${href}">x</a>`],
+    ['guides/index.html', '<p id="start"></p>'],
+    ['index.html', ''],
+  ]);
+  const checkIsBroken = (href: string): boolean => {
+    const all = pages(href);
+    return findBrokenLinks(all, new Set(all.keys())).length > 0;
+  };
+
+  test('a path from the host\'s root misses the site\'s folder; with the folder it is right; climbing past the root leaves', () => {
+    for (const href of ['/guides/', '../../../guides/', '/', '/charness/guides/#gone']) assert.equal(checkIsBroken(href), true, href);
+    for (const href of ['/charness/guides/', '/charness', '../../guides/#start', '../', '../../index.html']) assert.equal(checkIsBroken(href), false, href);
+  });
+
+  test('the site\'s own full address is followed; another path or host of the web is left alone', () => {
+    assert.equal(checkIsBroken('https://olosegres.github.io/charness/gone/'), true);
+    for (const href of ['https://olosegres.github.io/other/', 'https://example.com/guides/', 'mailto:a@example.com']) assert.equal(checkIsBroken(href), false, href);
+  });
+
+  test('a guide\'s root-relative link stops the build at its line', () => {
+    assert.throws(() => build(replaced('Ask once, in General.', 'Ask once: [all](/guides/).')), /index\.md:15: the link «\/guides\/» leads nowhere/);
+  });
+});
+
+describe('a command is looked for in all a reader sees', () => {
+  const reference = 'Commands: `/claude`, `/bind .` — and /proseonly is named in prose.';
+  const find = (text: string): string[] => findUnknownCommands(parse(text), reference);
+
+  test('in a step\'s prose, the title, the description and «Read next», not only in code', () => {
+    assert.deepEqual(find(replaced('send `/claude`.', 'send /newthing.')), ['/newthing']);
+    assert.deepEqual(find(replaced('title: Ask about', 'title: Use /intitle to ask about')), ['/intitle']);
+    assert.deepEqual(find(replaced('description: Eight', 'description: With /indescription, eight')), ['/indescription']);
+    assert.deepEqual(find(replaced('[All commands]', '[All of /innext]')), ['/innext']);
+    assert.deepEqual(find(replaced('It can change every project.', '**Bold /inbold** and ![see /inalt](general.png)')).sort(), ['/inalt', '/inbold']);
+  });
+
+  test('not in an address or a path', () => {
+    const text = replaced('Ask once, in General.', 'Ask [once](https://example.com/once) at https://example.com/bare, and/or 24/7 in /home/user/work.');
+    assert.deepEqual(find(text), []);
+  });
+
+  test('is a matter for check, not for the build', () => {
+    assert.doesNotThrow(() => build(replaced('send `/claude`.', 'send /newthing.')));
+  });
+});
+
+describe('a value given twice stops the build', () => {
+  test('an entry named twice in «new», and two records of one version', () => {
+    const changelog = '## 4.0.0 — 2026-11-16\n\n**One.**';
+    const plan = (releaseRecords: string) => planSite(createSources({ changelog, releaseRecords }));
+    assert.throws(() => plan('{"4.0.0":{"new":["one","one"]}}'), /4\.0\.0 names «one» twice in «new»/);
+    assert.throws(() => plan('{"4.0.0":{"summary":"a"},"4.0.0":{"new":[]}}'), /4\.0\.0 has two records/);
+    assert.doesNotThrow(() => plan('{"4.0.0":{"summary":"It quotes \\"4.0.0\\": fine.","new":["one"]}}'));
+  });
+
+  test('a feature or a «next» link twice in a guide; a value in quotes', () => {
+    const feature = '  - 4.2.0#general-is-now-a-chat-with-an-agent';
+    assert.throws(() => build(replaced(feature, `${feature}\n${feature}`)), /index\.md:10: .* is listed twice/);
+    const next = '  - [All commands](https://example.com/commands)';
+    assert.throws(() => build(replaced(next, `${next}\n${next}`)), /is listed twice/);
+    assert.throws(() => build(replaced('title: Ask about all your projects at once', 'title: "Ask"')), /index\.md:2: write «title» without quotes/);
+  });
+});
+
+test('a version is curated once it has a summary and a «new» list, an empty one too', () => {
+  const releases = parseChangelog('## 4.0.1 — 2026-11-17\n\n**Two.**\n\n## 4.0.0 — 2026-11-16\n\n**One.**', 'CHANGELOG.md');
+  const records = parseReleaseRecords('{"4.0.1":{"summary":"A fix."},"4.0.0":{"summary":"First.","new":[]}}', 'releases.json');
+  assert.deepEqual(findUncuratedVersions(releases, records), ['4.0.1']);
+});
+
+test('a PNG states its size in an IHDR chunk, both sides above zero', () => {
+  const createPng = (width: number, height: number, chunk = 'IHDR'): Buffer => {
+    const bytes = Buffer.from('89504e470d0a1a0a0000000d000000000000000000000000', 'hex');
+    bytes.write(chunk, 12, 'latin1');
+    bytes.writeUInt32BE(width, 16);
+    bytes.writeUInt32BE(height, 20);
+    return bytes;
+  };
+  assert.deepEqual(getPngSize(createPng(780, 400)), { width: 780, height: 400 });
+  for (const bytes of [createPng(0, 400), createPng(780, 0), createPng(780, 400, 'IDAT'), createPng(780, 400).subarray(0, 20), Buffer.from('not a picture, at all!!!')]) {
+    assert.equal(getPngSize(bytes), null);
+  }
+});
+
+describe('identifiers are refused in every name and text the site publishes', () => {
+  test('a number in a picture\'s name, a guide\'s slug or a summary', () => {
+    const picture = `chat-${madeUpNumber}.png`;
+    assert.throws(() => planSite(createSources({ docs: { 'guides/ask-general/index.md': createGuideText(), [`guides/ask-general/${picture}`]: '' } })), /a real-looking chat or user id/);
+    assert.throws(() => planSite(createSources({ docs: { [`guides/talk-${madeUpNumber}/index.md`]: createGuideText() } })), /a real-looking/);
+    assert.throws(() => planSite(createSources({ releaseRecords: `{"4.0.0":{"summary":"Chat ${madeUpNumber} works."}}` })), /releases\.json:1: a real-looking/);
+  });
+
+  test('a number right after a hyphen in the text; a placeholder is none', () => {
+    assert.throws(() => build(replaced('eight projects.', `eight projects, see run-${madeUpNumber}.`)), /a real-looking/);
+    assert.doesNotThrow(() => build(replaced('eight projects.', 'eight projects, run-111111111.')));
+  });
+});
+
+test('only a guide\'s page has a day in the sitemap', () => {
+  const sitemap = build(createGuideText()).pages.get('sitemap.xml') ?? '';
+  assert.equal(sitemap.split('<lastmod>').length, 2);
+  assert.match(sitemap, /guides\/ask-general\/<\/loc><lastmod>2026-12-28</);
+});
+
+test('the README\'s example guide is one the build takes', () => {
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'site', 'README.md'), 'utf8');
+  const example = /^```markdown\n([\s\S]*?)^```$/m.exec(readme)?.[1];
+  assert.ok(example, 'the README holds a markdown example');
+  const sources = createSources({ docs: { 'guides/example/index.md': example, 'guides/example/picture.png': '' } });
+  assert.doesNotThrow(() => planSite(sources));
+});
+
+describe('reads from outside', () => {
+  const answering = (statuses: Record<string, number>): typeof fetch => async (_url, init) => {
+    const status = statuses[init?.method ?? 'GET'];
+    if (status === 0) throw new Error('the network is down');
+    return new Response(init?.method === 'HEAD' ? null : 'body', { status });
+  };
+
+  test('a 404 is a missing page; an error of the server or the network says nothing about it', async () => {
+    const ask = async (head: number, get = head): Promise<string> => (await askForPage('https://example.com/', answering({ HEAD: head, GET: get }))).state;
+    assert.equal(await ask(200), 'live');
+    assert.equal(await ask(405, 200), 'live');
+    assert.equal(await ask(404), 'missing');
+    assert.equal(await ask(503), 'unknown');
+    assert.equal(await ask(429), 'unknown');
+    assert.equal(await ask(0), 'unknown');
+  });
+
+  test('no more than the limit run at once, the results in order', async () => {
+    let running = 0;
+    let most = 0;
+    const results = await mapWithLimit([5, 1, 3, 2, 4], 2, async (delayMs) => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      running -= 1;
+      return delayMs * 10;
+    });
+    assert.deepEqual(results, [50, 10, 30, 20, 40]);
+    assert.equal(most, 2);
+  });
+
+  test('a body over its limit is refused', async () => {
+    assert.equal(await readLimitedText(new Response('abcd'), 4), 'abcd');
+    await assert.rejects(readLimitedText(new Response('abcde'), 4), /over 4 bytes/);
+  });
+});

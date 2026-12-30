@@ -4,14 +4,15 @@
  *   build [--out <dir>]   write the site to <dir> (default `_site`); asks neither npm nor the web
  *   check [<slug> …]      build in memory, then what a release can break: commands and links of the named guides (all without a slug),
  *                         and, without a slug, versions on npm without a page
- *   pending               versions on npm with no live page, and versions with no summary
+ *   pending               versions on npm with no live page (or whose page could not be asked for), and versions not yet curated
  */
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
-import { findUnknownCommands, findVersionsWithoutPage, findVersionsWithoutSummary, getExternalLinks, getPublishedVersions } from './checkSite';
+import { findUncuratedVersions, findUnknownCommands, findVersionsWithoutPage, getExternalLinks, getPublishedVersions } from './checkSite';
 import { getVersionPagePath } from './changelogPages';
+import { askForPage, mapWithLimit, networkTimeoutMs, readLimitedText, requestsAtOnce } from './network';
 import { planSite } from './planSite';
 import { npmPackageName, siteBaseUrl, SiteError } from './siteFacts';
 import { docsDir, readSiteSources, repositoryRoot } from './siteSources';
@@ -20,7 +21,9 @@ import { writeSite } from './writeSite';
 const defaultOutputDir = '_site';
 const registryUrl = `https://registry.npmjs.org/${npmPackageName}`;
 const commandsReferencePath = 'docs/commands.md';
-const networkTimeoutMs = 30_000;
+/** The abbreviated record of the package, far under this for hundreds of versions. */
+const registryMaxBytes = 10 * 1024 * 1024;
+const registryAccept = 'application/vnd.npm.install-v1+json';
 const gitTimeoutMs = 30_000;
 
 const usage = `usage:
@@ -46,25 +49,13 @@ function readPublishedCommandsReference(): string {
 }
 
 async function readRegistryVersions(): Promise<string[]> {
-  const response = await fetch(registryUrl, { signal: AbortSignal.timeout(networkTimeoutMs) });
+  const response = await fetch(registryUrl, { headers: { accept: registryAccept }, signal: AbortSignal.timeout(networkTimeoutMs) });
   if (!response.ok) throw new SiteError(`${registryUrl} answered ${response.status}`);
-  return Object.keys(registrySchema.parse(await response.json()).versions);
+  const text = await readLimitedText(response, registryMaxBytes);
+  return Object.keys(registrySchema.parse(JSON.parse(text)).versions);
 }
 
-/** Why `url` cannot be read, `null` when it can. A server that refuses HEAD is asked again with GET. */
-async function getLinkFailure(url: string): Promise<string | null> {
-  try {
-    const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(networkTimeoutMs) });
-    if (head.ok) return null;
-    const read = await fetch(url, { signal: AbortSignal.timeout(networkTimeoutMs) });
-    await read.body?.cancel();
-    return read.ok ? null : `answers ${read.status}`;
-  } catch (error) {
-    return error instanceof Error ? error.message : 'cannot be reached';
-  }
-}
-
-async function check(slugs: readonly string[]): Promise<string[]> {
+async function checkSite(slugs: readonly string[]): Promise<string[]> {
   const plan = planSite(readSiteSources());
   const unknownSlugs = slugs.filter((slug) => !plan.guides.some((guide) => guide.slug === slug));
   if (unknownSlugs.length > 0) throw new UsageError(`no guide ${unknownSlugs.join(', ')}`);
@@ -75,13 +66,15 @@ async function check(slugs: readonly string[]): Promise<string[]> {
     for (const command of findUnknownCommands(guide, commandsReference)) {
       problems.push(`${guide.fileName}: the newest published version has no command ${command}`);
     }
-    const failures = await Promise.all(getExternalLinks(guide).map(async (url) => ({ url, failure: await getLinkFailure(url) })));
-    for (const { url, failure } of failures) {
-      if (failure !== null) problems.push(`${guide.fileName}: ${url} ${failure}`);
+    const answers = await mapWithLimit(getExternalLinks(guide), requestsAtOnce, async (url) => ({ url, answer: await askForPage(url) }));
+    for (const { url, answer } of answers) {
+      if (answer.state === 'missing') problems.push(`${guide.fileName}: ${url} ${answer.reason}`);
+      if (answer.state === 'unknown') problems.push(`${guide.fileName}: ${url} could not be checked (${answer.reason}): try again`);
     }
   }
   if (slugs.length === 0) {
-    for (const version of findVersionsWithoutPage(await readRegistryVersions(), plan.releases)) {
+    const registryVersions = await readRegistryVersions();
+    for (const version of findVersionsWithoutPage(registryVersions, plan.releases)) {
       problems.push(`${version} is on npm and has no page`);
     }
   }
@@ -90,11 +83,16 @@ async function check(slugs: readonly string[]): Promise<string[]> {
 
 async function printPending(): Promise<void> {
   const plan = planSite(readSiteSources());
-  const published = getPublishedVersions(await readRegistryVersions());
-  const failures = await Promise.all(published.map(async (version) => ({ version, failure: await getLinkFailure(`${siteBaseUrl}${getVersionPagePath(version)}`) })));
-  const unpublished = failures.filter(({ failure }) => failure !== null).map(({ version }) => version);
-  process.stdout.write(`no live page: ${unpublished.join(', ') || 'none'}\n`);
-  process.stdout.write(`no summary: ${findVersionsWithoutSummary(plan.releases, plan.records).join(', ') || 'none'}\n`);
+  const registryVersions = await readRegistryVersions();
+  const answers = await mapWithLimit(getPublishedVersions(registryVersions), requestsAtOnce, async (version) => ({
+    version,
+    answer: await askForPage(`${siteBaseUrl}${getVersionPagePath(version)}`),
+  }));
+  const getVersionsInState = (state: 'missing' | 'unknown'): string =>
+    answers.filter(({ answer }) => answer.state === state).map(({ version }) => version).join(', ') || 'none';
+  process.stdout.write(`no live page: ${getVersionsInState('missing')}\n`);
+  process.stdout.write(`could not be checked (ask again later, this says nothing about the page): ${getVersionsInState('unknown')}\n`);
+  process.stdout.write(`not curated (no summary or no «new» list): ${findUncuratedVersions(plan.releases, plan.records).join(', ') || 'none'}\n`);
 }
 
 async function main(): Promise<void> {
@@ -106,7 +104,7 @@ async function main(): Promise<void> {
     writeSite(plan, { outputDir, repositoryRoot, docsDir });
     process.stdout.write(`${outputDir}: ${plan.releases.length} version pages, ${plan.guides.length} guides, ${plan.pages.size + plan.copiedFiles.length} files\n`);
   } else if (subcommand === 'check') {
-    const problems = await check(rest);
+    const problems = await checkSite(rest);
     for (const problem of problems) process.stdout.write(`${problem}\n`);
     if (problems.length > 0) process.exitCode = 1;
     else process.stdout.write('nothing to correct\n');

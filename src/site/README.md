@@ -16,12 +16,13 @@ from what the repository holds into a folder GitHub Pages serves. The generated 
 ```bash
 yarn site build [--out <dir>]   # write the site (default _site); asks neither npm nor the web
 yarn site check [<slug> …]      # what a release can break: commands and links of guides; without a slug also versions with no page
-yarn site pending               # versions on npm with no live page, and versions with no summary
+yarn site pending               # versions on npm with no live page (or not askable now), and versions with no summary or «New» list
 ```
 
 A build replaces its own earlier output only (the manifest `.site-build.json` in it); a folder holding anything else is refused.
 
-`check` reads the commands from `docs/commands.md` at the newest `v*` tag, not from `main`. A build never does either: one stale
+`check` reads the commands from `docs/commands.md` at the newest `v*` tag, not from `main`. A guide's commands are looked for in all a reader sees (title, description, prose, code), in the reference in code only.
+A build never does either: one stale
 guide must not hold back a new version's page.
 
 ## What it reads
@@ -29,7 +30,7 @@ guide must not hold back a new version's page.
 | Source | What it gives |
 |---|---|
 | `CHANGELOG.md` | every released section (`Unreleased` is never shown) |
-| `docs/changelog/releases.json` | per version `summary`, `new` (entry addresses), and `released` (a date) only for a version the CHANGELOG lacks |
+| `docs/changelog/releases.json` | per version `summary` (1–2 sentences), `new` (entry addresses; `[]` when nothing is new), and `released` (a date) only for a version the CHANGELOG lacks |
 | `docs/guides/<slug>/index.md`, `*.png` | a guide and its pictures |
 | `docs/` | copied as it is, without the guides' `.md` and `releases.json`; `docs/site.css` adds to `commercial/commercial.css` |
 
@@ -40,31 +41,39 @@ An entry's address is the first eight words of its headline (`#general-is-now-a-
 
 ## A guide
 
+A minimal guide, `docs/guides/<slug>/index.md` with its picture beside it (a test builds this very example):
+
 ```markdown
 ---
 title: What the reader will be able to do
-description: The problem in one line (the list's line).
-group: Many projects at once          # one of guideGroups in siteFacts.ts
+description: The problem in one line, as the list shows it.
+group: Many projects at once
 published: 2026-01-31
 updated: 2026-01-31
-since: 4.2.0                          # optional: the lowest version the steps work in
-features:                             # optional: the changes it is about
-  - 4.2.0#entry-address
-next:                                 # 1 or 2: another guide's slug, or [text](https://…)
-  - another-guide
+next:
+  - [All commands](https://github.com/olosegres/charness/blob/main/docs/commands.md)
 ---
-The problem, 2–4 sentences.
+The problem, two to four sentences.
 
-The way out, 1–3 sentences.
+The way out, one to three sentences.
 
 ![What the picture shows](picture.png)
 
 ## The action
+
 1. Steps.
 
 ## Watch for
-- 1 to 3 limits.
+
+- One to three limits.
 ```
+
+The front matter takes one `key: value` a line, without quotes or comments:
+
+- `group`: one of `guideGroups` in `siteFacts.ts`.
+- `since` (optional): the lowest version the steps work in.
+- `features` (optional): `- <version>#<entry address>` items, the changes the guide is about.
+- `next`: 1 or 2 items, each another guide's slug or `[text](https://…)`.
 
 «Read next» and the install line are written by the generator. A picture is a PNG of the guide's folder, shot at two pixels to a point.
 
@@ -77,6 +86,6 @@ The way out, 1–3 sentences.
 ## Files
 
 `cli.ts` (I/O and commands), `siteSources.ts` (reads the repository), `planSite.ts` (the whole site from those sources),
-`releases.ts` and `changelogPages.ts`, `guides.ts` and `guidePages.ts`, `renderPage.ts`, `markdown.ts`, `patchPages.ts` (the menu
+`network.ts` (bounded reads), `releases.ts` and `changelogPages.ts`, `guides.ts` and `guidePages.ts`, `renderPage.ts`, `markdown.ts`, `patchPages.ts` (the menu
 put into the copies of the home and commercial pages), `siteLinks.ts`, `checkSite.ts`, `writeSite.ts` (the output folder), `siteFacts.ts` (name, address, menu, groups,
 layout limits).
