@@ -4,7 +4,7 @@
  * real one does (`fakeClaudeModelsFileName`). The same walk is made twice, by an operator whose Telegram is English and then Russian:
  *
  *   before Claude Code has started once: the short names stand without a version
- *   → `/claude` → each short name with the version it stands for now → «Other version…»: the list → Opus 5.5 by a button: the agent runs it
+ *   → `/claude` → each short name with the version it stands for now → Sonnet by its button → «Other version…»: the list → Opus 5.5 by a button: the agent runs it
  *   → «Type a name»: a text that is no name gets a hint, words for the agent reach it and end the step, «Sonnet 5.5» is taken
  *   → a version the account does not have: the topic says so, goes back, and the agent goes on with the message on the version before
  *   → one Claude Code replaces without a word: the topic says so and goes back
@@ -249,6 +249,14 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
           [`${generalLabel} ✓`],
         ]);
         assert.ok(screen.text.includes(say(walk, 'model.claudeNote')), screen.text);
+      });
+
+      it('a short name tapped is the topic\'s, with the ✓ on it and the version it stands for in the title', async () => {
+        const sonnet = getFamilyLabels(walk)[2];
+        await topic.tap(screen, sonnet);
+        await topic.waitForPick(screen, sonnet);
+        assert.ok(screen.text.startsWith(say(walk, 'model.claudeTitle', { model: 'Sonnet 5.6' })), screen.text);
+        await assertOnceSaved(() => assert.equal(readModelChoice(walk), 'sonnet'));
       });
 
       it('a version tapped in the list is the topic\'s, with the ✓ on it, and the agent runs it', async () => {
