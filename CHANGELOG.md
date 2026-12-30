@@ -4,7 +4,7 @@
 
 **After a failed switch to another OpenCode account a topic without a model of its own stays without one.** The switch was undone, but the model the topic happened to run on was kept as if you had picked it, so the topic no longer followed General or the account's default.
 
-**An account you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another account while the bot was still deciding where to go on, and that account did not start, the topic waited for the reset although another one was free. Now the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case: the topic then waits and says why.
+**An account or model you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another place to go on while the topic had hit a limit, and no agent started there, the wait for the reset was over with it: nothing went on, neither at once nor at the reset. Now the topic goes back to where its work stopped, and the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case. With nothing else free the topic hears that, the wait for the reset stands, and the work goes on at the reset on the account that hit the limit. The same holds for an account you pick in General for all topics.
 
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 

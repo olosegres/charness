@@ -17,6 +17,9 @@
  * backends refuses the topic's messages until it ends. So a move lets go of that as soon as it is overtaken
  * ({@link TopicMove.onOvertaken}), and a step that may hang gets a time limit of its own.
  *
+ * A pick that took the work over and then finds that its agent does not start hands the work back ({@link TopicMove.handBack}): the move of the
+ * bot it overtook takes it again ({@link TopicMove.takeBack}) and decides anew, once the pick is over (TGC-149).
+ *
  * A command can end the conversation meanwhile ({@link TopicMoves.endConversation}): nothing of it goes on then, whoever makes the move.
  * The bot's own moves are off for good; a person's pick still brings the topic to its new place, with no prompt.
  *
@@ -32,6 +35,9 @@ interface MoveRecord {
   sinceMs: number;
   isEnded: boolean;
   isOvertaken: boolean;
+  /** The move that took the work over last; `null`: none did, or a command ended the conversation. */
+  overtakenBy: MoveRecord | null;
+  isHandedBack: boolean;
   isModelPicked: boolean;
   isPlacePicked: boolean;
   conversationEnd: ConversationEnd | null;
@@ -63,6 +69,13 @@ export interface TopicMove<TShared extends object> {
   checkIsLeading(): Promise<boolean>;
   /** From here on the work is this move's: every one it outranks gives way. */
   takeOver(): void;
+  /**
+   * The agent of this move did not start, so it cannot carry the work on: the move of the bot it took the work from takes it again. Whether
+   * a move of the bot goes on with the work once this one ended, also one that nothing was taken from yet. An older pick stays replaced.
+   */
+  handBack(): boolean;
+  /** Whether the move that took the work from this one handed it back: it is this one's again, to be decided anew. Once per hand-back. */
+  takeBack(): boolean;
   /** Run `callback` once the move is overtaken, at once when it is already: it lets go of what would hold up the move that took over. */
   onOvertaken(callback: () => void): void;
   /** Make the step that ends the conversation the topic leaves; every other move waits it out ({@link waitForSwitch}). */
@@ -87,8 +100,11 @@ export interface TopicMovesOptions {
   getNowMs?: () => number;
 }
 
-function overtake(record: MoveRecord): void {
+/** `by`: the move that has the work now; `null`: nobody, a command ended the conversation. */
+function overtake(record: MoveRecord, by: MoveRecord | null): void {
   record.isOvertaken = true;
+  record.overtakenBy = by;
+  record.isHandedBack = false;
   for (const callback of record.handleOvertaken.splice(0)) callback();
 }
 
@@ -111,7 +127,7 @@ export class TopicMoves<TShared extends object> {
     let handleEnd = (): void => {};
     const ended = new Promise<void>((resolve) => { handleEnd = resolve; });
     const record: MoveRecord = {
-      isPick, sinceMs: this.getNowMs(), isEnded: false, isOvertaken: false, isModelPicked: false, isPlacePicked: false, conversationEnd: null, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
+      isPick, sinceMs: this.getNowMs(), isEnded: false, isOvertaken: false, overtakenBy: null, isHandedBack: false, isModelPicked: false, isPlacePicked: false, conversationEnd: null, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
     };
     topic.records.push(record);
 
@@ -131,7 +147,19 @@ export class TopicMoves<TShared extends object> {
         return !record.isOvertaken;
       },
       takeOver: () => {
-        for (const other of listOutranked()) overtake(other);
+        for (const other of listOutranked()) overtake(other, record);
+      },
+      handBack: () => {
+        const ofBot = listOutranked().filter((other) => !other.isPick && other.conversationEnd === null);
+        for (const other of ofBot) if (other.overtakenBy === record) other.isHandedBack = true;
+        return ofBot.some((other) => !other.isOvertaken || other.isHandedBack);
+      },
+      takeBack: () => {
+        if (!record.isHandedBack) return false;
+        record.isHandedBack = false;
+        record.isOvertaken = false;
+        record.overtakenBy = null;
+        return true;
       },
       onOvertaken: (callback) => {
         if (record.isOvertaken) callback();
@@ -177,7 +205,7 @@ export class TopicMoves<TShared extends object> {
     topic.shared = this.createShared();
     for (const record of topic.records) {
       record.conversationEnd = end;
-      if (!record.isPick) overtake(record);
+      if (!record.isPick) overtake(record, null);
     }
   }
 

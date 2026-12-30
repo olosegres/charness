@@ -1662,7 +1662,7 @@ export const ruDict: Record<string, string> = {
   'fallback.pickFailed': '⚠️ Переключение на {to} не удалось: {error}.',
   'fallback.pickFailedTryingOwn': 'Пробую вместо него {to}.',
   'fallback.pickFailedNothingFree': 'Другого аккаунта или модели, чтобы продолжить работу сейчас, нет.',
-  'fallback.pickFailedOnlyPaid': 'Из остальных работу сейчас может продолжить только {paid}, но там платится за каждый запрос, и сам бот на такой аккаунт не переходит. Ты можешь: /limits',
+  'fallback.pickFailedOnlyPaid': 'Из остальных работу сейчас может продолжить только {paid}, но в нём платный каждый запрос, и сам бот на такой аккаунт не переходит. Ты можешь: /limits',
   'handover.note': 'Контекст разговора будет передан в сжатом виде.',
   'handover.continueButton': '✅ Продолжить',
   'handover.cancelButton': '✖️ Отмена',
