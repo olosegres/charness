@@ -1205,7 +1205,7 @@ export const esDict: Record<string, string> = {
   'session.expired': 'La lista de sesiones está desactualizada. Ejecuta /sessions de nuevo.',
   'session.load_failed': 'Error al cargar las sesiones.',
 
-  'resume.context_header': '↩️ Reanudado — últimos {count} mensajes:',
+  'resume.context_header': '↩️ Reanudado. Últimos mensajes ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 

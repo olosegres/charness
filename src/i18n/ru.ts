@@ -1208,7 +1208,7 @@ export const ruDict: Record<string, string> = {
   'session.expired': 'Список сессий устарел. Запусти /sessions заново.',
   'session.load_failed': 'Не удалось загрузить список сессий.',
 
-  'resume.context_header': '↩️ Возобновлено — последние {count} сообщений:',
+  'resume.context_header': '↩️ Возобновлено. Последние сообщения ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 

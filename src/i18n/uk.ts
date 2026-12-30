@@ -1210,7 +1210,7 @@ export const ukDict: Record<string, string> = {
   'session.expired': 'Список сесій застарів. Запусти /sessions знову.',
   'session.load_failed': 'Не вдалося завантажити список сесій.',
 
-  'resume.context_header': '↩️ Відновлено — останні {count} повідомлень:',
+  'resume.context_header': '↩️ Відновлено. Останні повідомлення ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 

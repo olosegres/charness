@@ -1205,7 +1205,7 @@ export const deDict: Record<string, string> = {
   'session.expired': 'Session-Liste ist veraltet. Führe /sessions erneut aus.',
   'session.load_failed': 'Sessions konnten nicht geladen werden.',
 
-  'resume.context_header': '↩️ Fortgesetzt — letzte {count} Nachrichten:',
+  'resume.context_header': '↩️ Fortgesetzt. Letzte Nachrichten ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 

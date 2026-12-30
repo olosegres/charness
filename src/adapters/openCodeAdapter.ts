@@ -36,7 +36,7 @@ import { getUnshownOpenCodeTexts, OpenCodeTextProgress, type UnshownText } from 
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { t, runWithLocale, defaultLocale } from '../i18n';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
-import { getUserPromptWithoutGlue } from '../threadContextPreamble';
+import { checkIsTellingTurn, getUserPromptWithoutGlue } from '../threadContextPreamble';
 import { getOpenQuestionForSession, listAskingSessionIds } from '../openCodeOpenQuestion';
 import { buildOpenCodeSchedulerMcpRegistration, schedulerMcpServerName } from '../scheduler/injection';
 import {
@@ -533,6 +533,8 @@ interface OpenCodePart {
   messageID?: string;
   type?: string;
   text?: string;
+  /** A text part of a user message that OpenCode wrote itself. */
+  synthetic?: boolean;
   /** A text part: no `end` while it is written. */
   time?: { start?: number; end?: number };
   /** Tool part fields */
@@ -644,7 +646,7 @@ function findOpenCodeMessageRecord(records: unknown, messageId: string): OpenCod
  * trims, and emits a {@link RecentTurn} only when the role is user/assistant
  * AND the joined text is non-empty. Every field is guarded with `typeof` /
  * `Array.isArray` so a malformed record is skipped, never crashes — no casts.
- * Keeps only the last `limit` turns.
+ * Keeps only the last `limit` turns worth telling ({@link checkIsTellingTurn}); a compaction summary is none.
  */
 export function mapOpenCodeMessagesToTurns(records: unknown, limit: number): RecentTurn[] {
   if (!Array.isArray(records)) return [];
@@ -654,11 +656,13 @@ export function mapOpenCodeMessagesToTurns(records: unknown, limit: number): Rec
     const { info, parts } = record as OpenCodeMessageRecord;
     const role = info?.role;
     if (role !== 'user' && role !== 'assistant') continue;
-    if (!Array.isArray(parts)) continue;
-    const text = getOpenCodeMessageText(parts);
+    // A compaction summary is no answer: the hand-over names it for what it is, and the topic shows it by its own setting.
+    if (info?.summary === true || !Array.isArray(parts)) continue;
+    // What OpenCode wrote into a message for its agent, like the «continue» after a compaction, is nobody's word either.
+    const text = getOpenCodeMessageText(role === 'user' ? parts.filter((part) => part?.synthetic !== true) : parts);
     if (text) turns.push({ role, text });
   }
-  return turns.slice(-limit);
+  return turns.filter(checkIsTellingTurn).slice(-limit);
 }
 
 /**
@@ -4056,9 +4060,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Only trust the watermark id when it was taken against THIS session.
     const watermarkId = watermark?.sessionId === sessionId ? watermark.opencodeMessageId : undefined;
     const { missedCount, isWatermarkKnown } = countOpenCodeAssistantMessagesSinceId(records, watermarkId);
-    // A compaction summary is shown, or kept hidden, as the topic's setting says: never here.
-    const answers = Array.isArray(records) ? records.filter((record: OpenCodeMessageRecord | null) => record?.info?.summary !== true) : records;
-    const turns = mapOpenCodeMessagesToTurns(answers, resumeContextTurnLimit);
+    const turns = mapOpenCodeMessagesToTurns(records, resumeContextTurnLimit);
     const isActive = checkIsOpenCodeTurnInFlight(records);
     // Head watermark = the latest assistant message id, scoped to THIS session.
     // Omitted when none resolvable (head unknown → no idempotent advance).

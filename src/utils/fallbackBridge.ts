@@ -13,7 +13,7 @@
  * directive. Pure: the turns and labels come from the caller, so the shape is unit-tested.
  */
 
-import { checkIsSpokenTurn, getUserPromptWithoutGlue } from '../threadContextPreamble';
+import { checkIsTellingTurn, getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type { RecentTurn } from '../types';
 import { buildEarlierConversationBlock, splitEarlierConversationBlock } from './earlierConversationBlock';
 
@@ -30,6 +30,10 @@ export const fallbackBridgeTurnMaxChars = 2500;
 export const fallbackBridgeSummaryMaxChars = 8000;
 
 const bridgeMarker = '[Backend switch]';
+const bridgeUserMessageLine = 'The operator also wrote, together with the switch:';
+const bridgeNoTurnsLineStart = 'No turns of the previous agent are available:';
+const bridgeSummaryHeading = '--- Summary of the earlier conversation (written by the previous agent\'s own compaction; not a message of the user) ---';
+const bridgeTurnsHeadingStart = '--- Last ';
 
 /**
  * @description The bridge prompt. `turns` are chronological (oldest first), already capped by the caller.
@@ -72,9 +76,9 @@ export function buildFallbackBridgePrompt(input: {
     `3. Reply IN ${input.replyLanguage} with ONE short message: the task as you understand it, what is already done, what remains.`,
     '4. Then continue the work from where it stopped, without redoing what is done.',
   ];
-  if (input.userMessage) lines.push('', 'The operator also wrote, together with the switch:', input.userMessage);
+  if (input.userMessage) lines.push('', bridgeUserMessageLine, input.userMessage);
   if (turns.length === 0 && !input.compactionSummary) {
-    if (!isEarlierConversationAbove) lines.push('', 'No turns of the previous agent are available: start from the project state and ask the user what the task is if it is not evident.');
+    if (!isEarlierConversationAbove) lines.push('', `${bridgeNoTurnsLineStart} start from the project state and ask the user what the task is if it is not evident.`);
     return lines.join('\n');
   }
   lines.push(...getConversationLines({ turns, compactionSummary: input.compactionSummary }, { turnsOf: ` of ${input.fromLabel}`, endLine: "--- End of the previous agent's turns ---" }));
@@ -109,7 +113,7 @@ export function buildUpgradeHandover(conversation: HandedOverConversation | null
 function getTurnsBesideSummary({ turns, compactionSummary }: HandedOverConversation): RecentTurn[] {
   const summary = compactionSummary?.trim();
   return turns
-    .filter((turn) => checkIsSpokenTurn(turn) || splitEarlierConversationBlock(turn.text).block !== null)
+    .filter(checkIsTellingTurn)
     .filter((turn) => !summary || turn.role !== 'assistant' || turn.text.trim() !== summary);
 }
 
@@ -120,10 +124,10 @@ function getTurnsBesideSummary({ turns, compactionSummary }: HandedOverConversat
 function getConversationLines({ turns, compactionSummary }: HandedOverConversation, { turnsOf, endLine }: { turnsOf: string; endLine: string }): string[] {
   const lines: string[] = [];
   if (compactionSummary) {
-    lines.push('', '--- Summary of the earlier conversation (written by the previous agent\'s own compaction; not a message of the user) ---', truncateTurnText(compactionSummary.trim(), fallbackBridgeSummaryMaxChars), '--- End of the summary ---');
+    lines.push('', bridgeSummaryHeading, truncateTurnText(compactionSummary.trim(), fallbackBridgeSummaryMaxChars), '--- End of the summary ---');
   }
   if (turns.length === 0) return lines;
-  lines.push('', `--- Last ${turns.length} turn(s)${turnsOf} (oldest first) ---`);
+  lines.push('', `${bridgeTurnsHeadingStart}${turns.length} turn(s)${turnsOf} (oldest first) ---`);
   const lastAnswerIndex = turns.map((turn) => turn.role).lastIndexOf('assistant');
   for (const [index, turn] of turns.entries()) {
     const label = turn.role === 'user' ? 'User' : 'Assistant';
@@ -147,4 +151,13 @@ export function truncateTurnText(text: string, maxChars: number = fallbackBridge
 /** Whether a prompt is a bridge (the request ledger and the trace must not read it as the user's own text). */
 export function checkIsFallbackBridgePrompt(text: string): boolean {
   return text.startsWith(bridgeMarker);
+}
+
+/** @description What the person wrote together with the switch, off its bridge; `''`: nothing, the rest is the bot's and the previous agent's. */
+export function getUserMessageOfBridge(bridge: string): string {
+  const lineAt = bridge.indexOf(`\n${bridgeUserMessageLine}\n`);
+  if (lineAt === -1) return '';
+  const rest = bridge.slice(lineAt + bridgeUserMessageLine.length + 2);
+  const end = [bridgeSummaryHeading, bridgeTurnsHeadingStart, bridgeNoTurnsLineStart].map((heading) => rest.indexOf(`\n\n${heading}`)).find((index) => index !== -1);
+  return rest.slice(0, end).trim();
 }

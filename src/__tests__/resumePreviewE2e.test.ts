@@ -1,5 +1,5 @@
 /**
- * @description The "↩️ Resumed — last N messages" preview of a resumed Claude conversation, at PROCESS level: the BUILT
+ * @description The "↩️ Resumed. Last messages (N)" preview of a resumed Claude conversation, at PROCESS level: the BUILT
  * charness started the way an isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API of
  * `telegramE2e/fakeTelegram.ts`, with the fake `claude` (`jiraE2e/fakeClaude.ts`) resuming transcripts the test seeded
  * with the entries the real CLI writes. One flow:
@@ -193,7 +193,7 @@ async function resumeThroughSessionsList(title: string, sessionId: string): Prom
   await topic.tapAndAwaitAnswer(list, buttonData);
   const preview = await topic.waitForMessage(
     'the preview of the resumed conversation',
-    (message) => message.message_id > list.message_id && message.text.includes('Resumed — last'),
+    (message) => message.message_id > list.message_id && message.text.includes('Resumed. Last messages'),
   );
   const resumedLaunch = getSessionLaunches(getLayout()).slice(launchesBefore).find((launch) => getFlagValues(launch.argv, '--resume').includes(sessionId));
   assert.ok(resumedLaunch, 'the agent was started again on the seeded conversation');

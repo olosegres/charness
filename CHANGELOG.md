@@ -24,6 +24,8 @@
 
 **A message that missed its terminal or its agent no longer comes with the advice to send it again.** When you switched between an agent and the terminal while a voice message was still being recognized, the topic said «send it again», and a password meant for the terminal went to the agent, or a sentence for the agent ran as a command. Now it says that the topic changed and where your next message goes. The line no longer comes twice, and after you close a terminal with `/quit` a voice message reaches the agent you open next.
 
+**When you go on with an earlier conversation, its last messages are only what you and the agent said.** Until now the bot's own notes to the agent («The operator put this topic to sleep…»), its reminders and the head it puts on a request stood there as your words, and on OpenCode a compaction summary as an answer of the agent. An agent that takes the topic over from another one now gets the conversation without them too, and the summary under its own name.
+
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 
 **A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.

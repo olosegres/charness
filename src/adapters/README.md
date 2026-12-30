@@ -729,6 +729,12 @@ it to the next agent (`AgentAdapter.getSessionCompactionSummary`, on both Claude
 text the CLI injects goes into that one module; what makes a poor TITLE (a bare «yes», the wrapper-less
 `Set model to …` echo) stays in `utils/claudeSessionTitle.ts`.
 
+What the BOT wrote for the agent is cut off a stored prompt on every backend by `getUserPromptWithoutGlue` (`threadContextPreamble.ts`):
+the preamble, the notes ahead of a message and behind it, the head of a request (`utils/stripBotNotes.ts`). A prompt with nothing else in
+it is no turn and takes no slot either (`checkIsTellingTurn`), nor does the bot's own «go on». A new note to the agent goes into
+`stripBotNotes.test.ts`, or the recap shows it as the person's words. On OpenCode 1 a compaction summary and the parts it marks `synthetic`
+are no turns.
+
 ## OpenCode (`openCodeAdapter.ts`)
 
 An instance moved to OpenCode 2 runs `../openCodeV2/openCodeV2Adapter.ts` under the same name instead

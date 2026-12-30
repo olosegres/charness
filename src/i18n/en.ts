@@ -1216,7 +1216,7 @@ export const enDict: Record<string, string> = {
   'session.expired': 'Session list is stale. Run /sessions again.',
   'session.load_failed': 'Failed to load sessions.',
 
-  'resume.context_header': '↩️ Resumed — last {count} messages:',
+  'resume.context_header': '↩️ Resumed. Last messages ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 

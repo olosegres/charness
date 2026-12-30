@@ -1205,7 +1205,7 @@ export const frDict: Record<string, string> = {
   'session.expired': 'La liste des sessions est périmée. Relancez /sessions.',
   'session.load_failed': 'Échec du chargement des sessions.',
 
-  'resume.context_header': '↩️ Repris — {count} derniers messages :',
+  'resume.context_header': '↩️ Repris. Derniers messages ({count}) :',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 

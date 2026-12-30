@@ -1205,7 +1205,7 @@ export const ptDict: Record<string, string> = {
   'session.expired': 'A lista de sessões está desatualizada. Executa /sessions novamente.',
   'session.load_failed': 'Falha ao carregar as sessões.',
 
-  'resume.context_header': '↩️ Retomado — últimas {count} mensagens:',
+  'resume.context_header': '↩️ Retomado. Últimas mensagens ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 
