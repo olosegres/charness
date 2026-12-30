@@ -9,6 +9,7 @@ import * as assert from 'node:assert/strict';
 import { getChangelogEntries } from '../changelogEntries';
 import { createEntryLinkResolver } from '../site/changelogPages';
 import { findVersionsWithoutPage } from '../site/checkSite';
+import { createChangelogRelease } from '../release/releasePlan';
 import { planSite } from '../site/planSite';
 import { createEntryGroups, createReleases, getReleaseEntries, parseChangelog, parseReleaseRecords } from '../site/releases';
 import { readSiteSources } from '../site/siteSources';
@@ -66,6 +67,21 @@ describe('the repository\'s own CHANGELOG', () => {
     assert.doesNotMatch(plan.pages.get('changelog/2.1.0/index.html') ?? '', /releases\/tag\//);
     assert.match(plan.pages.get('changelog/3.0.0/index.html') ?? '', /releases\/tag\/v3\.0\.0/);
   });
+});
+
+describe('the section a release writes gets its page from the CHANGELOG alone, with no record', () => {
+  const release = (unreleased: string) => createChangelogRelease(
+    `# Changelog\n\n## Unreleased\n${unreleased}\n## 4.0.0 — 2026-11-16\n\n**First.**\n`,
+    '4.1.0',
+    '2026-11-20',
+    { added: ['**A thing from a commit.**'], fixed: [] },
+  ).changelog;
+
+  for (const [kind, unreleased, shown] of [['hand-written', '\n**A thing by hand.** Text.\n', 'A thing by hand.'], ['listed from the commits', '', 'A thing from a commit.']]) {
+    test(`entries ${kind}`, () => {
+      assert.ok(getVersionPage(release(unreleased), '4.1.0').includes(shown));
+    });
+  }
 });
 
 test('a version on npm without a page is named, a prerelease is not', () => {

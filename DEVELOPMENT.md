@@ -237,7 +237,7 @@ yarn walkthrough render agent/tmp/walkthroughs/limitRemindersE2e/limitRemindersE
 
 `--package <version>` installs the published `charness@<version>` into a temp folder and runs the flow on it instead of the
 checkout's build: pictures for a guide show what a user has. A flow may also give the fake agent its answers
-(`scripted-answers.json` in the instance's fake state dir, `[{ "prompt", "answer" }]`): the chat then shows a person's question and the
+(`writeFakeClaudeScriptedAnswers` of `src/__tests__/e2e/isolatedCharness.ts`, `[{ prompt, answer }]`): the chat then shows a person's question and the
 answer word for word, with no `[fake:…]` marks.
 
 Nothing is drawn for a flow that fails. The output goes to `agent/tmp/walkthroughs/<flow>/` (the ignored temp dir) unless `--out` says

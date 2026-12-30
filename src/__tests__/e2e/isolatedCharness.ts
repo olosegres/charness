@@ -40,6 +40,7 @@ import { fakeClaudeLogFileNames, fakeClaudePlatformEnvName, fakeClaudeQueuedWait
 import { probeOpenCodePort } from '../../installManager';
 import { claudeJsonStreamUsageLogPrefix } from '../../adapters/claudeJsonStreamAdapter';
 import type { ClosedRequestRecord } from '../../requests/types';
+import { fakeClaudeScriptedAnswersFileName, type FakeClaudeScriptedAnswer } from '../jiraE2e/fakeClaudeContract';
 import { walkthroughCliPathEnvName } from '../../walkthrough/walkthroughTypes';
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
@@ -652,6 +653,11 @@ export function writeFakeClaudeLauncher(layout: IsolatedInstanceLayout, platform
     `exec '${process.execPath}' --import '${pathToFileURL(tsxLoaderPath).href}' '${fakeClaudePath}' "$@"`,
   ]);
   return claudeBin;
+}
+
+/** @description The answers the instance's fake `claude` gives to these prompts, word for word (`fakeClaudeScriptedAnswersFileName`). */
+export function writeFakeClaudeScriptedAnswers(layout: IsolatedInstanceLayout, answers: readonly FakeClaudeScriptedAnswer[]): void {
+  fs.writeFileSync(path.join(layout.fakeStateDir, fakeClaudeScriptedAnswersFileName), JSON.stringify(answers));
 }
 
 /** @description Every start of the instance's `claude` fails from here, until a working launcher is written again ({@link writeFakeClaudeLauncher}). */
