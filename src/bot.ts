@@ -742,7 +742,7 @@ import { readOpenCodeLogins } from './utils/openCodeStoreCredentials';
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
 import type { ClaudeModelRejection, ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
-import { createClaudeModels } from './claudeModels';
+import { createClaudeModels, type ClaudeModelMove } from './claudeModels';
 import { checkIsRunningClaudeModel } from './utils/claudeModelPlan';
 import { claudeAgentProviderId } from './opencodePlugin/claudeAgentProvider';
 import { checkIsModelLeftBehind, listClaudeAccountsBack, readLinkedClaudeAccount, readWaitingClaudeAccount, setClaudeAccountRecordReader } from './utils/claudeAgentAccounts';
@@ -12442,6 +12442,22 @@ function resolveClaudeProfileNameForDir(configDir: string | null): string | null
   return state.getClaudeProfileRecord(name) ? name : null;
 }
 
+/** A topic's way back from a refused model (`claudeModels.ts`) as one of the topic's moves: a person's pick and a usage limit go before it. */
+async function runModelWayBack(key: SessionKey, run: (move: ClaudeModelMove) => Promise<void>): Promise<void> {
+  const move = topicMoves.begin(keyToString(key), { isPick: false });
+  // A usage limit met meanwhile may have left a wait for its reset: that carries the work on, and nothing is sent into it.
+  const getFirstPrompt = (): LimitResumeMessage | null => (getArmedUsageLimit(key) === null ? buildLimitResumeMessage(key) : null);
+  try {
+    await run({
+      waitForPicks: async () => { await move.checkIsLeading(); },
+      continueWork: async () => { await resumeTopicOnNewSession(key, { move, getFirstPrompt }); },
+      checkIsConversationOver: () => move.conversationEnd !== null,
+    });
+  } finally {
+    move.end();
+  }
+}
+
 const claudeModels = createClaudeModels({
   getState: () => state,
   resolveAccount: resolveClaudeProfileNameForDir,
@@ -12452,22 +12468,7 @@ const claudeModels = createClaudeModels({
     await updatePinnedStatus(key).catch(() => {});
     return isOnKeptModel ?? true;
   },
-  runMove: async (key, run) => {
-    const move = topicMoves.begin(keyToString(key), { isPick: false });
-    const sessionId = state.getClaudeSessionId(key);
-    try {
-      await run({
-        waitForPicks: async () => { await move.checkIsLeading(); },
-        continueWork: async () => { await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) }); },
-        // `/quit` and `/new` hold the conversation, then let it go; `/sleep` leaves its note for the next prompt. A process that died does none of it.
-        checkIsConversationOver: () => conversationEndings.checkIsRefusingMessages(keyToString(key))
-          || (sessionId !== null && state.getClaudeSessionId(key) !== sessionId)
-          || state.getSleepNote(key) !== undefined,
-      });
-    } finally {
-      move.end();
-    }
-  },
+  runMove: runModelWayBack,
 });
 
 /** The turn is ending on it: like an API error, it is no end for the open requests until the way back is made and the work goes on. */

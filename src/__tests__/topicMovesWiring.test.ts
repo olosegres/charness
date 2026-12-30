@@ -9,6 +9,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ClaudeModelMove } from '../claudeModels';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsSameFallbackAccount, checkIsSameFallbackEntry, type FallbackChainEntry } from '../utils/fallbackChain';
 import { checkIsNewFailedPick, chooseAfterFailedPick, moveStoppedWork, type OwnChoice } from '../utils/stoppedWorkMove';
@@ -249,9 +250,10 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic on the account `main` whose work `stoppedBy` stops, in the bot's REAL functions: the pick, the switch, the start of the agent and the
    * bot's own move. Only what they do to the world stands in: the topic's records, the process of its agent, the armed wait, the messages.
    */
-  async function stop(stoppedBy: StoppedBy, { choices, picked, broken, isAgentUp = false, isWaitOn = false, isSwitchConfirmed = false }: Stop): Promise<{ steps: string[]; topic: Topic }> {
+  function createTopic<Entry extends string>(entry: Entry, { choices, picked, broken, isAgentUp = false, isWaitArmed = false, isSwitchConfirmed = false }: Omit<Stop, 'isWaitOn'> & { isWaitArmed?: boolean }, otherEntries: string[] = []) {
     const steps: string[] = [];
-    const topic: Topic = { family: 'claude', claudeRecord: null, generalAccount: 'main', isAgentUp, isWaitArmed: isWaitOn && stoppedBy === 'announceUsageLimitOrSwitch', isLimitStanding: true };
+    const topic: Topic = { family: 'claude', claudeRecord: null, generalAccount: 'main', isAgentUp, isWaitArmed, isLimitStanding: true };
+    const topicMoves = new TopicMoves<Record<string, unknown>>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs: 60_000 });
     const getAccount = (): string => topic.claudeRecord?.name ?? topic.generalAccount;
     const getPlace = (): string => (topic.family === 'claude' ? getAccount() : 'opencode');
     const getPosition = (): FallbackChainEntry => (topic.family === 'claude' ? buildRung(getAccount()) : openCodeRung);
@@ -277,11 +279,17 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     /** The stop of the agent the topic leaves ends later than the switch, and says so (`handleAgentStopped`). */
     let stopUnderWay: Promise<void> | null = null;
     const adapter = { setModel: async () => null, checkIsActive: () => topic.isAgentUp, stopSessionAndWait: async () => { await stopUnderWay; } };
+    const ensureAgent = async (): Promise<{ ok: boolean; message: string }> => {
+      if (topic.isAgentUp) return { ok: true, message: '' };
+      topic.isAgentUp = !broken.includes(getPlace());
+      steps.push(`start on ${getPlace()}${topic.isAgentUp ? '' : ' failed'}`);
+      return { ok: topic.isAgentUp, message: '' };
+    };
     const bot = createBotFunctions<string, unknown[]>([
-      stoppedBy, ...realFunctions,
+      entry, ...otherEntries, ...realFunctions,
     ], {
       keyToString,
-      topicMoves: new TopicMoves<Record<string, unknown>>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs: 60_000 }),
+      topicMoves,
       limitMovesUnderWay: new KeyedInFlight(),
       moveStoppedWork,
       checkIsNewFailedPick,
@@ -357,13 +365,14 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         topic.isAgentUp = false;
         return false;
       },
-      ensureAgentSession: async () => {
-        if (topic.isAgentUp) return { ok: true, message: '' };
-        topic.isAgentUp = !broken.includes(getPlace());
-        steps.push(`start on ${getPlace()}${topic.isAgentUp ? '' : ' failed'}`);
-        return topic.isAgentUp ? { ok: true, message: '' } : { ok: false, message: '' };
+      ensureAgentSession: ensureAgent,
+      // A prompt that finds the agent asleep wakes it, as in `promptDelivery.ts`.
+      deliverPromptOrBuffer: async (_key: SessionKey, text: string) => {
+        const { ok } = await ensureAgent();
+        if (!ok) return 'noSession';
+        steps.push(`${text} on ${getPlace()}`);
+        return 'forwarded';
       },
-      deliverPromptOrBuffer: async (_key: SessionKey, text: string) => { steps.push(`${text} on ${getPlace()}`); return 'forwarded'; },
       requestWakeUpEngine: undefined,
       buildLimitResumeMessage: () => ({ text: 'continue', carriedRequestIds: [] }),
       formatFallbackEntry: getName,
@@ -382,6 +391,17 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       surfaceLoggedOutNotice: async () => { steps.push('logged out'); },
       waitForClaudeAccount: async () => { steps.push('wait'); },
     });
+    /** Once the agent the topic left has stopped too. */
+    const settle = async (): Promise<void> => {
+      await stopUnderWay;
+      if (harnessError !== undefined) throw harnessError;
+    };
+    return { bot, steps, topic, topicMoves, pick, settle };
+  }
+
+  async function stop(stoppedBy: StoppedBy, { isWaitOn = false, ...options }: Stop): Promise<{ steps: string[]; topic: Topic }> {
+    const { choices } = options;
+    const { bot, steps, topic, settle } = createTopic(stoppedBy, { ...options, isWaitArmed: isWaitOn && stoppedBy === 'announceUsageLimitOrSwitch' });
     const from = buildRung('main');
     if (stoppedBy === 'announceUsageLimitOrSwitch') await bot.announceUsageLimitOrSwitch(key, {}, 1, {}, 0, true);
     else {
@@ -389,8 +409,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       if (stoppedBy === 'decideAfterUsedUpBalance') await bot.decideAfterUsedUpBalance(key, {}, { position: from, notice: 'credit used up', texts: {}, stopped: {}, move });
       else await bot.moveOffRefusedClaudeAccount(key, { from, reason: 'signedOut', refusal: {}, ownChoices: choices ?? [], move });
     }
-    await stopUnderWay;
-    if (harnessError !== undefined) throw harnessError;
+    await settle();
     return { steps: steps.filter((step) => step !== 'credit used up'), topic };
   }
 
@@ -488,6 +507,78 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         assert.deepEqual([topic.family, topic.claudeRecord?.name ?? topic.generalAccount], ['claude', 'main'], name);
         assert.doesNotMatch(steps.join('\n'), /continue on/, name);
       }
+    }
+  });
+
+  type WorldOfTopic = ReturnType<typeof createTopic>;
+
+  /**
+   * A topic on its way back from a refused model (`claudeModels.ts`), its agent up again. `meanwhile` begins while the notice of the way back
+   * waits to be sent; the way back does not wait for it, as nothing does for a person or a limit.
+   */
+  async function wayBack(meanwhile: (world: WorldOfTopic) => Promise<unknown>, options: Partial<Parameters<typeof createTopic>[1]> = {}): Promise<{ steps: string[]; topic: Topic }> {
+    const world = createTopic('runModelWayBack', { choices: [], picked: null, broken: [], isAgentUp: true, ...options }, ['announceUsageLimitOrSwitch']);
+    let isMeanwhileOver: Promise<unknown> = Promise.resolve();
+    await world.bot.runModelWayBack(key, async (move: ClaudeModelMove) => {
+      await move.waitForPicks();
+      isMeanwhileOver = meanwhile(world);
+      if (move.checkIsConversationOver()) return;
+      world.steps.push('notice');
+      await move.continueWork();
+    });
+    await isMeanwhileOver;
+    await world.settle();
+    return world;
+  }
+
+  it('the way back from a refused model gives way to an account picked meanwhile, and goes on there once', async () => {
+    const { steps } = await wayBack(({ pick }) => pick(), { picked: 'spare' });
+    assert.deepEqual([...steps].sort(), ['continue on spare', 'notice', 'restart on spare']);
+    assert.equal(steps.at(-1), 'continue on spare');
+  });
+
+  it('that account does not start: the pick is answered with it, and the start for the work is tried once more, with no «continue» into nothing', async () => {
+    const { steps } = await wayBack(({ pick }) => pick(), { picked: 'spare', broken: ['spare'] });
+    assert.deepEqual(steps.filter((step) => step !== 'notice'), ['restart on spare', 'answer: exit 1', 'start on spare failed']);
+  });
+
+  it('the other program picked meanwhile gets the bridge and nothing of the way back, whether its agent starts or not', async () => {
+    const started = await wayBack(({ pick }) => pick(), { picked: 'opencode', isSwitchConfirmed: true });
+    assert.deepEqual(started.steps.filter((step) => step !== 'notice'), ['start on opencode', 'bridge on opencode']);
+    const down = await wayBack(({ pick }) => pick(), { picked: 'opencode', broken: ['opencode'], isSwitchConfirmed: true });
+    assert.deepEqual(down.steps.filter((step) => step !== 'notice'), ['start on opencode failed']);
+  });
+
+  it('a model picked meanwhile is in force before the work goes on', async () => {
+    const { steps } = await wayBack(({ bot, steps: done }) => Promise.resolve(bot.runAsPick(key, async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      done.push('model picked');
+    })));
+    assert.deepEqual(steps, ['notice', 'model picked', 'continue on main']);
+  });
+
+  it('a usage limit met meanwhile: nothing is sent into the wait for its reset, which carries the work on', async () => {
+    const { steps, topic } = await wayBack(({ bot, topic: limited }) => {
+      limited.isWaitArmed = true;
+      return Promise.resolve(bot.announceUsageLimitOrSwitch(key, {}, 1, {}, 0, true));
+    });
+    assert.deepEqual(steps, ['notice', 'wait']);
+    assert.equal(topic.isWaitArmed, true);
+  });
+
+  it('a usage limit met meanwhile that takes the topic to another account: its move alone carries the work on', async () => {
+    const { steps, topic } = await wayBack(({ bot, topic: limited }) => {
+      limited.isWaitArmed = true;
+      return Promise.resolve(bot.announceUsageLimitOrSwitch(key, {}, 1, {}, 0, true));
+    }, { choices: [free('work')] });
+    assert.equal(steps.filter((step) => step.startsWith('continue on')).join(), 'continue on work');
+    assert.equal(topic.isWaitArmed, false);
+  });
+
+  it('a command that ends the conversation meanwhile ends the way back: no notice, no start, no «continue»', async () => {
+    for (const end of ['quit', 'replaced'] as const) {
+      const { steps } = await wayBack(async ({ topicMoves }) => { topicMoves.endConversation(keyToString(key), end); });
+      assert.deepEqual(steps, [], end);
     }
   });
 });
