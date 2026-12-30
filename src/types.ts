@@ -438,8 +438,13 @@ export interface AgentApiErrorClass {
   authDetail?: string;
   /** An `auth` error only: the provider to sign in to (OpenCode 2), told before anything was sent to it, or with {@link refusedClaudeAccount}. */
   signedOutProvider?: string;
-  /** With `signedOutProvider`: nothing was sent to the provider, the message is kept for after the sign-in. */
+  /** With `signedOutProvider` or `modelPickNeeded`: nothing was sent to a provider, the message is kept for after it. */
   isNothingSent?: boolean;
+  /**
+   * An `auth` error only: no sign-in would help the conversation, only a model that the person picks (OpenCode 2). `goneModel`: the one
+   * that does not work any more; `null`: nobody knows what the conversation ran.
+   */
+  modelPickNeeded?: { goneModel: string | null };
   /** With `signedOutProvider`: the bot's Claude account (its id) the turn ran on and was refused for ({@link authReason}). */
   refusedClaudeAccount?: string;
   /** A `usageLimit` error only: the bot's Claude account (its id) whose limit an OpenCode turn used up, as Claude Code said. */

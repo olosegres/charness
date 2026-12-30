@@ -301,6 +301,8 @@ export const kaDict: Record<string, string> = {
     'OpenCode 2: ახალი საუბარი. წინა ვერ წავიკითხეთ — უთხარით აგენტს, სად გაჩერდით.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2-ისთვის საჭიროა {account}-ში შესვლა.',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ ვერ დადგინდა, რომელ მოდელზე მუშაობდა ეს თემა ადრე. აირჩიეთ მოდელი: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} ჯერ მზად არ არის: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
@@ -613,6 +615,7 @@ export const kaDict: Record<string, string> = {
   'compact.busy': '⚠️ აგენტი ამჟამად დაკავებულია — ხელახლა გაუშვი /compact მიმდინარე რაუნდის დასრულების შემდეგ.',
   'compact.notFinished': '⚠️ კონტექსტის შეკუმშვა {minutes} წუთის შემდეგაც არ დასრულებულა. შესაძლოა მაინც დასრულდეს; სხვა შეტყობინება აღარ მოვა.',
   'compact.pluginMissing': 'OpenCode სერვერის Charness პლაგინი არ პასუხობს',
+  'compact.modelNeeded': 'ჯერ ამ თემისთვის მოდელი აირჩიეთ: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN GEORGIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 უმოქმედობისას ავტომატურად შეიკუმშა, ქეშის ხარჯზე ტოკენების დასაზოგად.\n/compact_on_idle — გამორთვა ან შეჯამების ჩვენება.',

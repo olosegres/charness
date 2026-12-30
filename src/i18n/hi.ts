@@ -301,6 +301,8 @@ export const hiDict: Record<string, string> = {
     'OpenCode 2: नई बातचीत। पिछली बातचीत पढ़ी नहीं जा सकी — एजेंट को बताएँ कि आप कहाँ थे।',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 के लिए {account} में साइन इन करना ज़रूरी है।',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ पता नहीं चल सका कि यह टॉपिक पहले किस मॉडल पर चलता था। एक मॉडल चुनें: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} अभी तैयार नहीं है: {reason}।',
   'openCodeSwitch.notReadyMessageKept':
@@ -613,6 +615,7 @@ export const hiDict: Record<string, string> = {
   'compact.busy': '⚠️ एजेंट अभी व्यस्त है — वर्तमान टर्न पूरा होने पर फिर से /compact चलाएँ।',
   'compact.notFinished': '⚠️ {minutes} मिनट बाद भी संदर्भ का संक्षिप्तीकरण पूरा नहीं हुआ है। यह अब भी पूरा हो सकता है; आगे कोई संदेश नहीं आएगा।',
   'compact.pluginMissing': 'OpenCode सर्वर का Charness प्लगइन जवाब नहीं दे रहा',
+  'compact.modelNeeded': 'पहले इस टॉपिक के लिए मॉडल चुनें: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN HINDI: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 निष्क्रिय रहने पर कैश के ज़रिए टोकन बचाने के लिए स्वतः संक्षिप्त कर दिया गया।\n/compact_on_idle — बंद करें या सारांश दिखाएँ।',

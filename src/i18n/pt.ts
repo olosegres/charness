@@ -301,6 +301,8 @@ export const ptDict: Record<string, string> = {
     'OpenCode 2: uma conversa nova. Não foi possível ler a última — diz ao agente onde vocês ficaram.',
   'openCodeSwitch.signInNeeded':
     '{account} precisa de login para o OpenCode 2.',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ Não foi possível saber que modelo este tópico usava antes. Escolhe um: /model',
   'openCodeSwitch.notReady':
     'O OpenCode {version} ainda não está pronto: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
@@ -613,6 +615,7 @@ export const ptDict: Record<string, string> = {
   'compact.busy': '⚠️ O agente está ocupado agora — execute /compact de novo quando o turno atual terminar.',
   'compact.notFinished': '⚠️ A compactação do contexto não terminou após {minutes} minutos. Ela ainda pode terminar; não haverá outra mensagem.',
   'compact.pluginMissing': 'o plugin do Charness no servidor OpenCode não responde',
+  'compact.modelNeeded': 'primeiro escolhe um modelo para este tópico: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN PORTUGUESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Compactado automaticamente por inatividade para economizar tokens via cache.\n/compact_on_idle — desativar ou mostrar o resumo.',

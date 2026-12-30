@@ -301,6 +301,8 @@ export const uzDict: Record<string, string> = {
     'OpenCode 2: yangi suhbat. Oldingisini o‘qib bo‘lmadi — agentga qayerda to‘xtaganingizni yozing.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 uchun {account} hisobiga kirish kerak.',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ Bu mavzu avval qaysi modelda ishlaganini aniqlab bo‘lmadi. Model tanlang: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} hali tayyor emas: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
@@ -613,6 +615,7 @@ export const uzDict: Record<string, string> = {
   'compact.busy': '⚠️ Agent hozir band — joriy navbat tugagach /compact ni qayta ishga tushiring.',
   'compact.notFinished': '⚠️ Kontekstni siqish {minutes} daqiqadan keyin ham tugamadi. U hali tugashi mumkin; boshqa xabar bo‘lmaydi.',
   'compact.pluginMissing': 'OpenCode serveridagi Charness plagini javob bermayapti',
+  'compact.modelNeeded': 'avval bu mavzu uchun model tanlang: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN UZBEK: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Bo‘sh turganda kesh orqali tokenlarni tejash uchun avtomatik siqildi.\n/compact_on_idle — o‘chirish yoki xulosani ko‘rsatish.',

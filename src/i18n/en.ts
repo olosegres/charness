@@ -305,6 +305,8 @@ export const enDict: Record<string, string> = {
     'OpenCode 2: a new conversation. The last one could not be read — tell the agent where you were.',
   'openCodeSwitch.signInNeeded':
     '{account} needs signing in for OpenCode 2.',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ The bot could not find out which model this topic ran before. Pick one: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} is not ready yet: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
@@ -617,6 +619,7 @@ export const enDict: Record<string, string> = {
   'compact.busy': '⚠️ The agent is busy right now — run /compact again once the current turn finishes.',
   'compact.notFinished': '⚠️ The context compaction has not finished after {minutes} minutes. It may still finish; no further message will follow.',
   'compact.pluginMissing': 'the Charness plugin of the OpenCode server does not answer',
+  'compact.modelNeeded': 'pick a model for this topic first: /model',
   // Agent-facing (appended to the compaction prompt); English instructions, but
   // the "IN <language>" directive is baked per locale like the schedule.* templates.
   'compact.closingSectionInstruction':

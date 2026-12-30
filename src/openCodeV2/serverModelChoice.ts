@@ -15,20 +15,28 @@ function findAgent(agents: readonly OpenCodeV2Agent[], id: string | null | undef
   return agents.slice(0, 1).find((agent) => agent.mode !== 'subagent' && !agent.hidden);
 }
 
+function findModel(ref: Pick<OpenCodeV2ModelRef, 'providerID' | 'id'> | null | undefined, models: readonly OpenCodeV2ModelInfo[]): OpenCodeV2ModelInfo | null {
+  return models.find((model) => model.providerID === ref?.providerID && model.id === ref.id) ?? null;
+}
+
 function getModelOfMessage(message: { [key: string]: unknown } | undefined): Pick<OpenCodeV2ModelRef, 'providerID' | 'id'> | null {
   const model = message?.model;
   return checkIsRecord(model) && typeof model.providerID === 'string' && typeof model.id === 'string' ? { providerID: model.providerID, id: model.id } : null;
 }
 
-/** `models`: what the folder offers, which has to be loaded. `null`: the server has nothing to run it on. */
-export async function findOpenCodeV2ServerChoice(client: ServerChoiceClient, sessionId: string, directory: string, models: readonly OpenCodeV2ModelInfo[]): Promise<OpenCodeV2ModelInfo | null> {
-  const find = (ref: Pick<OpenCodeV2ModelRef, 'providerID' | 'id'> | null | undefined) => models.find((model) => model.providerID === ref?.providerID && model.id === ref.id);
+/** The model that the config names for the conversation's agent. `models`: what the folder offers, which has to be loaded. */
+export async function findOpenCodeV2AgentModel(client: Pick<OpenCodeV2Client, 'getSession' | 'listAgents'>, sessionId: string, directory: string, models: readonly OpenCodeV2ModelInfo[]): Promise<OpenCodeV2ModelInfo | null> {
   const { agent: agentId } = await client.getSession(sessionId);
   const agents = await client.listAgents(directory);
-  const ofAgent = find(findAgent(agents, agentId)?.model);
+  return findModel(findAgent(agents, agentId)?.model, models);
+}
+
+/** `models`: what the folder offers, which has to be loaded. `null`: the server has nothing to run it on. */
+export async function findOpenCodeV2ServerChoice(client: ServerChoiceClient, sessionId: string, directory: string, models: readonly OpenCodeV2ModelInfo[]): Promise<OpenCodeV2ModelInfo | null> {
+  const ofAgent = await findOpenCodeV2AgentModel(client, sessionId, directory, models);
   if (ofAgent) return ofAgent;
   const [lastAnswer] = await client.listMessages(sessionId, { limit: 1, type: 'assistant' }, 1);
-  const ofLastStep = find(getModelOfMessage(lastAnswer));
+  const ofLastStep = findModel(getModelOfMessage(lastAnswer), models);
   if (ofLastStep) return ofLastStep;
   return client.getDefaultModel(directory);
 }

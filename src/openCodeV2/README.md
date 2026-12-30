@@ -190,9 +190,14 @@ Built, on an instance with the activation file:
   With a provider in `signInFirst` this holds for the first message of a new conversation too, whose model the server would choose:
   the bot reads what that is, in the server's order (the agent's model, the last one run, the default; `serverModelChoice.ts`),
   and sets it before the turn.
-  A conversation in place of one on OpenCode 1 whose model nobody knows (it could not be read) waits until every provider in
-  `signInFirst` is signed in, also over a bot restart, and then runs a model of one of them or the one the person's config names:
-  else a key that lies around would pay for a topic that ran on a subscription. A `/model` pick ends the wait.
+  A conversation in place of one on OpenCode 1 whose model nobody knows (it could not be read) runs on nothing but a model of a
+  provider in `signInFirst`, the one the person's config names, or a `/model` pick: else a key that lies around would pay for a
+  topic that ran on a subscription. It waits until all those providers are signed in. With all of them back and no model among them, or with nobody signed in before,
+  the notice asks for a pick. While it cannot be told whether a login is there, the message waits and is asked about again.
+  That nobody knows its model is kept in `DATA_DIR/opencode2/unknown-former-models/`, one file per conversation, whose presence alone
+  counts, until the server has a model for it; a conversation it cannot be saved for does not start.
+- On the default login a provider OpenCode 2 has no sign-in for that the bot can carry through holds up no topic: one that ran on it
+  is asked for another model, with the messages kept. Where that cannot be read, a sign-in is asked for.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
   The sign-in after a refused compaction alone sends nothing: no turn was stopped. So that notice ends «Then run /compact again.» in place
