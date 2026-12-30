@@ -39,9 +39,9 @@ function runNpm(args: readonly string[], installDir: string): void {
 /** @description Install `charness@<version>` into `installDir`; resolves its `cli.js`. */
 export function installPackage(version: string, folder: string): string {
   if (!packageVersionPattern.test(version)) throw new PackageVersionError(`--package takes a version X.Y.Z, not ${version}`);
-  // A project of its own, for whatever reads the folder rather than npm's flags (an install script's own npm call).
   // npm resolves `--prefix` from the folder it runs in: a relative `TMPDIR` would name the folder twice.
   const installDir = path.resolve(folder);
+  // A project of its own, for whatever reads the folder rather than npm's flags (an install script's own npm call).
   dataDirFs.writeFileSync(path.join(installDir, 'package.json'), '{ "private": true }\n');
   runNpm(['install', `${packageName}@${version}`, '--ignore-scripts', '--no-audit', '--no-fund'], installDir);
   runNpm(['rebuild', nativeDependency], installDir);
