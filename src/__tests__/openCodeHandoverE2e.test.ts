@@ -196,7 +196,6 @@ describe('The first messages after a change of the OpenCode version: built charn
     for (const topic of [answers, requested]) await getDriver(topic).sendAndAwaitReply('/verbosity answers', 'This topic shows:');
     // One request stays unanswered, one question is set aside, one topic runs Claude over its OpenCode conversation.
     const requestedSessionId = await flow.beginTurn(requested.threadId, 'REQUESTED-0 count the boxes');
-    await flow.endTurn(requestedSessionId, 'interrupted');
     const asideSessionId = await flow.beginTurn(aside.threadId, 'ASIDE-0 paint the door');
     flow.fake.askForm(
       {
@@ -210,6 +209,10 @@ describe('The first messages after a change of the OpenCode version: built charn
     await flow.endTurn(asideSessionId);
     flow.fakeTelegram.pushOperatorMessage(parked.threadId, '/claude PARKED-0 look around');
     await waitForClaudePrompt('PARKED-0');
+    // Only then it comes back as a reminder and not as itself. The bot looks every ten seconds.
+    await flow.waitFor('the request to count as read', () =>
+      Object.values(readPersistedState(flow.getLayout()).openRequests ?? {}).some(({ prompt, isPromptTakenIn }) => prompt?.includes('REQUESTED-0') === true && isPromptTakenIn === true));
+    await flow.endTurn(requestedSessionId, 'interrupted');
 
     await restart((state) => {
       const conversations: PlantedConversations = Object.fromEntries(openCodeTopics.filter((topic) => topic !== unread && topic !== compacted).map((topic) => [getTopicKey(topic), buildEarlierConversation(topic)]));
