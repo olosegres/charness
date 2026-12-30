@@ -149,6 +149,7 @@ export const jaDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'Charness プラグイン読み込み済み',
   'doctor.openCodePluginNotLoaded': 'Charness プラグイン未読み込み',
   'doctor.openCodeServerNotRunning': 'サーバーは動いていません',
+  'doctor.openCodeServerSilent': 'サーバーが応答しません',
   'doctor.openCodeBinaryMissing': '見つかりません: `{binary}`',
   'doctor.about.windowsNative': '{windows}、ビルド {release}（ネイティブ、WSL なし）',
   'doctor.about.wsl': 'WSL {version} 経由の Windows',

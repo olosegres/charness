@@ -149,6 +149,7 @@ export const frDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'plugin Charness chargé',
   'doctor.openCodePluginNotLoaded': 'plugin Charness non chargé',
   'doctor.openCodeServerNotRunning': 'le serveur ne tourne pas',
+  'doctor.openCodeServerSilent': 'le serveur ne répond pas',
   'doctor.openCodeBinaryMissing': 'introuvable : `{binary}`',
   'doctor.about.windowsNative': '{windows}, build {release} (natif, sans WSL)',
   'doctor.about.wsl': 'Windows via WSL {version}',

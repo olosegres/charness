@@ -973,6 +973,12 @@ export interface ClaudeAccountChange {
 }
 
 /**
+ * @description What is known of the Charness plugin in a backend's server. `serverSilent`: the server runs, or is another's, and could
+ * not be asked; `unknown`: it answers, but no folder is known to ask for the plugin in.
+ */
+export type AgentPluginState = 'loaded' | 'notLoaded' | 'serverDown' | 'serverSilent' | 'unknown';
+
+/**
  * @description Unified interface for AI agent backends (Claude CLI, OpenCode, etc.).
  * Each adapter manages sessions keyed by `SessionKey` and communicates via EventEmitter.
  *
@@ -1640,8 +1646,8 @@ export interface AgentAdapter extends EventEmitter {
   /** {@link getProviderCatalog} that never starts the server: the cached catalog, else one read from a running server, else `null`. */
   peekProviderCatalog?(): Promise<OpenCodeProviderCatalog | null>;
 
-  /** Has the backend's server the Charness plugin? `null`: no server runs, and none is started to know it. OpenCode 2 only. */
-  checkIsPluginLoaded?(): Promise<boolean | null>;
+  /** What there is to say of the Charness plugin in the backend's server, with none started to know it. OpenCode 2 only. */
+  getPluginState?(): Promise<AgentPluginState>;
 
   /**
    * Reload provider credentials after an out-of-band OAuth login. OpenCode

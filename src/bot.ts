@@ -49,7 +49,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
+import type { AgentAdapter, AgentPluginState, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import { createMidTurnPlainText } from './utils/midTurnPlainText';
 import type { PlatformId, SessionKey } from './sessionKey';
@@ -143,6 +143,7 @@ import {
   getDoctorVoiceLines,
   getPrivacyDoctorLine,
   type DoctorLine,
+  getExternalOpenCodeDoctorLine,
   getOpenCodeV2DoctorLine,
   type DoctorHome,
 } from './utils/doctorLine';
@@ -361,6 +362,7 @@ import { AgentBackendNoticeError, AgentBackendUnavailableError, ConversationNotM
 import { checkIsOpenCodeV2Installed, readInstalledOpenCodeV2Version } from './openCodeV2/binaryVersion';
 import { getOpenCodeV2BinaryPath } from './openCodeV2/openCodeV2Server';
 import { checkIsOpenCodeV2ActivationUnreadableOf, getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
+import { checkExternalOpenCodeServer, getOpenCodeServerCheckLine } from './openCodeV2/serverCheck';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
 import { holdForLastPick, TopicMoves, type TopicMove } from './utils/topicMoves';
@@ -10020,8 +10022,13 @@ async function getCliVersion(cmd: string, args: string[] = ['--version']): Promi
   }
 }
 
-/** @description The version of the binary the bot's OpenCode servers run. */
-function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
+/** @description The version of the binary the bot's OpenCode servers run, or of the server the operator runs for it. */
+async function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
+  const externalUrl = getOpenCodeV2Activation()?.externalUrl;
+  if (externalUrl !== undefined) {
+    const { check } = await checkExternalOpenCodeServer(externalUrl);
+    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false };
+  }
   return getRunningOpenCodeVersion() === 1 ? readOpenCodeVersion() : readInstalledOpenCodeV2Version(resolveDataDir());
 }
 
@@ -10368,14 +10375,20 @@ function getDoctorAboutLines(): string[] {
   ];
 }
 
-/** OpenCode's line: the binary the bot's servers run, on OpenCode 2 with whether the Charness plugin works in them. */
+/** OpenCode's line: the binary the bot's servers run, or the server the operator runs; on OpenCode 2 with whether the Charness plugin works there. */
 async function getOpenCodeDoctorLine(doctorHome: DoctorHome): Promise<DoctorLine> {
   const version = getRunningOpenCodeVersion();
   if (version === null) return { status: 'warn', label: 'OpenCode', hint: t('openCodeSwitch.activationUnreadableReason') };
+  const getPluginState = async (): Promise<AgentPluginState> => await getAdapter(openCodeAdapterName).getPluginState?.() ?? 'unknown';
+  const externalUrl = getOpenCodeV2Activation()?.externalUrl;
+  if (externalUrl !== undefined) {
+    const { address, check } = await checkExternalOpenCodeServer(externalUrl);
+    if (check.kind !== 'ok') return getExternalOpenCodeDoctorLine({ address, version: null, refusal: getOpenCodeServerCheckLine(check) }, t);
+    return getExternalOpenCodeDoctorLine({ address, version: check.version, pluginState: await getPluginState() }, t);
+  }
   const display = getCliVersionDisplay(await readOpenCodeVersionInUse());
   if (version === 1) return getCliDoctorLine(display, { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode'), doctorHome) }, t);
-  const isPluginLoaded = await getAdapter(openCodeAdapterName).checkIsPluginLoaded?.() ?? null;
-  return getOpenCodeV2DoctorLine({ display, isPluginLoaded, binary: formatDoctorPath(getOpenCodeV2BinaryPath(resolveDataDir()), doctorHome) }, t);
+  return getOpenCodeV2DoctorLine({ display, pluginState: await getPluginState(), binary: formatDoctorPath(getOpenCodeV2BinaryPath(resolveDataDir()), doctorHome) }, t);
 }
 
 async function runDoctor(): Promise<DoctorLine[]> {

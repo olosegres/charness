@@ -149,6 +149,7 @@ export const zhDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'Charness 插件已加载',
   'doctor.openCodePluginNotLoaded': 'Charness 插件未加载',
   'doctor.openCodeServerNotRunning': '服务器未运行',
+  'doctor.openCodeServerSilent': '服务器没有响应',
   'doctor.openCodeBinaryMissing': '未找到：`{binary}`',
   'doctor.about.windowsNative': '{windows}，内部版本 {release}（原生，无 WSL）',
   'doctor.about.wsl': '通过 WSL {version} 运行的 Windows',

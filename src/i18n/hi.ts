@@ -149,6 +149,7 @@ export const hiDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'Charness प्लगइन लोड है',
   'doctor.openCodePluginNotLoaded': 'Charness प्लगइन लोड नहीं है',
   'doctor.openCodeServerNotRunning': 'सर्वर नहीं चल रहा है',
+  'doctor.openCodeServerSilent': 'सर्वर जवाब नहीं दे रहा',
   'doctor.openCodeBinaryMissing': 'नहीं मिला: `{binary}`',
   'doctor.about.windowsNative': '{windows}, बिल्ड {release} (नेटिव, WSL के बिना)',
   'doctor.about.wsl': 'WSL {version} के ज़रिए Windows',

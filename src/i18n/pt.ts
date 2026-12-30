@@ -149,6 +149,7 @@ export const ptDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'plugin do Charness carregado',
   'doctor.openCodePluginNotLoaded': 'plugin do Charness não carregado',
   'doctor.openCodeServerNotRunning': 'o servidor não está a correr',
+  'doctor.openCodeServerSilent': 'o servidor não responde',
   'doctor.openCodeBinaryMissing': 'não encontrado: `{binary}`',
   'doctor.about.windowsNative': '{windows}, build {release} (nativo, sem WSL)',
   'doctor.about.wsl': 'Windows via WSL {version}',

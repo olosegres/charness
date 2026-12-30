@@ -152,6 +152,7 @@ export const ruDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'плагин Charness загружен',
   'doctor.openCodePluginNotLoaded': 'плагин Charness не загружен',
   'doctor.openCodeServerNotRunning': 'сервер не запущен',
+  'doctor.openCodeServerSilent': 'сервер не отвечает',
   'doctor.openCodeBinaryMissing': 'не найден: `{binary}`',
   'doctor.about.windowsNative': '{windows}, сборка {release} (напрямую, без WSL)',
   'doctor.about.wsl': 'Windows через WSL {version}',

@@ -153,6 +153,7 @@ export const enDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'Charness plugin loaded',
   'doctor.openCodePluginNotLoaded': 'Charness plugin not loaded',
   'doctor.openCodeServerNotRunning': 'the server is not running',
+  'doctor.openCodeServerSilent': 'the server does not answer',
   'doctor.openCodeBinaryMissing': 'not found: `{binary}`',
   'doctor.about.windowsNative': '{windows}, build {release} (native, without WSL)',
   'doctor.about.wsl': 'Windows via WSL {version}',

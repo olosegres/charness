@@ -48,7 +48,7 @@ import * as fs from 'node:fs';
 import { loadEnvFiles } from './envLoader';
 import { readFlagValue } from './flagValue';
 import { runClaudeProfilesCreditCli } from './claudeProfilesCredit';
-import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
+import { checkIsOpenCodeV2ActivationUnreadableOf, getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import { resolveDataDir } from '../state';
 import { checkIsSameClaudeConfigDir, repairClaudeProfileFolderForLaunch } from '../utils/claudeProfiles';
 import { readStateFileObject } from '../stateFile';
@@ -333,7 +333,8 @@ export async function runClaudeProfilesCli(
     stderr(`${describeClaudeLaunchOutcome(accountReport, args.currentProfile, 'cli')}\n`);
     return args.isBest ? 1 : 0;
   }
-  const isWithoutOpenCodeWorkers = getOpenCodeV2ActivationOf(dataDir) !== null;
+  // As the bot answers: while the activation file cannot be read no OpenCode server starts either.
+  const isWithoutOpenCodeWorkers = getOpenCodeV2ActivationOf(dataDir) !== null || checkIsOpenCodeV2ActivationUnreadableOf(dataDir);
   // No OpenCode catalog here (no connection): an OpenCode role is never called unavailable by the CLI for its model.
   const worker = buildWorkerRoleReportForQuery(workerRoles, args.role, accountReport.profiles, { catalog: null, isWithoutWorkers: isWithoutOpenCodeWorkers });
   const report = composeClaudeProfilesAnswer(accountReport, {

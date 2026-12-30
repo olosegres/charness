@@ -149,6 +149,7 @@ export const esDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'plugin de Charness cargado',
   'doctor.openCodePluginNotLoaded': 'plugin de Charness no cargado',
   'doctor.openCodeServerNotRunning': 'el servidor no está en marcha',
+  'doctor.openCodeServerSilent': 'el servidor no responde',
   'doctor.openCodeBinaryMissing': 'no encontrado: `{binary}`',
   'doctor.about.windowsNative': '{windows}, compilación {release} (nativo, sin WSL)',
   'doctor.about.wsl': 'Windows mediante WSL {version}',

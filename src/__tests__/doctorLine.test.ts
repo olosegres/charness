@@ -21,11 +21,14 @@ import {
   getDoctorInstallLine,
   getDoctorSystemLine,
   getDoctorVoiceLines,
+  getExternalOpenCodeDoctorLine,
   getOpenCodeV2DoctorLine,
   getPrivacyDoctorLine,
   type DoctorInstallStatus,
 } from '../utils/doctorLine';
 import { enDict } from '../i18n/en';
+import { getOpenCodeServerCheckLine } from '../openCodeV2/serverCheck';
+import type { AgentPluginState } from '../types';
 import type { CliVersionDisplay } from '../utils/cliVersionRead';
 import type { ResolvedSttSettings, SttEngineSetting, UnavailableSttEngine } from '../stt/sttSettings';
 
@@ -293,21 +296,37 @@ test('the last voice note: recognised by which engine, or failed (in which engin
 describe('OpenCode 2\'s line of /doctor', () => {
   const binary = '~/.charness/tools/opencode/2.5.1/opencode';
   const read = { kind: 'read', version: '2.5.1' } as const;
-  const getText = (facts: { display: CliVersionDisplay; isPluginLoaded: boolean | null }) => formatDoctorLine(getOpenCodeV2DoctorLine({ ...facts, binary }, t), t);
+  const getText = (facts: { display: CliVersionDisplay; pluginState: AgentPluginState }) => formatDoctorLine(getOpenCodeV2DoctorLine({ ...facts, binary }, t), t);
 
   test('names the version, whether the Charness plugin works, and the binary in use', () => {
-    assert.equal(getText({ display: read, isPluginLoaded: true }), `✅ OpenCode 2.5.1 · Charness plugin loaded · \`${binary}\``);
-    assert.equal(getText({ display: read, isPluginLoaded: false }), `⚠️ OpenCode 2.5.1 · Charness plugin not loaded · \`${binary}\``);
+    assert.equal(getText({ display: read, pluginState: 'loaded' }), `✅ OpenCode 2.5.1 · Charness plugin loaded · \`${binary}\``);
+    assert.equal(getText({ display: read, pluginState: 'notLoaded' }), `⚠️ OpenCode 2.5.1 · Charness plugin not loaded · \`${binary}\``);
   });
 
   test('says that the server does not run instead of a plugin it did not ask', () => {
-    assert.equal(getText({ display: read, isPluginLoaded: null }), `✅ OpenCode 2.5.1 · the server is not running · \`${binary}\``);
+    assert.equal(getText({ display: read, pluginState: 'serverDown' }), `✅ OpenCode 2.5.1 · the server is not running · \`${binary}\``);
+  });
+
+  test('a server that runs and gives no answer is not called stopped, and nothing is said of a plugin nobody could ask for', () => {
+    assert.equal(getText({ display: read, pluginState: 'serverSilent' }), `⚠️ OpenCode 2.5.1 · the server does not answer · \`${binary}\``);
+    assert.equal(getText({ display: read, pluginState: 'unknown' }), `✅ OpenCode 2.5.1 · \`${binary}\``);
+  });
+
+  test('a server the operator runs is named by its address, never by a binary that need not be there', () => {
+    const address = 'http://127.0.0.1:4096';
+    const getServerText = (server: Parameters<typeof getExternalOpenCodeDoctorLine>[0]): string => formatDoctorLine(getExternalOpenCodeDoctorLine(server, t), t);
+    assert.equal(getServerText({ address, version: '2.5.1', pluginState: 'loaded' }), `✅ OpenCode 2.5.1 · Charness plugin loaded · \`${address}\``);
+    assert.equal(getServerText({ address, version: null, refusal: null }), `⚠️ OpenCode — the server does not answer · \`${address}\``);
+    assert.equal(
+      getServerText({ address, version: null, refusal: getOpenCodeServerCheckLine({ kind: 'unauthorized' }) }),
+      `⚠️ OpenCode — The OpenCode server refused the bot's password. \`${address}\``,
+    );
   });
 
   test('a binary that is gone or silent is named with where it should be, not with the PATH the bot never looks in', () => {
-    assert.equal(getText({ display: { kind: 'missing' }, isPluginLoaded: null }), `⚠️ OpenCode — not found: \`${binary}\``);
+    assert.equal(getText({ display: { kind: 'missing' }, pluginState: 'serverDown' }), `⚠️ OpenCode — not found: \`${binary}\``);
     assert.equal(
-      getText({ display: { kind: 'unreadable', failureReason: 'exit 1' }, isPluginLoaded: true }),
+      getText({ display: { kind: 'unreadable', failureReason: 'exit 1' }, pluginState: 'loaded' }),
       `⚠️ OpenCode — installed, but it gave no version (exit 1); check that \`${binary} --version\` runs`,
     );
   });

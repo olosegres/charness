@@ -149,6 +149,7 @@ export const kaDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'Charness-ის პლაგინი ჩატვირთულია',
   'doctor.openCodePluginNotLoaded': 'Charness-ის პლაგინი არ არის ჩატვირთული',
   'doctor.openCodeServerNotRunning': 'სერვერი არ მუშაობს',
+  'doctor.openCodeServerSilent': 'სერვერი არ პასუხობს',
   'doctor.openCodeBinaryMissing': 'ვერ მოიძებნა: `{binary}`',
   'doctor.about.windowsNative': '{windows}, ბილდი {release} (პირდაპირ, WSL-ის გარეშე)',
   'doctor.about.wsl': 'Windows WSL {version}-ით',

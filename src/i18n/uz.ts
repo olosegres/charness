@@ -149,6 +149,7 @@ export const uzDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'Charness plagini yuklangan',
   'doctor.openCodePluginNotLoaded': 'Charness plagini yuklanmagan',
   'doctor.openCodeServerNotRunning': 'server ishlamayapti',
+  'doctor.openCodeServerSilent': 'server javob bermayapti',
   'doctor.openCodeBinaryMissing': 'topilmadi: `{binary}`',
   'doctor.about.windowsNative': '{windows}, build {release} (to‘g‘ridan-to‘g‘ri, WSLsiz)',
   'doctor.about.wsl': 'WSL {version} orqali Windows',

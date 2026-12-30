@@ -149,6 +149,7 @@ export const deDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'Charness-Plugin geladen',
   'doctor.openCodePluginNotLoaded': 'Charness-Plugin nicht geladen',
   'doctor.openCodeServerNotRunning': 'der Server läuft nicht',
+  'doctor.openCodeServerSilent': 'der Server antwortet nicht',
   'doctor.openCodeBinaryMissing': 'nicht gefunden: `{binary}`',
   'doctor.about.windowsNative': '{windows}, Build {release} (nativ, ohne WSL)',
   'doctor.about.wsl': 'Windows über WSL {version}',

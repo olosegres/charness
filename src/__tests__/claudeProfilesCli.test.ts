@@ -356,6 +356,14 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     assert.equal((JSON.parse((await runProfiles(['--json'])).stdout) as { isWithoutOpenCodeWorkers?: boolean }).isWithoutOpenCodeWorkers, true);
   });
 
+  it('a damaged activation file is not taken for OpenCode 1: the bot starts no OpenCode server then, so no worker is offered', async () => {
+    fs.mkdirSync(path.join(dataDir, 'opencode2'), { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'opencode2', 'ACTIVE.json'), '{');
+    fs.writeFileSync(path.join(dataDir, 'state.json'), '{}');
+    assert.equal((JSON.parse((await runProfiles(['--json'])).stdout) as { isWithoutOpenCodeWorkers?: boolean }).isWithoutOpenCodeWorkers, true);
+    assert.equal((await runProfiles(['--best', '--model', 'openai/gpt-5'])).status, openCodeRoleBestExitCode);
+  });
+
   it('S3 snapshot: places rank the pick, every account full → the CLI busy line and exit 1; missing or stale → limits only and one stderr line', async () => {
     writeProfilesState({
       default: [usageBucket('session', 10, inHours(1)), usageBucket('weekly_all', 10, inHours(24))],

@@ -154,6 +154,7 @@ export const ukDict: Record<string, string> = {
   'doctor.openCodePluginLoaded': 'плагін Charness завантажено',
   'doctor.openCodePluginNotLoaded': 'плагін Charness не завантажено',
   'doctor.openCodeServerNotRunning': 'сервер не запущено',
+  'doctor.openCodeServerSilent': 'сервер не відповідає',
   'doctor.openCodeBinaryMissing': 'не знайдено: `{binary}`',
   'doctor.about.windowsNative': '{windows}, збірка {release} (напряму, без WSL)',
   'doctor.about.wsl': 'Windows через WSL {version}',

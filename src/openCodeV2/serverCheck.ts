@@ -12,7 +12,8 @@
  */
 
 import { t } from '../i18n';
-import { fetchWithConnectionRetry } from './client';
+import { getValidatedOpenCodeUrl } from '../utils/getValidatedOpenCodeUrl';
+import { fetchWithConnectionRetry, getOpenCodeV2Authorization } from './client';
 import { pinnedOpenCodeV2Version } from './pin';
 
 export type OpenCodeServerCheck =
@@ -74,6 +75,21 @@ export function getOpenCodeServerCheckLine(check: OpenCodeServerCheck): string |
     case 'unreachable':
       return null;
   }
+}
+
+/**
+ * @description An operator's own server (`externalUrl` of `ACTIVE.json`), asked with nothing started, for `/doctor` and `/version`.
+ * `address`: the URL without a password it may hold; for one the bot refuses to call, the name of the setting.
+ */
+export async function checkExternalOpenCodeServer(externalUrl: string, env: NodeJS.ProcessEnv = process.env): Promise<{ address: string; check: OpenCodeServerCheck }> {
+  const settingName = 'externalUrl';
+  let address: string;
+  try {
+    address = getValidatedOpenCodeUrl(externalUrl, settingName, env);
+  } catch {
+    return { address: settingName, check: { kind: 'unreachable', reason: 'the bot may not call this address' } };
+  }
+  return { address, check: await checkOpenCodeServer(address, getOpenCodeV2Authorization(env.OPENCODE_PASSWORD ?? '')) };
 }
 
 async function readJsonObject(response: Response): Promise<Record<string, unknown> | null> {
