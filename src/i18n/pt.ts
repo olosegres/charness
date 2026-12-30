@@ -336,6 +336,8 @@ export const ptDict: Record<string, string> = {
     'OpenCode 2: desligado',
   'openCodeSwitch.screen.topicsLine':
     'Cada tópico do OpenCode continua numa conversa nova, e o agente recebe um resumo da última. Os tópicos do Claude ficam como estão.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Os outros tópicos do OpenCode continuam numa conversa nova, e os agentes recebem um resumo da última. Os tópicos do Claude ficam como estão.',
   'openCodeSwitch.screen.signInAgainHeading':
     'Depois é preciso voltar a iniciar sessão em:',
   'openCodeSwitch.screen.durationLine':

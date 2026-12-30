@@ -339,6 +339,8 @@ export const ruDict: Record<string, string> = {
     'OpenCode 2: выключен',
   'openCodeSwitch.screen.topicsLine':
     'Каждый топик OpenCode продолжит в новом разговоре, а его агент получит краткое содержание прошлого. Топики Claude останутся как есть.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Остальные топики OpenCode продолжат в новом разговоре, а их агенты получат краткое содержание прошлого. Топики Claude останутся как есть.',
   'openCodeSwitch.screen.signInAgainHeading':
     'После этого нужно войти заново:',
   'openCodeSwitch.screen.durationLine':

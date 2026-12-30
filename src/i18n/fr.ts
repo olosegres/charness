@@ -336,6 +336,8 @@ export const frDict: Record<string, string> = {
     'OpenCode 2 : désactivé',
   'openCodeSwitch.screen.topicsLine':
     'Chaque sujet OpenCode continue dans une nouvelle conversation, et son agent reçoit un résumé de la dernière. Les sujets Claude restent tels quels.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Les autres sujets OpenCode continuent dans une nouvelle conversation, et leurs agents reçoivent un résumé de la dernière. Les sujets Claude restent tels quels.',
   'openCodeSwitch.screen.signInAgainHeading':
     'Ensuite, il faudra se reconnecter à :',
   'openCodeSwitch.screen.durationLine':

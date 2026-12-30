@@ -336,6 +336,8 @@ export const uzDict: Record<string, string> = {
     'OpenCode 2: o‘chiq',
   'openCodeSwitch.screen.topicsLine':
     'Har bir OpenCode mavzusi yangi suhbatda davom etadi, agenti esa oldingi suhbatning qisqacha mazmunini oladi. Claude mavzulari o‘zgarmaydi.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Qolgan OpenCode mavzulari yangi suhbatda davom etadi, agentlari esa oldingi suhbatning qisqacha mazmunini oladi. Claude mavzulari o‘zgarmaydi.',
   'openCodeSwitch.screen.signInAgainHeading':
     'Keyin qaytadan kirish kerak:',
   'openCodeSwitch.screen.durationLine':

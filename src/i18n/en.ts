@@ -340,6 +340,8 @@ export const enDict: Record<string, string> = {
     'OpenCode 2: off',
   'openCodeSwitch.screen.topicsLine':
     'Every OpenCode topic goes on in a new conversation, and its agent gets a summary of the last one. Claude topics stay as they are.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'The other OpenCode topics go on in a new conversation, and their agents get a summary of the last one. Claude topics stay as they are.',
   'openCodeSwitch.screen.signInAgainHeading':
     'Sign in again afterwards:',
   'openCodeSwitch.screen.durationLine':

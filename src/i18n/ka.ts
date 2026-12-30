@@ -336,6 +336,8 @@ export const kaDict: Record<string, string> = {
     'OpenCode 2: გამორთულია',
   'openCodeSwitch.screen.topicsLine':
     'OpenCode-ის ყოველი თემა ახალ საუბარში გაგრძელდება, მისი აგენტი კი წინა საუბრის შეჯამებას მიიღებს. Claude-ის თემები უცვლელი დარჩება.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'OpenCode-ის დანარჩენი თემები ახალ საუბარში გაგრძელდება, მათი აგენტები კი წინა საუბრის შეჯამებას მიიღებენ. Claude-ის თემები უცვლელი დარჩება.',
   'openCodeSwitch.screen.signInAgainHeading':
     'ამის შემდეგ ხელახლა შესვლა დაგჭირდებათ:',
   'openCodeSwitch.screen.durationLine':

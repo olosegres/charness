@@ -174,6 +174,8 @@ describe('when it did not happen', () => {
     const named = draw({ lastFailure: { kind: 'formerServerDown', accounts: ['work'] } });
     assert.equal(named.text.split('\n\n')[0],
       'OpenCode 1 does not start here for «Work», the bot\'s log says why. Its topics would begin without a summary. Nothing changed so far.');
+    assert.equal(named.text.split('\n\n')[1], 'The other OpenCode topics go on in a new conversation, and their agents get a summary of the last one. Claude topics stay as they are.',
+      'it must not promise every topic a summary right after');
     assert.ok(named.text.endsWith(noWayBack));
     assert.deepEqual(named.buttons, [anyway, dismiss]);
     const all = draw({ lastFailure: { kind: 'formerServerDown', accounts: [null, 'work'] } });

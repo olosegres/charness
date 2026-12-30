@@ -336,6 +336,8 @@ export const zhDict: Record<string, string> = {
     'OpenCode 2：未启用',
   'openCodeSwitch.screen.topicsLine':
     '每个 OpenCode 话题都会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
+  'openCodeSwitch.screen.otherTopicsLine':
+    '其余 OpenCode 话题会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
   'openCodeSwitch.screen.signInAgainHeading':
     '之后需要重新登录：',
   'openCodeSwitch.screen.durationLine':

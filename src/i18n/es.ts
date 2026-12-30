@@ -336,6 +336,8 @@ export const esDict: Record<string, string> = {
     'OpenCode 2: desactivado',
   'openCodeSwitch.screen.topicsLine':
     'Cada tema de OpenCode sigue en una conversación nueva y su agente recibe un resumen de la última. Los temas de Claude se quedan como están.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Los demás temas de OpenCode siguen en una conversación nueva y sus agentes reciben un resumen de la última. Los temas de Claude se quedan como están.',
   'openCodeSwitch.screen.signInAgainHeading':
     'Después hay que volver a iniciar sesión en:',
   'openCodeSwitch.screen.durationLine':

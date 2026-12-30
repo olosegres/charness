@@ -184,7 +184,8 @@ function buildOfferScreen(input: OpenCodeSwitchScreenInput): OpenCodeSwitchScree
   const signInLines = signInAgain.map((title) => `• ${formatOpenCodeAccountTitle(title)}`);
   const paragraphs = [
     failure === null ? t('openCodeSwitch.screen.offHeading') : getFailureText(failure, input),
-    t('openCodeSwitch.screen.topicsLine'),
+    // It has just said that some begin without a summary.
+    t(failure?.kind === 'formerServerDown' ? 'openCodeSwitch.screen.otherTopicsLine' : 'openCodeSwitch.screen.topicsLine'),
     ...(signInLines.length === 0 ? [] : [[t('openCodeSwitch.screen.signInAgainHeading'), ...signInLines].join('\n')]),
     t('openCodeSwitch.screen.durationLine'),
     `⚠️ ${t('openCodeSwitch.screen.noWayBackLine')}`,

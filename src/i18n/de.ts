@@ -336,6 +336,8 @@ export const deDict: Record<string, string> = {
     'OpenCode 2: aus',
   'openCodeSwitch.screen.topicsLine':
     'Jedes OpenCode-Thema geht in einem neuen Gespräch weiter, und der Agent bekommt eine Zusammenfassung des letzten. Claude-Themen bleiben, wie sie sind.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Die übrigen OpenCode-Themen gehen in einem neuen Gespräch weiter, und ihre Agenten bekommen eine Zusammenfassung des letzten. Claude-Themen bleiben, wie sie sind.',
   'openCodeSwitch.screen.signInAgainHeading':
     'Danach neu anmelden:',
   'openCodeSwitch.screen.durationLine':

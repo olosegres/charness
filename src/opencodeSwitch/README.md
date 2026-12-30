@@ -53,7 +53,7 @@ that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `
 ## Tests
 
 The screen: `openCodeSwitchScreenPlan.test.ts` (every state), `openCodeSwitchCommand.test.ts` (who may tap, two taps, old messages, a cancel at any
-moment), `openCodeSwitchAccounts.test.ts` (the accounts it names).
+moment), `openCodeSwitchAccounts.test.ts` (the accounts it names), `openCodeSwitchScreenE2e.test.ts` (a person's way through the built bot).
 
 `openCodeSwitch.test.ts` kills the bot before and after, and fails, every port (`openCodeSwitchWorld.ts`); `openCodeSwitchDisk.test.ts` the files and
 checks; `openCodeSwitchE2e.test.ts` and `openCodeSwitchStartE2e.test.ts` the built bot, plain and hot.

@@ -336,6 +336,8 @@ export const jaDict: Record<string, string> = {
     'OpenCode 2：オフ',
   'openCodeSwitch.screen.topicsLine':
     'OpenCode の各トピックは新しい会話で続き、エージェントは前回の会話の要約を受け取ります。Claude のトピックはそのままです。',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'OpenCode のほかのトピックは新しい会話で続き、エージェントは前回の会話の要約を受け取ります。Claude のトピックはそのままです。',
   'openCodeSwitch.screen.signInAgainHeading':
     '切り替え後に再サインインが必要：',
   'openCodeSwitch.screen.durationLine':

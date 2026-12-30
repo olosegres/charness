@@ -336,6 +336,8 @@ export const hiDict: Record<string, string> = {
     'OpenCode 2: बंद',
   'openCodeSwitch.screen.topicsLine':
     'OpenCode का हर टॉपिक नई बातचीत में आगे बढ़ेगा, और उसके एजेंट को पिछली बातचीत का सारांश मिलेगा। Claude के टॉपिक जैसे हैं वैसे ही रहेंगे।',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'OpenCode के बाकी टॉपिक नई बातचीत में आगे बढ़ेंगे, और उनके एजेंटों को पिछली बातचीत का सारांश मिलेगा। Claude के टॉपिक जैसे हैं वैसे ही रहेंगे।',
   'openCodeSwitch.screen.signInAgainHeading':
     'इसके बाद फिर से साइन इन करना होगा:',
   'openCodeSwitch.screen.durationLine':

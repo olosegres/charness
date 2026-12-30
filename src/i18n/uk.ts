@@ -341,6 +341,8 @@ export const ukDict: Record<string, string> = {
     'OpenCode 2: вимкнено',
   'openCodeSwitch.screen.topicsLine':
     'Кожен топік OpenCode продовжить у новій розмові, а його агент отримає стислий зміст попередньої. Топіки Claude залишаться як є.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Решта топіків OpenCode продовжить у новій розмові, а їхні агенти отримають стислий зміст попередньої. Топіки Claude залишаться як є.',
   'openCodeSwitch.screen.signInAgainHeading':
     'Після цього потрібно увійти знову:',
   'openCodeSwitch.screen.durationLine':
