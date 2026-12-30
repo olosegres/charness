@@ -420,13 +420,17 @@ export const frDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'le bot a été arrêté en cours de route',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 ne démarre pas pour les sujets sans compte propre, la raison est dans le journal du bot. Ils commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
+    'OpenCode 1 ne démarre pas pour les sujets sans compte propre, la raison est dans le journal du bot. Ils commenceraient sans résumé de la dernière conversation.',
   'openCodeSwitch.screen.formerServersDown':
-    'OpenCode 1 ne démarre pas pour {accounts} ni pour les sujets sans compte propre, la raison est dans le journal du bot. Tous ces sujets commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
+    'OpenCode 1 ne démarre pas pour {accounts} ni pour les sujets sans compte propre, la raison est dans le journal du bot. Tous ces sujets commenceraient sans résumé de la dernière conversation.',
   'openCodeSwitch.screen.formerAccountDown':
-    'OpenCode 1 ne démarre pas pour {account}, la raison est dans le journal du bot. Les sujets de ce compte commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
+    'OpenCode 1 ne démarre pas pour {account}, la raison est dans le journal du bot. Les sujets de ce compte commenceraient sans résumé de la dernière conversation.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 ne démarre pas pour {accounts}, la raison est dans le journal du bot. Les sujets de ces comptes commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
+    'OpenCode 1 ne démarre pas pour {accounts}, la raison est dans le journal du bot. Les sujets de ces comptes commenceraient sans résumé de la dernière conversation.',
+  'openCodeSwitch.screen.conversationsUnread':
+    'La dernière conversation n’a pas pu être lue dans {topics}, la raison est dans le journal du bot. L’agent y commencerait sans son résumé.',
+  'openCodeSwitch.screen.nothingChanged':
+    'Rien n’a changé pour l’instant.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2 : activé',
   'openCodeSwitch.screen.onSinceHeading':

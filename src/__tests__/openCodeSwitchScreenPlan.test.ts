@@ -7,7 +7,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { OpenCodeSwitchFailure, OpenCodeSwitchProblem, OpenCodeSwitchStatus } from '../opencodeSwitch/switchTypes';
+import type { OpenCodeSwitchFailure, OpenCodeSwitchLosses, OpenCodeSwitchProblem, OpenCodeSwitchStatus } from '../opencodeSwitch/switchTypes';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { buildOpenCodeSwitchScreen, openCodeSwitchCallbacks, type OpenCodeSwitchScreenInput } from '../utils/openCodeSwitchScreenPlan';
 
@@ -21,7 +21,7 @@ const nothingInSetup: OpenCodeSwitchStatus['setup'] = { isRunning: false, failur
 
 type StatusChange = Partial<Omit<OpenCodeSwitchStatus, 'setup' | 'leftover'>> & { setup?: Partial<OpenCodeSwitchStatus['setup']>; leftover?: Partial<OpenCodeSwitchStatus['leftover']> };
 
-function draw({ setup, leftover, ...status }: StatusChange = {}, input: Partial<OpenCodeSwitchScreenInput> = {}): { text: string; buttons: string[]; withoutSummaries: ReadonlyArray<string | null> | undefined } {
+function draw({ setup, leftover, ...status }: StatusChange = {}, input: Partial<OpenCodeSwitchScreenInput> = {}): { text: string; buttons: string[]; withoutSummaries: OpenCodeSwitchLosses | undefined } {
   const screen = buildOpenCodeSwitchScreen({
     status: {
       runs: 1, switchedAtMs: null, job: null, lastFailure: null, ...status,
@@ -185,25 +185,38 @@ describe('when it did not happen', () => {
     const anyway = `Switch anyway|${openCodeSwitchCallbacks.startAnyway}`;
     const dismiss = `Cancel|${openCodeSwitchCallbacks.dismiss}`;
     const cases: Array<[Array<string | null>, string]> = [
-      [['work'], 'OpenCode 1 does not start for «Work», the bot\'s log says why. The topics of this account would begin without a summary of the last conversation. Nothing changed so far.'],
-      [['work', 'second'], 'OpenCode 1 does not start for «Work», «second», the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation. Nothing changed so far.'],
-      [[null], 'OpenCode 1 does not start for the topics without an account of their own, the bot\'s log says why. They would begin without a summary of the last conversation. Nothing changed so far.'],
-      [[null, 'work', 'second'], 'OpenCode 1 does not start for «Work», «second» and for the topics without an account of their own, the bot\'s log says why. All these topics would begin without a summary of the last conversation. Nothing changed so far.'],
+      [['work'], 'OpenCode 1 does not start for «Work», the bot\'s log says why. The topics of this account would begin without a summary of the last conversation.'],
+      [['work', 'second'], 'OpenCode 1 does not start for «Work», «second», the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation.'],
+      [[null], 'OpenCode 1 does not start for the topics without an account of their own, the bot\'s log says why. They would begin without a summary of the last conversation.'],
+      [[null, 'work', 'second'], 'OpenCode 1 does not start for «Work», «second» and for the topics without an account of their own, the bot\'s log says why. All these topics would begin without a summary of the last conversation.'],
     ];
     for (const [accounts, first] of cases) {
-      const { text, buttons, withoutSummaries } = draw({ lastFailure: { kind: 'formerServerDown', accounts } });
+      const { text, buttons, withoutSummaries } = draw({ lastFailure: { kind: 'withoutSummaries', accounts, topics: [] } });
       const [failure, others] = text.split('\n\n');
-      assert.equal(failure, first, 'whoever loses the summary is named');
+      assert.equal(failure, `${first}\nNothing changed so far.`, 'whoever loses the summary is named');
       assert.equal(others, 'After the switch the other OpenCode topics go on in a new conversation, and their agents get a summary of the last one. Claude topics stay as they are.',
         'it must not promise every topic a summary right after');
       assert.ok(text.endsWith(noWayBack));
       assert.deepEqual(buttons, [anyway, dismiss]);
-      assert.deepEqual(withoutSummaries, accounts, 'the button agrees to those named, and no other');
+      assert.deepEqual(withoutSummaries, { accounts, topics: [] }, 'the button agrees to those named, and no other');
     }
   });
 
+  it('conversations could not be read: the same question for their topics, by itself and beside an account', () => {
+    const unread = 'The last conversation could not be read in «Shop», the bot\'s log says why. The agent would begin there without a summary of it.';
+    const alone = draw({ lastFailure: { kind: 'withoutSummaries', accounts: [], topics: [shop] } });
+    assert.equal(alone.text.split('\n\n')[0], `${unread}\nNothing changed so far.`);
+    assert.deepEqual(alone.buttons.map((button) => button.split('|')[1]), [openCodeSwitchCallbacks.startAnyway, openCodeSwitchCallbacks.dismiss]);
+    assert.deepEqual(alone.withoutSummaries, { accounts: [], topics: [shop] });
+    const both = draw({ lastFailure: { kind: 'withoutSummaries', accounts: ['work'], topics: [shop] } });
+    const [account, topic, end] = both.text.split('\n\n')[0].split('\n');
+    assert.match(account, /^OpenCode 1 does not start for «Work»/);
+    assert.deepEqual([topic, end], [unread, 'Nothing changed so far.']);
+    assert.deepEqual(both.withoutSummaries, { accounts: ['work'], topics: [shop] });
+  });
+
   it('dismissed, that is the offer as before', () => {
-    const { text, buttons } = draw({ lastFailure: { kind: 'formerServerDown', accounts: ['work'] } }, { isFailureDismissed: true });
+    const { text, buttons } = draw({ lastFailure: { kind: 'withoutSummaries', accounts: ['work'], topics: [] } }, { isFailureDismissed: true });
     assert.match(text, /^OpenCode 2: off\n/);
     assert.deepEqual(buttons, [switchButton]);
   });

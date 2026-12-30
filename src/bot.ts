@@ -2987,9 +2987,10 @@ const openCodeSwitch = createOpenCodeSwitch({
   })),
   listDeadAccounts: listDeadOpenCodeAccounts,
   readBusy: readOpenCodeSwitchBusy,
-  collectConversations: async (switchId) => {
-    const { readCount, unread } = await openCodeHandovers.collect(switchId);
+  collectConversations: async (switchId, options) => {
+    const { readCount, unread } = await openCodeHandovers.collect(switchId, options);
     console.log(`[OpenCode switch] read ${readCount} conversations, ${unread.length} could not be read`);
+    return unread;
   },
   discardCollected: (switchId) => openCodeHandovers.discardCollected(switchId),
   restart: async () => {

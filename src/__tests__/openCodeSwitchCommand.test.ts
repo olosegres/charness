@@ -456,6 +456,25 @@ describe('what went wrong', () => {
     assert.ok(world.isGone(), 'now it has named them all');
   });
 
+  it('conversations could not be read: «Switch anyway» agrees to the topics it has named', async () => {
+    await startBot();
+    const blog = makeTelegramKey(harnessGroup.id, 12);
+    world.unread.push({ key: shop, account: null });
+    const message = await open();
+    await tap(message, start);
+    await world.settle();
+    assert.match(read(message).text, /^The last conversation could not be read in «Shop», /);
+    assert.deepEqual(read(message).buttons, [startAnyway, dismiss]);
+    world.unread.push({ key: blog, account: null });
+    await tap(message, startAnyway);
+    await world.settle();
+    assert.equal(world.isGone(), false, 'the second one was not named yet');
+    assert.match(read(message).text, /^The last conversation could not be read in «Shop», «12»,/);
+    await tap(message, startAnyway);
+    await world.settle();
+    assert.ok(world.isGone(), 'now both are');
+  });
+
   it('not ready after the restart: «Try again» does the rest', async () => {
     await startBot();
     const message = await open();

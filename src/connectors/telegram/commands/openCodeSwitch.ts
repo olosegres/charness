@@ -13,6 +13,7 @@ import { t } from '../../../i18n';
 import { pinnedOpenCodeV2Version } from '../../../openCodeV2/pin';
 import type { OpenCodeSwitch } from '../../../opencodeSwitch/openCodeSwitch';
 import type { OpenCodeSwitchMessage } from '../../../opencodeSwitch/switchFile';
+import type { OpenCodeSwitchLosses } from '../../../opencodeSwitch/switchTypes';
 import type { SessionKey } from '../../../sessionKey';
 import { sleep } from '../../../utils';
 import type { OpenCodeSwitchAccounts } from '../../../utils/openCodeSwitchAccounts';
@@ -69,8 +70,8 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
   let drawing: Promise<void> = Promise.resolve();
   /** Whether the person has been shown how what went on has ended. */
   let isEndShown = false;
-  /** What «Switch anyway» in a message agrees to: the accounts it named, and no other that died since. */
-  const agreements = new Map<string, ReadonlyArray<string | null>>();
+  /** What «Switch anyway» in a message agrees to: the losses it named, and no other that came up since. */
+  const agreements = new Map<string, OpenCodeSwitchLosses>();
 
   async function readFacts(): Promise<ScreenFacts> {
     const { runs, job } = getOpenCodeSwitch().getStatus();
@@ -159,7 +160,7 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
     work.catch((error) => console.error(`[OpenCode switch] ${what} failed:`, error));
   }
 
-  function begin(message: OpenCodeSwitchMessage, withoutSummaries: ReadonlyArray<string | null>): void {
+  function begin(message: OpenCodeSwitchMessage, withoutSummaries?: OpenCodeSwitchLosses): void {
     const begun = getOpenCodeSwitch().start({ message, withoutSummaries });
     if (begun === null) {
       run('drawing the screen', show(message));
@@ -182,8 +183,8 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
 
   /** What a tap does. None is waited for: the switch may take hours, and Telegram's updates come one after another. */
   const actions: Record<string, (message: OpenCodeSwitchMessage) => void> = {
-    [openCodeSwitchCallbacks.start]: (message) => begin(message, []),
-    [openCodeSwitchCallbacks.startAnyway]: (message) => begin(message, agreements.get(getMessageKey(message)) ?? []),
+    [openCodeSwitchCallbacks.start]: (message) => begin(message),
+    [openCodeSwitchCallbacks.startAnyway]: (message) => begin(message, agreements.get(getMessageKey(message))),
     [openCodeSwitchCallbacks.dismiss]: (message) => run('drawing the screen', draw(message, { isFailureDismissed: true })),
     [openCodeSwitchCallbacks.cancel]: (message) => {
       if (!getOpenCodeSwitch().cancel()) run('drawing the screen', show(message));

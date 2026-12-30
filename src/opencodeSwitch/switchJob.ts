@@ -7,12 +7,13 @@
 
 import { OpenCodeInstallError } from '../opencodeProvision/installBinary';
 import type { OwnServer } from '../opencodeProvision/ownServers';
+import { keyToString } from '../sessionKey';
 import { checkIsNoSpaceError } from './setupFailure';
 import { nothingOpen, type OpenCodeSwitchMessage } from './switchFile';
 import type { SwitchFileKeeper } from './switchFileKeeper';
 import { createOpenCodeSwitchId } from './switchId';
 import { openCodeSwitchHotRestartLimitMs, openCodeSwitchIdleLimitMs, openCodeSwitchIdlePollMs, openCodeSwitchLastRedrawLimitMs } from './switchTiming';
-import type { OpenCodeSwitchFailure, OpenCodeSwitchPorts, OpenCodeSwitchStart, OpenCodeSwitchStatus, OpenCodeSwitchStep } from './switchTypes';
+import type { OpenCodeSwitchFailure, OpenCodeSwitchLosses, OpenCodeSwitchPorts, OpenCodeSwitchStart, OpenCodeSwitchStatus, OpenCodeSwitchStep } from './switchTypes';
 
 /** Ends the job; the bot goes on as it was. */
 class SwitchStoppedError extends Error {
@@ -41,6 +42,8 @@ interface RunningJob {
   step: OpenCodeSwitchStep;
   isWithDownload: boolean;
   cancellation: AbortController;
+  /** The accounts whose servers do not start, once that was looked at. */
+  deadAccounts: ReadonlyArray<string | null>;
   isPastCancel: boolean;
   busy: NonNullable<OpenCodeSwitchStatus['job']>['busy'];
 }
@@ -88,13 +91,28 @@ export function createOpenCodeSwitchJob(
     if (cancellation.signal.aborted) throw new SwitchStoppedError({ kind: 'cancelled' });
   }
 
-  async function check({ request: { withoutSummaries = [] } }: RunningJob): Promise<void> {
+  /** What is lost beyond that would be lost with nobody told: also what came up only after the person agreed. */
+  function assertAgreed({ request: { withoutSummaries: agreed } }: RunningJob, losses: OpenCodeSwitchLosses): void {
+    const agreedTopics = new Set(agreed?.topics.map(keyToString));
+    const isAgreed = losses.accounts.every((account) => agreed?.accounts.includes(account)) && losses.topics.every((key) => agreedTopics.has(keyToString(key)));
+    if (!isAgreed) throw new SwitchStoppedError({ kind: 'withoutSummaries', ...losses });
+  }
+
+  async function check(running: RunningJob): Promise<void> {
     await waitForStart();
     const problems = await listProblems();
     if (problems.length > 0) throw new SwitchStoppedError({ kind: 'refused', problems });
-    const accounts = await ports.listDeadAccounts();
-    // Another server may have died since the person agreed: what was said there would be lost with nobody told.
-    if (accounts.some((account) => !withoutSummaries.includes(account))) throw new SwitchStoppedError({ kind: 'formerServerDown', accounts });
+    running.deadAccounts = await ports.listDeadAccounts();
+    // The topics agreed to stay in the question, or their own reading would ask for them again.
+    assertAgreed(running, { accounts: running.deadAccounts, topics: running.request.withoutSummaries?.topics ?? [] });
+  }
+
+  async function collect(running: RunningJob, id: string): Promise<void> {
+    const { deadAccounts, cancellation: { signal } } = running;
+    const unread = await ports.collectConversations(id, { deadAccounts, signal });
+    assertNotCancelled(running);
+    const topics = unread.filter(({ account }) => !deadAccounts.includes(account)).map(({ key }) => key);
+    assertAgreed(running, { accounts: deadAccounts, topics });
   }
 
   async function installBinary(running: RunningJob): Promise<void> {
@@ -156,7 +174,7 @@ export function createOpenCodeSwitchJob(
 
     void enter(running, 'idle');
     await waitForIdle(running);
-    await ports.collectConversations(id);
+    await collect(running, id);
     const keys = ports.listKeysToCarry();
     // Now, while this process can still prove them its own.
     const oldServers = await ports.listFormerServers();
@@ -227,7 +245,7 @@ export function createOpenCodeSwitchJob(
     start: (request) => {
       if (job !== null || isStuck) return null;
       lastFailure = null;
-      job = { request, step: 'checks', isWithDownload: false, cancellation: new AbortController(), isPastCancel: false, busy: null };
+      job = { request, step: 'checks', isWithDownload: false, cancellation: new AbortController(), deadAccounts: [], isPastCancel: false, busy: null };
       void onChange();
       return runToEnd(job);
     },

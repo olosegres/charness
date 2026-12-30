@@ -420,13 +420,17 @@ export const ptDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'o bot foi parado a meio',
   'openCodeSwitch.screen.formerServerDown':
-    'O OpenCode 1 não inicia para os tópicos sem conta própria, o motivo está no registo do bot. Eles começariam sem um resumo da última conversa. Por agora nada mudou.',
+    'O OpenCode 1 não inicia para os tópicos sem conta própria, o motivo está no registo do bot. Eles começariam sem um resumo da última conversa.',
   'openCodeSwitch.screen.formerServersDown':
-    'O OpenCode 1 não inicia para {accounts} nem para os tópicos sem conta própria, o motivo está no registo do bot. Todos esses tópicos começariam sem um resumo da última conversa. Por agora nada mudou.',
+    'O OpenCode 1 não inicia para {accounts} nem para os tópicos sem conta própria, o motivo está no registo do bot. Todos esses tópicos começariam sem um resumo da última conversa.',
   'openCodeSwitch.screen.formerAccountDown':
-    'O OpenCode 1 não inicia para {account}, o motivo está no registo do bot. Os tópicos dessa conta começariam sem um resumo da última conversa. Por agora nada mudou.',
+    'O OpenCode 1 não inicia para {account}, o motivo está no registo do bot. Os tópicos dessa conta começariam sem um resumo da última conversa.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'O OpenCode 1 não inicia para {accounts}, o motivo está no registo do bot. Os tópicos dessas contas começariam sem um resumo da última conversa. Por agora nada mudou.',
+    'O OpenCode 1 não inicia para {accounts}, o motivo está no registo do bot. Os tópicos dessas contas começariam sem um resumo da última conversa.',
+  'openCodeSwitch.screen.conversationsUnread':
+    'Não foi possível ler a última conversa em {topics}, o motivo está no registo do bot. Aí o agente começaria sem o resumo dela.',
+  'openCodeSwitch.screen.nothingChanged':
+    'Por agora nada mudou.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: ligado',
   'openCodeSwitch.screen.onSinceHeading':

@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { OpenCodeInstallError } from '../opencodeProvision/installBinary';
 import { openCodeSwitchIdleLimitMs } from '../opencodeSwitch/switchTiming';
 import type { OpenCodeSwitch } from '../opencodeSwitch/openCodeSwitch';
+import type { OpenCodeSwitchStart } from '../opencodeSwitch/switchTypes';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { openCodeNotSwitching } from '../openCodeHold';
 import { createWorld, getChosenVersion, type Fault, type PortName, type World } from './openCodeSwitchWorld';
@@ -12,8 +13,8 @@ import { createWorld, getChosenVersion, type Fault, type PortName, type World } 
 const message = { chatId: -1001111111111, messageId: 7 };
 const keys = [{ account: null, provider: 'openai' }, { account: 'work', provider: 'openai' }];
 /** Begin the switch and see it to its end: a restart, a kill, or a failure. */
-async function runJob(world: World, bot: OpenCodeSwitch): Promise<void> {
-  const job = bot.start({ message });
+async function runJob(world: World, bot: OpenCodeSwitch, withoutSummaries?: OpenCodeSwitchStart['withoutSummaries']): Promise<void> {
+  const job = bot.start({ message, withoutSummaries });
   assert.ok(job, 'the switch was begun');
   let isOver = false;
   void job.then(() => { isOver = true; });
@@ -224,6 +225,7 @@ describe('the job', () => {
       [{ port: 'startTrialServer', kind: 'fail', error: new Error('did not start', { cause: noSpace }) }, { kind: 'noSpace' }],
       [{ port: 'activate', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
       [{ port: 'collectConversations', kind: 'fail' }, { kind: 'unexpected' }],
+      [{ port: 'collectConversations', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
     ];
     for (const [fault, failure] of cases) {
       const world = createWorld();
@@ -248,12 +250,60 @@ describe('the job', () => {
     const world = createWorld();
     world.deadAccounts = [null];
     const bot = await world.start();
-    await bot.start({ message });
-    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'formerServerDown', accounts: [null] });
-    await bot.start({ message, withoutSummaries: ['work'] });
-    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'formerServerDown', accounts: [null] }, 'agreed to another account');
-    await Promise.race([bot.start({ message, withoutSummaries: [null] }), world.settle(80)]);
+    const failure = { kind: 'withoutSummaries', accounts: [null], topics: [] };
+    await runJob(world, bot);
+    assert.deepEqual(bot.getStatus().lastFailure, failure);
+    await runJob(world, bot, { accounts: ['work'], topics: [] });
+    assert.deepEqual(bot.getStatus().lastFailure, failure, 'agreed to another account');
+    await runJob(world, bot, { accounts: [null], topics: [] });
     assert.ok(world.isGone());
+  });
+
+  it('with conversations that could not be read it ends before the commit and names their topics, and goes on when told to', async () => {
+    const [shop, blog] = [3, 4].map((threadId) => makeTelegramKey(message.chatId, threadId));
+    const world = createWorld({ formerKeys: keys });
+    const bot = await world.start();
+    world.unread = [{ key: shop, account: null }];
+    await runJob(world, bot);
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'withoutSummaries', accounts: [], topics: [shop] });
+    assertUnchanged(world);
+    assert.equal(world.views.at(-1)?.view.isSwitching, false, 'the topics are let go');
+
+    world.unread.push({ key: blog, account: 'work' });
+    await runJob(world, bot, { accounts: [], topics: [shop] });
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'withoutSummaries', accounts: [], topics: [shop, blog] }, 'nobody agreed to the second one');
+    assertUnchanged(world);
+
+    await runJob(world, bot, { accounts: [], topics: [shop, blog] });
+    await finishStart(world, await world.start());
+    assertSwitched(world);
+  });
+
+  it('what was agreed to for a dead account covers its topics, and is asked together with what is new', async () => {
+    const [shop, blog] = [3, 4].map((threadId) => makeTelegramKey(message.chatId, threadId));
+    const world = createWorld({ formerKeys: keys });
+    world.deadAccounts = ['work'];
+    world.unread = [{ key: shop, account: 'work' }, { key: blog, account: null }];
+    const bot = await world.start();
+    await runJob(world, bot, { accounts: ['work'], topics: [] });
+    const failure = { kind: 'withoutSummaries', accounts: ['work'], topics: [blog] };
+    assert.deepEqual(bot.getStatus().lastFailure, failure);
+    world.deadAccounts = ['work', null];
+    await runJob(world, bot, { accounts: ['work'], topics: [blog] });
+    assert.deepEqual(bot.getStatus().lastFailure, { ...failure, accounts: ['work', null] });
+    await runJob(world, bot, { accounts: ['work', null], topics: [blog] });
+    assert.ok(world.isGone());
+  });
+
+  it('a cancel while the conversations are read is a cancel, whatever could not be read', async () => {
+    const world = createWorld();
+    world.unread = [{ key: makeTelegramKey(message.chatId, 3), account: null }];
+    const bot = await world.start();
+    const job = bot.start({ message });
+    for (let round = 0; round < 50 && bot.getStatus().job?.step !== 'collect'; round += 1) await world.settle(1);
+    assert.equal(bot.cancel(), true);
+    await job;
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'cancelled' });
   });
 
   it('runs once: a second start does nothing, nor does one on OpenCode 2', async () => {

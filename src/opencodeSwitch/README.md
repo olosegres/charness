@@ -8,8 +8,10 @@ no menu, help or user doc names the command yet. A bot where nobody does works o
 - **It goes through.** An admin starts it in General. OpenCode 2 is downloaded and tried beside the version in use, the agents finish
   what they do, then every OpenCode topic is held for the moment of the restart. Afterwards the topics go on: same folder, same accounts, the
   last turns told to the new conversation, the messages written meanwhile answered. Claude topics notice nothing but the restart.
-- **It does not.** Whatever fails up to the restart, a cancel, or a kill ends with the bot as it was, on OpenCode 1. A hot bot whose worker is not
-  replaced within a minute too.
+- **It does not.** Whatever fails up to the restart, a cancel, or a kill ends with the bot as it was, on OpenCode 1. A hot bot whose
+  worker is not replaced within a minute too.
+- **A conversation cannot be read** (its server does not start, or does not give it on a second, longer try either). Nothing has changed yet: the screen
+  names the accounts and the topics that would begin without a summary, and only «Switch anyway» goes on, for those it named.
 - **Something fails after the restart.** No OpenCode topic runs on a wrong account: messages are kept, the topic says why, and «Try again» does the rest.
   An account whose server does not start holds only its own topics. A binary of OpenCode 2 that is lost or damaged is downloaded again before a server
   starts.
@@ -44,8 +46,9 @@ that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `
 ## For the screen
 
 - `getStatus()` has everything to draw; the `redraw` port is called after each change of it, one call at a time.
-- `start({ message, withoutSummaries })`: `null` when nothing was begun. After a failed try it is `start` again. `withoutSummaries` names the accounts the
-  person agreed to go on without, after `formerServerDown`: a server that died since is named in a failure of its own, never taken as agreed to.
+- `start({ message, withoutSummaries })`: `null` when nothing was begun. After a failed try it is `start` again. `withoutSummaries` is what the
+  person agreed to lose, after a failure of that name: accounts whose server does not start, and topics whose own conversation could not be read. What came
+  up since ends the try with a failure that names it too, never taken as agreed to.
 - `job.isWithDownload`: OpenCode 2 is being downloaded; not set when it is on the disk already.
 - `retry()` is for `setup.failure`, `setup.silentAccounts` and `setup.openKeys`; not with `setup.isRestartNeeded`.
 - `cancel()`, `listProblems()` (what `start` would refuse), `showIn(message)` and `getMessage()`: `switch.json` keeps the message shown last, and the

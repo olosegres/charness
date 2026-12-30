@@ -3,8 +3,8 @@
  * writes on as before: the agent knows what was said, and one line in the topic says that its conversation is a new one.
  *
  * Main scenarios:
- *  - Before the bot restarts on OpenCode 2, every topic's conversation is read ({@link OpenCodeHandovers.collect}); one that cannot be
- *    read holds nobody up, its topic is told so.
+ *  - Before the bot restarts on OpenCode 2, every topic's conversation is read ({@link OpenCodeHandovers.collect}); for one that cannot
+ *    be read, twice, the person is asked first, and its topic is told so after the restart.
  *  - After the restart one save of `state.json` takes all topics over ({@link OpenCodeHandovers.carryOver}, `utils/openCodeCarryOver.ts`).
  *  - The first message that starts a turn afterwards — a person's, a scheduled run, a reminder of an open request — carries what was
  *    read ahead of its own words ({@link OpenCodeHandovers.take}), once.
@@ -28,8 +28,12 @@ import { getErrorText } from './utils/errorText';
 import { buildUpgradeHandover, fallbackBridgeTurnLimit } from './utils/fallbackBridge';
 import type { CollectedOpenCodeConversation, OpenCodeHandoverRecord, OpenCodeSwitchRecord } from './utils/openCodeCarryOver';
 
-/** A server that does not answer costs its topics the summary, not the bot its restart. */
+/** Of the first look, at all of them side by side. */
 export const conversationReadTimeoutMs = 10_000;
+/** Of the second one, at one after another: a server asked for all of them at once may only have been slow. */
+const conversationRereadTimeoutMs = 60_000;
+/** The second look as a whole. The topics are held meanwhile. */
+const conversationRereadLimitMs = 3 * 60_000;
 
 const handoverDirectoryParts = ['opencode2', 'handovers'];
 const ownerOnlyDirectoryMode = 0o700;
@@ -50,7 +54,25 @@ export interface OpenCodeHandoverPorts {
   getWorkDir: (key: SessionKey) => string | undefined;
   /** Post the topic's line about the change. */
   tellTopic: (key: SessionKey, getText: () => string) => void;
+  /** Test seams; production: the constants above. */
   readTimeoutMs?: number;
+  rereadTimeoutMs?: number;
+  rereadLimitMs?: number;
+}
+
+type OpenCodeConversationRef = ReturnType<StateStore['listOpenCodeConversations']>[number];
+
+/** A conversation nobody could read, and the account whose server has it (`null`: the login that is no account). */
+export interface UnreadOpenCodeConversation {
+  key: SessionKey;
+  account: string | null;
+}
+
+export interface CollectOpenCodeConversationsOptions {
+  /** Their servers do not start, and that is known: they are not asked a second time. */
+  deadAccounts?: ReadonlyArray<string | null>;
+  /** Ends the second look. */
+  signal?: AbortSignal;
 }
 
 /** What a prompt carries ahead of its words. */
@@ -67,8 +89,11 @@ export interface TakenOpenCodeHandover {
 }
 
 export interface OpenCodeHandovers {
-  /** Read every conversation the running version holds, all side by side. `unread`: those nobody could read in time. */
-  collect: (switchId: string) => Promise<{ readCount: number; unread: SessionKey[] }>;
+  /**
+   * Read every conversation the running version holds: all side by side, then once more what could not be read. `unread`: those nobody
+   * could read, the log says why. Rejects when what was read cannot be written.
+   */
+  collect: (switchId: string, options?: CollectOpenCodeConversationsOptions) => Promise<{ readCount: number; unread: UnreadOpenCodeConversation[] }>;
   /** The switch does not happen: what {@link collect} read goes. */
   discardCollected: (switchId: string) => void;
   /** Take all topics over to OpenCode 2 with what was collected under the switch's id, in one save. Rejects with nothing changed. */
@@ -133,7 +158,12 @@ async function withDeadline<TResult>(work: Promise<TResult>, timeoutMs: number):
 }
 
 export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeHandovers {
-  const { getState, readTimeoutMs = conversationReadTimeoutMs } = ports;
+  const {
+    getState,
+    readTimeoutMs = conversationReadTimeoutMs,
+    rereadTimeoutMs = conversationRereadTimeoutMs,
+    rereadLimitMs = conversationRereadLimitMs,
+  } = ports;
   /** The handovers a prompt carries that is on its way to the agent. */
   const inFlight = new Set<OpenCodeHandoverRecord>();
 
@@ -144,32 +174,55 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
     return path.join(getRootDirectory(), switchId);
   }
 
-  async function readConversation(key: SessionKey, sessionId: string, account: string | undefined): Promise<ConversationForHandover> {
+  async function readConversation({ key, sessionId, account }: OpenCodeConversationRef, timeoutMs: number): Promise<ConversationForHandover> {
     const adapter = ports.getOpenCodeAdapter(account);
     const workDir = ports.getWorkDir(key);
     if (adapter?.readConversationForHandover === undefined) throw new Error('its OpenCode account is gone');
     if (workDir === undefined) throw new Error('the topic has no folder');
-    return withDeadline(adapter.readConversationForHandover(key, workDir, sessionId, fallbackBridgeTurnLimit), readTimeoutMs);
+    return withDeadline(adapter.readConversationForHandover(key, workDir, sessionId, fallbackBridgeTurnLimit), timeoutMs);
   }
 
-  async function collect(switchId: string): Promise<{ readCount: number; unread: SessionKey[] }> {
+  /** `false`: it could not be read. */
+  async function readAndSave(conversation: OpenCodeConversationRef, directory: string, timeoutMs: number): Promise<boolean> {
+    const keyString = keyToString(conversation.key);
+    let read: ConversationForHandover;
+    try {
+      read = await readConversation(conversation, timeoutMs);
+    } catch (error) {
+      console.warn(`[openCodeHandover] ${keyString}: the conversation could not be read:`, getErrorText(error));
+      return false;
+    }
+    const fileName = `${createHash('sha256').update(keyString).digest('hex')}.json`;
+    await writeFileAtomic(path.join(directory, fileName), JSON.stringify({ keyString, sessionId: conversation.sessionId, ...read }));
+    return true;
+  }
+
+  async function collect(
+    switchId: string,
+    { deadAccounts = [], signal }: CollectOpenCodeConversationsOptions = {},
+  ): Promise<{ readCount: number; unread: UnreadOpenCodeConversation[] }> {
     const directory = getSwitchDirectory(switchId);
     // An earlier try of the same switch may have left what is no longer true.
     dataDirFs.rmSync(directory, { recursive: true, force: true });
     dataDirFs.mkdirSync(directory, { recursive: true, mode: ownerOnlyDirectoryMode });
     const conversations = getState().listOpenCodeConversations();
-    const unread: SessionKey[] = [];
-    await Promise.all(conversations.map(async ({ key, sessionId, account }) => {
-      const keyString = keyToString(key);
-      try {
-        const conversation = await readConversation(key, sessionId, account);
-        const fileName = `${createHash('sha256').update(keyString).digest('hex')}.json`;
-        await writeFileAtomic(path.join(directory, fileName), JSON.stringify({ keyString, sessionId, ...conversation }));
-      } catch (error) {
-        console.warn(`[openCodeHandover] ${keyString}: the conversation could not be read, its topic will be told:`, getErrorText(error));
-        unread.push(key);
-      }
-    }));
+    // Settled, not only failed: nothing is written any more once the caller removes the folder.
+    const looks = await Promise.allSettled(conversations.map((conversation) => readAndSave(conversation, directory, readTimeoutMs)));
+    const refused = looks.find((look) => look.status === 'rejected');
+    if (refused !== undefined) throw refused.reason;
+    const missed = conversations.filter((_conversation, index) => {
+      const look = looks[index];
+      return look.status === 'fulfilled' && !look.value;
+    });
+
+    const unread: UnreadOpenCodeConversation[] = [];
+    const rereadUntil = Date.now() + rereadLimitMs;
+    for (const conversation of missed) {
+      const account = conversation.account ?? null;
+      const timeoutMs = Math.min(rereadTimeoutMs, rereadUntil - Date.now());
+      const isAskedAgain = timeoutMs > 0 && signal?.aborted !== true && !deadAccounts.includes(account);
+      if (!isAskedAgain || !(await readAndSave(conversation, directory, timeoutMs))) unread.push({ key: conversation.key, account });
+    }
     return { readCount: conversations.length - unread.length, unread };
   }
 

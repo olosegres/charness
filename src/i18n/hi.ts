@@ -420,13 +420,17 @@ export const hiDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'बॉट को बीच में रोक दिया गया',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। वे पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
+    'OpenCode 1 उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। वे पिछली बातचीत के सारांश के बिना शुरू होंगे।',
   'openCodeSwitch.screen.formerServersDown':
-    'OpenCode 1 {accounts} के लिए और उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। ये सभी टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
+    'OpenCode 1 {accounts} के लिए और उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। ये सभी टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे।',
   'openCodeSwitch.screen.formerAccountDown':
-    'OpenCode 1 {account} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। इस खाते के टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
+    'OpenCode 1 {account} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। इस खाते के टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे।',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 {accounts} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। इन खातों के टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
+    'OpenCode 1 {accounts} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। इन खातों के टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे।',
+  'openCodeSwitch.screen.conversationsUnread':
+    '{topics} में पिछली बातचीत पढ़ी नहीं जा सकी, कारण बॉट के लॉग में है। वहाँ एजेंट उसके सारांश के बिना शुरू करेगा।',
+  'openCodeSwitch.screen.nothingChanged':
+    'अभी तक कुछ नहीं बदला।',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: चालू',
   'openCodeSwitch.screen.onSinceHeading':

@@ -8,7 +8,7 @@ import { formatOpenCodeAccountTitle, type OpenCodeAccountTitle } from '../agentL
 import { t } from '../i18n';
 import type { KeyRef } from '../opencodeProvision/carryKeys';
 import { getOpenCodeInstallFailureReason } from '../opencodeProvision/installFailureReason';
-import type { OpenCodeSwitchBusy, OpenCodeSwitchFailure, OpenCodeSwitchProblem, OpenCodeSwitchStatus, OpenCodeSwitchStep } from '../opencodeSwitch/switchTypes';
+import type { OpenCodeSwitchFailure, OpenCodeSwitchLosses, OpenCodeSwitchProblem, OpenCodeSwitchStatus, OpenCodeSwitchStep } from '../opencodeSwitch/switchTypes';
 import { compareVersionTexts } from '../selfUpdate/semver';
 import type { SessionKey } from '../sessionKey';
 
@@ -36,8 +36,8 @@ export interface OpenCodeSwitchScreenButton {
 export interface OpenCodeSwitchScreen {
   text: string;
   rows: OpenCodeSwitchScreenButton[][];
-  /** The accounts whose conversations it says cannot be read (`null`: the login that is no account): what «Switch anyway» agrees to. */
-  withoutSummaries?: ReadonlyArray<string | null>;
+  /** The losses it names: what «Switch anyway» agrees to. */
+  withoutSummaries?: OpenCodeSwitchLosses;
 }
 
 /** What an instance on OpenCode 1 can be told before it switches. */
@@ -74,7 +74,7 @@ function formatTitles(titles: readonly OpenCodeAccountTitle[]): string {
   return titles.map(formatOpenCodeAccountTitle).join(', ');
 }
 
-function formatTopics({ topics }: OpenCodeSwitchBusy, getTopicName: OpenCodeSwitchScreenInput['getTopicName']): string {
+function formatTopics({ topics }: { topics: readonly SessionKey[] }, getTopicName: OpenCodeSwitchScreenInput['getTopicName']): string {
   const names = topics.slice(0, maxNamedTopics).map((key) => quoteName(getTopicName(key))).join(', ');
   return topics.length > maxNamedTopics ? `${names} +${topics.length - maxNamedTopics}` : names;
 }
@@ -126,16 +126,25 @@ function getFormerServerDownText(accounts: ReadonlyArray<string | null>, getAcco
   return t('openCodeSwitch.screen.formerAccountsDown', { accounts: names.join(', ') });
 }
 
+function getLossesText({ accounts, topics }: OpenCodeSwitchLosses, { getTopicName, getAccountName }: OpenCodeSwitchScreenInput): string {
+  return [
+    ...(accounts.length === 0 ? [] : [getFormerServerDownText(accounts, getAccountName)]),
+    ...(topics.length === 0 ? [] : [t('openCodeSwitch.screen.conversationsUnread', { topics: formatTopics({ topics }, getTopicName) })]),
+    t('openCodeSwitch.screen.nothingChanged'),
+  ].join('\n');
+}
+
 /** How the last try ended, in place of the heading. */
-function getFailureText(failure: OpenCodeSwitchFailure, { getTopicName, getAccountName, nodeVersion }: OpenCodeSwitchScreenInput): string {
+function getFailureText(failure: OpenCodeSwitchFailure, input: OpenCodeSwitchScreenInput): string {
+  const { getTopicName, nodeVersion } = input;
   const getText = (reason: string): string => t('openCodeSwitch.screen.failed', { reason });
   switch (failure.kind) {
     case 'cancelled':
       return t('openCodeSwitch.screen.cancelled');
     case 'refused':
       return getText(getProblemReasons(failure.problems, nodeVersion));
-    case 'formerServerDown':
-      return getFormerServerDownText(failure.accounts, getAccountName);
+    case 'withoutSummaries':
+      return getLossesText(failure, input);
     case 'binary':
       return failure.cause === 'cancelled' ? t('openCodeSwitch.screen.cancelled') : getText(getOpenCodeInstallFailureReason(failure.cause));
     case 'trial':
@@ -156,7 +165,7 @@ function getFailureText(failure: OpenCodeSwitchFailure, { getTopicName, getAccou
 }
 
 function getOfferRows(failure: OpenCodeSwitchFailure | null): OpenCodeSwitchScreenButton[][] {
-  if (failure?.kind === 'formerServerDown') {
+  if (failure?.kind === 'withoutSummaries') {
     return [
       [createButton(t('openCodeSwitch.screen.switchAnywayButtonLabel'), openCodeSwitchCallbacks.startAnyway)],
       [createButton(t('openCodeSwitch.screen.cancelButtonLabel'), openCodeSwitchCallbacks.dismiss)],
@@ -175,7 +184,7 @@ function buildOfferScreen(input: OpenCodeSwitchScreenInput): OpenCodeSwitchScree
   const paragraphs = [
     failure === null ? t('openCodeSwitch.screen.offHeading') : getFailureText(failure, input),
     // It has just said that some begin without a summary.
-    t(failure?.kind === 'formerServerDown' ? 'openCodeSwitch.screen.otherTopicsLine' : 'openCodeSwitch.screen.topicsLine'),
+    t(failure?.kind === 'withoutSummaries' ? 'openCodeSwitch.screen.otherTopicsLine' : 'openCodeSwitch.screen.topicsLine'),
     ...(signInLines.length === 0 ? [] : [[t('openCodeSwitch.screen.signInAgainHeading'), ...signInLines].join('\n')]),
     t(isDownloadNeeded ? 'openCodeSwitch.screen.durationLine' : 'openCodeSwitch.screen.durationWithoutDownloadLine'),
     `⚠️ ${t('openCodeSwitch.screen.noWayBackLine')}`,
@@ -184,7 +193,7 @@ function buildOfferScreen(input: OpenCodeSwitchScreenInput): OpenCodeSwitchScree
   return {
     text: paragraphs.join('\n\n'),
     rows: problems.length === 0 ? getOfferRows(failure) : [],
-    ...(failure?.kind === 'formerServerDown' ? { withoutSummaries: failure.accounts } : {}),
+    ...(failure?.kind === 'withoutSummaries' ? { withoutSummaries: { accounts: failure.accounts, topics: failure.topics } } : {}),
   };
 }
 

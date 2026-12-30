@@ -4,6 +4,7 @@ import type { OpenCodeV2ActivationInput } from '../opencodeProvision/activationF
 import type { OpenCodeInstallFailure } from '../opencodeProvision/installBinary';
 import type { CarriedKeyOutcome, KeyRef } from '../opencodeProvision/carryKeys';
 import type { LeftoverServers, OpenCodeVersion, OwnServer } from '../opencodeProvision/ownServers';
+import type { CollectOpenCodeConversationsOptions, UnreadOpenCodeConversation } from '../openCodeHandover';
 import type { OpenCodeHoldView } from '../openCodeHold';
 import type { SessionKey } from '../sessionKey';
 import type { OpenCodeSwitchRecord } from '../utils/openCodeCarryOver';
@@ -27,12 +28,20 @@ export type OpenCodeSwitchProblem =
 /** The steps of the job, in order; it can be cancelled up to `collect`. */
 export type OpenCodeSwitchStep = 'checks' | 'binary' | 'trial' | 'idle' | 'collect' | 'commit' | 'restart';
 
+/** Whose conversations cannot be read, and so would be lost with the switch. */
+export interface OpenCodeSwitchLosses {
+  /** Their OpenCode 1 servers do not start (`null`: the login that is no account). */
+  accounts: ReadonlyArray<string | null>;
+  /** Of the other accounts: the topics whose own conversation could not be read. */
+  topics: readonly SessionKey[];
+}
+
 /** Why the switch did not happen. The bot goes on as it was after each of them. */
 export type OpenCodeSwitchFailure =
   | { kind: 'cancelled' }
   | { kind: 'refused'; problems: OpenCodeSwitchProblem[] }
-  /** An OpenCode 1 server does not start, so its conversations cannot be read: `start` takes these accounts as `withoutSummaries`. */
-  | { kind: 'formerServerDown'; accounts: Array<string | null> }
+  /** The person did not agree to all of these losses: `start` takes them as `withoutSummaries`. */
+  | ({ kind: 'withoutSummaries' } & OpenCodeSwitchLosses)
   | { kind: 'binary'; cause: OpenCodeInstallFailure }
   | { kind: 'trial' }
   | { kind: 'busy'; busy: OpenCodeSwitchBusy }
@@ -81,11 +90,8 @@ export interface OpenCodeSwitchStatus {
 
 export interface OpenCodeSwitchStart {
   message: OpenCodeSwitchMessage | null;
-  /**
-   * The accounts whose conversations cannot be read, as far as the person was told and agreed (`null`: the login that is no account).
-   * One more, and the switch ends with `formerServerDown`.
-   */
-  withoutSummaries?: ReadonlyArray<string | null>;
+  /** What the person was told is lost, and agreed to. One more, and the switch ends with a `withoutSummaries` failure. */
+  withoutSummaries?: OpenCodeSwitchLosses;
 }
 
 /** Everything the switch does outside its own rules. Each is one effect, so a test can fail or end the process at any of them. */
@@ -108,7 +114,8 @@ export interface OpenCodeSwitchPorts {
   startTrialServer: (signInFirst: readonly string[]) => Promise<OwnServer | null>;
   /** What keeps the bot from restarting; `null`: nothing. Read in one tick. */
   readBusy: () => OpenCodeSwitchBusy | null;
-  collectConversations: (switchId: string) => Promise<void>;
+  /** Resolves with those that could not be read. */
+  collectConversations: (switchId: string, options: CollectOpenCodeConversationsOptions) => Promise<UnreadOpenCodeConversation[]>;
   discardCollected: (switchId: string) => void;
   listKeysToCarry: () => KeyRef[];
   /** The bot's OpenCode 1 servers. */

@@ -3,6 +3,7 @@
  * Every effect of the switch goes through a port, and the bot can be killed right before or after any of them, or have it fail.
  */
 
+import type { UnreadOpenCodeConversation } from '../openCodeHandover';
 import type { OpenCodeHoldView } from '../openCodeHold';
 import type { OpenCodeV2ActivationInput } from '../opencodeProvision/activationFile';
 import type { CarriedKeyOutcome, KeyRef } from '../opencodeProvision/carryKeys';
@@ -52,6 +53,8 @@ export interface World {
   problems: OpenCodeSwitchProblem[];
   deadAccounts: Array<string | null>;
   downAccounts: Set<string | null>;
+  /** The conversations nobody can read. */
+  unread: UnreadOpenCodeConversation[];
   /** Whether OpenCode 2 is on the disk. */
   isBinaryHere: { value: boolean };
   /** A port here does nothing until its promise resolves. */
@@ -88,6 +91,7 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
     problems: [],
     deadAccounts: [],
     downAccounts: new Set(),
+    unread: [],
     isBinaryHere: { value: false },
     gates: new Map(),
     signingIn: [],
@@ -164,7 +168,10 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
         listSignInFirst: wrap('listSignInFirst', () => [...new Set(world.formerKeys.map(({ provider }) => provider))]),
         startTrialServer: wrapAsync('startTrialServer', () => addServer(2)),
         readBusy: () => result.busy.value,
-        collectConversations: wrapAsync('collectConversations', (id) => { world.collected.push(id); }),
+        collectConversations: wrapAsync('collectConversations', (id) => {
+          world.collected.push(id);
+          return result.unread;
+        }),
         discardCollected: wrap('discardCollected', (id) => { world.collected = world.collected.filter((other) => other !== id); }),
         listKeysToCarry: wrap('listKeysToCarry', () => world.formerKeys),
         listFormerServers: wrapAsync('listFormerServers', () => world.servers.filter(({ version }) => version === 1).map(({ pid, startToken }) => ({ pid, startToken }))),

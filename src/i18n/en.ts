@@ -424,13 +424,17 @@ export const enDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'the bot was stopped in the middle',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 does not start for the topics without an account of their own, the bot\'s log says why. They would begin without a summary of the last conversation. Nothing changed so far.',
+    'OpenCode 1 does not start for the topics without an account of their own, the bot\'s log says why. They would begin without a summary of the last conversation.',
   'openCodeSwitch.screen.formerServersDown':
-    'OpenCode 1 does not start for {accounts} and for the topics without an account of their own, the bot\'s log says why. All these topics would begin without a summary of the last conversation. Nothing changed so far.',
+    'OpenCode 1 does not start for {accounts} and for the topics without an account of their own, the bot\'s log says why. All these topics would begin without a summary of the last conversation.',
   'openCodeSwitch.screen.formerAccountDown':
-    'OpenCode 1 does not start for {account}, the bot\'s log says why. The topics of this account would begin without a summary of the last conversation. Nothing changed so far.',
+    'OpenCode 1 does not start for {account}, the bot\'s log says why. The topics of this account would begin without a summary of the last conversation.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 does not start for {accounts}, the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation. Nothing changed so far.',
+    'OpenCode 1 does not start for {accounts}, the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation.',
+  'openCodeSwitch.screen.conversationsUnread':
+    'The last conversation could not be read in {topics}, the bot\'s log says why. The agent would begin there without a summary of it.',
+  'openCodeSwitch.screen.nothingChanged':
+    'Nothing changed so far.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: on',
   'openCodeSwitch.screen.onSinceHeading':

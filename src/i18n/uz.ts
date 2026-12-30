@@ -420,13 +420,17 @@ export const uzDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'bot yarim yo‘lda to‘xtatildi',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 alohida hisobi yo‘q mavzular uchun ishga tushmaydi, sababi bot logida. Ular oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
+    'OpenCode 1 alohida hisobi yo‘q mavzular uchun ishga tushmaydi, sababi bot logida. Ular oldingi suhbatning qisqacha mazmunisiz boshlanadi.',
   'openCodeSwitch.screen.formerServersDown':
-    'OpenCode 1 {accounts} uchun va alohida hisobi yo‘q mavzular uchun ishga tushmaydi, sababi bot logida. Bu mavzularning hammasi oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
+    'OpenCode 1 {accounts} uchun va alohida hisobi yo‘q mavzular uchun ishga tushmaydi, sababi bot logida. Bu mavzularning hammasi oldingi suhbatning qisqacha mazmunisiz boshlanadi.',
   'openCodeSwitch.screen.formerAccountDown':
-    'OpenCode 1 {account} uchun ishga tushmaydi, sababi bot logida. Bu hisobning mavzulari oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
+    'OpenCode 1 {account} uchun ishga tushmaydi, sababi bot logida. Bu hisobning mavzulari oldingi suhbatning qisqacha mazmunisiz boshlanadi.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 {accounts} uchun ishga tushmaydi, sababi bot logida. Bu hisoblarning mavzulari oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
+    'OpenCode 1 {accounts} uchun ishga tushmaydi, sababi bot logida. Bu hisoblarning mavzulari oldingi suhbatning qisqacha mazmunisiz boshlanadi.',
+  'openCodeSwitch.screen.conversationsUnread':
+    '{topics} mavzusidagi oldingi suhbatni o‘qib bo‘lmadi, sababi bot logida. U yerda agent uning qisqacha mazmunisiz boshlaydi.',
+  'openCodeSwitch.screen.nothingChanged':
+    'Hozircha hech narsa o‘zgarmadi.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: yoqilgan',
   'openCodeSwitch.screen.onSinceHeading':

@@ -420,13 +420,17 @@ export const esDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'el bot se detuvo a mitad del cambio',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 no arranca para los temas sin cuenta propia, el motivo está en el registro del bot. Empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
+    'OpenCode 1 no arranca para los temas sin cuenta propia, el motivo está en el registro del bot. Empezarían sin resumen de la última conversación.',
   'openCodeSwitch.screen.formerServersDown':
-    'OpenCode 1 no arranca para {accounts} ni para los temas sin cuenta propia, el motivo está en el registro del bot. Todos esos temas empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
+    'OpenCode 1 no arranca para {accounts} ni para los temas sin cuenta propia, el motivo está en el registro del bot. Todos esos temas empezarían sin resumen de la última conversación.',
   'openCodeSwitch.screen.formerAccountDown':
-    'OpenCode 1 no arranca para {account}, el motivo está en el registro del bot. Los temas de esa cuenta empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
+    'OpenCode 1 no arranca para {account}, el motivo está en el registro del bot. Los temas de esa cuenta empezarían sin resumen de la última conversación.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 no arranca para {accounts}, el motivo está en el registro del bot. Los temas de esas cuentas empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
+    'OpenCode 1 no arranca para {accounts}, el motivo está en el registro del bot. Los temas de esas cuentas empezarían sin resumen de la última conversación.',
+  'openCodeSwitch.screen.conversationsUnread':
+    'No se pudo leer la última conversación en {topics}, el motivo está en el registro del bot. Allí el agente empezaría sin su resumen.',
+  'openCodeSwitch.screen.nothingChanged':
+    'Por ahora no ha cambiado nada.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: activado',
   'openCodeSwitch.screen.onSinceHeading':

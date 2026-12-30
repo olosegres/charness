@@ -420,13 +420,17 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     '机器人在中途被停止',
   'openCodeSwitch.screen.formerServerDown':
-    '没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。这些话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
+    '没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。这些话题将在没有上一次对话摘要的情况下开始。',
   'openCodeSwitch.screen.formerServersDown':
-    '{accounts} 以及没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。所有这些话题都将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
+    '{accounts} 以及没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。所有这些话题都将在没有上一次对话摘要的情况下开始。',
   'openCodeSwitch.screen.formerAccountDown':
-    '{account} 的 OpenCode 1 无法启动，原因见机器人日志。该账号的话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
+    '{account} 的 OpenCode 1 无法启动，原因见机器人日志。该账号的话题将在没有上一次对话摘要的情况下开始。',
   'openCodeSwitch.screen.formerAccountsDown':
-    '{accounts} 的 OpenCode 1 无法启动，原因见机器人日志。这些账号的话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
+    '{accounts} 的 OpenCode 1 无法启动，原因见机器人日志。这些账号的话题将在没有上一次对话摘要的情况下开始。',
+  'openCodeSwitch.screen.conversationsUnread':
+    '无法读取 {topics} 中的上一次对话，原因见机器人日志。那里的代理将在没有该对话摘要的情况下开始。',
+  'openCodeSwitch.screen.nothingChanged':
+    '目前什么都没有改变。',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2：已启用',
   'openCodeSwitch.screen.onSinceHeading':

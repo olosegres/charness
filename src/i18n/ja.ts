@@ -420,13 +420,17 @@ export const jaDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'ボットが途中で止められました',
   'openCodeSwitch.screen.formerServerDown':
-    '専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
+    '専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックは、前回の会話の要約なしで始まります。',
   'openCodeSwitch.screen.formerServersDown':
-    '{accounts} と、専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックはすべて、前回の会話の要約なしで始まります。まだ何も変わっていません。',
+    '{accounts} と、専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックはすべて、前回の会話の要約なしで始まります。',
   'openCodeSwitch.screen.formerAccountDown':
-    '{account} の OpenCode 1 が起動しません。理由はボットのログにあります。このアカウントのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
+    '{account} の OpenCode 1 が起動しません。理由はボットのログにあります。このアカウントのトピックは、前回の会話の要約なしで始まります。',
   'openCodeSwitch.screen.formerAccountsDown':
-    '{accounts} の OpenCode 1 が起動しません。理由はボットのログにあります。これらのアカウントのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
+    '{accounts} の OpenCode 1 が起動しません。理由はボットのログにあります。これらのアカウントのトピックは、前回の会話の要約なしで始まります。',
+  'openCodeSwitch.screen.conversationsUnread':
+    '{topics} の前回の会話を読み取れませんでした。理由はボットのログにあります。そこではエージェントが会話の要約なしで始めます。',
+  'openCodeSwitch.screen.nothingChanged':
+    'まだ何も変わっていません。',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2：オン',
   'openCodeSwitch.screen.onSinceHeading':
