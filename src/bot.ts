@@ -262,7 +262,7 @@ import {
 import { installTelegramCallGuard } from './connectors/telegram/telegramCallGuard';
 import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGate';
 import { getUpdateLocation } from './connectors/telegram/updateLocation';
-import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
+import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId, type TopicIsolation } from './utils/topicIsolation';
 import { getGeneralTopicName, getTopicNameOrFolder } from './utils/topicLabel';
 import { buildSessionList, formatNoSessions } from './utils/sessionListPlan';
 import { updateAnnouncementInstallCallbackRe } from './utils/updateScreenPlan';
@@ -1032,15 +1032,20 @@ installLinkPreviewSuppression(bot.telegram);
 // this instance must not touch, whichever poster made it. Outside the trace wrap, so a refused call never shows as sent; the
 // per-update clients get it in the first `bot.use` below. A changed isolation is kept in the state for the next boot
 // (`restoreTopicIsolation`); the boot reads it only once the state is loaded.
-const readTopicIsolation = createTopicIsolationReader(() => getInstanceSettingsPath(), (line) => console.error(line), (isolation) => {
-  void state?.setTopicIsolationInForce(isolation).catch((e) => console.error('[topic-isolation] could not keep the isolation for the next start:', e));
-});
+const readTopicIsolation = createTopicIsolationReader(() => getInstanceSettingsPath(), (line) => console.error(line), noteTopicIsolationChanged);
 const topicIsolationGate = createTopicIsolationGate(readTopicIsolation);
 topicIsolationGate.install(bot.telegram);
 
 // OUTERMOST: an instance that does not serve Telegram must never reach the Bot
 // API — a call slipping through fails loudly before anything is sent.
 if (!ENV.isTelegramServed) installTelegramCallGuard(bot.telegram);
+
+/** The isolation changed: kept for the next start, and a topic that is served again gets what was kept for it. */
+function noteTopicIsolationChanged(isolation: TopicIsolation): void {
+  void state?.setTopicIsolationInForce(isolation).catch((e) => console.error('[topic-isolation] could not keep the isolation for the next start:', e));
+  // Until the start has the conversations back it hands on nothing; then it looks at every topic itself.
+  if (isOperatorAlertOpen) openCodeHold.review();
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  Access control — who may talk to the agent
@@ -2866,14 +2871,17 @@ const openCodeHold = createOpenCodeHold({
   listKeysWithOpenRequest: () => (topicRequestLedger?.listOpenRequests() ?? []).map(({ key }) => key),
   checkIsOnOpenCode,
   checkIsTerminal: checkIsTerminalTopic,
-  getSignInOf: (key) => ({ account: state.getAgent(key)?.openCodeProfileId ?? null, provider: loadRecordedModel(key)?.split('/').at(0) ?? null }),
+  // As its agent reads them: a topic with nothing of its own runs on what it takes from General.
+  getSignInOf: (key) => ({
+    account: openCodeForAllTopics.getAccountId(key) ?? null,
+    provider: (loadRecordedModel(key) ?? openCodeForAllTopics.getInheritedModel(key))?.split('/').at(0) ?? null,
+  }),
   checkIsHandoverPending: (key) => openCodeHandovers.checkIsPending(key, openCodeAdapterName),
   checkHasServerAnswered: (key) => getAdapter(openCodeAdapterName, key).checkHasServerAnswered?.() ?? true,
   bringServerUp: async (key) => { await getAdapter(openCodeAdapterName, key).bringServerUp?.(); },
   waitForConversationChange: (key) => conversationEndings.waitForMessagesAccepted(keyToString(key)),
   checkIsDeliveryBlocked: (key) => !checkIsTopicServed(key) || limitHeldPrompts.checkIsGateClosed(key) || apiRetryKicksInFlight.has(keyToString(key)),
   deliver: createKeptPromptDelivery({
-    checkIsOnOpenCode,
     checkHasConversation: checkHasConversationForMessage,
     startSession: startSessionForKeptPrompt,
     deliverPersonPrompt: (key, prompt, keptPrompt) => waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
@@ -2924,6 +2932,8 @@ function getHeldRefusal(key: SessionKey, reach: HeldCommandReach | null): string
 
 /** Have the agent up for a kept prompt. What a start that went well says goes to the topic, as ahead of any message that starts one. */
 async function startSessionForKeptPrompt(key: SessionKey, isPerson: boolean): Promise<KeptPromptStart> {
+  // The topic may be on Claude by now, asleep.
+  if (!isPerson) await awaitColdWakeSlot(key);
   return withThreadLocale(key, async () => {
     const ensured = await ensureAgentSession(key, { fallbackAdapterName: getConversationAdapterName(key), ...(isPerson ? { accountChoice: 'person' as const } : {}) });
     if (!ensured.ok) return { isUp: false, isHopeless: ensured.reason === 'unbound' || ensured.reason === 'no-adapter', text: ensured.message };
@@ -13489,6 +13499,8 @@ async function resumeTopicOnNewSession(
     tellCarriedMessageLost();
     return false;
   }
+  // One kept until OpenCode is ready (`held`) too: the turn probe decides nothing about it until it went to the agent, and what a limit
+  // stopped is lifted nowhere else.
   if (delivery !== 'buffered') await trackContinuation(prompt);
   return true;
 }
@@ -21630,9 +21642,13 @@ function cancelEndingConversationRequests(
   { isKeptForNextAgent = false }: { isKeptForNextAgent?: boolean } = {},
 ): void {
   const engine = requestWakeUpEngine;
-  if (!engine || !reading) return;
+  const isKeptMessageLost = !isKeptForNextAgent && openCodeHold.dropPersonPrompts(key);
+  if (!engine || !reading) {
+    // The bot is still starting: no agent reads or answers anything yet, but what was kept before the start can be lost.
+    if (isKeptMessageLost) tellMessageNotRead(key);
+    return;
+  }
   const keptOpen = new Set(isKeptForNextAgent ? openCodeHold.listKeptRequestIds(key) : []);
-  const isKeptMessageLost = !isKeptForNextAgent && openCodeHold.dropPersonPrompts(key).isAnyDropped;
   // Not the cancel's to tell: what the live process took in or a window holds, and a person's prompt on its way to its write (review 27 #1)
   // — which its own route refuses, even once this command is over, since the cancel closes its request (review 28 nit 4).
   const promptsReachedOrHeld = new Set([...reading.promptsReachedOrHeld, ...personPromptsInDelivery.keys()]);
@@ -22530,6 +22546,7 @@ function createTaskPause(requestLedger: RequestLedger, slots: TaskAgentSlots, ji
       return true;
     },
     releaseHeldItem: (key, item) => releaseTaskPauseHeldItem(key, item, getAdapterName(key)),
+    handOnKeptPrompts: (key) => { void openCodeHold.open(key); },
     windDownMs: ENV.testTimings.taskPauseWindDownMs,
   });
 }

@@ -9,6 +9,7 @@ import { t } from './i18n';
 import type { PostToSessionResult } from './postToSession';
 import type { OpenRequestState } from './requests/types';
 import { keyToString, type SessionKey } from './sessionKey';
+import { getErrorText } from './utils/errorText';
 import type { HeldScheduledRun, KeptPromptWrite, OpenCodeHeldPrompt } from './utils/limitHeldPrompts';
 
 /** Why no agent is up: `isHopeless` when none ever will be for this topic as it stands (no folder, no agent chosen). */
@@ -22,10 +23,12 @@ export interface KeptPromptTurn {
 }
 
 export interface KeptPromptDeliveryPorts {
-  checkIsOnOpenCode: (key: SessionKey) => boolean;
   /** Whether the topic has a conversation a person's words go into: running, on its way up, or asleep. */
   checkHasConversation: (key: SessionKey) => boolean;
-  /** Have the agent up, as a person's words do (`isPerson`) or the bot's. What there is to say of a start that went well is said by it. */
+  /**
+   * Have the agent up, as a person's words do (`isPerson`) or the bot's. What there is to say of a start that went well is said by it; a
+   * failed one with no `text` is one there is nobody to tell of.
+   */
   startSession: (key: SessionKey, isPerson: boolean) => Promise<KeptPromptStart>;
   /** Write a person's message; settles once it reached the agent, rejects when its write failed. Tells the topic nothing. */
   deliverPersonPrompt: (key: SessionKey, prompt: OpenCodeHeldPrompt, write: KeptPromptWrite) => Promise<'forwarded' | 'noSession' | 'held'>;
@@ -47,8 +50,13 @@ interface WatchedWrite extends KeptPromptWrite {
 
 const over: KeptPromptDelivery = { isOver: true };
 
+/** Whether a person is behind the prompt: they wrote it, or it is a request of theirs or a comment to one. */
+function checkIsInPersonsWord({ kind }: OpenCodeHeldPrompt): boolean {
+  return kind === 'person' || kind === 'update' || kind === 'request';
+}
+
 export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCodeHoldPorts['deliver'] {
-  const getFailureText = (key: SessionKey, error: unknown): string => `${ports.getAgentLabel(key)}: ${error instanceof Error ? error.message : String(error)}`;
+  const getFailureText = (key: SessionKey, error: unknown): string => `${ports.getAgentLabel(key)}: ${getErrorText(error)}`;
 
   /** The request the prompt's turn works on, and as what; `null`: none is open for it. */
   function getTurnOf(key: SessionKey, { kind, requestId, text }: OpenCodeHeldPrompt): { requestId: string; turn: KeptPromptTurn } | null {
@@ -80,12 +88,11 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
 
   function post(key: SessionKey, prompt: OpenCodeHeldPrompt, write: KeptPromptWrite): Promise<PostToSessionResult> {
     if (prompt.run !== undefined) return ports.postRun(key, prompt.run, write);
-    const isPerson = prompt.kind === 'update' || prompt.kind === 'request';
     const onForwarded = async (): Promise<void> => {
       const target = getTurnOf(key, prompt);
       if (target !== null) await ports.trackTurn(key, target.requestId, target.turn);
     };
-    return ports.post(key, prompt.text, { isPerson, onForwarded }, write);
+    return ports.post(key, prompt.text, { isPerson: checkIsInPersonsWord(prompt), onForwarded }, write);
   }
 
   async function deliverBotPrompt(key: SessionKey, prompt: OpenCodeHeldPrompt, write: WatchedWrite): Promise<KeptPromptDelivery> {
@@ -98,7 +105,9 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
     if (posted.ok) return write.checkHasLanded() ? over : { isOver: false };
     const { reason } = posted;
     if (reason === 'forward-failed') return { isOver: false, getText: () => getFailureText(key, posted.error) };
-    if (reason === 'start-failed' || reason === 'not-served') return { isOver: false };
+    // It was up a moment ago ({@link KeptPromptDeliveryPorts.startSession}).
+    if (reason === 'start-failed') return { isOver: false, getText: () => `${ports.getAgentLabel(key)}: ${t('backendSwitch.agentNotStarted')}` };
+    if (reason === 'not-served') return { isOver: false };
     console.log(`[openCodeHold] ${keyToString(key)}: a kept prompt (${prompt.kind}) is not posted any more (${reason})`);
     return over;
   }
@@ -117,10 +126,11 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
     const withMessageKept = (text: string): string => (isPerson ? `${text}\n${t('openCodeSwitch.messageKept')}` : text);
     try {
       if (isPerson && !ports.checkHasConversation(key)) return await giveUp(key, prompt);
-      // A bot's post has its own start; on OpenCode it is made here, where the reason it failed for can be told.
-      if (isPerson || ports.checkIsOnOpenCode(key)) {
-        const start = await ports.startSession(key, isPerson);
-        if (!start.isUp) return start.isHopeless ? await giveUp(key, prompt) : { isOver: false, getText: () => withMessageKept(start.text) };
+      // A bot's post has a start of its own, which tells nobody why it failed; the messages behind the post would wait without a word.
+      const start = await ports.startSession(key, checkIsInPersonsWord(prompt));
+      if (!start.isUp) {
+        if (start.isHopeless) return await giveUp(key, prompt);
+        return start.text === '' ? { isOver: false } : { isOver: false, getText: () => withMessageKept(start.text) };
       }
       return isPerson ? await deliverPersonPrompt(key, prompt, write) : await deliverBotPrompt(key, prompt, write);
     } catch (error) {

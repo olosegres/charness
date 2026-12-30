@@ -105,7 +105,9 @@ not reach PAUSES one working conversation in its own `checkIn` and takes the slo
   it is written: the turn probe blocks every engine wake and every post is held for it; through S2's wake gate unless a person's word
   rides it; into an armed limit or account wait no prompt, the pause note rides that wait's resume), the LIFT for a newer slot-taking
   request (before it is created), the END without a resume (flags cleared, paused requests closed `cancelled` on the cancel path, every
-  held item released to its own path by kind) and the boot's checks. Nothing wakes a paused conversation but its resume: its posts are held
+  held item released to its own path by kind) and the boot's checks. After a resume, a lift and
+  an end, what was kept meanwhile because OpenCode was not ready (`../openCodeHold.ts`) goes on (`handOnKeptPrompts`): nothing else
+  opens that queue then. Nothing wakes a paused conversation but its resume: its posts are held
   (`utils/limitHeldPromptQueue.ts`, pause items with their kind), the wake-up rules read it as stopped, S2's gate and the limit kick wait
   for the pause (`awaitPauseLifted`). The stop step runs one recheck (5 s) after the turn's end or the wind-down's interrupt: the CLI
   reports a background task the turn left running only after its result, and nothing in the stream orders that frame before the

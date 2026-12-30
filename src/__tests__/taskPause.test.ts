@@ -165,6 +165,9 @@ function createHarness(timings: { windDownMs?: number; stopRecheckMs?: number } 
       released.push(item);
       calls.push(`release ${item.kind} ${item.text}`);
     },
+    handOnKeptPrompts: (key) => {
+      calls.push(listOf(key).some((request) => request.isPriorityPaused === true || request.isResumePromptPending === true) ? 'hand on too early' : 'hand on');
+    },
     windDownMs: timings.windDownMs ?? 40,
     stopRecheckMs: timings.stopRecheckMs ?? 10,
   };
@@ -386,7 +389,7 @@ describe('TaskPause — the resume', () => {
     assert.deepEqual(harness.calls, ['started PROJ-2', 'cancelRetry', 'flush', 'gate']);
     harness.state.releaseSlot?.();
     await settle();
-    assert.deepEqual(harness.calls.slice(3), ['gate', 'ensure bot', 'deliver CONTINUE | a fire', 'flush']);
+    assert.deepEqual(harness.calls.slice(3), ['gate', 'ensure bot', 'deliver CONTINUE | a fire', 'flush', 'hand on']);
     assert.equal(harness.requests.get('req_second')?.request.isResumePromptPending, undefined);
     assert.deepEqual(harness.held.listPauseItems(victim), []);
   });
@@ -399,7 +402,7 @@ describe('TaskPause — the resume', () => {
     harness.held.addPauseItem(victim, 'the requester\'s comment', { kind: 'update' });
     harness.pause.notePersonWordHeld(victim);
     await settle();
-    assert.deepEqual(harness.calls.slice(-4), ['gate cancelled', 'ensure person', 'deliver CONTINUE | the requester\'s comment', 'flush']);
+    assert.deepEqual(harness.calls.slice(-5), ['gate cancelled', 'ensure person', 'deliver CONTINUE | the requester\'s comment', 'flush', 'hand on']);
   });
 
   it('what is held during the write is released by kind once the prompt is written', async () => {
@@ -481,6 +484,47 @@ describe('TaskPause — the resume', () => {
     assert.ok(!harness.calls.includes('gate'));
     await harness.pause.liftForNewRequest(victim);
     assert.equal(harness.calls.filter((call) => call === 'flush').length, 1, 'nothing when not paused');
+  });
+});
+
+describe('TaskPause — what was kept while OpenCode was not ready goes on once the pause holds the conversation no more', () => {
+  const countHandedOn = (): number => harness.calls.filter((call) => call === 'hand on').length;
+
+  it('after a resume: behind its continue prompt', async () => {
+    seedPaused(harness);
+    harness.state.releaseSlot = () => {};
+    await harness.pause.resume(victim);
+    await settle();
+    assert.equal(harness.calls.at(-1), 'hand on');
+    assert.ok(harness.calls.includes('deliver CONTINUE'));
+    assert.equal(harness.calls.filter((call) => call.startsWith('hand on')).length, 1, 'not while the pause still holds it');
+  });
+
+  it('after a resume whose continue prompt no session took', async () => {
+    seedPaused(harness);
+    harness.state.isSessionUp = false;
+    harness.state.releaseSlot = () => {};
+    await harness.pause.resume(victim);
+    await settle();
+    assert.equal(harness.calls.at(-1), 'hand on');
+  });
+
+  it('after a resume into an armed wait, a newer request’s lift, and an end without a resume', async () => {
+    const ways: Array<() => Promise<void>> = [
+      () => {
+        harness.state.isWaitArmed = true;
+        return harness.pause.resume(victim);
+      },
+      () => harness.pause.liftForNewRequest(victim),
+      () => harness.pause.end(victim, { pausedRequestIds: ['req_second'], isCancelled: true }),
+    ];
+    for (const endPause of ways) {
+      harness = createHarness();
+      seedPaused(harness);
+      await endPause();
+      await settle();
+      assert.equal(countHandedOn(), 1, harness.calls.join(', '));
+    }
   });
 });
 

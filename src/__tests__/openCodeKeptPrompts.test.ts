@@ -22,7 +22,6 @@ const job: ScheduleRecord = {
 
 interface World {
   log: string[];
-  isOnOpenCode: boolean;
   hasConversation: boolean;
   start: KeptPromptStart;
   /** What a write does: it lands (`onDelivered`) or not, and how the call ends. */
@@ -34,7 +33,6 @@ interface World {
 function createWorld() {
   const world: World = {
     log: [],
-    isOnOpenCode: true,
     hasConversation: true,
     start: { isUp: true },
     deliverPerson: async (write) => { write.onDelivered(); return 'forwarded'; },
@@ -42,7 +40,6 @@ function createWorld() {
     openRequests: [],
   };
   const ports: KeptPromptDeliveryPorts = {
-    checkIsOnOpenCode: () => world.isOnOpenCode,
     checkHasConversation: () => world.hasConversation,
     startSession: async (_key, isPerson) => {
       world.log.push(`start:${isPerson ? 'person' : 'bot'}`);
@@ -89,13 +86,6 @@ describe('a kept message of a person', () => {
     assert.equal(await getOutcome(deliver({ requestId: 'r1', sentAtMs: 5 })), 'over');
     assert.deepEqual(world.log, ['start:person', 'person:hello:5', 'settle:r1:forwarded']);
     assert.equal(getDeliveredCount(), 1);
-  });
-
-  it('goes to Claude as well when the topic was taken over there', async () => {
-    const { world, deliver } = createWorld();
-    world.isOnOpenCode = false;
-    assert.equal(await getOutcome(deliver({})), 'over');
-    assert.deepEqual(world.log, ['start:person', 'person:hello:now', 'settle:none:forwarded']);
   });
 
   it('is answered «no agent» once the conversation is gone, and its request closes', async () => {
@@ -190,6 +180,27 @@ describe('a kept prompt of the bot', () => {
     world.post = async (write) => { write.onDelivered(); return { ok: true, isHeld: true }; };
     assert.equal(await getOutcome(deliver({ kind: 'prompt' })), 'over');
     assert.equal(getDeliveredCount(), 1);
+  });
+
+  it('has the agent up in the word of whoever is behind it', async () => {
+    const { world, deliver } = createWorld();
+    world.openRequests = [{ id: 'r1' }];
+    for (const kind of ['update', 'request', 'scheduler', 'prompt', 'lostWork'] as const) await deliver({ kind, requestId: 'r1' });
+    assert.deepEqual(world.log.filter((line) => line.startsWith('start')), ['start:person', 'start:person', 'start:bot', 'start:bot', 'start:bot']);
+  });
+
+  it('says why it stays when its agent went away after the start and does not come back', async () => {
+    const { world, deliver } = createWorld();
+    world.post = () => Promise.resolve({ ok: false, reason: 'start-failed' });
+    assert.equal(await getOutcome(deliver({ kind: 'prompt' })), 'OpenCode: the agent did not start');
+  });
+
+  it('stays without a word in a topic the bot must not touch now', async () => {
+    const { world, deliver } = createWorld();
+    world.post = () => Promise.resolve({ ok: false, reason: 'not-served' });
+    assert.deepEqual(await deliver({ kind: 'prompt' }), { isOver: false });
+    world.start = { isUp: false, isHopeless: false, text: '' };
+    assert.deepEqual(await deliver({ kind: 'person' }), { isOver: false });
   });
 
   it('waits for a start that fails, and is over in a topic that has no agent to start', async () => {

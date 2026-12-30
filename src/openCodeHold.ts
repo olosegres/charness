@@ -18,6 +18,7 @@ import { AgentBackendNoticeError, AgentBackendUnavailableError } from './adapter
 import { checkIsTelegramKey } from './connectors/telegram/sessionKeyCodec';
 import { t } from './i18n';
 import { keyToString, type SessionKey } from './sessionKey';
+import { getErrorText } from './utils/errorText';
 import type { LimitHeldPromptQueue } from './utils/limitHeldPromptQueue';
 import type { OpenCodeHeldPrompt } from './utils/limitHeldPrompts';
 
@@ -100,8 +101,8 @@ export interface OpenCodeHold {
   getCommandRefusal: (key: SessionKey) => string | null;
   /** {@link getCommandRefusal} of a command for all topics. */
   getCommandRefusalForAll: () => string | null;
-  /** The conversation ends, and its people's messages with it: they are kept no more. The requests they belong to, and whether there were any. */
-  dropPersonPrompts: (key: SessionKey) => { isAnyDropped: boolean; requestIds: string[] };
+  /** The conversation ends, and its people's messages with it: they are kept no more. Whether there were any. */
+  dropPersonPrompts: (key: SessionKey) => boolean;
 }
 
 export const openCodeNotSwitching: OpenCodeHoldView = { isSwitching: false, failure: null, untriedKeys: [] };
@@ -110,7 +111,7 @@ const noSpaceErrorCode = 'ENOSPC';
 
 /** @description What a failure is called in a line of the topic, without a full stop. How a server failed to start stays in the log. */
 export function getOpenCodeFailureReason(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = getErrorText(error);
   // Also as the cause of a server that does not start.
   if ((error instanceof Error && 'code' in error && error.code === noSpaceErrorCode) || message.includes(noSpaceErrorCode)) return t('openCodeSwitch.noSpaceReason');
   if (error instanceof AgentBackendUnavailableError && !(error instanceof AgentBackendNoticeError)) return t('openCodeSwitch.serverDownReason');
@@ -335,7 +336,7 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     dropPersonPrompts: (key) => {
       const dropped = ports.queue.listOpenCodePrompts(key).filter(({ kind }) => kind === 'person');
       for (const { id } of dropped) ports.queue.removeOpenCodePrompt(key, id);
-      return { isAnyDropped: dropped.length > 0, requestIds: dropped.flatMap(({ requestId }) => requestId ?? []) };
+      return dropped.length > 0;
     },
   };
 }
