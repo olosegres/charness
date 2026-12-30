@@ -18,6 +18,7 @@ import {
   listQuestionsToWithdraw,
   type QuestionWithdrawClock,
 } from '../../../utils/questionWithdrawPlan';
+import { telegramUpdateRetentionMs } from '../waitingUpdates';
 import type { createOpenQuestions } from './openQuestions';
 
 /**
@@ -38,7 +39,7 @@ export interface QuestionWithdrawalPorts
     ReturnType<typeof createOpenQuestions>,
     'withdrawQuestions' | 'showDueWithdrawals' | 'listUntoldWithdrawnQuestions' | 'takeUntoldWithdrawnQuestions' | 'settleWithdrawnNote'
   > {
-  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getPersonWroteBesideQuestionsAt' | 'startQuestionWithdrawal'>;
+  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getPersonWroteBesideQuestionsAt' | 'getPersonWordsMissedAt' | 'getWordsMissedTill' | 'noteWordsMissedTill' | 'startQuestionWithdrawal'>;
   /** The conversation of a saved key when this instance serves it. */
   getServedConversationKey: (keyString: string) => SessionKey | null;
   /** The hours after which a topic's unanswered question is withdrawn (`0` = never), read afresh. */
@@ -70,6 +71,8 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
   let lastTickAt: number | null = null;
   /** What people wrote while the bot or its server stood still, or Telegram was not heard, has been taken in; asked again only after the next such time. */
   let isCaughtUp = false;
+  /** The last look at which everything had been taken in. */
+  let caughtUpAt: number | null = null;
   /** The last look at which it stood still or did not hear. */
   let standstillSeenAt = 0;
   let countedSince = 0;
@@ -131,6 +134,8 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
         language: readReplyLanguage(key),
         personWroteAt: getState().getPersonWroteBesideQuestionsAt(key),
         wordsKnownSinceMs: countedSince,
+        wordsMissedTillMs: getState().getWordsMissedTill(),
+        personWordsMissedAt: getState().getPersonWordsMissedAt(key),
       }));
     } catch (error) {
       await ports.settleWithdrawnNote(key, false);
@@ -202,7 +207,11 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
       return;
     }
     isCaughtUp ||= checkHasHeardSince(standstillSeenAt);
-    if (isSweeping || !isCaughtUp) return;
+    if (!isCaughtUp) return;
+    // Telegram has dropped a part of what people wrote in a longer time.
+    if (caughtUpAt !== null && lastTickAt - caughtUpAt > telegramUpdateRetentionMs) getState().noteWordsMissedTill(lastTickAt);
+    caughtUpAt = lastTickAt;
+    if (isSweeping) return;
     isSweeping = true;
     try {
       await showDueWithdrawals();

@@ -231,6 +231,11 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     return [...getOpenRecords(key), ...getWithdrawnRecords(key)];
   }
 
+  /** @description Whether a message shows a question of `key` that can still be answered, an open or a withdrawn one. */
+  function checkIsQuestionMessage(key: SessionKey, messageId: number): boolean {
+    return listAnswerableRecords(key).some((record) => checkIsOpenQuestionMessage(record, messageId));
+  }
+
   /** Saved on disk before it returns: a question must not be asked, or answered, twice because the bot died a moment later. */
   async function saveRecords(key: SessionKey, records: readonly OpenQuestionRecord[]): Promise<void> {
     await getState().setOpenQuestions(key, records);
@@ -1163,6 +1168,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     handleQuestionAsked,
     forgetQuestionsEndedUnopened,
     checkIsQuestionInWork,
+    checkIsQuestionMessage,
     registerOpenQuestionCallbacks,
     answerOpenQuestionByReply,
     answerOpenQuestionByPlainWords,

@@ -154,7 +154,7 @@ describe('StateStore set-aside question collection', () => {
       await store.updateQuestions(threadA, { open: [], withdrawn: [] });
       await store.flush();
       const saved: unknown = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
-      for (const field of ['setAsideQuestions', 'withdrawnQuestions', 'questionPersonWroteAt']) assert.ok(typeof saved === 'object' && saved !== null && !(field in saved), field);
+      for (const field of ['setAsideQuestions', 'withdrawnQuestions', 'questionPersonWroteAt', 'questionPersonWordsMissedAt']) assert.ok(typeof saved === 'object' && saved !== null && !(field in saved), field);
     });
 
     it('when a person last wrote is kept over a reload while there is a question, the latest word whatever order they come in; without one nothing is kept', async () => {
@@ -168,6 +168,19 @@ describe('StateStore set-aside question collection', () => {
       await store.flush();
       const reloaded = await createStore();
       assert.equal(reloaded.getPersonWroteBesideQuestionsAt(threadA), 9);
+    });
+
+    it('what the bot missed is kept over a reload: until when, and in a topic with a question that somebody wrote then', async () => {
+      const store = await createStore();
+      await store.setOpenQuestions(threadA, [createRecord('1', 10)]);
+      store.notePersonWordsMissed(threadA, 20);
+      store.notePersonWordsMissed(threadB, 20);
+      store.noteWordsMissedTill(30);
+      await store.flush();
+      const reloaded = await createStore();
+      assert.deepEqual([reloaded.getPersonWordsMissedAt(threadA), reloaded.getPersonWordsMissedAt(threadB), reloaded.getWordsMissedTill()], [20, undefined, 30]);
+      await reloaded.setOpenQuestions(threadA, []);
+      assert.equal(reloaded.getPersonWordsMissedAt(threadA), undefined, 'it goes with the last question');
     });
 
     it('the moment the time counts from is written once and kept over a reload', async () => {

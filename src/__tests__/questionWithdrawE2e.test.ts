@@ -11,6 +11,8 @@
  *   → a withdrawn question is asked again by its agent, nobody there: a new message with a pin, the old one points to it; it is withdrawn
  *     when its own time is up, and the note says that nobody wrote. Once somebody wrote, the note of the next one says that (V7)
  *   → the time runs out while the bot is off, and the person answered meanwhile: the answer is taken, nothing is withdrawn (V8)
+ *   → the bot is off for longer, and its start drops what waited: an answer given by a reply or a tap is taken all the same, and the note
+ *     about a question somebody wrote beside says that the words never arrived
  *   → a usage limit holds the note, a tap that was on its way takes the question out of it: the agent gets the answer and never the note
  *     (V10 before the agent was told, V11). Last: the one account stays marked as limited, and no bot wake lands on it
  *
@@ -40,7 +42,6 @@ import { keyToString } from '../sessionKey';
 import { createScheduleRecord } from '../scheduler/store';
 import type { OpenQuestionRecord, WithdrawnQuestionRecord } from '../types';
 import { neverWithdrawHours } from '../utils/questionWithdrawHours';
-import { formatHours } from '../utils/timeLengthText';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -57,7 +58,7 @@ import {
   writeInstanceSettingsFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { computeResetsAtIso, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { computeResetsAtIso, getStatePath, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -79,11 +80,17 @@ const questionSweepMs = 500;
 const withdrawHours = 24;
 const withdrawPeriodMs = withdrawHours * questionHourMs;
 
+/** Longer than a restart: the next start is a cold one. */
+const coldStartDowntimeMs = 2 * 3_600_000;
+
 const noteHead = '[Charness] Nobody answered in time';
-const nobodyWrote = 'Nobody has written in this topic since it was asked.';
-const someoneWrote = 'A person has written in this topic since it was asked';
+const nobodyWrote = 'Nobody has written or tapped in this topic since it was asked.';
+const someoneWrote = 'A person has written or tapped in this topic since it was asked';
 const answerHead = '[Answer to your question asked ';
-const withdrawnNote = enDict['agent.question_withdrawn_note'].replace('{time}', formatHours(withdrawHours, 'en'));
+/** The time that passed is named, not the setting: how long exactly depends on the sweep, whose period is longer than an hour of the setting here. */
+const [withdrawnNoteStart, withdrawnNoteEnd] = enDict['agent.question_withdrawn_note'].split('{time}');
+const checkIsWithdrawnNote = (note: string): boolean =>
+  note.startsWith(withdrawnNoteStart) && note.endsWith(withdrawnNoteEnd) && /^(24 hr|\d+ days?( \d+ hr)?)$/.test(note.slice(withdrawnNoteStart.length, note.length - withdrawnNoteEnd.length));
 const buildAnsweredNote = (answer: string): string => enDict['agent.question_answered_note'].replace('{answer}', answer);
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -152,8 +159,14 @@ async function waitForSleep(suspendedBefore: number): Promise<void> {
 }
 
 /** The question's message ends with `note`, without buttons and without its pin. */
-async function waitForEnding(message: FakeTelegramMessage, note: string): Promise<void> {
-  await agentTopic.waitForMessageText(`«${note}» under the question`, message, (text) => text.endsWith(`\n\n${note}`));
+function waitForEnding(message: FakeTelegramMessage, note: string): Promise<void> {
+  return waitForEndingLike(message, `«${note}»`, (candidate) => candidate === note);
+}
+
+const waitForWithdrawal = (message: FakeTelegramMessage): Promise<void> => waitForEndingLike(message, 'its withdrawal', checkIsWithdrawnNote);
+
+async function waitForEndingLike(message: FakeTelegramMessage, description: string, checkIsNote: (note: string) => boolean): Promise<void> {
+  await agentTopic.waitForMessageText(`${description} under the question`, message, (text) => checkIsNote(text.split('\n\n').at(-1) ?? ''));
   assert.equal(fakeTelegram.getMessage(message.message_id)?.reply_markup, undefined, 'its buttons are gone');
   await getCharness().waitFor('its pin to be released', replyTimeoutMs, () => !fakeTelegram.listPinnedMessageIds().includes(message.message_id));
 }
@@ -221,13 +234,12 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     assert.equal(getAgentPrompts(noteHead).length, 0);
 
     setWithdrawHours(withdrawHours);
-    await waitForEnding(second, withdrawnNote);
+    await waitForWithdrawal(second);
     await getCharness().waitFor('the note to wake the agent', agentTurnTimeoutMs, () => getNotes().length > 0);
 
     const [note] = getNotes();
     assert.ok(note.text.includes(`\n1. "${fakeAskSecondQuestion.question}" (1. ${fakeAskSecondQuestion.firstOptionLabel} 2. ${fakeAskSecondQuestion.secondOptionLabel}), asked `), note.text);
-    // How long exactly depends on the sweep, whose period is longer than an hour of the setting here.
-    assert.match(note.text, new RegExp(`, message id ${second.message_id}, (24 hr|1 day( \\d+ hr)?) without an answer\\. ${nobodyWrote}`));
+    assert.match(note.text, new RegExp(`, message id ${second.message_id}, (24 hr|1 day( \\d+ hr)?) without an answer\\. ${someoneWrote}`), 'the tap on the first question is a sign of somebody too');
     assert.ok(note.text.includes(`Answered before that: "${getFakeAskQuestionText(1)}" → "${fakeAskQuestion.shortOptionLabel}"`), note.text);
     assert.ok(note.text.endsWith('write to the user IN English.'), note.text);
     assert.notEqual(note.pid, getAgentPrompts('CALL-1')[0].pid, 'a new process read it: the conversation slept');
@@ -253,7 +265,7 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     const { message: first } = await askAndSleep('AGAIN-1', 'ask', 2);
     const notesBefore = getNotes().length;
     setWithdrawHours(withdrawHours);
-    await waitForEnding(first, withdrawnNote);
+    await waitForWithdrawal(first);
     await getCharness().waitFor('the note', agentTurnTimeoutMs, () => getNotes().length === notesBefore + 1);
 
     setWithdrawHours(neverWithdrawHours);
@@ -273,7 +285,7 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     const { message: again, record } = await waitForQuestion(getFakeAskQuestionText(2), first.message_id);
     await waitForEnding(first, enDict['agent.question_asked_again_note']);
     setWithdrawHours(withdrawHours);
-    await waitForEnding(again, withdrawnNote);
+    await waitForWithdrawal(again);
     assert.ok(Date.now() - record.askedAt >= withdrawPeriodMs, 'not before its own time was up');
     await getCharness().waitFor('the note about it', agentTurnTimeoutMs, () => getNotes().length === notesBefore + 2);
     for (const note of getNotes().slice(notesBefore)) assert.ok(note.text.includes(nobodyWrote), note.text);
@@ -285,7 +297,7 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     fakeTelegram.pushOperatorMessage(topicThreadId, 'WROTE-2 [fake:answer] something else');
     await getCharness().waitFor('the words to reach the agent', agentTurnTimeoutMs, () => getAgentPrompts('WROTE-2').length > 0);
     setWithdrawHours(withdrawHours);
-    await waitForEnding(third, withdrawnNote);
+    await waitForWithdrawal(third);
     await getCharness().waitFor('the note about the third', agentTurnTimeoutMs, () => getNotes().length === notesBefore + 3);
     assert.ok(getNotes()[notesBefore + 2].text.includes(someoneWrote), getNotes()[notesBefore + 2].text);
     setWithdrawHours(neverWithdrawHours);
@@ -311,13 +323,51 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     setWithdrawHours(neverWithdrawHours);
   });
 
+  it('the bot is off for hours, so its start drops what waited: a reply and a tap that answer are taken, any other word is not, and the note says so', async () => {
+    const { message: replied, record: repliedRecord } = await askAndSleep('LONG-1', 'ask', 5);
+    const { message: tapped, record: tappedRecord } = await askAndSleep('LONG-2', 'ask', 6);
+    const { message: ignored, record: ignoredRecord } = await askAndSleep('LONG-3', 'ask', 7);
+    const [notesBefore, answersBefore] = [getNotes().length, getAnswers().length];
+    await getCharness().stop();
+    // The heartbeat is two hours old: a cold start, which drops what waited, as Telegram does in this fake.
+    const persisted = readPersistedState(getLayout());
+    persisted.lastHeartbeatAt = Date.now() - coldStartDowntimeMs;
+    fs.writeFileSync(getStatePath(getLayout()), JSON.stringify(persisted));
+    fakeTelegram.isPendingDroppedByLaunch = true;
+    try {
+      setWithdrawHours(withdrawHours);
+      fakeTelegram.pushOperatorMessage(topicThreadId, '1', { replyToMessageId: replied.message_id });
+      fakeTelegram.pushCallback(tapped.message_id, `qs_${tappedRecord.id}_0`);
+      fakeTelegram.pushOperatorMessage(topicThreadId, 'LONG-4 I will look at it tomorrow');
+      await sleep(withdrawPeriodMs);
+      charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+      assert.match(getCharness().output, /dropPendingUpdates=true/);
+
+      await getCharness().waitFor('both answers to reach the agent', agentTurnTimeoutMs, () => getAnswers().length === answersBefore + 2);
+      for (const message of [replied, tapped]) await waitForEnding(message, buildAnsweredNote(fakeAskQuestion.shortOptionLabel));
+      await waitForWithdrawal(ignored);
+      await getCharness().waitFor('the note about the third', agentTurnTimeoutMs, () => getNotes().length > notesBefore);
+    } finally {
+      fakeTelegram.isPendingDroppedByLaunch = false;
+    }
+    const [note] = getNotes().slice(notesBefore);
+    assert.ok(note.text.includes(getFakeAskQuestionText(7)), note.text);
+    for (const variant of [5, 6]) assert.ok(!note.text.includes(getFakeAskQuestionText(variant)), note.text);
+    assert.ok(note.text.includes('and a person wrote or tapped in this topic then: that reached neither it nor you.'), note.text);
+    assert.ok(!note.text.includes(nobodyWrote), note.text);
+    const withdrawnIds = getWithdrawnQuestions().map(({ id }) => id);
+    assert.deepEqual([repliedRecord.id, tappedRecord.id, ignoredRecord.id].map((id) => withdrawnIds.includes(id)), [false, false, true]);
+    assert.deepEqual(getAgentPrompts('LONG-4'), [], 'the other message was dropped, as a cold start always did');
+    setWithdrawHours(neverWithdrawHours);
+  });
+
   it('a usage limit holds the note, the question is withdrawn on time all the same; a tap that was on its way answers it, and the agent never reads the note', async () => {
     const { message, record } = await askAndSleep('LIMIT-1', 'ask', 4);
     const [notesBefore, answersBefore] = [getNotes().length, getAnswers().length];
     fakeTelegram.pushOperatorMessage(topicThreadId, `LIMIT-2 [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(2)}] please carry on`);
     await getCharness().waitFor('the usage-limit wait to be armed', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[topicKey]?.kind === 'usageLimit');
     setWithdrawHours(withdrawHours);
-    await waitForEnding(message, withdrawnNote);
+    await waitForWithdrawal(message);
     await sleep(4 * questionSweepMs);
     assert.equal(getNotes().length, notesBefore, 'nothing is posted into the limit');
     // The question an earlier step left withdrawn is kept too; the agent knows of that one.

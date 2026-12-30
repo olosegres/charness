@@ -122,7 +122,7 @@ describe('the withdrawn questions that are kept', () => {
 
 describe('what the agent is told of a withdrawal', () => {
   const nowMs = askedAt + 24 * hourMs;
-  const context = { nowMs, hourMs, language: 'Deutsch', personWroteAt: undefined, wordsKnownSinceMs: 0 };
+  const context = { nowMs, hourMs, language: 'Deutsch', personWroteAt: undefined, wordsKnownSinceMs: 0, wordsMissedTillMs: undefined, personWordsMissedAt: undefined };
   const ending = [
     'This is a note from the bot, not a message from the user. What becomes of each question is for you to decide; it may not matter any more. Look through the conversation first, then choose:',
     '- Drop it: it no longer matters, or you can decide it safely yourself. Say in one line what you went with.',
@@ -135,7 +135,7 @@ describe('what the agent is told of a withdrawal', () => {
   it('the question with its options, when it was asked and where it stands, how long it stood open, that nobody wrote, and the three ways', () => {
     assert.deepEqual(buildWithdrawnNote([createWithdrawn('1')], context).split('\n'), [
       '[Charness] Nobody answered in time, so these questions of yours are withdrawn:',
-      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id 4312, 24 hr without an answer. Nobody has written in this topic since it was asked.',
+      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id 4312, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
       ...ending,
     ]);
   });
@@ -153,8 +153,8 @@ describe('what the agent is told of a withdrawal', () => {
     const earlier = createWithdrawn('1');
     const later = createWithdrawn('2', { questions: [region], askedAt: askedAt + 2 * hourMs });
     const listLines = (overrides: Partial<typeof context> | { personWroteAt: number }): string[] => buildWithdrawnNote([earlier, later], { ...context, ...overrides }).split('\n').slice(1, 3);
-    const someone = / A person has written in this topic since it was asked \(a message or a command\)\.$/;
-    const nobody = / Nobody has written in this topic since it was asked\.$/;
+    const someone = / A person has written or tapped in this topic since it was asked \(a message, a command or a button\)\.$/;
+    const nobody = / Nobody has written or tapped in this topic since it was asked\.$/;
 
     const between = listLines({ personWroteAt: askedAt + hourMs });
     assert.match(between[0], someone);
@@ -165,14 +165,30 @@ describe('what the agent is told of a withdrawal', () => {
     assert.match(unwatched[1], nobody);
   });
 
+  it('of a time whose messages the bot dropped it claims no silence, and says when somebody wrote then', () => {
+    const [earlier, later] = [createWithdrawn('1'), createWithdrawn('2', { questions: [region], askedAt: askedAt + 2 * hourMs })];
+    const listLines = (overrides: { personWroteAt?: number; personWordsMissedAt?: number; wordsKnownSinceMs?: number }): string[] =>
+      buildWithdrawnNote([earlier, later], { ...context, wordsMissedTillMs: askedAt + hourMs, ...overrides }).split('\n').slice(1, 3);
+    const nobody = 'Nobody has written or tapped in this topic since it was asked.';
+    const someone = 'A person has written or tapped in this topic since it was asked (a message, a command or a button).';
+    const off = 'The bot was off for a while since it was asked: what was written in this topic then reached neither it nor you.';
+    const offAndMissed = 'The bot was off for a while since it was asked, and a person wrote or tapped in this topic then: that reached neither it nor you.';
+    const getWords = (line: string): string => line.split(' without an answer. ')[1];
+
+    assert.deepEqual(listLines({}).map(getWords), [off, nobody], 'the later one was asked after that time');
+    assert.deepEqual(listLines({ personWordsMissedAt: askedAt + hourMs }).map(getWords), [offAndMissed, nobody]);
+    assert.deepEqual(listLines({ personWroteAt: askedAt + 3 * hourMs }).map(getWords), [`${someone} ${off}`, someone]);
+    assert.deepEqual(listLines({ wordsKnownSinceMs: askedAt + hourMs }).map(getWords), [off, nobody]);
+  });
+
   it('a half-answered call: its open questions, and the answer it had got; the numbers run on', () => {
     const halfAnswered = createWithdrawn('1', { questions: [region, database, size], answers: [['eu'], null, null] });
     const lines = buildWithdrawnNote([halfAnswered, createWithdrawn('2', { messageId: null, isPostUnconfirmed: true, isSubagent: true })], context).split('\n');
     assert.deepEqual(lines.slice(1, 5), [
-      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id 4312, 24 hr without an answer. Nobody has written in this topic since it was asked.',
+      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id 4312, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
       '2. "How big?" (1. S 2. L), asked in the same call and never shown to the user',
       '   Answered before that: "Region" → "eu"',
-      '3. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id unknown, asked by your sub-agent, 24 hr without an answer. Nobody has written in this topic since it was asked.',
+      '3. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id unknown, asked by your sub-agent, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
     ]);
   });
 
@@ -184,7 +200,7 @@ describe('what the agent is told of a withdrawal', () => {
 
 describe('a stored prompt that is the note', () => {
   const note = buildWithdrawnNote([createWithdrawn('1'), createWithdrawn('2', { questions: [region, size], answers: [['eu'], null] })],
-    { nowMs: askedAt + 25 * hourMs, hourMs, language: 'Português', personWroteAt: undefined, wordsKnownSinceMs: 0 });
+    { nowMs: askedAt + 25 * hourMs, hourMs, language: 'Português', personWroteAt: undefined, wordsKnownSinceMs: 0, wordsMissedTillMs: undefined, personWordsMissedAt: undefined });
 
   it('leaves nothing of it, and keeps what was written around it', () => {
     assert.equal(stripWithdrawnNote(note), '');

@@ -514,8 +514,8 @@ describe('a sweep that must not count', () => {
 });
 
 describe('a topic nobody writes in, and one somebody does', () => {
-  const nobody = /Nobody has written in this topic since it was asked\./;
-  const someone = /A person has written in this topic since it was asked/;
+  const nobody = /Nobody has written or tapped in this topic since it was asked\./;
+  const someone = /A person has written or tapped in this topic since it was asked/;
 
   it('a question asked again is withdrawn when its own time is up, like any other: whether to ask is the agent\'s decision', async () => {
     const first = await ask([database]);
@@ -562,8 +562,40 @@ describe('a topic nobody writes in, and one somebody does', () => {
     await store.setOpenQuestions(topic, [{ id: 'old', messageId: 50, questions: [database], answers: [null], lateFromIndex: 0, askedAt: startAt - hourMs, setAsideAt: startAt - hourMs }]);
     await pass(24 * hourMs);
     assert.equal(world.notes.length, 1);
-    assert.doesNotMatch(world.notes[0].text, /has written/);
+    assert.doesNotMatch(world.notes[0].text, /has written|was off/);
   });
+
+  it('what the bot missed while it was off is said, not taken for silence, also after a restart', async () => {
+    await ask([database]);
+    await ask([region], otherTopic);
+    await pass(5 * hourMs);
+    store.noteWordsMissedTill(Date.now());
+    store.notePersonWordsMissed(otherTopic, Date.now());
+    world.withdrawal.stop();
+    await restart();
+    world.withdrawal.start();
+    await world.withdrawal.sweep();
+    await pass(20 * hourMs);
+    await tick();
+    const getNote = (key: SessionKey): string => world.notes.find((note) => note.key === keyToString(key))?.text ?? '';
+    assert.match(getNote(topic), /The bot was off for a while since it was asked: /);
+    assert.match(getNote(otherTopic), /and a person wrote or tapped in this topic then/);
+    for (const note of world.notes) assert.doesNotMatch(note.text, nobody);
+  });
+
+  for (const [stoodStillFor, isMissed] of [[23, false], [25, true]] as const) {
+    it(`the server slept ${stoodStillFor} hours: Telegram keeps what people write for a day, so ${isMissed ? 'some of it may be lost' : 'all of it came in'}`, async () => {
+      world.hours = 30;
+      await ask([database]);
+      await tick();
+      mock.timers.setTime(Date.now() + stoodStillFor * hourMs);
+      await world.withdrawal.sweep();
+      await tick();
+      await pass(30 * hourMs - (Date.now() - startAt));
+      await tick();
+      assert.match(world.notes[0].text, isMissed ? /The bot was off for a while since it was asked: / : nobody);
+    });
+  }
 
   it('several withdrawn one after another while the note waits: one note, one wake', async () => {
     world.isNoteHeld = true;

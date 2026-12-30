@@ -375,25 +375,32 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
 **Scenarios.** Nobody answers for 24 hours: the question's buttons and pin go, «⌛ 24 hr without an answer — the question is withdrawn. You can still
 answer: reply to this message» comes under it, and the agent, woken if it sleeps, reads one note and decides: ask again, drop it, or take the answer from
 what the owner wrote. Who replies to the withdrawn question after that still answers it. Whether to ask an owner who is
-away for a week again is the agent's decision: the note tells it that nobody wrote, and a question asked again is withdrawn like any other.
+away for a week again is the agent's decision: the note tells it that nobody was there, and a question asked again is withdrawn like any other. The bot was
+off for hours and the owner replied to the question or tapped it meanwhile: the answer counts; of anything else written then the agent is told that it never arrived.
 
 `utils/questionWithdrawPlan.ts` holds the rules and the note's words, `openQuestions.ts` what happens to a question (in its queue), this module the clock:
 
 - **One sweep** a minute (`questionSweepMs`), wall clock, the setting read afresh (`readQuestionWithdrawHours`), no timer per question. ONE conversation a sweep, the
   longest overdue first; with its first due question go those due within a tenth of the period, an hour at most: one note, one wake.
-- **A sweep that comes more than five periods after the last one withdraws nothing**, nor does any after it until the updates that waited are handled: a boot, a
-  downtime and a suspended server take in what people wrote first.
+- **What people wrote comes first.** A look that comes more than five periods after the last one (a boot, a suspended server), or while Telegram was not heard for three
+  minutes, withdraws nothing, nor does any after it until a `getUpdates` SENT since then was answered and what it brought is handled (`firstUpdateBatchNote.ts`
+  `checkHasHeardSince`, `checkIsHearing`): the poll that was open before a sleep may hang for minutes and says nothing.
+- **A start after more than a minute drops the waiting updates**: the answers among them are taken first (`waitingUpdates.ts`). The rest is noted, `questionWordsMissedTill` for all and
+  `questionPersonWordsMissedAt` for a topic with questions where somebody the bot listens to wrote or tapped, and the note then says that instead of «nobody». A standstill
+  of over 24 hours counts too: Telegram keeps updates no longer.
 - **The time counts** from `countedFrom` — the notification of the question, a later question of a call from its own; an answer no session took starts it
   anew —, never from before `questionWithdrawSince`, the first start of a version that withdraws. One whose pin is still owed (`pinDue: 'notifying'`) is never due.
 - **The bot has no rule about who is there**: every question goes when its time is up. The agent gets the facts instead: how long the question stood open, and
-  whether a person wrote in the topic since it was asked (`questionPersonWroteAt`, noted by `noteAcceptedUpdate` in `bot.ts` behind both gates, by the time the
-  message was sent, only while the topic has questions; a tap is no word). Of a question older than `questionWithdrawSince` silence is not claimed.
+  whether a person wrote or tapped in the topic since it was asked (`questionPersonWroteAt`, noted by `noteAcceptedUpdate` in `bot.ts` behind both gates, by the time the
+  message was sent, a tap by the time it came, only while the topic has questions). Of a question older than `questionWithdrawSince` silence is not claimed.
 - **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` in ONE save (`updateQuestions`) → the message is edited
-  and unpinned (`isMessageDue` until then: the next start does it) → the note. A failed edit changes nothing else. A question whose answer is on its way is left,
+  and unpinned (`isMessageDue` until Telegram took both, or said that the message is gone: every sweep tries again) → the note, which waits for neither. The message and the note
+  name the time that passed (`getWithdrawnWaitHours`), not the setting. A question whose answer is on its way is left,
   and so is the whole conversation while its agent is being told to go on after another question. An agent that was never told of a question which is withdrawn by
   then reads that (`QuestionOver` `withdrawn`), and the question is not asked anew.
 - **The note** is a post of the bot like the lost-work note (`createSessionPostDeps('bot')`: the wake queue, no request, no turn cut off). It is worded at the write from
-  what is still untold (`isAgentTold`), so an answer that comes while it waits drops out of it, and nothing left means no note. A usage limit, a pause, `/sleep` or an
+  what is still untold (`isAgentTold`), so an answer that comes while it waits drops out of it, and nothing left means no note. `tellingFromIndex` marks one being handed over: a
+  bot that stopped there leaves it to the next one. A usage limit, a pause, `/sleep` or an
   OpenCode that is not ready holds it WITHOUT a copy; the sweep posts it afterwards. A write that failed leaves the questions untold; the next try waits for a
   running agent.
 - **A withdrawn question** (the newest five are kept) is no open one: the ❓, the cap of five and «asked again» never read it. A reply, a button that was on its way,

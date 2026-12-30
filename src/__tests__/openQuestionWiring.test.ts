@@ -152,8 +152,10 @@ test('the withdrawal: started once the wake queue is open, stopped with the bot;
   const started = botSource.indexOf('questionWithdrawal.start();');
   assert.ok(opened !== -1 && started > opened && started < botSource.indexOf('void openCodeHold.openAll();', opened));
   assert.match(botSource, /cleanupTimers: \(\) => \{[^]*?questionWithdrawal\.stop\(\);/);
-  // Every message and command of a person goes through one of the two gates, also a typed time of a settings screen; a tap is no word.
-  assert.match(getFunctionBody('noteAcceptedUpdate'), /if \(ctx\.message\) state\.notePersonWroteBesideQuestions\(key, ctx\.message\.date \* 1000\);/);
+  // Every message, command and tap of a person goes through one of the two gates, also a typed time of a settings screen.
+  const accepted = getFunctionBody('noteAcceptedUpdate');
+  assert.match(accepted, /if \(ctx\.message\) state\.notePersonWroteBesideQuestions\(key, ctx\.message\.date \* 1000\);/);
+  assert.match(accepted, /else if \(ctx\.callbackQuery\) state\.notePersonWroteBesideQuestions\(key, Date\.now\(\)\);/, 'a tap says no time of its own');
   assert.match(getFunctionBody('authoriseContext'), /noteAcceptedUpdate\(ctx, key\);\s*return key;/);
   assert.match(getFunctionBody('authoriseTopicSpeaker'), /noteAcceptedUpdate\(ctx, groupSpeaker\.key\);/);
   assert.match(getFunctionBody('restoreOpenQuestions'), /Object\.keys\(state\.getWithdrawnQuestions\(\)\)/, 'a conversation released while the bot was down drops its withdrawn questions too');
@@ -184,6 +186,17 @@ test('the withdrawal reads the bot as it is: what Telegram brought and the queue
   assert.ok(questions.includes('unpinMessage: tryUnpinMessage,'), 'a pin that did not come off for now is told apart');
   const hours = 'hourMs: ENV.testTimings.questionHourMs ?? questionHourMs,';
   assert.ok(ports.includes(hours) && questions.includes(hours), 'the message and the note count the same hours');
+});
+
+test('a cold start takes the answers that waited like live ones, notes what it drops, and only then drops it', () => {
+  const start = getFunctionBody('handleUpdatesThatWaitedForColdStart');
+  assert.match(start, /checkIsQuestionMessage,/);
+  assert.match(start, /for \(const update of answers\) await bot\.handleUpdate\(update\);/, 'authorisation, roles, voice and the wording are the live path\'s');
+  assert.match(start, /state\.noteWordsMissedTill\(Date\.now\(\)\);/);
+  assert.match(start, /if \(await checkIsSpeakerInTopic\(keyToString\(key\), senderId\)\) state\.notePersonWordsMissed\(key, Date\.now\(\)\);/, 'nobody the bot does not listen to counts');
+  const called = botSource.indexOf('await handleUpdatesThatWaitedForColdStart();');
+  assert.ok(called !== -1 && called < botSource.indexOf('drop_pending_updates: bootMode.dropPendingUpdates'));
+  assert.match(botSource, /if \(bootMode\.dropPendingUpdates\) \{\s*try \{\s*await handleUpdatesThatWaitedForColdStart\(\);/);
 });
 
 test('/question_wait is a registered, listed command wired to the one reader of the setting', () => {
