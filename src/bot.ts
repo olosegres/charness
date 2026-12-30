@@ -49,7 +49,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
+import type { AgentAdapter, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import { createMidTurnPlainText } from './utils/midTurnPlainText';
 import type { PlatformId, SessionKey } from './sessionKey';
@@ -73,14 +73,10 @@ import {
   buildClosedQuestionForms,
   buildQuestionBodyLines,
   buildQuestionBodyLinesPlain,
-  recordAnswerAndAdvance,
-  migratePendingQuestionState,
-  getQuestionReplyRoute,
   type QuestionClosing,
   type QuestionEnd,
 } from './openCodeQuestionFlow';
-import { checkShouldRepostPendingQuestion } from './pendingQuestionRepost';
-import { createQuestionSetAside } from './connectors/telegram/commands/questionSetAside';
+import { createQuestionSetAside, type QuestionPostOutcome } from './connectors/telegram/commands/questionSetAside';
 import { createToolRequests, type ToolRequestTextOutcome } from './connectors/telegram/commands/toolRequests';
 import { createWebSearchConsent } from './connectors/telegram/commands/webSearchConsent';
 import { resolveQuestionWait } from './utils/questionWaitPlan';
@@ -234,13 +230,11 @@ import {
   checkHasLeftGroup,
   getDisplayName,
   getTelegramMessageContext,
-  getTelegramTalkerContext,
   getTopicCreationName,
   type TelegramMessageAccess,
 } from './connectors/telegram/inbound';
 import { createRecentWriters, createSeenSenders, type SeenPerson } from './topicTalkerMemory';
 import { checkIsTalkerCallback } from './utils/talkerAccess';
-import { getAnswerWithAttribution } from './utils/authorMark';
 import { formatPersonLabel } from './utils/personLabel';
 import { createTelegramConnectorOutbound } from './connectors/telegram/outbound';
 import { createCommandRouter, type CommandRegistrationOptions } from './platform/commandRouter';
@@ -518,7 +512,7 @@ import {
 import { checkIsBotMcpToolName, schedulerMcpServerName } from './scheduler/injection';
 import { runSessionBootPhase, startSchedulerMcpForBoot } from './scheduler/mcpBoot';
 import { RequestLedger } from './requests/requestLedger';
-import { answerRequest } from './requests/answerRequest';
+import { answerRequest, getProgressAnswerPatch } from './requests/answerRequest';
 import { TodoStore, getTodosDir } from './todos/store';
 import { createTodoRegistry, type TodoReadArgs, type TodoRegistry } from './todos/registry';
 import type { TodoUpdateArgs } from './todos/merge';
@@ -604,13 +598,12 @@ import type { OpenCodeChoice } from './topicChoices';
 import { checkIsOpenCodeAccountMetered, checkIsOpenCodeProfileSignedIn, checkIsOpenCodeStoreLoginBeingAdded, createOpenCodeWorkerAccounts, getOpenCodeAccountKey, getOpenCodeDefaultDataHome, getOpenCodeAccountLabel, getOpenCodeAccountName, getOpenCodeProfile, getOpenCodeStoreAccountLabel, listOpenCodeProfiles, openCodeStoreAccountId, setOpenCodeAccountLabelReader, setOpenCodeStoreLabelsReader, type OpenCodeAccount, type OpenCodeProfile } from './utils/openCodeProfiles';
 import { getOpenCodeProviderName, type OpenCodeProviderCatalog } from './utils/openCodeProviderCatalog';
 import type { BotCore, CommandContext, ThreadMessageDeletion, ThreadMessageEdit, TopicSpeaker } from './connectors/telegram/commands/botCore';
-import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
+import { buildKeyboardExtra } from './connectors/telegram/questionKeyboards';
 import { createClaudeMode, getClaudeBackendLabel } from './connectors/telegram/commands/claudeMode';
 import { createDisplayModes, formatTopicView } from './connectors/telegram/commands/displayModes';
 import { createReminders, type ReminderWizardSession } from './connectors/telegram/commands/reminders';
 import { createClaudeAgentPicker } from './connectors/telegram/commands/claudeAgentPicker';
 import { checkIsConnectMenuWaiting, createModelProviders, defaultConnectProviderId, endWaitingConnectMenus, getWaitingStoreMenuProviders, takeConnectMenuMessages, type ConnectMethodSnapshot, type PendingProviderConnect } from './connectors/telegram/commands/modelProviders';
-import { answerCallbackWithFittedText, answerCallbackWithWholeText } from './connectors/telegram/commands/callbackToast';
 import { createCompaction, type ThreadContextReading } from './connectors/telegram/commands/compaction';
 import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClaudeLastModelCallAtMsSync } from './utils/claudeRuntimeInfo';
 import { createAutoContinueLimits, appendAutoContinueLimitsHint } from './connectors/telegram/commands/autoContinueLimits';
@@ -2187,7 +2180,6 @@ interface ThinkingCoalesceState {
 
 const threadMessageStates = new Map<string, ThreadMessageState>();
 const outputQueues = new Map<string, OutputQueueState>();
-const pendingQuestions = new Map<string, PendingQuestionState>();
 /**
  * @description Per-thread id of the question message currently PINNED in the
  * topic (in-memory only). A pinned message pierces a MUTED topic, so pinning the
@@ -2477,103 +2469,10 @@ function checkIsOutputMessageOpen(key: SessionKey): boolean {
 }
 
 /**
- * @description Register/replace a thread's pending interactive question in BOTH
- * the in-memory `pendingQuestions` map and the persisted store, so a restart
- * can restore it (the in-memory map is otherwise lost — see `state.ts`). Single
- * choke point for every `pendingQuestions.set(...)` / `messageId` patch so the
- * two copies never drift. The store write is debounced + fire-and-forget; the
- * in-memory set is what the live button handlers read, so it must be synchronous.
- */
-function setPendingQuestion(key: SessionKey, value: PendingQuestionState): void {
-  pendingQuestions.set(keyToString(key), value);
-  topicIndicator.requestRefresh(key);
-  state.setPendingQuestion(key, value).catch(e =>
-    console.error('[pendingQuestion] persist failed:', e),
-  );
-}
-
-/**
- * @description The ONE place a thread's pending interactive question is removed: from the in-memory map, the persisted store
- * and the re-post and set-aside-timer bookkeeping, so memory and disk stay in lockstep. Everything it does is STARTED in the
- * same tick, in order — the saved-state clear and the pin step queue behind whatever else touches them — so a question the
- * agent asks right after cannot be wiped by a removal that is still finishing: its own writes queue after this one's.
- *
- * `isPinKept`: the bot SET the question aside, so its pin stays — it belongs to the set-aside record now. The map entry that
- * tracks «the pinned question» is dropped WITHOUT unpinning, so the pin of the question the agent asks next neither retires it
- * nor counts as a re-pin (which is silent); taken under the pin lock, after any pin of this question still in flight. Otherwise
- * the pin is released. Resolves once the saved state and the pin step are done.
- */
-function dropPendingQuestion(key: SessionKey, options: { isPinKept: boolean }): Promise<void> {
-  const kStr = keyToString(key);
-  let pinStep: Promise<void>;
-  if (options.isPinKept) {
-    pinStep = questionPinLock.withLock(kStr, async () => {
-      questionPinnedMessageId.delete(kStr);
-    });
-  } else {
-    // Post-restart OpenCode: the in-memory pin map was lost on restart but the
-    // question message is still pinned on Telegram (its id lives on the persisted
-    // `pendingQuestions` entry). Seed the map from it so the unpin below finds the
-    // id — deterministic, with no reliance on sync execution order against the
-    // `delete` that follows. The live case is a no-op (the map already holds the
-    // id; `has` is true).
-    const pending = pendingQuestions.get(kStr);
-    if (pending?.messageId != null && !questionPinnedMessageId.has(kStr)) {
-      questionPinnedMessageId.set(kStr, pending.messageId);
-    }
-    pinStep = unpinThreadQuestion(key);
-  }
-  pendingQuestions.delete(kStr);
-  topicIndicator.requestRefresh(key);
-  const savedStateStep = state.clearPendingQuestion(key).catch(e =>
-    console.error('[pendingQuestion] clear failed:', e),
-  );
-  clearQuestionRepostState(key);
-  clearQuestionSetAsideTimer(key);
-  // What a tool server asked meanwhile stood in line behind it.
-  toolRequests.handleQuestionDropped(key);
-  return Promise.all([pinStep, savedStateStep]).then(() => undefined);
-}
-
-/** @description Drop a thread's pending question and release its pin ({@link dropPendingQuestion}); not awaited. */
-function clearPendingQuestion(key: SessionKey): void {
-  void dropPendingQuestion(key, { isPinKept: false });
-}
-
-// ── keep a pending question at the bottom of its topic (plan S3) ──
-
-/**
- * @description Per-thread bookkeeping for the "keep the question at the bottom"
- * re-post (S3). `wasLastSendTheQuestion` is the loop guard: true right after the
- * question is (re-)posted, flipped false by {@link onThreadActivityWhileQuestionPending}
- * as soon as anything else is sent below it. `repostTimer` debounces a burst of
- * output into ONE re-post.
- */
-interface QuestionRepostState {
-  wasLastSendTheQuestion: boolean;
-  repostTimer: NodeJS.Timeout | null;
-  /**
-   * True while {@link postPendingQuestionAt} is between starting its send and
-   * storing the new `messageId`. The re-post path must not run in that window:
-   * it would read the PREVIOUS question's `messageId` and delete the wrong
-   * message (live race 2026-06-10 — answered-Q1 "✅" deleted, Q2 duplicated).
-   */
-  isPostInFlight: boolean;
-}
-
-const questionRepostStates = new Map<string, QuestionRepostState>();
-
-/**
- * Per-thread serial queues for QUESTION-LIFECYCLE transitions (initial post,
- * re-post-to-bottom, answer→advance→post-next). Each transition spans several
- * awaited sends through the rate-limited send queue, so two transitions
- * running concurrently interleave across SECONDS — live race 2026-06-10: a
- * re-post armed by output below the question executed its delete AFTER the
- * user had already answered, removing the message the answer path was about
- * to ✅-edit ("message to edit not found") and orphaning/duplicating posts.
- * Serializing the transitions makes each one see the other's COMPLETED state.
- * Entries are tiny (an idle queue holds one resolved promise) and bounded by
- * the number of topics, so they are never evicted.
+ * Per-thread serial queues for everything about the agent's questions: the ask (record, post, pin, the word to the agent), an answer,
+ * the close, a re-post. Each spans several awaited sends through the rate-limited send queue, so two of them running at once would
+ * interleave across SECONDS and edit or pin a message the other has just replaced. In line, each sees the other's COMPLETED state.
+ * Entries are tiny (an idle queue holds one resolved promise) and bounded by the number of topics, so they are never evicted.
  */
 const questionLifecycleQueues = new Map<string, SerialQueue>();
 
@@ -2585,132 +2484,6 @@ function runQuestionLifecycleOp<T>(key: SessionKey, op: () => Promise<T>): Promi
     questionLifecycleQueues.set(kStr, queue);
   }
   return queue.run(op);
-}
-
-/**
- * Debounce window for the S3 re-post: a busy sub-agent streams many chunks back
- * to back; collapse the whole burst into a single delete+re-post of the
- * question instead of thrashing it per chunk.
- */
-const questionRepostDebounceMs = 1_200;
-
-function getQuestionRepostState(key: SessionKey): QuestionRepostState {
-  const kStr = keyToString(key);
-  let s = questionRepostStates.get(kStr);
-  if (!s) {
-    s = { wasLastSendTheQuestion: false, repostTimer: null, isPostInFlight: false };
-    questionRepostStates.set(kStr, s);
-  }
-  return s;
-}
-
-function clearQuestionRepostState(key: SessionKey): void {
-  const s = questionRepostStates.get(keyToString(key));
-  if (s?.repostTimer) clearTimeout(s.repostTimer);
-  questionRepostStates.delete(keyToString(key));
-}
-
-/**
- * @description Record that the question message itself was just (re-)posted —
- * so the next {@link onThreadActivityWhileQuestionPending} knows the question is
- * currently at the bottom and must NOT re-post in reaction to its own send (the
- * loop guard). Called by {@link postPendingQuestionAt} after a successful send.
- */
-function markQuestionMessageSent(key: SessionKey, _messageId: number): void {
-  const s = getQuestionRepostState(key);
-  s.wasLastSendTheQuestion = true;
-}
-
-/**
- * @description Hook called right after ANY non-question output is sent into a
- * topic (agent output, status frame, sub-agent/tool emit, api-retry notice).
- * If a question is pending and it is no longer the last message, schedule a
- * debounced re-post so the question returns to the bottom (S3). Cheap no-op when
- * no question is pending — safe to call from every emit handler.
- */
-function onThreadActivityWhileQuestionPending(key: SessionKey): void {
-  if (!pendingQuestions.has(keyToString(key))) return;
-  const s = getQuestionRepostState(key);
-  // Something other than the question just landed below it.
-  s.wasLastSendTheQuestion = false;
-  if (!checkShouldRepostPendingQuestion({
-    isQuestionPending: true,
-    wasLastSendTheQuestion: s.wasLastSendTheQuestion,
-    isQuestionPostInFlight: s.isPostInFlight,
-  })) {
-    return;
-  }
-  // Debounce: a burst of output re-posts the question ONCE, not per chunk.
-  if (s.repostTimer) clearTimeout(s.repostTimer);
-  s.repostTimer = setTimeout(() => {
-    s.repostTimer = null;
-    void withThreadLocale(key, () => repostPendingQuestionToBottom(key));
-  }, questionRepostDebounceMs);
-}
-
-/**
- * @description Re-post the current pending question as the newest thread message
- * (S3): send the current question again via {@link postPendingQuestionAt} (which
- * re-renders with S1 descriptions / S2 current index and re-owns `messageId`), then
- * end the old message. The ORIGINAL message of the question is its record: it is closed as «asked again
- * below» (text stays, buttons go) and never deleted. A copy that an earlier re-post made is only a duplicate of that record
- * and is deleted, so a question that waits through a long stream of output leaves two messages, not a pile. No-op if the
- * question was answered meanwhile, or if it is already the last message (the loop guard re-checked at
- * fire time, since the debounce window may have closed the gap).
- */
-async function repostPendingQuestionToBottom(key: SessionKey): Promise<void> {
-  // Serialized with the other lifecycle transitions; all guards re-read state
-  // INSIDE the critical section, since the world may have moved on between
-  // the debounce arming and this op's turn in the queue.
-  await runQuestionLifecycleOp(key, async () => {
-    const kStr = keyToString(key);
-    const pending = pendingQuestions.get(kStr);
-    if (!pending) return;
-    const s = getQuestionRepostState(key);
-    if (s.wasLastSendTheQuestion) return; // already at the bottom — nothing to do
-    // A post that started during the debounce window owns `messageId` —
-    // deleting based on the stale value would remove the previous (answered)
-    // question's message (the live 2026-06-10 race).
-    if (s.isPostInFlight) return;
-    const oldMessageId = pending.messageId;
-    const oldQuestion = pending.data.questions[pending.currentIndex];
-    // The first message of the question is its record. A state that predates the mark has none: the message found is the
-    // original then, which is never deleted.
-    if (oldMessageId !== null) pending.originalMessageId ??= oldMessageId;
-    await postPendingQuestionAt(key);
-    // The old message is touched only once there IS a copy below. A post that failed leaves the question where it was (its
-    // message id unchanged) and still answerable there.
-    const newMessageId = pendingQuestions.get(kStr)?.messageId ?? null;
-    if (oldMessageId === null || !oldQuestion || newMessageId === null || newMessageId === oldMessageId) return;
-    if (oldMessageId === pending.originalMessageId) {
-      // The original: it stays as the record of the question, saying where the live copy is.
-      await closeQuestionMessage(key, oldMessageId, oldQuestion, 'askedAgain');
-    } else {
-      // An earlier copy: the record already tells the question, so this one only duplicates it.
-      await deleteThreadMessage(key, oldMessageId);
-    }
-  });
-}
-
-/**
- * @description The topic's messages were deleted: the question that waits is posted again when its message went with them. Nobody would
- * see it any more, and the next «1» would answer it (TGC-108). The deleted message is no record: the new one takes its place.
- */
-async function showPendingQuestionAgainWhenGone(key: SessionKey): Promise<void> {
-  await runQuestionLifecycleOp(key, async () => {
-    const pending = pendingQuestions.get(keyToString(key));
-    const question = pending?.data.questions[pending.currentIndex];
-    if (!pending || pending.messageId === null || !question) return;
-    // Telegram has no call that asks for a message: an edit that changes nothing tells whether it is there.
-    const { html, plain } = buildQuestionTexts(question);
-    const probe = await editThreadMessageDetailed(key, pending.messageId, html, buildKeyboardExtra(buildPendingQuestionKeyboard(key, pending), { parse_mode: 'HTML' }), plain);
-    if (probe !== 'gone') return;
-    // A stop or the end of the question wait may have ended it during the check.
-    if (pendingQuestions.get(keyToString(key)) !== pending) return;
-    pending.messageId = null;
-    pending.originalMessageId = null;
-    await postPendingQuestionAt(key);
-  });
 }
 
 /**
@@ -2754,20 +2527,6 @@ async function editQuestionMessageWithNote(key: SessionKey, messageId: number, q
 async function closeQuestionMessage(key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd): Promise<boolean> {
   const note = withThreadLocale(key, () => (typeof ending === 'string' ? t(questionClosingNoteKeys[ending]) : t('agent.question_answered_note', { answer: ending.answer })));
   return editQuestionMessageWithNote(key, messageId, question, note);
-}
-
-/**
- * @description End a question message the bot holds no record of — a copy a restart left while its re-ask was being sent, an
- * older copy whose close Telegram refused — when somebody taps its buttons: its own text stays (`messageText`, as the tap
- * delivered it) and «not answered» takes the place of the buttons, so the question does not end with no result at all. Without
- * the text, or when the note does not fit under it, only the buttons come off. Resolves whether the message was changed at all
- * (the text edit or the removal of the buttons landed): when not, the buttons are still there and the next tap tries again.
- */
-async function closeOrphanQuestionMessage(key: SessionKey, messageId: number, messageText: string | null): Promise<boolean> {
-  const note = withThreadLocale(key, () => t(questionClosingNoteKeys.unanswered));
-  const closedText = messageText === null ? null : `${messageText}\n\n${note}`;
-  const isEdited = closedText !== null && closedText.length <= MAX_MESSAGE_LEN && await editThreadMessage(key, messageId, closedText);
-  return isEdited || editThreadKeyboard(key, messageId, null, 'reask');
 }
 
 // ── auto-retry after a provider-side API error (plan S4/S5/S6) ──
@@ -2934,12 +2693,12 @@ async function listDeadOpenCodeAccounts(): Promise<Array<string | null>> {
   return dead.flat();
 }
 
-/** What keeps the bot from restarting onto OpenCode 2: what holds an update back, and a question an agent waits with. */
+/** What keeps the bot from restarting onto OpenCode 2: what holds an update back, and a tool server's request an agent waits with. */
 function readOpenCodeSwitchBusy(): OpenCodeSwitchBusy | null {
   const topics = getServedBindings().map(({ key }) => key).filter((key) => {
     const adapter = getThreadAdapter(key);
     const isWorking = adapter.checkIsWorking ? adapter.checkIsWorking(key) : adapter.checkIsBusy?.(key) === true;
-    return isWorking || adapter.checkHasUnconsumedInput?.(key) === true || pendingQuestions.has(keyToString(key)) || toolRequests.checkHasHeldQuestion(key) || toolRequests.checkHasToolRequest(key);
+    return isWorking || adapter.checkHasUnconsumedInput?.(key) === true || toolRequests.checkHasToolRequest(key);
   });
   return topics.length === 0 && getBotIdleVerdict(true).isIdle ? null : { topics };
 }
@@ -3256,10 +3015,6 @@ function armApiRetryTimer(key: SessionKey, arming: ApiRetryArming): void {
   // One armed timer per thread: a still-pending one it replaces must not fire as well.
   const previousTimer = apiRetryTimers.get(keyToString(key))?.timer;
   if (previousTimer) clearTimeout(previousTimer);
-
-  // S3: the notice landed below any pending question — bring it back to the
-  // bottom (debounced; no-op when no question is pending).
-  onThreadActivityWhileQuestionPending(key);
 
   topicIndicator.requestRefresh(key);
   void state
@@ -5057,10 +4812,7 @@ async function handleSendError(key: SessionKey, err: unknown): Promise<void> {
  *
  * Used after a `forum_topic_deleted` event or a 400-thread-not-found
  * cleanup. Does NOT touch state.json bindings/agents/messages — the caller
- * already removed those. The ONE persisted thing cleared here is the pending
- * question (`clearPendingQuestion`): leaving it on disk after the binding is
- * gone would orphan an unreachable entry that boot-restore would just drop
- * anyway, so we release it eagerly to keep `state.json` clean.
+ * already removed those.
  */
 function clearInMemoryThreadState(key: SessionKey): void {
   const k = keyToString(key);
@@ -5079,7 +4831,7 @@ function clearInMemoryThreadState(key: SessionKey): void {
   threadMessageStates.delete(k);
   outputQueues.delete(k);
   toolRequests.endRequests(key);
-  clearPendingQuestion(key);
+  void unpinThreadQuestion(key);
   // The thread is going away (/unbind, topic deleted) → cancel any pending
   // API-error retry silently; there's nothing left to resume into.
   openCodeAccountRemovals.forgetCutWork(key);
@@ -5320,7 +5072,7 @@ function checkIsAdapterWorking(adapter: AgentAdapter, key: SessionKey): boolean 
 
 /**
  * @description The facts the status mark of `key`'s topic name is chosen from (`utils/topicIndicatorPlan.ts`), read live: an open question
- * (waiting or set aside), a stuck agent, a turn or a watched worker at work, a process that is up and idle (finished) or stopped with the
+ * of the agent, a stuck agent, a turn or a watched worker at work, a process that is up and idle (finished) or stopped with the
  * conversation kept (asleep; for the per-turn backend, whose process stops after every turn, finished). The rules are `getTopicStatusInputs`.
  */
 function getTopicIndicatorInputs(key: SessionKey): TopicStatusInputs {
@@ -5332,7 +5084,7 @@ function getTopicIndicatorInputs(key: SessionKey): TopicStatusInputs {
     isTurnRunning: agent?.isTurnRunning ?? false,
     isPerTurnBackend: agent?.adapterName === claudePerTurnAdapterName,
     watchedWorkerCount: getTopicWorkers(key).count,
-    hasOpenQuestion: pendingQuestions.has(k) || (state.getSetAsideQuestions()[k]?.length ?? 0) > 0 || toolRequests.checkHasToolRequest(key),
+    hasOpenQuestion: (state.getSetAsideQuestions()[k]?.length ?? 0) > 0 || toolRequests.checkHasToolRequest(key),
     isStuck: checkIsTopicStuck(key),
     hasResumableSession: checkHasConversationToGoOnWith(key),
   });
@@ -6334,10 +6086,6 @@ async function sendOutputImmediate(
     newText,
   });
 
-  // S3: output just landed below any pending question — bring the question back
-  // to the bottom (debounced; no-op when no question is pending).
-  onThreadActivityWhileQuestionPending(key);
-
   return result;
 }
 
@@ -6996,11 +6744,9 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
     // A bridged move hands in what it read ahead of its bridge, so the reading and the bridge describe the same moment (review 27 nit 5).
     // What is kept for OpenCode goes to the agent that takes over, and nowhere from a shell.
     cancelEndingConversationRequests(key, options.endReading, { isKeptForNextAgent: newName !== terminalAdapterName });
-    // Nor does the conversation left behind get its re-asked question answered: its buttons would send the label into the new one.
-    closeReAskedQuestion(key);
     // What a tool server asked in it goes too: the stop below reaches only a session that is up.
     toolRequests.endRequests(key);
-    // The same for the questions it had set aside — unless the bot moved the conversation itself (an automatic usage-limit
+    // The same for its open questions — unless the bot moved the conversation itself (an automatic usage-limit
     // fallback): it parks the conversation and bridges its context, so a late answer goes to the one now running.
     if (options.isConversationKept !== true) closeSetAsideQuestionsInBackground(key);
   }
@@ -8777,12 +8523,6 @@ const {
   armDeferredCompaction,
   checkIsDeferredCompactionArmed,
   threadsCompacting,
-  answerReAskedQuestionByNumber,
-  reAskInterruptedQuestion,
-  restoreReAskedQuestion,
-  closeSavedReAskedQuestion,
-  closeReAskedQuestion,
-  showReAskedQuestionAgainWhenGone,
   syncThreadCompactSelfReviewFlags,
   syncAllCompactSelfReviewFlags,
   getCompactionSettings,
@@ -8792,11 +8532,10 @@ const {
   ...botCore,
   startTypingLoader,
   forwardPromptToAgent: async (key, adapter, text) => { await forwardPromptToAgent(key, adapter, text); },
-  pendingQuestions,
-  clearPendingQuestion,
+  pendingQuestions: new Map(),
+  clearPendingQuestion: () => {},
   closeQuestionMessage,
-  // The module that sets questions aside is built just below (it needs nothing from this one): the idle fire reaches it through this.
-  setQuestionAsideAtIdle: (key) => setPendingQuestionAsideAtIdle(key),
+  setQuestionAsideAtIdle: async () => false,
   idleWindowMs: getAgentIdleMs(process.env.AGENT_IDLE_MINUTES),
   checkIsLimitWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
   checkIsTopicServed,
@@ -8814,7 +8553,7 @@ const {
   // The tap on a re-asked question: a wake that fails gives its buttons back, so no message is lost.
   resumeSleepingSessionForPrompt: async (key) => (await wakeSleepingSessionForPrompt(key, undefined, 'person', false)).isAwake,
   checkIsStarting: (key) => startupPromptBuffer.checkIsStarting(keyToString(key)),
-  closeOrphanQuestionMessage,
+  closeOrphanQuestionMessage: async () => false,
   notePersonActivity,
   compactSelfReviewFlagDirs: getCompactSelfReviewFlagDirs(resolveDataDir(), resolveOpenCodeGlobalPluginDir(process.env)),
   readCompactionSettings,
@@ -8828,35 +8567,37 @@ const {
 const readInstanceQuestionWait = createQuestionWaitSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
 
 const {
-  armQuestionSetAsideTimer,
-  clearQuestionSetAsideTimer,
-  setPendingQuestionAsideAtIdle,
-  answerQuestionAskedAgain,
-  checkIsSetAsideQuestionMessage,
-  answerLiveTapOnSetAsideQuestion,
+  handleQuestionAsked,
+  checkIsQuestionInWork,
   registerQuestionSetAsideCallbacks,
   answerSetAsideQuestionByReply,
+  showOpenQuestionsAgainWhenGone,
+  convertSavedQuestions,
+  showConvertedQuestions,
+  postUnpostedQuestions,
   closeSetAsideQuestions,
 } = createQuestionSetAside({
   ...botCore,
-  pendingQuestions,
   getThreadAdapter,
   runQuestionLifecycleOp,
-  setPendingQuestion,
-  clearPendingQuestion,
-  releasePendingQuestionToSetAside: (key) => dropPendingQuestion(key, { isPinKept: true }),
+  prepareQuestionPost,
   editQuestionMessageWithNote,
+  redrawQuestionMessage,
   closeQuestionMessage,
   unpinMessage: unpinMessageQuiet,
-  pinMessageSilently: (key, messageId) => pinMessageQuiet(key, messageId, { disableNotification: true }),
+  pinMessage: (key, messageId, { isSilent }) => pinMessageQuiet(key, messageId, { disableNotification: isSilent }),
   sendQuestionMessage,
   deliverLateAnswer: (key, text, isTapped, arrival) => withThreadLocale(key, () => deliverLateAnswerPrompt(key, text, isTapped, arrival)),
   markNeedsNewMessage,
-  // The topic's own choice (`/question_wait`), else the instance value `settings.json` holds (`questionWait`), else the default.
-  getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
-  shortenedWaitMs: ENV.testTimings.questionSetAsideWaitMs,
+  notePersonClock,
+  showAgentWorking: (key) => {
+    noteInputReachesAgent(key);
+    startTypingLoader(key);
+  },
+  noteOpenQuestionsChanged: (key) => topicIndicator.requestRefresh(key),
+  getRequestWorkedOn,
+  noteAskedUnderRequest,
   retryDelayMs: ENV.testTimings.questionSetAsideRetryMs,
-  postQuestionAnew: postAgentQuestionInTurn,
 });
 
 /** What a tool server's request and the web search question (OpenCode 2) take from this file. */
@@ -8874,9 +8615,6 @@ const agentRequestPorts = {
   unpinMessage: unpinMessageQuiet,
 };
 
-/** Until the saved questions are back after a boot, one on disk is on screen though `pendingQuestions` does not hold it yet. */
-let arePendingQuestionsRestored = false;
-
 /** Does the topic run an OpenCode backend that holds requests: OpenCode 2, on any account? */
 function checkIsRequestBackend(key: SessionKey): boolean {
   const adapter = getThreadAdapter(key);
@@ -8888,12 +8626,9 @@ const toolRequests = createToolRequests({
   runQuestionLifecycleOp,
   checkIsRequestBackend,
   checkIsConversationUp: (key) => checkIsRequestBackend(key) && getThreadAdapter(key).checkIsActive(key),
-  checkHasPendingQuestion: (key) => {
-    const kStr = keyToString(key);
-    return pendingQuestions.has(kStr) || (!arePendingQuestionsRestored && state.getPendingQuestions()[kStr] !== undefined);
-  },
-  postQuestion: postAgentQuestion,
-  closeReAskedQuestion: (key) => closeReAskedQuestion(key),
+  checkHasPendingQuestion: () => false,
+  postQuestion: () => {},
+  closeReAskedQuestion: () => {},
   getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
   shortenedWaitMs: ENV.testTimings.questionSetAsideWaitMs,
 });
@@ -9628,9 +9363,6 @@ function armFolderCreation(key: SessionKey, pickerMessageId: number | null): voi
   awaitingSessionSelection.delete(kStr);
   // The `/topic` prompts are other readers of the next plain message.
   cancelTopicInput(key);
-  // A stale pending question would otherwise consume the message AFTER the
-  // folder name as an answer to the old (pre-rebind) agent question. Its message stays, closed as unanswered.
-  retirePendingQuestionInBackground(key);
   awaitingFolderName.add(kStr);
   if (pickerMessageId !== null) bindPickerMessageIds.set(kStr, pickerMessageId);
 }
@@ -9794,17 +9526,12 @@ async function unbindThread(key: SessionKey, ending: ConversationEnding): Promis
     // is still readable), then stop the session, then wipe the binding.
     await clearPinnedStatus(key);
 
-    // A question still on screen ends here with its «not answered» note: the stop below is reported only after the process
-    // is gone (json-stream stops in the background), by which time the teardown has cleared the question's state and the
-    // report finds nothing to close — the buttons would stay, dead, with no note.
-    if (checkHasUnansweredQuestion(key)) await retirePendingQuestion(key);
-
     // Stop any running session before discarding the binding so we don't leave
     // an orphan tmux/SSE stream pointing at a directory we no longer track. As the
     // conversation's one transition, after a re-spawn: a start, a resume or a
     // re-spawn in flight is over first, so none brings a process back for the
     // conversation released here (review 22, own pass). Held as ending it since the
-    // tap, ahead of the toast, the unpin and the question's retirement above: a stop
+    // tap, ahead of the toast and the unpin above: a stop
     // queued ahead drops what it held (review 23 #1, review 24 #1). The stop is waited
     // for, so nothing queued behind writes into a process still exiting (review 23 nit 4).
     await ending.run(async () => {
@@ -10762,7 +10489,7 @@ async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, 
     await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
     return;
   }
-  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: message.replyToMessageId, message, isStartText: true, arrival });
+  await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { message, isStartText: true, arrival });
 }
 
 /**
@@ -11007,8 +10734,8 @@ const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = createQu
   ...botCore,
   readInstanceQuestionWait,
   getSettingsPath: () => getInstanceSettingsPath(),
-  // A changed wait applies to the questions that wait now too: their timers are set again, counted from the moment each was asked.
-  noteQuestionWaitChanged: (key) => rearmQuestionSetAsideTimers(key),
+  // A changed wait applies to the requests that wait now too: their timers are set again, counted from the moment each was asked.
+  noteQuestionWaitChanged: () => rearmQuestionSetAsideTimers(),
 });
 
 registerQuestionWaitCommands();
@@ -12680,17 +12407,13 @@ function getConversationAccountState(key: SessionKey): { isLimited: boolean; isA
 
 /**
  * @description A person wrote in the conversation (a message, voice, file, album; an issue's request): the idle countdown
- * restarts, the todo reminder's silence after ignored reminders ends (D13), and a question the
- * idle compaction re-asked is closed as unanswered — they wrote something else instead of tapping it, like a live
- * question a message cancels, and its buttons must not be tapped later onto whatever the agent asks next. A tap on the
- * re-asked question takes its record before it gets here, so it is not closed by its own answer.
+ * restarts, the todo reminder's silence after ignored reminders ends (D13).
  */
 function notePersonActivity(key: SessionKey): void {
   noteThreadActivity(key);
   // The user-idle mark counts from a PERSON's last word, never from the agent's own activity.
   notePersonClock(key);
   getTodoRegistry().notePersonActivity(key);
-  closeReAskedQuestion(key);
   // Their words go to the agent now — on an account that works, or back into the wait if none does — so no later resume adds a nudge,
   // and the wait's queued wake goes with it.
   if (state.checkIsWaitingForClaudeAccount(key)) {
@@ -15076,10 +14799,8 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
       return adapter.resumeSession(key, workDir, sessionId, { isWithRecentContext: true });
     }, () => getThreadAdapter(key).checkIsActive(key));
     // Another session took over this topic; it does not know the open requests — a person whose words the agent never read is told
-    // (review 26 #2) —, and the question the idle compaction re-asked for the conversation it replaces would send its label into the
-    // picked one.
+    // (review 26 #2) —, and the open questions of the conversation it replaces would send their answers into the picked one.
     cancelEndingConversationRequests(key, picked?.reading);
-    closeReAskedQuestion(key);
     closeSetAsideQuestionsInBackground(key);
     // The conversation a sign-in was awaited in is not the topic's any more.
     if (!isSameConversation) openCodeSignInWaits.end(key);
@@ -15393,7 +15114,7 @@ async function sweepSchedulesForSleep(key: SessionKey): Promise<SleepScheduleSwe
 }
 
 /**
- * @description The running turn ends before the stop, the way `/esc` ends it: a question it waits on is denied and retired, the
+ * @description The running turn ends before the stop, the way `/esc` ends it: a question it stands on is denied (it stays open in the topic), the
  * turn interrupted; then a bounded wait for its end, so a compaction that is due can still run. A turn that will not end is ended by
  * the stop.
  */
@@ -15401,7 +15122,6 @@ async function interruptTurnForSleep(key: SessionKey, adapter: AgentAdapter): Pr
   markNeedsNewMessage(key);
   adapter.rejectQuestion?.(key);
   adapter.sendEscape?.(key);
-  if (checkHasUnansweredQuestion(key)) await retirePendingQuestion(key);
   for (let waitedMs = 0; adapter.checkIsBusy?.(key) === true && waitedMs < sleepInterruptWaitMs; waitedMs += sleepInterruptPollMs) {
     await new Promise((resolve) => setTimeout(resolve, sleepInterruptPollMs));
   }
@@ -15683,16 +15403,14 @@ command(escapeCommandNames, async (ctx, key) => {
     // The operator interrupted the turn: its open request closes silently.
     cancelConversationRequest(key);
     markNeedsNewMessage(key);
-    // A turn blocked on a question ends with it: the question is closed on the agent first (an open OpenCode one is
-    // re-found at every reattach; a Claude stream-json one is denied), then the turn is stopped — neither waits for Telegram. Only
-    // then the question's buttons are retired, as when a prompt walks away from it (that edit goes through the send pacer).
+    // A turn that stands on a question ends with it: the question is closed on the agent first (an open OpenCode one is
+    // re-found at every reattach; a Claude stream-json one is denied), then the turn is stopped. In the topic it stays open.
     adapter.rejectQuestion?.(key);
     noteCompactionStoppedByPerson(key);
     noteInputReachesAgent(key);
     adapter.sendEscape(key);
     // What a tool server asked ends too, also when no session is up to be interrupted.
     toolRequests.endRequests(key);
-    if (checkHasUnansweredQuestion(key)) await retirePendingQuestion(key);
   } else {
     await replyToThread(key, `Not supported for ${adapter.label}`);
   }
@@ -15880,12 +15598,11 @@ const {
 registerReminderCommands();
 
 /**
- * What still waits for a person in the topic is posted again when its message was deleted, as nobody would see it: the agent's question,
- * the one the idle compaction asked again, and what OpenCode 2 waits with.
+ * What still waits for a person in the topic is posted again when its message was deleted, as nobody would see it: the agent's open questions
+ * and what OpenCode 2 waits with.
  */
 async function showDeletedRequestsAgain(key: SessionKey): Promise<void> {
-  await showPendingQuestionAgainWhenGone(key);
-  await showReAskedQuestionAgainWhenGone(key);
+  await showOpenQuestionsAgainWhenGone(key);
   await toolRequests.showAgainWhenGone(key);
   await webSearchConsent.showAgainWhenGone(key);
 }
@@ -16058,13 +15775,13 @@ async function deliverTalkerText(
     return;
   }
   if (adapter.checkIsActive(key)) {
-    await deliverActivePrompt(key, adapter, text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
+    await deliverActivePrompt(key, adapter, text, intake, sentAtMs, messageContext, { message: getPersonMessage(ctx.message), arrival });
     return;
   }
   // A sleeping conversation is resumed by the message itself, as for anybody (L-D4).
   const wake = await resumeSleepingSessionForPrompt(key, arrival);
   if (wake.isAwake) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { message: getPersonMessage(ctx.message), arrival });
     return;
   }
   if (wake.isFailureTold || !arrival.claimHandOver()) return;
@@ -16100,8 +15817,7 @@ async function handleSpeakerText(
   arrival: ArrivingInputTicket,
 ): Promise<void> {
   const { key } = speaker;
-  // A REPLY to a question the bot set aside is its late answer — from the operator and from a topic member alike. It is not a prompt:
-  // it cancels no question that waits now, and reaches the agent as the late-answer message.
+  // A REPLY to an open question is its answer — from the operator and from a topic member alike. It is not a prompt.
   const isLateAnswer = await answerSetAsideQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role, arrival);
   if (isLateAnswer || arrival.checkIsLost()) return;
   if (speaker.role === 'talker') {
@@ -16458,7 +16174,7 @@ async function deliverOperatorText(
   // unix seconds) rides along for the `/timestamps` injection, and a Telegram
   // REPLY or FORWARD folds its context into the prompt (see `getMessageContext`).
   if (adapter.checkIsActive(key)) {
-    await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
+    await deliverActivePrompt(key, adapter, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { message: getPersonMessage(ctx.message), arrival });
     return;
   }
 
@@ -16466,7 +16182,7 @@ async function deliverOperatorText(
   // the message itself (L-D4) — the prompt continues the same conversation.
   const wake = await resumeSleepingSessionForPrompt(key, arrival);
   if (wake.isAwake) {
-    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { replyToMessageId: getTelegramReplyTargetId(ctx.message), message: getPersonMessage(ctx.message), arrival });
+    await deliverActivePrompt(key, getThreadAdapter(key), text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, { message: getPersonMessage(ctx.message), arrival });
     return;
   }
 
@@ -17814,9 +17530,9 @@ bot.action(zonePickCallbackRe, async (ctx) => {
 
 registerModelCallbacks();
 
-registerCompactionCallbacks();
-// The buttons of a set-aside question (`qs_<id>_<i>`): disjoint from the live (`qa_`) and the re-asked (`reask_`) ones.
 registerQuestionSetAsideCallbacks(bot);
+
+registerCompactionCallbacks();
 
 registerAutoContinueLimitsCallbacks();
 registerBotSkillsCallbacks();
@@ -17954,7 +17670,7 @@ bot.action(openCodeSignInAction, async (ctx) => {
   else await showConnectMethodPicker(key, wait.provider);
 });
 
-// The agent's own question buttons (`qa_`, and `reask_` in the compaction module) are the taps a talker may make: they answer the
+// The agent's own question buttons (`registerQuestionSetAsideCallbacks`) are the taps a talker may make: they answer the
 // agent, so they ask the speaker gate; every other button — `opt_`, which types a digit into whatever a Claude TUI shows, included —
 // keeps asking the admin gate.
 bot.action(/^opt_(\d+)$/, async (ctx) => {
@@ -17969,49 +17685,6 @@ bot.action(/^opt_(\d+)$/, async (ctx) => {
     await ctx.answerCbQuery(t('cb.sent_option', { option: optNum }));
   } else {
     await ctx.answerCbQuery(t('cb.agent_not_running'));
-  }
-});
-
-bot.action(/^qa_(\d+)_(\d+)$/, async (ctx) => {
-  const speaker = await authoriseTopicSpeaker(ctx);
-  if (!speaker) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-  const { key } = speaker;
-  const qIdx = parseInt(ctx.match[1], 10);
-  const optIdx = parseInt(ctx.match[2], 10);
-  const kStr = keyToString(key);
-  // A button still showing on the message of a question the bot SET ASIDE meanwhile (the edit to the `qs_` buttons is paced by the send
-  // gate, or was refused): that question is open and answerable, so the tap answers IT through the set-aside path.
-  if (await answerLiveTapOnSetAsideQuestion(ctx, speaker, qIdx, optIdx)) return;
-  const pending = pendingQuestions.get(kStr);
-  if (!pending) { await ctx.answerCbQuery(t('cb.no_pending_question')); return; }
-  // A button on a message of a set-aside question that is not the open one is stale: that question is no longer the one waiting, and
-  // its `qa_<i>_<j>` would answer whatever the agent asks next.
-  const tappedMessageId = getCallbackMessageId(ctx);
-  if (tappedMessageId !== null && checkIsSetAsideQuestionMessage(key, tappedMessageId)) { await ctx.answerCbQuery(t('cb.no_pending_question')); return; }
-  // A button must belong to the question currently on screen. With sequential
-  // posting we only ever show `currentIndex`, so a click for any other index is
-  // a stale button from a question that was already answered/advanced.
-  if (qIdx !== pending.currentIndex) {
-    await ctx.answerCbQuery(t('cb.no_pending_question'));
-    return;
-  }
-  const question = pending.data.questions[qIdx];
-  if (!question || !question.options[optIdx]) {
-    await ctx.answerCbQuery(t('cb.invalid_option'));
-    return;
-  }
-  const selectedLabel = question.options[optIdx].label;
-  // The agent's question is its way to ask the OPERATOR: an answer a topic member chose says so, in the answer itself.
-  const answeredBy = speaker.role === 'talker' && ctx.from ? getTelegramTalkerContext(ctx.from).nonOperatorSender : undefined;
-  const isAnswerShown = await applyQuestionAnswer(key, [selectedLabel], answeredBy);
-  if (isAnswerShown) {
-    // The question message was just edited to carry the whole answer under the question: the toast only
-    // confirms the tap, so a label too long for it is cut there and not posted a second time.
-    await answerCallbackWithFittedText(ctx, selectedLabel);
-  } else {
-    // The message could not be edited (it is gone, or the edit failed): nothing in the topic shows the answer, so a
-    // label too long for the toast is posted in full.
-    await answerCallbackWithWholeText(ctx, selectedLabel, (wholeLabel) => replyToThread(key, wholeLabel));
   }
 });
 
@@ -18043,14 +17716,8 @@ async function deliverPromptDuringStartup(
   messageContext?: MessageContext,
   arrival?: ArrivingInputTicket,
 ): Promise<void> {
-  // The same for a bare option number typed in that window: it answers the question asked again. A FORWARDED "1" is somebody
-  // else's words, not the operator's pick: it is delivered, marked, like any other message. A topic member's number DOES
-  // answer — the one thing foreign words may do here: members answer the agent's questions, and only that (every other
-  // control guard asks `checkIsForeignWords`).
-  if (messageContext?.isForwarded !== true && await answerReAskedQuestionByNumber(key, text, messageContext, arrival)) return;
   // A person wrote, in a window where the session is starting or being stopped: it counts like a message that reaches
-  // `deliverActivePrompt` — the idle countdown restarts, and a question the idle compaction re-asked is closed (the idle fire
-  // posts it just before the stop, so this window is where a message instead of a tap most often lands).
+  // `deliverActivePrompt` — the idle countdown restarts.
   notePersonActivity(key);
   await deliverPromptByState(key, text, intake, undefined, messageContext, false, arrival);
 }
@@ -18058,19 +17725,12 @@ async function deliverPromptDuringStartup(
 /**
  * @description The single choke point for delivering a free-form prompt (text OR
  * voice) to a thread whose agent is already active. In order:
- *  1. If an OpenCode question is pending, route the reply: a bare digit in range
- *     ANSWERS that option (unchanged path); ANY other free-form input CANCELS
- *     the question and is delivered as a fresh prompt — a real message means
- *     "move on", never the question's answer.
- *  2. Else the G2 wedge backstop: an OpenCode turn the bot lost track of can
- *     still be wedged behind an open question (the `pendingQuestions` map empty,
- *     e.g. `question.asked` dropped at ask time). Abort the turn and tell the
- *     user before forwarding so the prompt doesn't queue behind it forever.
+ *  1. What OpenCode 2 waits with for a person takes the message, or ends (`toolRequests`, `webSearchConsent`).
+ *  2. Else the wedge backstop: an OpenCode turn that still stands on a question of the agent — the bot never heard of it, or the
+ *     server did not take the word to go on — is aborted, so the prompt does not queue behind it forever.
  *  3. Forward the prompt (a bare `/clear` first purges thread context + files).
  *
- * Step 1 is the OpenCode AND the Claude stream-json backends (both raise the `question` event and implement
- * `answerQuestion`). The tmux-scrape Claude and the terminal never reach it (no `pendingQuestions` entry): for them
- * `forwardPromptToAgent` interrupts the TUI selector itself.
+ * A question of the agent stays open whatever the words are: the agent did not wait for its answer (`questionSetAside.ts`).
  */
 async function deliverActivePrompt(
   key: SessionKey,
@@ -18080,32 +17740,25 @@ async function deliverActivePrompt(
   sentAtMs?: number,
   messageContext?: MessageContext,
   /**
-   * `replyToMessageId`: the message the text is genuinely a reply to (`getTelegramReplyTargetId`), `null` for none; a voice note's is
-   * in `message` alone. `message`: the message of a person's own words. `isStartText`: typed with a command that starts an agent.
+   * `message`: the message of a person's own words. `isStartText`: typed with a command that starts an agent.
    * `isTapped`: the label of a tapped button, which comes back when no session takes it. `arrival`: see {@link arrivingInputs}.
    */
-  options: { replyToMessageId?: number | null; message?: PersonMessage; isStartText?: boolean; isTapped?: boolean; arrival?: ArrivingInputTicket } = {},
+  options: { message?: PersonMessage; isStartText?: boolean; isTapped?: boolean; arrival?: ArrivingInputTicket } = {},
 ): Promise<LatePromptOutcome | null> {
   const { arrival } = options;
   // Its sender was told to send it again (the wake of a sleeping agent may outlast the bot's stop): it answers and cancels nothing now.
   if (arrival?.checkIsLost() === true) return 'noSession';
   // Nor does one that was sent to the terminal the topic was.
   if (refuseIfTopicSwitched(key, arrival)) return 'noSession';
-  // A FORWARDED message is content, never control input: it answers no question and purges no context, whatever its words are.
-  // A topic member's words are not the operator's either — but a bare option number of theirs DOES answer the agent's question
-  // (members may answer questions, the one thing foreign words may do here), so the two answer routes below ask `isForwarded`
-  // alone, while the context wipe asks `checkIsForeignWords`.
+  // A FORWARDED message is content, never control input: it purges no context, whatever its words are.
   const isForwarded = messageContext?.isForwarded === true;
-  // A bare option number answers the question the idle compaction asked again (a tap's own label comes in with no intake).
-  if (intake !== null && !isForwarded && await answerReAskedQuestionByNumber(key, text, messageContext, arrival)) return null;
-  // A genuine USER message (text or voice) — the idle countdown restarts, whether it answers a pending
-  // question or is a fresh prompt.
+  // A genuine USER message (text or voice) — the idle countdown restarts.
   notePersonActivity(key);
   // A message while a request of OpenCode 2 waits for a person: a field's answer, or the request is cancelled and the message
   // goes on; one written before the request was shown goes on and leaves it open. Only a person's own words (`message`): the label
   // of a tapped button is no answer.
   let requestOutcome: ToolRequestTextOutcome = 'none';
-  // The web search question is rejected by a message as any question: the turn that waits for it is interrupted.
+  // The web search question is rejected by a message: the turn that waits for it is interrupted.
   let rejectConsent = async (): Promise<boolean> => false;
   if (intake !== null && options.message) {
     const { messageId, replyToMessageId, senderName } = options.message;
@@ -18121,36 +17774,6 @@ async function deliverActivePrompt(
     if (requestOutcome === 'consumed') return null;
     if (requestOutcome !== 'kept') rejectConsent = () => webSearchConsent.rejectByMessage(key, messageId);
   }
-  const pending = pendingQuestions.get(keyToString(key));
-  let isAnsweredMeanwhile = false;
-  if (pending && adapter.answerQuestion) {
-    // A REPLY to a message other than the question that waits NOW (one that was answered, closed or set aside, or any other message)
-    // is not a response to this question: no number in it is a pick — «2» typed as a reply to an old question's message would answer
-    // the one the owner never looked at. Its words still move the agent on like any text: below, they cancel the waiting question.
-    const { replyToMessageId } = options;
-    const isReplyToAnotherMessage = replyToMessageId != null && replyToMessageId !== pending.messageId && replyToMessageId !== pending.originalMessageId;
-    const currentQuestion = pending.data.questions[pending.currentIndex];
-    const route = getQuestionReplyRoute(text, currentQuestion);
-    if (route.kind === 'answer' && !isForwarded && !isReplyToAnotherMessage) {
-      // Answering a pending question (bare digit) is a pick, not a prompt about
-      // the quote — the reply context is deliberately dropped here. Not a request
-      // either: the turn it unblocks continues under the open one. A forwarded digit
-      // is not a pick: it falls to the free-form route below and reaches the agent marked.
-      if (arrival?.claimHandOver() === false) return 'noSession';
-      await applyQuestionAnswer(key, route.labels, messageContext?.nonOperatorSender);
-      return null;
-    }
-    await rejectConsent();
-    // A tap can answer the question while a voice note closes the web search question (a topic's updates run one after another, its
-    // voice notes beside them). That answer may be under way still: its edit of the question waits for the same sends.
-    isAnsweredMeanwhile = checkIsRequestBackend(key) && !await runQuestionLifecycleOp(key, async () => pendingQuestions.has(keyToString(key)));
-    if (!isAnsweredMeanwhile) {
-      // Free-form text cancels the question and is a fresh prompt — a request (S7).
-      await deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => cancelPendingQuestionAndForward(key, adapter, text, sentAtMs, messageContext, opening, intake !== null, arrival), arrival);
-      return null;
-    }
-  }
-
   // A bare `/clear` forwarded to the agent wipes its context (Claude TUI), so
   // the next prompt must re-carry the thread-context preamble. Reset the marker
   // before forwarding — the slash text itself never gets a preamble. The agent's
@@ -18163,37 +17786,34 @@ async function deliverActivePrompt(
     );
   }
 
-  // Backstop (G2): NO pendingQuestions entry, yet an OpenCode turn can still be
-  // wedged behind an open question the bot lost track of (question.asked dropped
-  // at ask time, or a restore that couldn't run). Forwarding now would queue the
-  // prompt behind the dead turn forever, so if the adapter reports the session
-  // wedged, abort the turn and tell the user the previous question was cancelled
-  // — THEN forward. Strict check (open question for THIS session only), so a
-  // genuinely streaming turn / live sub-agent is never aborted. Claude has no
-  // such method → unchanged.
-  // Not while a request stays on screen: the interrupt would cancel it. Nor when the question was answered meanwhile: its turn goes on.
-  const isConsentRejected = !isAnsweredMeanwhile && await rejectConsent();
-  if (isAnsweredMeanwhile) {
-    // The text goes to the running turn.
-  } else if (requestOutcome === 'droppedWithQuestion') {
-    // The agent's question stood in line behind the request and was never shown; the person is told already.
-    adapter.rejectQuestion?.(key);
-    adapter.sendSignal(key, 'SIGINT');
-  } else if (isConsentRejected) {
+  const isConsentRejected = await rejectConsent();
+  if (isConsentRejected) {
     // Its message already says the question was not answered.
     adapter.sendSignal(key, 'SIGINT');
-  } else if (requestOutcome !== 'kept' && await adapter.checkIsWedgedOnQuestion?.(key)) {
+  } else if (requestOutcome !== 'kept' && await checkIsStuckOnQuestion(key, adapter)) {
+    // Not while a request stays on screen: the interrupt would cancel it.
+    console.log(`[Bot] ${keyToString(key)}: the agent still stands on its question; its turn is interrupted for the message`);
     adapter.sendSignal(key, 'SIGINT');
-    await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
   return deliverPromptByState(key, text, intake, sentAtMs, messageContext, options.isTapped, arrival);
 }
 
 /**
- * @description The ONE way a person's prompt is delivered — text, voice, a file, an album, `/schedule`, a re-asked question's label, a
- * late answer (the end of {@link deliverActivePrompt} and {@link deliverPromptDuringStartup}): open the request the prompt belongs to
+ * Backstop: an OpenCode turn can stand on a question of the agent's nobody frees it from (the bot never heard of it, or the server did
+ * not take the word to go on), and a prompt would queue behind it forever. Strict: only an open question of THIS session, and not one the
+ * bot is about to answer itself — asked before the server is, as that answer may end the wait while the server's reading is on its way.
+ */
+async function checkIsStuckOnQuestion(key: SessionKey, adapter: AgentAdapter): Promise<boolean> {
+  if (checkIsQuestionInWork(key)) return false;
+  const isWedged = await adapter.checkIsWedgedOnQuestion?.(key) === true;
+  return isWedged && !checkIsQuestionInWork(key);
+}
+
+/**
+ * @description The ONE way a person's prompt is delivered — text, voice, a file, an album, `/schedule`, an
+ * answer to the agent's question (the end of {@link deliverActivePrompt} and {@link deliverPromptDuringStartup}): open the request the prompt belongs to
  * (none for `intake` null — an answer to the agent's own question is never a request), deliver it by the state of the session at the
- * write ({@link deliverPersonPromptAtWrite}), and settle the request. It touches no pending question and no wedged turn: that is the
+ * write ({@link deliverPersonPromptAtWrite}), and settle the request. It looks at no wedged turn: that is the
  * caller's. `isTapped`: a tapped button gave the text, so a conversation that does not come up lost nothing (the button stays). It is said
  * by the caller, not read off `intake`: an answer that was typed or spoken opens no request either, and that one is lost. `arrival`: see
  * {@link arrivingInputs}.
@@ -18212,7 +17832,7 @@ async function deliverPromptByState(
   // durable by the time the agent reads it.
   // A person's prompt that opens a request starts a turn that may carry the accounts note; the answer to the agent's own question
   // (`intake` null) is bookkeeping and never does.
-  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, shellInput: getShellInput(text, intake, messageContext), isTapped, arrival }), arrival);
+  return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isAnswerToQuestion: intake === null, shellInput: getShellInput(text, intake, messageContext), isTapped, arrival }), arrival);
 }
 
 /**
@@ -18234,7 +17854,7 @@ const personPromptsEndedInDelivery = new Set<string>();
 /**
  * @description Open a person's prompt's request (`openTopicRequest`), `deliver` the prompt and settle the request by where it went,
  * the request marked in delivery ({@link personPromptsInDelivery}) from its creation until the settle is over, on every way out. The one
- * way a person's prompt that may open a request is delivered: {@link deliverPromptByState} and the free text that cancels a question.
+ * way a person's prompt that may open a request is delivered ({@link deliverPromptByState}).
  * `arrival`: see {@link arrivingInputs} — it learns of the request, which a stop that tells the person closes: an open one is posted
  * again after the start.
  */
@@ -18288,12 +17908,12 @@ function checkIsPersonPromptRefused(key: SessionKey, requestId: string | null): 
 function deliverPersonPromptAtWrite(
   key: SessionKey,
   text: string,
-  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean; shellInput?: ShellInput; isTapped?: boolean; arrival?: ArrivingInputTicket },
+  options: { opening: TopicRequestOpening; sentAtMs?: number; messageContext?: MessageContext; isAccountsNoteCarrier: boolean; isAnswerToQuestion: boolean; shellInput?: ShellInput; isTapped?: boolean; arrival?: ArrivingInputTicket },
 ): Promise<LatePromptOutcome> {
-  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier, shellInput, isTapped = false, arrival } = options;
+  const { opening, sentAtMs, messageContext, isAccountsNoteCarrier, isAnswerToQuestion, shellInput, isTapped = false, arrival } = options;
   const { header: requestHeader, requestId } = opening;
   // Decided once, here, where the request is known; the buffered and the forwarded paths carry it.
-  const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId }, state.getDisplayPrefs(key).view);
+  const isMidTurnAnswerWatched = checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId, isAnswerToQuestion }, state.getDisplayPrefs(key).view);
   return deliverLatePrompt({
     checkIsWindowOpen: () => startupPromptBuffer.checkIsStarting(keyToString(key)) && !openCodeForAllTopics.checkIsMoving(key),
     checkIsSessionActive: () => checkIsTakingPrompts(key),
@@ -18376,11 +17996,8 @@ async function reportDroppedPersonPrompt(key: SessionKey, requestId: string | nu
 const personDropsBeingTold = new Set<string>();
 
 /**
- * @description Deliver a LATE ANSWER to the agent — what the owner chose for a question the bot set aside, worded by
- * `buildLateAnswerPrompt` — as a message of the owner's: written to a live session behind whatever it is doing, buffered behind a
- * start, or waking a sleeping conversation. Unlike {@link deliverActivePrompt} it is NOT free text for the question the agent may be
- * waiting on NOW (that one is a different question, and the owner has not answered it): it never cancels it and never aborts a
- * wedged turn. It cancels an armed usage-limit wait first, as typed text does. It carries no message context: the text is the bot's
+ * @description Deliver the answer to the agent's question — worded by `buildAnswerPrompt` — as a message of the owner's: written to a live session behind whatever it is doing, buffered behind a
+ * start, or waking a sleeping conversation. Unlike {@link deliverActivePrompt} it never aborts a turn. It cancels an armed usage-limit wait first, as typed text does. It carries no message context: the text is the bot's
  * block, and a topic member's answer says who gave it inside the answer itself (an author mark ahead of it would end at the block's
  * own header). `isTapped`: a button gave it ({@link deliverPromptByState}). `arrival`: see {@link arrivingInputs}.
  */
@@ -18391,165 +18008,6 @@ async function deliverLateAnswerPrompt(key: SessionKey, text: string, isTapped: 
   noteThreadActivity(key);
   notePersonClock(key);
   return deliverPromptByState(key, text, null, undefined, undefined, isTapped, arrival);
-}
-
-/** Does a question of the agent wait: on screen, or in line behind a tool server's request? */
-function checkHasUnansweredQuestion(key: SessionKey): boolean {
-  return pendingQuestions.has(keyToString(key)) || toolRequests.checkHasHeldQuestion(key);
-}
-
-/**
- * @description Close the on-screen state of a pending question that ends without an answer: clear the bot's
- * pending-question state (which unpins it) and edit the question's message so its buttons are gone and a note says that
- * nobody answered it. The message is never deleted — the question and its options
- * stay readable. Closing the question on the agent is the caller's, before it stops or aborts the turn.
- * Returns whether the message itself was edited — it IS the notice then.
- *
- * The edit runs through `runQuestionLifecycleOp` (same serializer as the answer path) so it can't race a concurrent
- * re-post-to-bottom. The `messageId` + question are captured BEFORE clearing, since `clearPendingQuestion` drops the state.
- */
-async function retirePendingQuestion(key: SessionKey): Promise<boolean> {
-  const pending = pendingQuestions.get(keyToString(key));
-  // The person left it, or the session is gone: what a tool server asked behind it goes too, never shown.
-  if (pending) toolRequests.cancelWaitingRequests(key);
-  clearPendingQuestion(key);
-  return closeCapturedQuestionMessage(key, pending?.messageId ?? null, pending?.data.questions[pending.currentIndex]);
-}
-
-/**
- * @description The edit half of {@link retirePendingQuestion}, for a question whose id and text were captured before its
- * state was cleared (also: read from the saved state at boot, where no memory entry ever existed). `false` when there is no
- * message to edit, else whether the edit landed.
- */
-async function closeCapturedQuestionMessage(
-  key: SessionKey,
-  messageId: number | null,
-  question: OpenCodeQuestion | undefined,
-): Promise<boolean> {
-  if (messageId === null || !question) return false;
-  return runQuestionLifecycleOp(key, () => closeQuestionMessage(key, messageId, question, 'unanswered'));
-}
-
-/**
- * @description {@link retirePendingQuestion} for the teardown and boot paths that do not wait for the edit (it goes through
- * the send pacer): a failure is logged, never an unhandled rejection.
- */
-function retirePendingQuestionInBackground(key: SessionKey): void {
-  retirePendingQuestion(key).catch((e) => console.error('[pendingQuestion] retire failed:', e));
-}
-
-/**
- * @description Close a question nobody can answer any more, from its saved state: its message stays with the «not answered»
- * note in place of the buttons, its pin is released. At boot the pin map is empty, so it is seeded from the saved message id for
- * the clear to unpin that message. Does not wait for the edit: a failure is logged.
- */
-function closeUnanswerableQuestion(key: SessionKey, saved: PendingQuestionState): void {
-  const { messageId, data, currentIndex } = migratePendingQuestionState(saved);
-  if (messageId !== null) questionPinnedMessageId.set(keyToString(key), messageId);
-  clearPendingQuestion(key);
-  closeCapturedQuestionMessage(key, messageId, data.questions[currentIndex])
-    .catch((e) => console.error('[pendingQuestion] closing a question nobody can answer failed:', e));
-}
-
-/**
- * @description Cancel a pending OpenCode question because the user sent free-form
- * input instead of answering it, then deliver that input as a fresh prompt. In
- * order: retire the question's on-screen state ({@link retirePendingQuestion}),
- * close it on the server, abort the wedged OpenCode turn (`SIGINT` → `/session/:id/
- * abort`), post the "previous question cancelled" notice, then forward.
- */
-async function cancelPendingQuestionAndForward(
-  key: SessionKey,
-  adapter: AgentAdapter,
-  text: string,
-  sentAtMs?: number,
-  messageContext?: MessageContext,
-  opening: TopicRequestOpening = noTopicRequest,
-  /** The prompt opened a request (a person's free text, not the label of a tap): it may carry the accounts note. */
-  isAccountsNoteCarrier = false,
-  arrival?: ArrivingInputTicket,
-): Promise<LatePromptOutcome> {
-  // When the question bubble itself was closed with its «not answered» note, that IS the
-  // cancellation notice — a second standalone "previous question cancelled" line is
-  // pure noise (the reported triple message). The standalone notice is kept only
-  // for the no-bubble case.
-  const didLabelQuestionMessage = await retirePendingQuestion(key);
-
-  // Close the question on the OpenCode server too (not just the bot-local +
-  // Telegram state above): an abandoned-but-still-open question keeps getting
-  // re-found by `restoreOpenQuestion` (`GET /question` on every reattach) and
-  // re-posted after a restart. Runs while the session is still active — the
-  // SIGINT below then unblocks the wedged turn. No-op for Claude / no pending
-  // question (the adapter guards both).
-  adapter.rejectQuestion?.(key);
-  adapter.sendSignal(key, 'SIGINT');
-  // Exactly ONE cancellation notice: skip the standalone line when the question
-  // bubble was already relabelled to cancelled above.
-  if (!didLabelQuestionMessage) {
-    await replyToThread(key, t('agent.question_cancelled_for_prompt'));
-  }
-  // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
-  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
-}
-
-/**
- * @description Record one answer for the CURRENTLY shown OpenCode question and
- * either advance to the next unanswered question or, once every question is
- * answered, reply to the agent with the full answer matrix (S2). Shared by the
- * inline-button (`qa_`) and custom-text answer paths so both collect answers
- * locally instead of closing the request on the first answer with empties.
- */
-async function applyQuestionAnswer(key: SessionKey, answerForCurrent: string[], answeredBy?: string): Promise<boolean> {
-  // Serialized: an in-flight re-post (delete+re-send) must fully finish before
-  // the answer reads `messageId` for its ✅-edit — otherwise the edit targets
-  // a message the re-post just deleted (live 2026-06-10: "message to edit not
-  // found" + the next question never reached the topic).
-  return runQuestionLifecycleOp(key, () => applyQuestionAnswerInner(key, answerForCurrent, answeredBy));
-}
-
-/**
- * Resolves to whether the topic now shows the whole answer: the answered question's message was edited to carry it.
- * `answeredBy` (the description of a person who is not the operator) rides in the answer the agent reads — each part of a
- * question of several parts says who chose it — and never in the note the topic shows, which stays the chosen label.
- */
-async function applyQuestionAnswerInner(key: SessionKey, answerForCurrent: string[], answeredBy?: string): Promise<boolean> {
-  const kStr = keyToString(key);
-  const pending = pendingQuestions.get(kStr);
-  if (!pending) return false;
-  // A person answered the agent's question: the user-idle mark counts from it.
-  notePersonClock(key);
-
-  const answeredQuestion = pending.data.questions[pending.currentIndex];
-  const { nextState, action } = recordAnswerAndAdvance(pending, answeredBy === undefined ? answerForCurrent : getAnswerWithAttribution(answerForCurrent, answeredBy));
-
-  // Mark the answered question's message as done: the question stays as asked, the chosen answer takes the place of
-  // its buttons.
-  const isAnswerShown = pending.messageId !== null && answeredQuestion !== undefined && await editQuestionMessageWithNote(
-    key,
-    pending.messageId,
-    answeredQuestion,
-    t('agent.question_answered_note', { answer: answerForCurrent.join(', ') }),
-  );
-
-  if (action.kind === 'submit') {
-    const adapter = getThreadAdapter(key);
-    clearPendingQuestion(key);
-    if (adapter.answerQuestion) {
-      // Load-bearing: send the REAL collected answers (all questions), not the
-      // old per-answer matrix that blanked every other question.
-      noteInputReachesAgent(key);
-      adapter.answerQuestion(key, action.matrix);
-      markNeedsNewMessage(key);
-    }
-    return isAnswerShown;
-  }
-
-  // More questions remain: persist the advanced state, then post the next one
-  // (which re-owns `messageId`). DO NOT reply to the agent yet.
-  // The next question is a new message of its own: it has no original yet, the one of the question answered is not its record.
-  setPendingQuestion(key, { ...nextState, originalMessageId: null });
-  await postPendingQuestionAt(key);
-  return isAnswerShown;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -18812,22 +18270,6 @@ async function handleAgentStatus(key: SessionKey, status: string): Promise<void>
   // Answers-only view (S9): no status / progress frame — the liveness loop's
   // re-injected frames and the adapter's spinners alike. Typing stays the cue.
   if (!checkIsAgentEventShownInTopic(key, 'status')) return;
-  // While an OpenCode question is pending the agent is BLOCKED waiting for the
-  // user, so a status frame ("🔧 question…", tool spinner) shows no forward
-  // progress — and it actively harms the layout: a new status message lands
-  // below the question, the repost-to-bottom then moves the QUESTION below it,
-  // trapping the frame ABOVE the (multi-)question stack. Its id becomes
-  // `statusMessageId`, so every post-answer frame edits that stranded message far
-  // above the answers instead of a fresh one at the bottom (live 2026-08-14).
-  // Drop the frame + clear any parked text; a fresh status resumes
-  // below the answered questions once the question resolves (`statusMessageId`
-  // was nulled by `handleAgentQuestion`'s `deleteStatusMessage`, so the first
-  // post-clear frame creates a new bottom-most message). No-op for Claude/
-  // terminal — they hold no `pendingQuestions` entry.
-  if (pendingQuestions.has(keyToString(key))) {
-    getStatusCoalesceState(key).pendingText = null;
-    return;
-  }
   console.log(`[Bot] status ${keyToString(key)}: ${status.slice(0, 100)}`);
   traceAgentEmit('status', key, status);
   // The status frame is a Telegram message, and its coalescer reads the Telegram
@@ -19005,9 +18447,6 @@ async function postStatusFrame(key: SessionKey, status: string, signal: AbortSig
   } catch (err) {
     console.error('[sendStatusFrame] Failed:', err);
   }
-  // S3: a status/liveness frame landed below any pending question — bring the
-  // question back to the bottom (debounced; no-op when no question is pending).
-  if (landed) onThreadActivityWhileQuestionPending(key);
   return landed;
 }
 
@@ -19239,10 +18678,6 @@ async function sendStandaloneAgentMessage(key: SessionKey, text: string, onFirst
     isAnyLanded = true;
     onFirstLanded?.();
   }
-  // A standalone message is "other output" that landed below any pending
-  // question — bring the question back to the bottom (debounced; no-op when
-  // none pending).
-  onThreadActivityWhileQuestionPending(key);
 }
 
 // ── Claude liveness loop (bug #11) ──────────────────────────────────────────
@@ -19672,58 +19107,25 @@ function handleSubagentStatus(key: SessionKey, payload: SubagentStatusEvent): vo
 }
 
 /**
- * @description The question wait changed (`/question_wait`): the questions that wait now are timed again from the moment each was
- * asked — one conversation's (`key`), or, when the instance value changed, every waiting one (those that follow it get a new moment,
- * the others keep theirs). A wait that is already over sets the question aside at once; «Wait for my answer» takes the timer off.
+ * @description The question wait changed (`/question_wait`): a tool server's request waits that long.
  */
-function rearmQuestionSetAsideTimers(key: SessionKey | null): void {
-  // A tool server's request waits as long as a question does.
+function rearmQuestionSetAsideTimers(): void {
   toolRequests.rearmToolRequestTimers();
-  if (key !== null) {
-    armQuestionSetAsideTimer(key);
-    return;
-  }
-  for (const keyString of pendingQuestions.keys()) {
-    const pendingKey = tryKeyFromString(keyString);
-    if (pendingKey) armQuestionSetAsideTimer(pendingKey);
-  }
 }
 
 function handleAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestion): void {
   console.log(`[Bot] question ${keyToString(key)} (${questionData.requestId}): ${questionData.questions.length}`);
   // A question is a boundary of the agent's text: what the `Answered via MCP.` filter held lands first (or is hidden).
   answeredPhraseFilter.settle(key);
-  // Idempotent across restart: this handler ALSO fires from the adapter's
-  // `restoreOpenQuestion` on reattach (the server still has the question open).
-  // If the SAME question (matched by requestId) is already persisted,
-  // `restorePendingQuestions` re-arms its original buttons + any local
-  // multi-question progress, and `restoreOpenQuestion` already re-set the
-  // adapter's own `session.pendingQuestion` BEFORE emitting — so re-posting
-  // here would only duplicate the question message in the topic. Skip it. A
-  // fresh LIVE question isn't persisted until this handler runs, so this never
-  // skips a genuinely new one.
-  const persistedQuestion = state.getPendingQuestions()[keyToString(key)];
-  if (persistedQuestion && persistedQuestion.data.requestId === questionData.requestId) {
-    return;
-  }
-  // A question whose set-aside copy is still open in the topic is not posted again: the agent is told it is the same one.
-  if (answerQuestionAskedAgain(key, questionData)) return;
-  postAgentQuestionInTurn(key, questionData);
-}
-
-/** Ask the agent's question now, or once a tool server's request on screen is over: one thing at a time waits for a person. */
-function postAgentQuestionInTurn(key: SessionKey, questionData: OpenCodePendingQuestion): void {
-  if (!toolRequests.holdQuestion(key, questionData)) postAgentQuestion(key, questionData);
+  handleQuestionAsked(key, questionData);
 }
 
 /**
- * @description Put a question the agent asked to the topic as the one that WAITS: the question UI takes over from the agent's
- * status, the message is posted (and pinned) in the lifecycle queue, and the question wait starts.
+ * @description The agent's question is about to be posted: it takes over from the agent's status, and what the agent said before it lands
+ * above it. Everything but the landing is done when this returns; resolves once the text has landed (or after
+ * `streamedOutputLandingLimitMs`).
  */
-function postAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestion): void {
-  // The agent asks anew: a question the idle compaction re-asked earlier is superseded, and its buttons would now answer
-  // the wrong question — it is closed as unanswered.
-  closeReAskedQuestion(key);
+function prepareQuestionPost(key: SessionKey): Promise<void> {
   // A pending status frame is now stale — the question UI replaces it. Stop the
   // liveness loop first so it can't recreate a frame under the question prompt
   // (Claude-only; a no-op for OpenCode threads, which never arm it).
@@ -19740,38 +19142,23 @@ function postAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestio
   // above the prompt, not dropped; the finalize IS the persistence — no parallel
   // queueOutput in DM. Group: drain any coalesced-but-unsent output so the answer
   // lands above the prompt rather than behind it, S2). Started HERE, so the text is
-  // taken before anything else moves; the question is posted once it has landed (or
-  // after `streamedOutputLandingLimitMs`). A fully-delivered turn is a no-op for both.
+  // taken before anything else moves. A fully-delivered turn is a no-op for both.
   const streamedOutputLanding = landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));
   // The question UI replaces the "working" cue — stop the typing loader.
   getOutboundFor(key).setActivity(key, 'idle');
+  return streamedOutputLanding;
+}
 
-  // Audit S13 / #31: register the pending question BEFORE the async
-  // network round-trip. A user hammering an inline button right after
-  // the question arrives used to find an empty `pendingQuestions` entry
-  // (the network reply was still in flight) and get a confusing
-  // "no pending question" answerCbQuery. The messageId is patched in
-  // after `replyToThread` resolves.
-  //
-  // S2: post ONLY the first question. The rest are shown one at a time as the
-  // user answers, with answers collected locally (`answers`) and replied to the
-  // agent as a full matrix once every question is answered. Posting all at once
-  // was the bug: answering the first reply-closed the request with empty
-  // answers for the rest.
-  setPendingQuestion(key, {
-    data: questionData,
-    messageId: null,
-    answers: new Array(questionData.questions.length).fill(null),
-    currentIndex: 0,
-    askedAt: Date.now(),
-  });
-  // The question waits for the owner only for the question wait: then the agent is told to go on without it.
-  armQuestionSetAsideTimer(key);
+/** The open request the agent works on, `undefined` for none (a topic in the stream view has none). */
+function getRequestWorkedOn(key: SessionKey): string | undefined {
+  const ledger = requestLimitWaitAnswerDeps?.ledger;
+  return requestWakeUpEngine?.getArmingRequestIdOf(key) ?? (ledger ? pickRequestToArmUnder(ledger.listOpenRequestsOf(key), []) : undefined);
+}
 
-  void runQuestionLifecycleOp(key, async () => {
-    await streamedOutputLanding;
-    await postPendingQuestionAt(key);
-  });
+/** @description The agent's question is in the topic: the person of the request it works on heard from it, as with a progress answer. */
+async function noteAskedUnderRequest(key: SessionKey, requestId: string): Promise<void> {
+  await requestLimitWaitAnswerDeps?.ledger.updateOpenRequest(requestId, getProgressAnswerPatch);
+  requestWakeUpEngine?.noteAnswerDelivered(key, requestId, 'progress');
 }
 
 /** The text of an open question's message: as HTML, and as plain text for a Telegram that refuses it. */
@@ -19781,141 +19168,32 @@ function buildQuestionTexts(question: OpenCodeQuestion): { html: string; plain: 
 
 /**
  * @description Post a question as a NEW message of the topic — its text (header, question, numbered options with their descriptions)
- * with `keyboard` as its buttons. Resolves the id of the message, `null` when no send landed.
+ * with `keyboard` as its buttons.
  *
  * Only a post that FAILED is tried again ({@link replyChunkDetailed}): one whose outcome is unknown may already be in the topic, and a
- * second copy of the question would be posted under it (its id stays unknown; its buttons still answer it).
+ * second copy of the question would be posted under it (its id stays unknown until the first tap on it tells).
  */
-function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<number | null> {
+async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<QuestionPostOutcome> {
   const { html, plain } = buildQuestionTexts(question);
-  return replyChunkWithFallback(key, html, plain, { replyMarkup: keyboard });
+  const outcome = await replyChunkDetailed(key, html, plain, { replyMarkup: keyboard });
+  if (outcome.kind === 'sent') return { kind: 'sent', messageId: outcome.messageId };
+  return { kind: outcome.kind === 'unknown' || outcome.isPossiblyLanded === true ? 'unknown' : 'failed' };
 }
 
-/** The option buttons of the question on screen (the one at `currentIndex`); `undefined` on a surface without buttons. */
-function buildPendingQuestionKeyboard(key: SessionKey, { data, currentIndex }: PendingQuestionState): InlineKeyboardMarkup | undefined {
-  // Ask the connector rather than assuming. The body ALWAYS enumerates the
-  // options as numbered text (`buildQuestionBodyLines`), so a surface with no
-  // tappable controls loses only the tap — the user answers with the index,
-  // which `getOpenCodeReplyRoute` already accepts. Telegram says yes; a tracker
-  // comment stream will not. The keyboard itself is the connector's to build:
-  // the button width cap and its elision rule are Telegram's, not the core's.
-  const question = data.questions[currentIndex];
-  return question && getOutboundFor(key).capabilities.tappableOptions
-    ? buildQuestionOptionsKeyboard(question, (optionIndex) => `qa_${currentIndex}_${optionIndex}`)
-    : undefined;
-}
-
-/**
- * @description Render + send ONE OpenCode question (the one at the pending
- * state's `currentIndex`) as the newest thread message, then patch the
- * resulting message id back onto the pending state (in memory + persisted).
- *
- * This is the SINGLE owner of the pending `messageId` for an on-screen
- * transition — the initial post (S1), the "advance to the next question" step
- * (S2), and the "re-post at the bottom" step (S3) all route through here so
- * they never double-set or orphan the id.
- *
- * S1: option descriptions are rendered under each numbered label in the body
- * via {@link buildQuestionBodyLines}; the inline buttons stay label-only.
- * Callback ids stay `qa_<qIdx>_<optIdx>` against the absolute question index so
- * a restored old button still resolves.
- *
- * **Why the send does NOT go through `ConnectorOutbound.deliver`** (unlike the
- * sibling Claude question path, which does):
- *  - `deliver` renders its text through `renderAgentHtml`. This body is HTML
- *    already (its header is bold by the bot, only the agent's emphasis is
- *    rendered), so its tags would be escaped and reach the user literally.
- *  - `deliver` resolves `void`, and this path is the single owner of the pending
- *    `messageId`: it persists it (so buttons still resolve after a restart),
- *    registers it, deletes the message when the question advanced mid-send, and
- *    pins ONLY after that staleness re-check — `deliverStandalone` pins as soon
- *    as the send returns, with no such check.
- * Closing this properly means giving the connector's dialect a bot-authored
- * layout, which is a follow-up plan, not a question-path change.
- */
-async function postPendingQuestionAt(key: SessionKey): Promise<void> {
-  const kStr = keyToString(key);
-  const pending = pendingQuestions.get(kStr);
-  if (!pending) return;
-
-  const qIdx = pending.currentIndex;
-  const question = pending.data.questions[qIdx];
-  if (!question) return;
-
-  // Single owner of `messageId` per transition: this post is about to put the
-  // question at the bottom, so any armed re-post is moot — and a re-post that
-  // fired DURING our send would read the previous question's `messageId` and
-  // delete the wrong message (live race 2026-06-10: the answered-Q1 "✅"
-  // confirmation vanished and Q2 was posted twice). Cancel the timer and hold
-  // the in-flight flag until the new id is stored.
-  const repostState = getQuestionRepostState(key);
-  if (repostState.repostTimer) {
-    clearTimeout(repostState.repostTimer);
-    repostState.repostTimer = null;
-  }
-  repostState.isPostInFlight = true;
-
-  try {
-    const messageId = await sendQuestionMessage(key, question, buildPendingQuestionKeyboard(key, pending));
-
-    if (messageId !== null) {
-      // Patch the messageId on the existing entry (it may already have been
-      // cleared/advanced by an answer callback firing in between). Route
-      // through `setPendingQuestion` so the persisted copy gets the live
-      // button message id too — that id is what lets the OLD buttons resolve
-      // after a restart, and what S3 deletes when re-posting to the bottom.
-      const existing = pendingQuestions.get(kStr);
-      if (existing && existing.data === pending.data && existing.currentIndex === qIdx) {
-        existing.messageId = messageId;
-        existing.originalMessageId ??= messageId;
-        setPendingQuestion(key, existing);
-        markQuestionMessageSent(key, messageId);
-        // Pin the question so the muted topic fires a notification (S2). The
-        // "unpin previous if different" step inside also retires the prior pin on
-        // a Q1→Q2 advance (Q1 stays as a "✅" message but loses its pin).
-        // Capability-gated: a surface with no pin just leaves the question as an
-        // ordinary message, which is all a tracker comment can be anyway.
-        if (getOutboundFor(key).capabilities.pinMessages) void pinThreadQuestion(key, messageId);
-      } else {
-        // The question advanced / was answered / was closed while our send sat in the
-        // queue (a fast digit reply can beat the post — seen live 2026-06-10:
-        // a stale unanswered-looking "❓" landed and lingered). The message we
-        // just sent describes a question that no longer exists: it is closed as
-        // unanswered (its buttons would be dead), never deleted.
-        await closeQuestionMessage(key, messageId, question, 'unanswered');
-      }
-    }
-  } catch (err) {
-    console.error('[postPendingQuestionAt] Failed:', err);
-  } finally {
-    repostState.isPostInFlight = false;
-  }
+/** @description The question's message as it was asked, without a note, with `keyboard` as its buttons; `gone`: it is not in the topic. */
+function redrawQuestionMessage(key: SessionKey, messageId: number, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<ThreadMessageEdit> {
+  const { html, plain } = buildQuestionTexts(question);
+  return editThreadMessageDetailed(key, messageId, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), plain);
 }
 
 /**
  * @description Claude `questionGone` event — the scraped TUI selector left the
  * screen (answered / dismissed), so remove its pin. This is Claude's unpin path
- * for the normal answer case: Claude has no `pendingQuestions` entry, so it can't
- * lean on `clearPendingQuestion` (which OpenCode uses). The hard-teardown paths
- * (stop / quit / unbind / closed / error) still route through
- * `clearPendingQuestion` and unpin there for BOTH backends.
+ * for the normal answer case; the hard-teardown paths
+ * (stop / quit / unbind / closed / error) call `unpinThreadQuestion` themselves.
  */
 function handleQuestionGone(key: SessionKey): void {
   void unpinThreadQuestion(key);
-}
-
-/**
- * @description `questionLost` (OpenCode 2): the question the bot shows can no longer be answered — its turn ended, its server
- * restarted, another client closed it — so it is closed as not answered. `requestId` null: whatever question waits is lost. A
- * conversation come back to at boot says so before the saved question is restored, so the saved state is read too.
- */
-function handleQuestionLost(key: SessionKey, requestId: string | null): void {
-  toolRequests.dropHeldQuestion(key, requestId);
-  const kStr = keyToString(key);
-  const saved = pendingQuestions.get(kStr) ?? state.getPendingQuestions()[kStr];
-  if (!saved) return;
-  if (requestId !== null && saved.data.requestId !== requestId) return;
-  closeUnanswerableQuestion(key, saved);
 }
 
 function handleAgentClosed(key: SessionKey): void {
@@ -19937,7 +19215,7 @@ function handleAgentClosed(key: SessionKey): void {
   clearThinkingMessage(key);
   // A closed session has no running delegation — remove the sub-agent status.
   clearSubagentStatus(key);
-  retirePendingQuestionInBackground(key);
+  void unpinThreadQuestion(key);
   // A closed session has nothing to resume — drop any armed retry silently.
   cancelApiRetry(key);
   clearAuthNotice(key); // session closed → retire any pinned logged-out notice
@@ -20168,7 +19446,7 @@ function handleAgentError(key: SessionKey, error: Error): void {
   deleteStatusMessage(key).catch(() => {});
   clearThinkingMessage(key);
   clearSubagentStatus(key);
-  retirePendingQuestionInBackground(key);
+  void unpinThreadQuestion(key);
   replyToThread(key, `Error: ${error.message}`).catch(() => {});
 }
 
@@ -20218,10 +19496,9 @@ function handleAgentStarted(key: SessionKey): void {
  * remove its frame (a gone process is idle, a lingering "working…" indicator would
  * be a stuck spinner — the timer first, so it cannot recreate the frame right after
  * the delete); the "thinking …" frame and the sub-agent status for the same reason;
- * and the pending question (F1): no stop path fires the adapter's `questionGone`
- * (Claude's pane is killed; OpenCode emits no resolve), so a pinned question would
- * leak forever — retiring it chains `unpinThreadQuestion` and closes its message as unanswered (the question stays
- * in the topic, its buttons would be dead), matching `handleAgentClosed` / `handleAgentError`.
+ * and the pin of a question the tmux scrape found (F1): no stop path fires the adapter's `questionGone`
+ * (Claude's pane is killed), so it would leak forever, matching `handleAgentClosed` / `handleAgentError`.
+ * An open question of the agent stays: its answer wakes the conversation.
  */
 function clearGoneProcessFrames(key: SessionKey, { isAsleep }: { isAsleep: boolean }): void {
   clearThreadQueues(key, { isAsleep });
@@ -20229,7 +19506,7 @@ function clearGoneProcessFrames(key: SessionKey, { isAsleep }: { isAsleep: boole
   deleteStatusMessage(key).catch(() => {});
   clearThinkingMessage(key);
   clearSubagentStatus(key);
-  retirePendingQuestionInBackground(key);
+  void unpinThreadQuestion(key);
 }
 
 /**
@@ -20892,116 +20169,29 @@ async function reattachExistingSessions(
 }
 
 /**
- * @description Restore persisted pending interactive questions into the
- * in-memory `pendingQuestions` map so the existing Telegram option buttons
- * work again after a restart (without this the map is lost, the agent's
- * question tool hangs forever, and the buttons go dead — the live bug this
- * fixes). MUST run AFTER {@link reattachExistingSessions} so session activity
- * is known.
- *
- * A persisted question is restored ONLY when its thread's session reattached
- * and is currently active (`adapter.checkIsActive`). Otherwise the question is
- * unreachable — the agent that asked it is gone — so it is dropped from the
- * store, preventing a stale entry from lingering across boots; its message is
- * kept, closed as unanswered, and its pin released. The persisted
- * `messageId` is preserved, so the OLD buttons resolve correctly; the question
- * is never re-posted.
- *
- * A question of a platform this instance does not serve is left as it is (Jira
- * plan J3b, R10): its session was never brought back here, and dropping it would
- * lose it for the instance that does serve it.
+ * @description Boot: the agent's open questions keep their buttons while their conversation can still be resumed (a live
+ * adopted process, or a sleeping conversation whose id is kept — an answer wakes it); those of a conversation that was released
+ * while the bot was down end as «not answered», their pins released. One the bot died on before it was in the topic is posted, and what
+ * an older version left gets the buttons of an open question. MUST run AFTER {@link reattachExistingSessions} so session
+ * activity is known. A platform this instance does not serve is left alone.
  */
-function restorePendingQuestions(): void {
-  let restored = 0;
-  let dropped = 0;
-  for (const [keyStr, value] of Object.entries(state.getPendingQuestions())) {
-    let key: SessionKey;
-    try {
-      key = keyFromString(keyStr);
-    } catch {
-      // Hand-edited / corrupt key (can't come from `keyToString`): skip it,
-      // keep booting. Tolerated-and-skipped, like state.ts's own key parsers.
-      continue;
-    }
-    if (!checkIsServedConversation(key, ENV.servedPlatforms)) continue;
-    const adapter = getThreadAdapter(key);
-    if (adapter.checkIsActive(key)) {
-      // Restore-compat (S2): an OLD persisted entry has only `{ data, messageId }`
-      // — `answers`/`currentIndex` are undefined and would crash the answer
-      // handlers. Migrate to the new shape and re-persist so disk catches up.
-      const migrated = migratePendingQuestionState(value);
-      setPendingQuestion(key, migrated);
-      // The rest of its wait, counted from when it was asked — not a new one.
-      armQuestionSetAsideTimer(key);
-      restored += 1;
+function restoreOpenQuestions(): void {
+  for (const keyString of Object.keys(state.getSetAsideQuestions())) {
+    const key = getServedConversationKey(keyString);
+    if (key === null) continue;
+    if (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key)) {
+      postUnpostedQuestions(key).catch((e) => console.error('[openQuestions] posting a saved question failed:', e));
     } else {
-      // The agent that asked it is gone, so nobody can answer it.
-      closeUnanswerableQuestion(key, value);
-      dropped += 1;
+      closeSetAsideQuestionsInBackground(key);
     }
   }
-  arePendingQuestionsRestored = true;
-  console.log(`[reattach] pending questions: restored ${restored}, dropped ${dropped}`);
+  showConvertedQuestions().catch((e) => console.error('[openQuestions] showing the converted questions failed:', e));
 }
 
-/**
- * @description Boot: the questions the bot set aside keep their buttons while their conversation can still be resumed (a live
- * adopted process, or a sleeping conversation whose id is kept — a late answer wakes it); those of a conversation that was released
- * while the bot was down end as «not answered», their pins released. MUST run AFTER {@link reattachExistingSessions} so session
- * activity is known. A platform this instance does not serve is left alone, like {@link restorePendingQuestions}.
- */
-function restoreSetAsideQuestions(): void {
-  for (const keyStr of Object.keys(state.getSetAsideQuestions())) {
-    let key: SessionKey;
-    try {
-      key = keyFromString(keyStr);
-    } catch {
-      continue;
-    }
-    if (!checkIsServedConversation(key, ENV.servedPlatforms)) continue;
-    if (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key)) continue;
-    closeSetAsideQuestionsInBackground(key);
-  }
-}
-
-/**
- * @description Bring back the questions the idle compaction re-asked, at boot. One whose conversation can still be
- * resumed (a live adopted process, or a sleeping conversation whose id is kept) gets its buttons working again — a tap
- * wakes it, as before the restart. One whose conversation is gone (released while the bot was down), or beside which a newer
- * question waits already, cannot be answered / must not be: its message is closed as unanswered, never left with buttons that
- * do nothing or that would answer the wrong question, and the saved record is dropped.
- * MUST run AFTER {@link reattachExistingSessions} so session activity is known. A platform this instance does not serve
- * is left alone, like {@link restorePendingQuestions}. A record saved BEFORE its re-ask was posted (`isPosted: false`: the bot
- * stopped during the idle compaction) names the message the question waited in: when the conversation can be resumed the
- * question is asked again now (nobody has had the chance to answer it) and that message says so; otherwise it is closed as
- * unanswered like any other.
- */
-function restoreReAskedQuestions(): void {
-  for (const [keyStr, saved] of Object.entries(state.getReAskedQuestions())) {
-    let key: SessionKey;
-    try {
-      key = keyFromString(keyStr);
-    } catch {
-      continue;
-    }
-    if (!checkIsServedConversation(key, ENV.servedPlatforms)) continue;
-    // A question waits already (restored a moment ago, or asked anew by the agent that reattached): the copy's buttons would
-    // deliver their label into IT, and a question asked again now would sit beside it. Nor is there anything to deliver a label
-    // to once the conversation is gone.
-    const isConversationResumable = !pendingQuestions.has(keyStr) && (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key));
-    if (isConversationResumable) {
-      if (saved.isPosted === false) {
-        // The bot stopped between the start of an idle compaction and its re-ask: the question was rejected on the agent's side
-        // and nobody has answered it — it is asked again now, and the message it waited in (what is saved) says so.
-        reAskInterruptedQuestion(key, saved).catch((e) => console.error('[reAskedQuestion] asking the interrupted question again failed:', e));
-      } else {
-        restoreReAskedQuestion(key, saved);
-      }
-      continue;
-    }
-    // The copy is closed, never brought back; an interrupted question's message ends as unanswered, the one thing known of it.
-    closeSavedReAskedQuestion(key, saved);
-  }
+/** The conversation of a saved key when this instance serves it; `null` otherwise, and for a hand-edited key that does not parse. */
+function getServedConversationKey(keyString: string): SessionKey | null {
+  const key = tryKeyFromString(keyString);
+  return key !== null && checkIsServedConversation(key, ENV.servedPlatforms) ? key : null;
 }
 
 /**
@@ -21636,7 +20826,7 @@ async function remindAnswerTail(key: SessionKey, text: string): Promise<boolean>
  */
 const probeThreadTurn = createSessionTurnProbe({
   getAdapter: getThreadAdapter,
-  checkHasPendingQuestion: (keyString) => pendingQuestions.has(keyString),
+  checkHasPendingQuestion: () => false,
   checkHasQuestionPin: (keyString) => questionPinnedMessageId.has(keyString),
   checkIsCompacting: (keyString) => threadsCompacting.has(keyString),
   getApiRetryTimer: (keyString) => apiRetryTimers.get(keyString)?.timer,
@@ -22165,7 +21355,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     getArmingRequestId: (threadKeyStr) => {
       const key = tryKeyFromString(threadKeyStr);
       if (key === null) return undefined;
-      return requestWakeUpEngine?.getArmingRequestIdOf(key) ?? pickRequestToArmUnder(wiring.requestLedger.listOpenRequestsOf(key), []);
+      return getRequestWorkedOn(key);
     },
     getRemoteRunRunnerLines: () => getRunnerSummaryLines(),
     // A refused tool call leaves one line in the bounded diagnostic log (agent-diag.log): the SDK refuses before the bot sees it.
@@ -22885,7 +22075,7 @@ export async function startBot(): Promise<void> {
     firstPostRetryDelayMs: ENV.testTimings.requestFirstPostRetryDelayMs,
     progressFollowUpMs: ENV.testTimings.progressFollowUpMs,
     // A request waits for its schedule while a job armed under it counts (`requests/scheduleWait.ts`): read when a decision is made.
-    getScheduleWait: (key, request) => getRequestScheduleWait(state.getThreadSchedules(key), request),
+    getScheduleWait: (key, request) => getRequestScheduleWait(state.getThreadSchedules(key), request, state.getSetAsideQuestions()[keyToString(key)]),
     checkIsTopicServed,
     // A tracker issue is never reminded on a clock: a progress note with nothing armed under it gets one nudge, the next stall the give-up.
     getWakeUpRules: (key) => (checkIsTelegramKey(key) ? 'topic' : 'tracker'),
@@ -23038,7 +22228,7 @@ export async function startBot(): Promise<void> {
     onApiError: (key, error) => dispatchAdapterEvent(key, 'apiError', () => withThreadLocale(key, () => handleApiError(key, error))),
     onNoResponse: (key) => dispatchAdapterEvent(key, 'noResponse', () => handleNoResponse(key)),
     onQuestionGone: (key) => dispatchAdapterEvent(key, 'questionGone', () => withThreadLocale(key, () => handleQuestionGone(key))),
-    onQuestionLost: (key, requestId) => dispatchAdapterEvent(key, 'questionLost', () => withThreadLocale(key, () => handleQuestionLost(key, requestId))),
+    // An open question outlives the turn that asked it: its answer reaches the agent as a message.
     onToolRequest: (key, request) => dispatchAdapterEvent(key, 'toolRequest', () => {
       withThreadLocale(key, () => toolRequests.handleToolRequest(key, request)).catch((error) => console.error('[toolRequest] asking failed:', error));
     }),
@@ -23204,24 +22394,18 @@ export async function startBot(): Promise<void> {
     // A successful re-adopt is silent; `quietReattach` only suppresses the
     // reattach ERROR notice (workDir vanished) during a hot reload, surfaced on
     // a real cold start.
-    reattachSessions: () => {
+    reattachSessions: async () => {
+      // Ahead of the reattach, which raises the questions the agents stand on: they find these.
+      await convertSavedQuestions(getServedConversationKey);
       restoreFiredLimitProbesAtBoot();
       return reattachExistingSessions({ quietReattach: bootMode.isHotReload });
     },
     restoreAfterReattach: () => {
-      // Re-arm pending interactive questions that survived the restart, so the
-      // existing option buttons keep working. A question is restored only for a
-      // thread whose session came back; otherwise it is unreachable, dropped.
-      restorePendingQuestions();
-      // A tool server's request the old bot had saved and not posted yet is asked now, behind a question that came back.
+      restoreOpenQuestions();
+      // A tool server's request the old bot had saved and not posted yet is asked now.
       toolRequests.showWaitingRequests().catch((error) => console.error('[toolRequest] showing the saved requests failed:', error));
-      // The questions the idle compaction re-asked: their buttons come back while the conversation can be resumed,
-      // else the message is closed.
-      restoreReAskedQuestions();
-      // The questions the bot set aside: their buttons stay while the conversation can be resumed, else they are closed.
-      restoreSetAsideQuestions();
       // Re-arm persisted API-error retries (S6) so a pending kick survives the
-      // restart. AFTER restorePendingQuestions so the kick lands in a live
+      // restart. AFTER the reattach so the kick lands in a live
       // session; a past fireAt fires one delayed catch-up.
       restoreApiRetries();
       // An OpenCode account picked while the agent worked goes on waiting; what the agent does is known again now.
@@ -23338,7 +22522,6 @@ export async function startBot(): Promise<void> {
       for (const m of [
         threadMessageStates as Map<string, unknown>,
         outputQueues as Map<string, unknown>,
-        pendingQuestions as Map<string, unknown>,
         threadModelLists as Map<string, unknown>,
         threadSessionLists as Map<string, unknown>,
       ]) {

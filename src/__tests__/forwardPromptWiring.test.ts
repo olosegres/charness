@@ -84,14 +84,13 @@ test('the live forward awaits the write\'s outcome — except for a person\'s ow
 
 test('only a person\'s own prompts are marked as such: the text, voice and label path, the buffered startup prompt, a file, an album, /schedule and what a usage-limit wait held — a wake-up, a nudge or a reminder is not', () => {
   // The state-routed write every person's prompt ends in (`deliverPromptByState`: text, voice, a file, an album, /schedule, a label, a
-  // late answer), and the question-cancelling free text.
+  // late answer).
   const atWrite = getFunctionBody('deliverPersonPromptAtWrite');
   assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\(key, getThreadAdapter\(key\), text, sentAtMs, \{ messageContext, requestHeader, requestId, isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, isTapped, arrival \}\),/);
   assert.match(atWrite, /, createPersonBufferedSettle\(key, requestId, arrival\), \{ isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, arrival \}\);/, 'and its buffered twin');
   assert.match(getFunctionBody('deliverPromptByState'), /\(opening\) => deliverPersonPromptAtWrite\(key, text, /, 'inside its request, marked in delivery (review 27 #1)');
   assert.match(getFunctionBody('deliverActivePrompt'), /return deliverPromptByState\(key, text, intake, sentAtMs, messageContext, options\.isTapped, arrival\);/, 'a person\'s prompt ends in it');
   assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);/, 'one that arrived in a window too');
-  assert.match(getFunctionBody('cancelPendingQuestionAndForward'), /return deliverPersonPromptAtWrite\(key, text, \{/);
   for (const name of ['forwardRequestWakeUp', 'remindAnswerTail', 'postTodoReminder']) {
     assert.ok(!getFunctionBody(name).includes('isPersonInput'), `${name} awaits its write`);
   }

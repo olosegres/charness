@@ -1,13 +1,12 @@
 /**
- * @description What the flows of the set-aside questions (`questionSetAsideE2e.test.ts`, `questionSetAsideIdleE2e.test.ts`) assert
- * the same way: the words the agent read when its question was set aside, and how such a question looks in the topic.
+ * @description What the flows of the agent's open questions (`questionSetAsideE2e.test.ts`, `questionSetAsideIdleE2e.test.ts`) assert
+ * the same way: the words the agent read as the result of its question, and how the question looks in the topic while it is open.
  */
 
 import assert from 'node:assert/strict';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
 import { fakeAskQuestion, type FakeClaudeControlResponse } from '../jiraE2e/fakeClaudeContract';
-import { enDict } from '../../i18n/en';
 import type { SetAsideQuestionRecord } from '../../types';
 
 /** The question of the fake agent's `ask` mode as the topic shows it: its header, its text and its option labels. */
@@ -19,31 +18,39 @@ export interface ShownQuestion {
 
 export const firstAskedQuestion: ShownQuestion = { header: fakeAskQuestion.header, question: fakeAskQuestion.question, labels: [fakeAskQuestion.shortOptionLabel, fakeAskQuestion.longOptionLabel] };
 
-/** What the set-aside text tells the agent, asserted on the message the fake read as its tool result. */
-export function assertToldToGoOn(response: FakeClaudeControlResponse): void {
-  assert.equal(response.behavior, 'deny', 'the question\'s tool call is denied, not answered');
-  assert.ok(response.message?.startsWith('[Charness] The user has not answered yet (asked '), `the agent is told nobody answered: ${response.message}`);
-  assert.ok(response.message?.includes('This is NOT an answer.'), 'and that this is not an answer');
-  assert.ok(response.message?.includes('do not ask it again and do not wait for it'), 'not to ask it again or wait');
-  assert.ok(response.message?.includes('Go on with work that does not depend on it'), 'to go on');
-  assert.ok(response.message?.includes('[Late answer to your question …]'), 'and how the answer will come');
-  assert.notEqual(response.message, 'User declined to answer the question.', 'it is not the abandonment\'s decline');
+/** What the agent reads at once as the result of its question, which stands in the topic as message `messageId`. */
+export function assertGoOnText(text: string | null | undefined, messageId: number): void {
+  assert.equal(
+    text?.split('\n').slice(0, 4).join('\n'),
+    [
+      '[Charness] Your question is in the topic; nobody has answered it yet. This is NOT an answer.',
+      'Go on now with everything that does not depend on it; if nothing is left, end your turn. Do not wait for it and do not ask it again.',
+      `Its message id is ${messageId}: use it as reply_to if you mention the question later.`,
+      'An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it.',
+    ].join('\n'),
+  );
 }
 
-/** The question is on screen as set aside: as asked, the note last, the same options as buttons that name the record, still pinned. */
-export function assertShownAsSetAside(
+/** {@link assertGoOnText} on a Claude agent: the text denies its tool call. */
+export function assertToldToGoOn(response: FakeClaudeControlResponse, messageId: number): void {
+  assert.equal(response.behavior, 'deny', 'the question\'s tool call is denied, not answered');
+  assertGoOnText(response.message, messageId);
+}
+
+/** The question is on screen as an open one: exactly its own words, its options as buttons that name the record, pinned. */
+export function assertShownAsOpen(
   fakeTelegram: FakeTelegram,
   topic: TopicDriver,
   message: FakeTelegramMessage,
   record: SetAsideQuestionRecord,
   question: ShownQuestion,
-  optionCount: number,
+  questionIndex = 0,
 ): void {
   const current = fakeTelegram.getMessage(message.message_id);
   assert.ok(current && !current.isDeleted, `message ${message.message_id} is still in the topic`);
   for (const part of [question.header, question.question, ...question.labels]) assert.ok(current.text.includes(part), `the question's «${part.slice(0, 40)}…» stays: ${current.text}`);
-  assert.ok(current.text.endsWith(`\n\n${enDict['agent.question_set_aside_note']}`), `the text ends with the set-aside note: ${current.text.slice(-120)}`);
-  assert.notEqual(current.reply_markup, undefined, 'the buttons stay');
-  assert.deepEqual(topic.getKeyboardData(current), Array.from({ length: optionCount }, (_, optionIndex) => [`qs_${record.id}_${optionIndex}`]), 'one button per option, naming the record');
-  assert.ok(fakeTelegram.listPinnedMessageIds().includes(current.message_id), 'the pin stays');
+  assert.ok(!/✅ Answer|❌|⌛|↓/.test(current.text), `no note stands under an open question: ${current.text.slice(-120)}`);
+  const questionPart = questionIndex === 0 ? '' : `_${questionIndex}`;
+  assert.deepEqual(topic.getKeyboardData(current), question.labels.map((_, optionIndex) => [`qs_${record.id}_${optionIndex}${questionPart}`]), 'one button per option, naming the record');
+  assert.ok(fakeTelegram.listPinnedMessageIds().includes(current.message_id), 'the question is pinned');
 }

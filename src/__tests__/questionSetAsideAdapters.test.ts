@@ -1,15 +1,16 @@
 /**
- * @description `AgentAdapter.setQuestionAside` — what each backend does to the question the agent is blocked on when the
- * bot sets it aside (the wait ended): the question's tool call returns the bot's text and the agent's turn GOES ON.
+ * @description `AgentAdapter.setQuestionAside` — what each backend does to the question the agent stands on when the
+ * bot tells it to go on: the question's tool call returns the bot's text and the agent's turn GOES ON.
  *
  *  - Claude json-stream: the `can_use_tool` request is DENIED with the text as its message — through the real path (a
  *    `control_request` line read from stdout makes the question pending, and the frame the CLI would read from stdin is
- *    captured) — and NO interrupt follows; the question's sidecar is gone, so a restart cannot resurface it.
+ *    captured) — and NO interrupt follows. Several calls of one step may wait at once. The question's sidecar goes once the
+ *    frame is WRITTEN: until then a bot that dies finds the question again and raises it at the adopt. Only `AskUserQuestion` is a
+ *    question: any other request is answered as before.
  *  - OpenCode: the question is REPLIED to with the text as the custom answer of every question left open (answers already
  *    collected stay as they are) and is NEVER rejected: a reject ends OpenCode's agent loop.
  *
- * The bot-side wiring (the timer, the topic message) is a later scope; the flows that run a real agent process through it
- * come with it.
+ * The bot's side (the record, the topic message) is `questionSetAside.test.ts`; a real agent process, `questionSetAsideE2e.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -25,13 +26,11 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { AgentAdapter, OpenCodePendingQuestion } from '../types';
 import { getJsonStreamSessionPaths } from '../utils/jsonStreamHost';
-import { buildQuestionSetAsideText } from '../utils/questionWaitPlan';
+import { buildQuestionAskedText } from '../utils/questionWaitPlan';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { createOpenCodeSessionFixture, getOpenCodeSession } from './openCodeSessionFixture';
 
 const key: SessionKey = makeTelegramKey(-100999778, 56);
-const askedAtMs = new Date(2026, 10, 18, 14, 5).getTime();
-const setAsideAtMs = new Date(2026, 10, 18, 14, 35).getTime();
 
 const askedQuestions = [
   { question: 'Push the fix to main now, or wait for the review?', header: 'Deploy', options: [{ label: 'Push now' }, { label: 'Wait for the review' }], multiSelect: false },
@@ -47,32 +46,53 @@ function buildAskUserQuestionLine(requestId: string, toolUseId: string): string 
   }) + '\n';
 }
 
+/** The frames written behind a call are settled in the next turns of the event loop. */
+function waitForWrites(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 describe('json-stream: setQuestionAside denies the question with the text and lets the turn go on', () => {
   let dir: string;
   afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 
+  interface BlockedAdapter {
+    adapter: ClaudeJsonStreamAdapter;
+    session: StreamSession;
+    frames: Array<Record<string, unknown>>;
+    /** What the adapter raised, by request id. */
+    raised: string[];
+    writes: { isFailing: boolean };
+  }
+
   /** An adapter whose session holds a question the agent really asked, and the frames the CLI would read from stdin. */
-  function createAdapterBlockedOnQuestion(): { adapter: ClaudeJsonStreamAdapter; session: StreamSession; frames: Array<Record<string, unknown>> } {
+  function createAdapterBlockedOnQuestion(): BlockedAdapter {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-set-aside-'));
     const adapter = new ClaudeJsonStreamAdapter();
     const session = createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-set-aside-work', sessionId: 'sess-set-aside', paths: getJsonStreamSessionPaths(dir) });
     adapter['sessions'].set(keyToString(key), session);
+    const raised: string[] = [];
+    adapter.on('question', (_key: SessionKey, question: OpenCodePendingQuestion) => raised.push(question.requestId));
     const frames: Array<Record<string, unknown>> = [];
-    adapter['writeStdin'] = async (_session: StreamSession, frame: Record<string, unknown>) => { frames.push(frame); };
+    const writes = { isFailing: false };
+    adapter['writeStdin'] = async (_session: StreamSession, frame: Record<string, unknown>) => {
+      if (writes.isFailing) throw new Error('EPIPE');
+      frames.push(frame);
+    };
     adapter['onStdout'](session, buildAskUserQuestionLine('req_ask', 'toolu_ask'));
-    return { adapter, session, frames };
+    return { adapter, session, frames, raised, writes };
   }
+
+  const getWaitingRequestIds = (session: StreamSession): string[] => session.waitingQuestions.map((question) => question.requestId);
 
   it('answers the tool call with a DENY whose message is the text — and sends no interrupt', () => {
     const { adapter, session, frames } = createAdapterBlockedOnQuestion();
-    assert.equal(session.pendingQuestion?.requestId, 'req_ask', 'precondition: the agent is blocked on the question');
-    assert.equal(fs.existsSync(session.paths.questionFile), true, 'precondition: the question is kept for a restart');
-    const text = buildQuestionSetAsideText({ messageId: null, questions: session.pendingQuestion?.questions ?? [], answers: [null, null], askedAtMs, nowMs: setAsideAtMs });
+    assert.deepEqual(getWaitingRequestIds(session), ['req_ask'], 'precondition: the agent stands on the question');
+    const text = buildQuestionAskedText({ messageId: null, questions: session.waitingQuestions[0].questions, answers: [null, null] });
 
     // Called the way the bot calls it, through the backend-neutral contract (which also carries the answers given so far).
     const backendNeutralAdapter: AgentAdapter = adapter;
     const wasSetAside = backendNeutralAdapter.setQuestionAside?.(key, 'req_ask', text, [null, null]);
-    assert.equal(wasSetAside, true, 'the bot is told the question was set aside');
+    assert.equal(wasSetAside, true, 'the bot is told the agent goes on');
 
     // Load-bearing: the frame is a deny carrying the bot's text — the model reads it as the tool's result — and nothing
     // else is written: an interrupt (`control_request`) would abort the very turn this is meant to let go on.
@@ -80,30 +100,113 @@ describe('json-stream: setQuestionAside denies the question with the text and le
       type: 'control_response',
       response: { subtype: 'success', request_id: 'req_ask', response: { behavior: 'deny', message: text, toolUseID: 'toolu_ask' } },
     }]);
-    assert.match(text, /^\[Charness\] The user has not answered yet/, 'the text the agent reads is the plan\'s');
   });
 
-  it('closes the question on the bot\'s side: no pending question, its sidecar removed, the turn still busy', () => {
+  it('forgets the question once the frame is written, not before: a bot that dies in between finds it again', async () => {
     const { adapter, session } = createAdapterBlockedOnQuestion();
     assert.equal(session.isBusy, true, 'precondition: asking marked the turn busy');
+    const settled: boolean[] = [];
 
-    adapter.setQuestionAside(key, 'req_ask', 'set aside');
+    adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null], (isSent) => settled.push(isSent));
+    assert.equal(fs.existsSync(session.paths.questionFile), true, 'the write is not over');
+    assert.deepEqual(settled, []);
+    await waitForWrites();
 
-    assert.equal(session.pendingQuestion, null);
-    assert.equal(fs.existsSync(session.paths.questionFile), false, 'a restart finds no question to resurface');
+    assert.deepEqual(settled, [true]);
+    assert.deepEqual(session.waitingQuestions, []);
+    assert.equal(fs.existsSync(session.paths.questionFile), false, 'a restart finds no question to raise');
     assert.equal(session.isBusy, true, 'the agent\'s turn goes on, it is not ended');
     assert.equal(session.isActive, true);
-    assert.equal(adapter['sessions'].has(keyToString(key)), true, 'the session is not torn down');
   });
 
-  it('restarts the idle-watchdog clock the long wait had run down, as an answer does', () => {
+  it('a frame that could not be written leaves the question waiting: told as not sent, it is raised again and can be told once more', async () => {
+    const { adapter, session, frames, raised, writes } = createAdapterBlockedOnQuestion();
+    const settled: boolean[] = [];
+    writes.isFailing = true;
+    adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null], (isSent) => settled.push(isSent));
+    await waitForWrites();
+    assert.deepEqual(settled, [false]);
+    assert.equal(fs.existsSync(session.paths.questionFile), true);
+
+    writes.isFailing = false;
+    assert.equal(await adapter.surfaceOpenQuestion(key), 'emitted');
+    assert.deepEqual(raised, ['req_ask', 'req_ask']);
+    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null]), true);
+    assert.equal(frames.length, 1);
+  });
+
+  it('two questions of one step both wait: each is told its own text, the other one stays', async () => {
+    const { adapter, session, frames, raised } = createAdapterBlockedOnQuestion();
+    adapter['onStdout'](session, buildAskUserQuestionLine('req_ask_b', 'toolu_ask_b'));
+    assert.deepEqual(raised, ['req_ask', 'req_ask_b']);
+    assert.deepEqual(getWaitingRequestIds(session), ['req_ask', 'req_ask_b']);
+
+    assert.equal(adapter.setQuestionAside(key, 'req_ask_b', 'B\'s text', [null, null]), true);
+    await waitForWrites();
+    assert.deepEqual(getWaitingRequestIds(session), ['req_ask']);
+    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'A\'s text', [null, null]), true);
+
+    assert.deepEqual(frames.map((frame) => (frame.response as Record<string, unknown>).request_id), ['req_ask_b', 'req_ask']);
+  });
+
+  it('surfaceOpenQuestion hands over the other waiting question, and nothing when there is none', async () => {
+    const { adapter, session, raised } = createAdapterBlockedOnQuestion();
+    assert.equal(await adapter.surfaceOpenQuestion(key, 'req_ask'), 'none');
+    adapter['onStdout'](session, buildAskUserQuestionLine('req_ask_b', 'toolu_ask_b'));
+    raised.length = 0;
+
+    assert.equal(await adapter.surfaceOpenQuestion(key, 'req_ask'), 'emitted');
+
+    assert.deepEqual(raised, ['req_ask_b']);
+    assert.equal(await new ClaudeJsonStreamAdapter().surfaceOpenQuestion(key), 'none', 'no session');
+  });
+
+  it('a question whose line is read twice (a replayed tail) waits once and is raised once', () => {
+    const { adapter, session, raised } = createAdapterBlockedOnQuestion();
+    adapter['onStdout'](session, buildAskUserQuestionLine('req_ask', 'toolu_ask'));
+    assert.deepEqual(raised, ['req_ask']);
+    assert.equal(session.waitingQuestions.length, 1);
+  });
+
+  it('what is saved reads back: one question the way every earlier version saved it, several as a list, a broken file as none', () => {
+    const { adapter, session } = createAdapterBlockedOnQuestion();
+    const readSaved = (): string[] => adapter['readQuestionSidecar'](session.paths).map((question) => question.requestId);
+    const saved: unknown = JSON.parse(fs.readFileSync(session.paths.questionFile, 'utf8'));
+    assert.equal((saved as Record<string, unknown>).requestId, 'req_ask', 'bare');
+    assert.deepEqual(readSaved(), ['req_ask']);
+
+    adapter['onStdout'](session, buildAskUserQuestionLine('req_ask_b', 'toolu_ask_b'));
+    assert.deepEqual(readSaved(), ['req_ask', 'req_ask_b']);
+
+    fs.writeFileSync(session.paths.questionFile, '{"requestId":');
+    assert.deepEqual(readSaved(), []);
+  });
+
+  it('only AskUserQuestion is a question: a permission request of another tool is answered, never raised or saved (V15)', () => {
+    const { adapter, session, frames, raised } = createAdapterBlockedOnQuestion();
+    adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null]);
+    raised.length = 0;
+    frames.length = 0;
+
+    adapter['onStdout'](session, JSON.stringify({
+      type: 'control_request',
+      request_id: 'req_bash',
+      request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_bash' },
+    }) + '\n');
+
+    assert.deepEqual(raised, []);
+    assert.deepEqual(frames.map((frame) => ((frame.response as Record<string, unknown>).response as Record<string, unknown>).behavior), ['allow']);
+    assert.ok(!getWaitingRequestIds(session).includes('req_bash'));
+  });
+
+  it('restarts the idle-watchdog clock, as an answer does', () => {
     const { adapter, session } = createAdapterBlockedOnQuestion();
     session.lastStdoutActivityAt = Date.now() - 3_600_000;
 
     const before = Date.now();
-    adapter.setQuestionAside(key, 'req_ask', 'set aside');
+    adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null]);
 
-    assert.ok(session.lastStdoutActivityAt >= before, 'the clock restarts at the set-aside');
+    assert.ok(session.lastStdoutActivityAt >= before);
   });
 
   it('the question stays suppressed in the topic: the denied call\'s own result is not echoed', () => {
@@ -115,9 +218,9 @@ describe('json-stream: setQuestionAside denies the question with the text and le
       message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: output, is_error: true }] },
     }) + '\n';
 
-    adapter.setQuestionAside(key, 'req_ask', 'set aside');
-    // The CLI answers the denied call with its tool_result; it must stay out of the topic like an answered question's.
-    adapter['onStdout'](session, buildToolResultLine('toolu_ask', 'set aside'));
+    adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null]);
+    // The CLI answers the denied call with its tool_result; it must stay out of the topic.
+    adapter['onStdout'](session, buildToolResultLine('toolu_ask', 'go on'));
     assert.deepEqual(toolResults, []);
 
     // Negative control: the same line for an ordinary tool IS relayed — so the silence above is the question's, not the line's shape.
@@ -125,67 +228,43 @@ describe('json-stream: setQuestionAside denies the question with the text and le
     assert.deepEqual(toolResults, ['ordinary output']);
   });
 
-  it('is a no-op when no question is pending', () => {
-    const { adapter, session, frames } = createAdapterBlockedOnQuestion();
+  it('settles a question once: told while its reply is being written, or after a reject, nothing more is written', async () => {
+    const { adapter, frames } = createAdapterBlockedOnQuestion();
+    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null]), true);
+    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'again', [null, null]), false);
     adapter.rejectQuestion(key);
-    frames.length = 0;
-
-    const wasSetAside = adapter.setQuestionAside(key, 'req_ask', 'set aside');
-
-    assert.equal(wasSetAside, false, 'the bot is told nothing was set aside');
-    assert.deepEqual(frames, [], 'nothing is written for a question that is not pending');
-    assert.equal(session.pendingQuestion, null);
-  });
-
-  it('is a no-op for a question that is not the one pending now: a late timer cannot set the agent\'s NEXT question aside', () => {
-    const { adapter, session, frames } = createAdapterBlockedOnQuestion();
-    // Question A was answered, the agent went on and asked B in the same turn; A's timer (armed for A's request id) fires late.
-    adapter.answerQuestion(key, [['Push now'], ['README']]);
-    adapter['onStdout'](session, buildAskUserQuestionLine('req_ask_b', 'toolu_ask_b'));
-    assert.equal(session.pendingQuestion?.requestId, 'req_ask_b', 'precondition: B is pending');
-    frames.length = 0;
-
-    const wasSetAside = adapter.setQuestionAside(key, 'req_ask', 'asked 14:05, waited 30 min — A\'s text');
-
-    // Load-bearing: B is still pending and untouched — its tool call is still waiting for an answer, nothing was written.
-    assert.equal(wasSetAside, false);
-    assert.deepEqual(frames, []);
-    assert.equal(session.pendingQuestion?.requestId, 'req_ask_b');
-    assert.equal(fs.existsSync(session.paths.questionFile), true, 'B\'s saved copy is kept');
-    // B's own timer sets it aside: the id is what matches.
-    assert.equal(adapter.setQuestionAside(key, 'req_ask_b', 'B\'s text'), true);
+    await waitForWrites();
+    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'again', [null, null]), false);
     assert.equal(frames.length, 1);
-  });
-
-  it('settles a question once: a set-aside after the answer (or before it) writes no second response', () => {
-    const answeredFirst = createAdapterBlockedOnQuestion();
-    answeredFirst.adapter.answerQuestion(key, [['Push now'], ['README']]);
-    assert.equal(answeredFirst.adapter.setQuestionAside(key, 'req_ask', 'set aside'), false, 'a question answered already is not set aside');
-    assert.deepEqual(answeredFirst.frames.map((frame) => (frame.response as Record<string, unknown>).request_id), ['req_ask'], 'only the answer is written');
-    assert.equal(((answeredFirst.frames[0].response as Record<string, unknown>).response as Record<string, unknown>).behavior, 'allow');
     fs.rmSync(dir, { recursive: true, force: true });
 
-    const setAsideFirst = createAdapterBlockedOnQuestion();
-    assert.equal(setAsideFirst.adapter.setQuestionAside(key, 'req_ask', 'set aside'), true);
-    setAsideFirst.adapter.answerQuestion(key, [['Push now'], ['README']]);
-    setAsideFirst.adapter.rejectQuestion(key);
-    assert.equal(setAsideFirst.frames.length, 1, 'only the set-aside is written');
-    assert.equal(((setAsideFirst.frames[0].response as Record<string, unknown>).response as Record<string, unknown>).behavior, 'deny');
+    const rejected = createAdapterBlockedOnQuestion();
+    rejected.adapter.rejectQuestion(key);
+    assert.equal(rejected.adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null]), false);
+    assert.equal(rejected.frames.length, 1);
   });
 
-  it('writes nothing to a session that is no longer active', () => {
+  it('a session that stops rejects every question it stands on', async () => {
     const { adapter, session, frames } = createAdapterBlockedOnQuestion();
-    session.isActive = false;
+    adapter['onStdout'](session, buildAskUserQuestionLine('req_ask_b', 'toolu_ask_b'));
 
-    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'set aside'), false);
+    adapter.rejectQuestion(key);
+    await waitForWrites();
+
+    assert.equal(frames.length, 2);
+    assert.deepEqual(session.waitingQuestions, []);
+    assert.equal(fs.existsSync(session.paths.questionFile), false);
+  });
+
+  it('writes nothing to a session that is no longer active, for a question nobody asked, or with no session at all', () => {
+    const { adapter, session, frames } = createAdapterBlockedOnQuestion();
+    assert.equal(adapter.setQuestionAside(key, 'req_other', 'go on', [null, null]), false);
+    session.isActive = false;
+    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'go on', [null, null]), false);
 
     assert.deepEqual(frames, []);
-    assert.notEqual(session.pendingQuestion, null, 'the question is left as it was');
-  });
-
-  it('is a no-op for a conversation with no session at all', () => {
-    const adapter = new ClaudeJsonStreamAdapter();
-    assert.equal(adapter.setQuestionAside(key, 'req_ask', 'set aside'), false);
+    assert.deepEqual(getWaitingRequestIds(session), ['req_ask'], 'the question is left as it was');
+    assert.equal(new ClaudeJsonStreamAdapter().setQuestionAside(key, 'req_ask', 'go on', [null]), false);
   });
 });
 
@@ -216,9 +295,20 @@ describe('OpenCode: setQuestionAside replies with the text as the custom answer 
     return { adapter, apiCalls, errors };
   }
 
+  it('says whose question it is: a sub-agent\'s carries the mark, the conversation\'s own does not', () => {
+    const { adapter } = createAdapterBlockedOnQuestion();
+    const raised: OpenCodePendingQuestion[] = [];
+    adapter.on('question', (_key: SessionKey, question: OpenCodePendingQuestion) => raised.push(question));
+
+    adapter['handleQuestionAsked'](key, { id: 'que_own', sessionID: 'ses_set_aside', questions: twoQuestions }, owningDirectory);
+    adapter['handleQuestionAsked'](key, { id: 'que_child', sessionID: 'ses_child', questions: twoQuestions }, owningDirectory);
+
+    assert.deepEqual(raised.map((question) => [question.requestId, question.isSubagent]), [['que_own', undefined], ['que_child', true]]);
+  });
+
   it('replies to the question\'s own instance with the text as the answer of every question left open', () => {
     const { adapter, apiCalls } = createAdapterBlockedOnQuestion();
-    const text = buildQuestionSetAsideText({ messageId: null, questions: twoQuestions, answers: [null, null], askedAtMs, nowMs: setAsideAtMs });
+    const text = buildQuestionAskedText({ messageId: null, questions: twoQuestions, answers: [null, null] });
 
     assert.equal(adapter.setQuestionAside(key, requestId, text, [null, null]), true, 'the bot is told the question was set aside');
 
@@ -244,14 +334,13 @@ describe('OpenCode: setQuestionAside replies with the text as the custom answer 
     assert.deepEqual(apiCalls[0].body, { answers: [['set aside'], ['README', 'Changelog']] });
   });
 
-  it('clears the pending question, so it is not answered, replied or rejected a second time', () => {
+  it('clears the pending question, so it is not replied to or rejected a second time', () => {
     const { adapter, apiCalls } = createAdapterBlockedOnQuestion();
 
     assert.equal(adapter.setQuestionAside(key, requestId, 'set aside', [null, null]), true);
     assert.equal(getOpenCodeSession(adapter, keyToString(key)).pendingQuestion, null);
 
     assert.equal(adapter.setQuestionAside(key, requestId, 'again', [null, null]), false);
-    adapter.answerQuestion(key, [['Push now'], ['README']]);
     adapter.rejectQuestion(key);
     assert.equal(apiCalls.length, 1, 'only the first resolution reaches the server');
   });
@@ -266,10 +355,10 @@ describe('OpenCode: setQuestionAside replies with the text as the custom answer 
     assert.equal(idle.setQuestionAside(key, requestId, 'set aside', [null]), false);
   });
 
-  it('is a no-op for a question that is not the one pending now: a late timer cannot set the NEXT question aside', () => {
+  it('is a no-op for a question that is not the one pending now: a late call cannot set the NEXT question aside', () => {
     const { adapter, apiCalls } = createAdapterBlockedOnQuestion();
-    // Question A was answered, the agent asked B; A's timer (armed for A's request id) fires late with A's answers and text.
-    adapter.answerQuestion(key, [['Push now'], ['README']]);
+    // Question A was set aside, the agent asked B; a second call for A comes late with A's answers and text.
+    adapter.setQuestionAside(key, requestId, 'A\'s first text', [null, null]);
     adapter['handleQuestionAsked'](key, { id: 'que_next', sessionID: 'ses_set_aside', questions: [twoQuestions[1]] }, owningDirectory);
     apiCalls.length = 0;
 
@@ -308,20 +397,6 @@ describe('OpenCode: setQuestionAside replies with the text as the custom answer 
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.deepEqual(settled, [true]);
-  });
-
-  it('an ordinary answer\'s failure still surfaces through the error event, as it always did', async () => {
-    const { adapter, errors } = createAdapterBlockedOnQuestion();
-    adapter['apiRequest'] = (async () => { throw new Error('server gone'); }) as OpenCodeAdapter['apiRequest'];
-    const originalError = console.error;
-    console.error = () => {};
-    try {
-      adapter.answerQuestion(key, [['Push now'], ['README']]);
-      await new Promise((resolve) => setImmediate(resolve));
-    } finally {
-      console.error = originalError;
-    }
-    assert.deepEqual(errors.map((error) => error.message), ['server gone']);
   });
 
   describe('resyncOpenQuestion — what the server holds, when the adapter\'s own copy is only a cache', () => {

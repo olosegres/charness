@@ -176,8 +176,6 @@ describe('the bot\'s list of what is on its way', () => {
     assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);/);
     const active = getFunctionBody('deliverActivePrompt');
     assert.match(active, /return deliverPromptByState\(key, text, intake, sentAtMs, messageContext, options\.isTapped, arrival\);/);
-    assert.match(active, /cancelPendingQuestionAndForward\(key, adapter, text, sentAtMs, messageContext, opening, intake !== null, arrival\)/);
-    assert.match(getFunctionBody('cancelPendingQuestionAndForward'), /return deliverPersonPromptAtWrite\(key, text, \{[^\n]*\barrival \}\);/);
     assert.match(getFunctionBody('deliverLateAnswerPrompt'), /return deliverPromptByState\([^\n]*, arrival\);/);
   });
 
@@ -193,7 +191,7 @@ describe('the bot\'s list of what is on its way', () => {
     const delivery = getFunctionBody('deliverPersonPromptInRequest');
     assert.match(delivery, /if \(arrival\?\.checkIsLost\(\) === true\) return 'noSession';/, 'one told already opens none');
     assert.match(delivery, /personPromptsInDelivery\.set\(requestId, keyToString\(key\)\);\n\s*arrival\?\.noteRequest\(requestId\);/, 'in the tick it appears');
-    assert.equal((botSource.match(/deliverPersonPromptInRequest\(key, text, intake, messageContext, [^\n]*, arrival\);/g) ?? []).length, 2, 'both ways to it');
+    assert.equal((botSource.match(/deliverPersonPromptInRequest\(key, text, intake, messageContext, [^\n]*, arrival\);/g) ?? []).length, 1, 'the one way to it');
     assert.match(getFunctionBody('noteInputsLostByStop'), /lostInputTeller\.add\(\[[^]*for \(const \{ key, requestId \} of arriving\) \{\n\s*if \(requestId !== null\) await settleTopicRequestAfterDelivery\(key, \{ requestId \}, 'noSession'\);\n\s*\}\n\}/, 'the save behind it holds both');
   });
 
@@ -248,13 +246,11 @@ describe('the bot\'s list of what is on its way', () => {
     assert.match(getFunctionBody('forwardPromptToAgent'), /if \(isPersonInput\) await settleTopicRequestAfterDelivery\(/, 'what the bot made for a request leaves it open: its person was told nothing');
   });
 
-  it('what is told as lost answers no question of the agent and cancels none', () => {
+  it('what is told as lost ends no turn and answers no request', () => {
     const active = getFunctionBody('deliverActivePrompt');
     const lostAt = active.indexOf("if (arrival?.checkIsLost() === true) return 'noSession';");
-    assert.ok(lostAt !== -1 && lostAt < active.indexOf('answerReAskedQuestionByNumber('));
-    assert.match(active, /if \(arrival\?\.claimHandOver\(\) === false\) return 'noSession';\n\s*await applyQuestionAnswer\(/);
-    assert.match(active, /await answerReAskedQuestionByNumber\(key, text, messageContext, arrival\)/);
-    assert.match(getFunctionBody('deliverPromptDuringStartup'), /await answerReAskedQuestionByNumber\(key, text, messageContext, arrival\)/);
+    assert.ok(lostAt !== -1 && lostAt < active.indexOf('toolRequests.handleRequestText('));
+    assert.ok(lostAt < active.indexOf("adapter.sendSignal(key, 'SIGINT')"), 'no turn that stands on a question is ended for it');
     assert.match(active, /claimHandOver: \(\) => arrival\?\.claimHandOver\(\) !== false,/, 'the field of a tool server\'s request');
   });
 

@@ -1,9 +1,9 @@
 /**
  * @description The agent's question of the bot's OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`) on the
- * REAL pinned binary, reached as an operator's own server: an answer of two parts reaches the agent; the same answer sent twice is
- * no failure; a question set aside with one part answered is read with its answer and the turn goes on; a message written instead of
- * an answer runs once, also when the bot's three calls are fired without waiting; a restarted bot still answers the question; a
- * restarted server leaves it lost. The other forms (a tool server's, the web search consent): `openCodeV2RequestLive.test.ts`.
+ * REAL pinned binary, reached as an operator's own server: the same answer sent twice is no failure; a question set aside with one
+ * part answered is read with its answer and the turn goes on; a message written instead of an answer runs once, also when the bot's
+ * three calls are fired without waiting; a restarted bot still sets the question aside; a restarted server holds it no more. The
+ * other forms (a tool server's, the web search consent): `openCodeV2RequestLive.test.ts`.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -15,7 +15,7 @@ import { OpenCodeV2Client } from '../../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import type { SessionKey } from '../../sessionKey';
 import type { OpenCodeQuestion } from '../../types';
-import { buildQuestionSetAsideText } from '../../utils/questionWaitPlan';
+import { buildQuestionAskedText } from '../../utils/questionWaitPlan';
 import { resolveOpenCodeV2Binary } from './binary';
 import { startScriptedModel, type CapturedModelRequest, type ScriptedModelServer, type ScriptedTurn } from './scriptedModel';
 import { getLocationQuery, startOpenCodeV2Server, type OpenCodeV2Server } from './server';
@@ -33,7 +33,6 @@ interface TopicRecord {
   statuses: string[];
   errors: string[];
   questions: Array<{ requestId: string; questions: OpenCodeQuestion[] }>;
-  lostQuestions: Array<string | null>;
 }
 
 const questionCall: ScriptedTurn = {
@@ -64,7 +63,7 @@ describe('the agent\'s question of the OpenCode 2 backend on the real binary', {
   const topic = (of: SessionKey = key): TopicRecord => {
     let record = topics.get(of.thread);
     if (!record) {
-      record = { outputs: [], statuses: [], errors: [], questions: [], lostQuestions: [] };
+      record = { outputs: [], statuses: [], errors: [], questions: [] };
       topics.set(of.thread, record);
     }
     return record;
@@ -96,7 +95,6 @@ describe('the agent\'s question of the OpenCode 2 backend on the real binary', {
     created.on('status', (of: SessionKey, text: string) => record(of, (seen) => seen.statuses.push(text)));
     created.on('error', (of: SessionKey, error: Error) => record(of, (seen) => seen.errors.push(error.message)));
     created.on('question', (of: SessionKey, data: TopicRecord['questions'][number]) => record(of, (seen) => seen.questions.push(data)));
-    created.on('questionLost', (of: SessionKey, requestId: string | null) => record(of, (seen) => seen.lostQuestions.push(requestId)));
     return created;
   }
 
@@ -133,21 +131,6 @@ describe('the agent\'s question of the OpenCode 2 backend on the real binary', {
 
   const listPrimaryInputs = (from: number) => server.model.requests.slice(from).filter((request) => request.kind === 'primary').map(getLastInput);
 
-  test('the answers of a question of two parts reach the agent, and the turn goes on', async () => {
-    const question = await askQuestion();
-    assert.deepEqual(question.questions.map((entry) => entry.question), ['Where to?', 'Which checks?']);
-    const from = server.model.requests.length;
-    server.model.enqueue({ kind: 'text', text: 'Shipping to prod.' });
-    adapter.answerQuestion(key, [['prod'], ['e2e']]);
-    await waitForTurnEnd();
-    const [read] = listPrimaryInputs(from);
-    assert.match(read, /prod/);
-    assert.match(read, /e2e/);
-    assert.deepEqual(texts(), ['Shipping to prod.']);
-    assert.deepEqual(topic().errors, []);
-    assert.deepEqual(topic().lostQuestions, []);
-  });
-
   test('the same answer sent twice is no failure; another answer to an answered question is refused', async () => {
     const { requestId } = await askQuestion();
     const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
@@ -165,7 +148,7 @@ describe('the agent\'s question of the OpenCode 2 backend on the real binary', {
   test('a question set aside with one part answered: the agent reads the answer and the text, and goes on', async () => {
     const question = await askQuestion();
     const answers = [['prod'], null];
-    const text = buildQuestionSetAsideText({ questions: question.questions, answers, askedAtMs: Date.now(), nowMs: Date.now(), messageId: null });
+    const text = buildQuestionAskedText({ questions: question.questions, answers, messageId: null });
     const from = server.model.requests.length;
     server.model.enqueue({ kind: 'text', text: 'Going on without the checks.' });
     const settled: boolean[] = [];
@@ -199,7 +182,7 @@ describe('the agent\'s question of the OpenCode 2 backend on the real binary', {
     });
   }
 
-  test('the bot restarts with a question open: the new one still answers it', async () => {
+  test('the bot restarts with a question open: the new one still sets it aside', async () => {
     const question = await askQuestion();
     const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
     topics.clear();
@@ -208,18 +191,18 @@ describe('the agent\'s question of the OpenCode 2 backend on the real binary', {
     await waitUntil(() => topic().questions.length > 0, 'the question again');
     assert.equal(topic().questions[0].requestId, question.requestId);
     const from = server.model.requests.length;
-    server.model.enqueue({ kind: 'text', text: 'Staging it is.' });
-    adapter.answerQuestion(key, [['staging'], ['unit']]);
+    server.model.enqueue({ kind: 'text', text: 'Going on.' });
+    assert.equal(adapter.setQuestionAside(key, question.requestId, 'no answer yet, go on', [null, null]), true);
     await waitForTurnEnd();
-    assert.match(listPrimaryInputs(from)[0] ?? '', /staging/);
-    assert.ok(texts().includes('Staging it is.'), JSON.stringify(texts()));
+    assert.match(listPrimaryInputs(from)[0] ?? '', /no answer yet, go on/);
+    assert.ok(texts().includes('Going on.'), JSON.stringify(texts()));
   });
 
-  test('the server restarts with a question open: the question is lost', async () => {
+  test('the server restarts with a question open: it holds the question no more, and nothing raises it again', async () => {
     const question = await askQuestion();
     await server.restart();
-    await waitUntil(() => topic().lostQuestions.length > 0, 'the question is told lost');
-    assert.deepEqual(topic().lostQuestions, [question.requestId]);
+    await waitUntil(async () => (await adapter.resyncOpenQuestion(key, question.requestId)) === 'none', 'the server holds it no more');
     assert.equal(await adapter.surfaceOpenQuestion(key), 'none');
+    assert.equal(topic().questions.length, 1);
   });
 });

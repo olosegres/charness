@@ -233,13 +233,11 @@ Built, on an instance with the activation file:
 - A tool server's request and the web search question belong to the server of the topic's account. Each account's server asks
   its web search question once.
 - The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
-- The agent asks with its question tool: the topic asks it as on OpenCode 1 (buttons, a typed option number, the same people may
-  answer), the pin and `/question_wait` included. A message written instead of an answer closes the question, ends its turn and
-  is run once. Set aside, the agent reads that there is no answer yet, with the parts already answered, and goes on; a late
-  answer reaches it as a new message.
-- The bot restarts with a question open: it is still answerable. The server restarts: the question is closed as not answered.
-- An answer does not reach the server: the topic says so and the question is asked again. The agent and a sub-agent ask at the same
-  time: the second question is shown once the first is closed.
+- The agent asks with its question tool: the question stands in the topic as on OpenCode 1 (buttons, pin, the same people may
+  answer), and the agent goes on at once. The answer, whenever it comes, reaches it as a new message; a message that is no answer
+  reaches it too and leaves the question open.
+- The bot or the server restarts with a question open: it is still answerable. The agent and a sub-agent ask at the same time: both
+  questions stand in the topic, and an answer to the sub-agent's goes to the main agent.
 - A tool server asks the person for input (MCP elicitation): the topic of the conversation that uses the server asks it, one
   field per message, pinned: «deployer asks: …», buttons for options and yes / no, toggles and «Done» for several choices, a
   typed number or text. The default is marked, «Cancel» stands on every field and «Skip» on every one not required. A value that
@@ -251,8 +249,8 @@ Built, on an instance with the activation file:
   an answer, the message no longer has the address; done, it says for whom and on which site.
 - A form of several fields counts them («2/5»). An option's name that a phone cuts on its button stands whole in the message, the
   default marked there too; so does a suggested text.
-- One thing at a time waits for a person in a topic: a question of the agent and the requests of tool servers stand in one line,
-  first come first shown, the next once the one on screen is over. A message that is no answer cancels all that waits.
+- The requests of tool servers wait for a person one at a time, first come first shown, the next once the one on screen is over. A
+  message that is no answer cancels them all. A question of the agent stands beside them.
 - A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within the question wait (under
   «don't wait» after 10 minutes, as it cannot be answered later; counted from when it was shown), a message is written instead
   (which then reaches the agent as usual), Esc, `/quit`, `/new`, a change of the backend or the folder: whatever ends the
@@ -268,7 +266,7 @@ Built, on an instance with the activation file:
   once for the whole server, with the server's own choices. Only an admin's tap chooses. The search waits one minute; the
   question, which says that the choice is for all topics, and its buttons stay after it, and a later choice becomes the server's
   default. The list of providers leads back to the first question. A message within that minute rejects
-  the question and ends the turn, as with any question; one after it, or written before the question, interrupts nothing. Another
+  the question and ends the turn; one after it, or written before the question, interrupts nothing. Another
   topic searches later: the question moves there, and the old message names that topic (one of another group is not named). Its
   message was deleted: it is asked again. While agents of two topics search in turn, the moving question notifies once an hour.
 - A request or a question the bot cannot show whole (a field type it does not know, an unreadable field): it is cancelled, the
@@ -398,17 +396,19 @@ Built, on an instance with the activation file:
 - **Stopping a conversation** with sub-agents interrupts them first, deepest first, waits until the reports of its own ones are
   in its inbox (3 s at most), then interrupts it, and once more if a report started it meanwhile. The other order would let a
   report start it again.
-- **A question is a form** (`metadata.kind: "question"`): it takes today's `question` event and `answerQuestion` /
-  `rejectQuestion` / `setQuestionAside`. A rejected one is cancelled with no message (its turn ends), a set-aside one with the
-  bot's text (the agent reads it). The forms are read with every other check after a gap: one not shown yet is shown, one the
-  server no longer holds is told to the bot (`questionLost`, which closes its message). A question the bot closed is skipped by
+- **A question is a form** (`metadata.kind: "question"`): it takes today's `question` event and `rejectQuestion` /
+  `setQuestionAside`. A rejected one is cancelled with no message (its turn ends), a set-aside one with the
+  bot's text (the agent reads it). The forms are read with every other check after a gap: one the
+  bot has not heard of is raised; one the server no longer holds is only forgotten, as the topic's question stays open and its answer
+  comes as a message. A question the bot closed is skipped by
   later readings, its close maybe still on the way. Reading the questions waits behind no other call: a person's message waits
   for that read (`checkIsWedgedOnQuestion`), which counts only a question of the conversation's own session: stopping its turn would
   not close a sub-agent's.
-- **Closing a form that failed.** An answer or a cancel goes again after a connection error; a repeat of an answer that was taken
-  reads the form's state and is no failure. An answer the server did not take is told and the question asked again. A cancel is made
+- **Closing a form that failed.** An answer (of a tool server's form) or a cancel goes again after a connection error; a repeat of an
+  answer that was taken reads the form's state and is no failure. A question that could not be set aside is told to the caller alone,
+  who has it raised again. Any other cancel is made
   again after 1 s, 2 s, … 60 s until the server has the form closed, its line posted once: the asker waits for it.
-- **Two questions open at once**, the agent's and a sub-agent's: the topic shows the newest, and the other once that one is closed; while
+- **Two questions open at once**, the agent's and a sub-agent's: the bot is given the newest, and the other as soon as the first asker was told to go on; while
   the conversation's own turn is being stopped, only a sub-agent's (the server closes what the turn asked after it took the interrupt).
 - **A tool server's form names no conversation** (`sessionID: "global"`): it goes to the one topic of the folder whose
   running call is that server's (direct or inside `execute`), else to the one that works; with no single answer it is
@@ -425,23 +425,20 @@ Built, on an instance with the activation file:
 - **Nothing else ends a tool server's wait**: an interrupt of the turn does not cancel its form, so every stop of a
   conversation cancels what its topic was asked. The open requests of a topic are saved (`state.json` `toolRequests`) and held
   by the adapter before the sessions are taken up at boot, so a reading of the server's forms does not ask them again.
-- **The line of a topic** is the saved requests in the order they came; the first one is on screen once it has a `messageId`. A
-  question of the agent that comes behind it is held in memory (the server gives it again after a restart). A request without a
+- **The line of a topic** is the saved requests in the order they came; the first one is on screen once it has a `messageId`. A request without a
   message takes no text; one whose message did not land is posted again after 5, 15, 30 and 60 s, then cancelled, and one Telegram
   refuses is cancelled at once. Telegram tells no bot of a deleted message, so the field is drawn again before a typed text is taken
   as its answer. A send that got no answer may have landed, and is posted again: only the message the record names takes a tap.
 - **At most one pin a minute notifies**, since the topics are muted. A request that comes sooner is pinned silently and, still
   unanswered when that minute is over, unpinned and pinned with a notification (a second pin of a pinned message makes no event). Its
   record keeps `isNotified`, so a restart of the bot within the minute loses no notification.
-- **A request belongs to its conversation**: what ends or replaces one calls `endRequests`, whether its session is up or not, and
-  only a topic on the backend that holds the requests puts a question of the agent in line behind them.
+- **A request belongs to its conversation**: what ends or replaces one calls `endRequests`, whether its session is up or not.
   A cancel the server did not take is repeated while a topic is up; given up on, the form is asked again when a topic of its folder comes back.
 - **The web search consent** is a form of the asking session (`metadata.kind: "websearch.provider"`): `choice`
   (allow / choose / disable), then `provider`. One record for the bot (`state.json` `webSearchConsent`), cleared once the server
   has the choice. A choice tapped while a form waits answers every waiting one; with none waiting it goes to the Charness plugin
   (`setWebSearchDefault`), which sets the server's default provider. Without the plugin the bot keeps it and answers the next
-  form. It stands outside the topic's line: only its buttons answer it, and a text that answers the agent's question leaves it open. A
-  tap that answers that question while a voice note rejects the search counts: the turn is not interrupted. The server asks for one search at a time, and a search that
+  form. It stands outside the topic's line: only its buttons answer it, and a text that answers the agent's question leaves it open. The server asks for one search at a time, and a search that
   waited behind another has only the rest of its minute: the question moves to a topic whose search still waits after 5 s.
 - **A compaction** is saved (`{sessionId, id, instruction, attempt, isStopAsked}`) before its call, and a resume takes it up, with its
   full 15 minutes: the bot then tells its end through `compactionRecovered`, as no call waits for it. An aborted one was stopped only

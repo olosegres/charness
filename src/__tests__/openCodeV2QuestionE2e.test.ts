@@ -2,28 +2,25 @@
  * @description The agent's built-in question, a tool server's requests and the web search consent on OpenCode 2 at PROCESS level (`openCodeE2e/openCodeV2FlowKit.ts`): the built
  * charness, the fake Bot API and the fake OpenCode 2, whose server the bot starts itself and can lose. One flow, in order:
  *
- *   boot → a topic that waits for its answers and one that sets questions aside, each with a conversation
- *   → a question of two parts: one answered by a button, the several-choices one by a typed digit, the reply under each
- *     form field
- *   → a digit answers a whole question; a talker answers by a button, a stranger's tap is refused
- *   → a message written instead of an answer: the question is closed, rejected on the server and the turn interrupted, the
- *     message run once
+ *   boot → two topics, each with a conversation
+ *   → a question of two parts: it stands in the topic, its form is cancelled at once with the bot's «go on» text; the parts are answered
+ *     one after the other by buttons and arrive as ONE prompt
+ *   → a talker answers by a button, a stranger's tap is refused
+ *   → an ordinary message while a question is open: it is run once, nothing is interrupted, the question stays open
  *   → the bot restarts with a question open: still answerable
- *   → a question nobody answers is set aside: the form is cancelled with the bot's text (the given answer in it), the buttons
- *     stay, a later tap arrives as a prompt
  *   → a tool server asks for input: asked in the topic, answered by a talker's button and a typed number; still answerable
  *     after a bot restart; one the bot cannot show is cancelled with one line; one nobody answers is cancelled after the wait
- *   → two tool servers and the agent ask at once: one at a time is on screen, a typed number goes to that one
+ *   → two tool servers and the agent ask at once: one request at a time is on screen, a typed number goes to that one, the agent's
+ *     question stands beside them and waits for no turn
  *   → the web search consent: only an admin's tap chooses; a message within the minute rejects it; after the minute the
  *     buttons still choose, for the whole server
- *   → a message instead of an answer to a request with a question behind it: both are closed, told once, one interrupt; one
- *     written before the request was shown closes nothing; an answer leaves the web search question alone
- *   → a voice note instead of an answer to the web search question, and a tap on the agent's question while that is being closed: the
- *     answer counts, the turn goes on, the words follow
+ *   → a message instead of an answer to a request with another behind it: both are closed, told once, and the agent's
+ *     question stays open; one written before the request was shown closes nothing; an answer leaves the web search question alone
+ *   → a voice note instead of an answer to the web search question: closed, the words follow, the agent's question stays open
  *   → a request whose message is deleted, by `/clear_messages` or by hand, is posted again and takes no words meanwhile
- *   → the agent's question deleted by `/clear_messages` is posted again, and a digit answers the one on screen
+ *   → the agent's question deleted by `/clear_messages` is posted again and can be answered there
  *   → the bot restarts and the conversation does not come back: its request is ended
- *   → the server restarts with a question open: the question is closed as not answered
+ *   → the server restarts with a question open: it stays open, and its answer reaches the conversation
  *
  * What the unit tests cover instead: the forms' reading and routing, a lost event, a cancel by another client
  * (`openCodeV2Questions.test.ts`, `toolRequestsCommand.test.ts`, `webSearchConsentCommand.test.ts`). The same calls on the real
@@ -45,12 +42,14 @@ import { flowGroup, flowOperator, OpenCodeV2Flow } from './openCodeE2e/openCodeV
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import type { FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import type { TopicDriver } from './telegramE2e/topicDriver';
+import { assertGoOnText, assertShownAsOpen, type ShownQuestion } from './e2e/setAsideFlowKit';
+import type { SetAsideQuestionRecord } from '../types';
 
 const askThreadId = 201;
 const asideThreadId = 202;
 const askFolder = 'ocv2-ask';
 const asideFolder = 'ocv2-aside';
-/** How long a question waits in the topic that sets questions aside, in ms (production: 10 min or more). */
+/** How long a tool server's request waits in the second topic, in ms (production: 10 min or more). */
 const questionWaitMs = 4000;
 const voiceFileId = 'voice-1';
 const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2ask-', folders: [askFolder, asideFolder], isServerOwned: true, timings: { questionSetAsideWaitMs: questionWaitMs } });
@@ -70,6 +69,10 @@ const sizeField = {
   options: [{ value: 'small', label: 'small', description: '' }, { value: 'large', label: 'large', description: '' }],
 };
 
+const shownColor: ShownQuestion = { header: 'Color', question: 'Which color?', labels: ['red', 'blue'] };
+const shownSizes: ShownQuestion = { header: 'Sizes', question: 'Which sizes?', labels: ['small', 'large'] };
+const answerHeader = '[Answer to your question asked ';
+
 let ask: TopicDriver;
 let aside: TopicDriver;
 let speechEngine: FakeSpeechEngine;
@@ -86,12 +89,66 @@ function askQuestion(sessionId: string, folder: string, fields: Array<Record<str
 
 async function waitForQuestion(topic: TopicDriver, words: string, after = 0): Promise<FakeTelegramMessage> {
   return topic.waitForMessage(`the question «${words}»`, (message) =>
-    message.message_id > after && message.text.includes(words) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
+    message.message_id > after && message.text.includes(words) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')));
 }
 
 async function waitForFormEnd(formId: string) {
   await flow.waitFor(`the end of the form ${formId}`, () => flow.fake.formEnds.has(formId));
   return flow.fake.formEnds.get(formId);
+}
+
+const listOpenQuestions = (): SetAsideQuestionRecord[] => readPersistedState(flow.getLayout()).setAsideQuestions?.[askKey] ?? [];
+
+/** The record of the open question that `message` shows. */
+async function waitForOpenQuestion(message: FakeTelegramMessage): Promise<SetAsideQuestionRecord> {
+  const find = () => listOpenQuestions().find((record) => record.messageId === message.message_id);
+  await flow.waitFor('the open question to be saved with its message', () => find() !== undefined);
+  const record = find();
+  assert.ok(record);
+  return record;
+}
+
+const isPinned = (message: FakeTelegramMessage): boolean => flow.fakeTelegram.listPinnedMessageIds().includes(message.message_id);
+
+interface OpenQuestion {
+  question: FakeTelegramMessage;
+  record: SetAsideQuestionRecord;
+}
+
+/** The agent of the asking topic asks: the question stands in the topic, pinned, and its form is cancelled at once with the «go on» text. */
+async function askAndGoOn(fields: Array<Record<string, unknown>> = [colorField]): Promise<OpenQuestion> {
+  const after = ask.listMessages().at(-1)?.message_id;
+  const formId = askQuestion(askSessionId, askFolder, fields);
+  const question = await waitForQuestion(ask, 'Which color?', after);
+  const end = await waitForFormEnd(formId);
+  assertGoOnText(end?.cancelMessage, question.message_id);
+  const record = await waitForOpenQuestion(question);
+  await flow.waitFor('the question to be pinned', () => isPinned(question));
+  return { question, record };
+}
+
+const listAnswers = () => flow.listPrompts().filter((prompt) => prompt.text.includes(answerHeader));
+
+/** The answer that ends a question: ONE prompt into the asking conversation, which the running turn takes in; the pin and the record go. */
+async function waitForAnswer({ question, record }: OpenQuestion, answersBefore: number): Promise<string> {
+  await flow.waitFor('the answer to reach the server', () => listAnswers().length > answersBefore);
+  const answer = listAnswers()[answersBefore];
+  assert.equal(answer.sessionId, askSessionId);
+  flow.deliver(askSessionId, answerHeader);
+  await flow.waitFor('the pin to be released', () => !isPinned(question));
+  await flow.waitFor('the record to be gone', () => !listOpenQuestions().some((open) => open.id === record.id));
+  assert.equal(listAnswers().length, answersBefore + 1, 'one answer');
+  return answer.text;
+}
+
+/** The operator taps «red» or «blue» under a question of one part. */
+async function answerByTap(open: OpenQuestion, optionIndex: 0 | 1): Promise<void> {
+  const label = shownColor.labels[optionIndex];
+  const answersBefore = listAnswers().length;
+  assert.equal(await ask.tapAndAwaitAnswer(open.question, `qs_${open.record.id}_${optionIndex}`), label);
+  const text = await waitForAnswer(open, answersBefore);
+  assert.ok(text.includes(`Question: Which color?\nAnswer: ${label}\n`), text);
+  await waitForNote(ask, open.question, getAnswerNote(label));
 }
 
 async function waitForNote(topic: TopicDriver, message: FakeTelegramMessage, note: string): Promise<void> {
@@ -134,17 +191,6 @@ async function waitForRequest(topic: TopicDriver, words: string, after = 0, pref
     message.message_id > after && message.text.includes(words) && topic.getKeyboardData(message).flat().some((data) => data.startsWith(prefix)));
 }
 
-/**
- * The agent's question behind the request on screen, and one more request behind it: that one is saved, which tells that the question
- * was taken up.
- */
-async function askQuestionBehind(): Promise<[question: string, laterRequest: string]> {
-  const question = askQuestion(askSessionId, askFolder, [colorField]);
-  const laterRequest = askToolServer(askFolder, [ticketFields[0]]);
-  await flow.waitFor('both to stand in line', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.length === 2);
-  return [question, laterRequest];
-}
-
 function getButtonData(message: FakeTelegramMessage, caption: string): string {
   const button = message.reply_markup?.inline_keyboard.flat().find((entry) => entry.text === caption);
   assert.ok(button && 'callback_data' in button, `the button «${caption}»`);
@@ -168,7 +214,7 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await flow.tearDown();
   });
 
-  it('boots with two conversations: one waits for its answers, the other sets questions aside', async () => {
+  it('boots with two conversations', async () => {
     await flow.boot();
     for (const [topic, folder] of [[ask, askFolder], [aside, asideFolder]] as const) {
       await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
@@ -185,104 +231,67 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     askSessionId = await flow.beginTurn(askThreadId, 'ASK-1 paint the fence');
   });
 
-  it('a question of two parts: one answered by a button, the several-choices one by a typed digit', async () => {
+  it('a question of two parts: its form is cancelled at once, the parts are answered one after the other, and both answers arrive as one prompt', async () => {
     flow.say(askSessionId, 'msg_a1', 'I need two decisions.');
-    const formId = askQuestion(askSessionId, askFolder, [colorField, sizeField]);
-    const first = await waitForQuestion(ask, 'Which color?');
+    const { question: first, record } = await askAndGoOn([colorField, sizeField]);
+    assertShownAsOpen(flow.fakeTelegram, ask, first, record, shownColor);
     assert.ok(ask.listMessages().some((message) => message.message_id < first.message_id && message.text.includes('I need two decisions.')), 'the words said before it stand above it');
-    await flow.waitFor('the question to be pinned', () => flow.fakeTelegram.listPinnedMessageIds().includes(first.message_id));
 
-    assert.equal(await ask.tapAndAwaitAnswer(first, 'qa_0_1'), 'blue');
-    const second = await ask.waitForMessage('the second part', (message) => message.text.includes('Which sizes?'));
-    assert.equal(flow.fake.formEnds.has(formId), false, 'nothing is sent before every part has its answer');
-    const promptsBefore = flow.listPrompts().length;
-    flow.fakeTelegram.pushOperatorMessage(askThreadId, '2');
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'blue', q1: ['large'] } });
+    const answersBefore = listAnswers().length;
+    assert.equal(await ask.tapAndAwaitAnswer(first, `qs_${record.id}_1`), 'blue');
+    await waitForNote(ask, first, getAnswerNote('blue'));
+    const second = await waitForQuestion(ask, 'Which sizes?', first.message_id);
+    await flow.waitFor('the second part to be pinned', () => isPinned(second));
+    assertShownAsOpen(flow.fakeTelegram, ask, second, record, shownSizes, 1);
+    assert.equal(listAnswers().length, answersBefore, 'nothing is sent before every part has its answer');
+    await waitForOpenQuestion(second);
+    assert.equal(await ask.tapAndAwaitAnswer(second, `qs_${record.id}_1_1`), 'large');
+    const text = await waitForAnswer({ question: second, record }, answersBefore);
+    assert.ok(text.includes('Question: Which color?\nAnswer: blue\n\nQuestion: Which sizes?\nAnswer: large\n'), text);
     await waitForNote(ask, second, getAnswerNote('large'));
-    assert.equal(flow.listPrompts().length, promptsBefore, 'the typed digit is no prompt');
-  });
-
-  it('a digit picks the option', async () => {
-    const formId = askQuestion(askSessionId, askFolder, [colorField]);
-    const question = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
-    flow.fakeTelegram.pushOperatorMessage(askThreadId, '2');
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'blue' } });
-    await waitForNote(ask, question, getAnswerNote('blue'));
   });
 
   it('a talker answers by a button, a stranger\'s tap is refused', async () => {
-    const formId = askQuestion(askSessionId, askFolder, [colorField]);
-    const question = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
-    await ask.tapAndAwaitAnswer(question, 'qa_0_0', stranger);
-    assert.equal(flow.fake.formEnds.has(formId), false, 'the stranger answered nothing');
-    await ask.tapAndAwaitAnswer(question, 'qa_0_0', talker);
-    const end = await waitForFormEnd(formId);
-    const given = end?.answer?.q0;
-    assert.ok(typeof given === 'string' && given.startsWith('red') && given.includes('Tess Talker'), `who chose it travels with the answer: ${String(given)}`);
+    const open = await askAndGoOn();
+    const data = `qs_${open.record.id}_0`;
+    const answersBefore = listAnswers().length;
+    await ask.tapAndAwaitAnswer(open.question, data, stranger);
+    assert.deepEqual(await waitForOpenQuestion(open.question), open.record, 'the stranger answered nothing');
+    await ask.tapAndAwaitAnswer(open.question, data, talker);
+    const text = await waitForAnswer(open, answersBefore);
+    assert.match(text, /\nAnswer: red.*Tess Talker/, 'who chose it travels with the answer');
     await finishTurn(askSessionId, 'The fence is red.');
   });
 
-  it('a message instead of an answer closes the question, ends its turn and is run once', async () => {
+  it('an ordinary message while a question is open is run once: nothing is interrupted, and the question stays open', async () => {
     await flow.beginTurn(askThreadId, 'ASK-2 paint the gate');
-    const formId = askQuestion(askSessionId, askFolder, [colorField]);
-    const question = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
+    const open = await askAndGoOn();
     const interruptsBefore = flow.countInterrupts(askSessionId);
 
     await flow.sendPrompt(askThreadId, 'ASK-3 leave the gate, mow the lawn');
-    assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
-    await waitForNote(ask, question, enDict['agent.question_unanswered_note']);
-    await flow.waitFor('the turn to be interrupted', () => flow.countInterrupts(askSessionId) > interruptsBefore);
-    await flow.endTurn(askSessionId, 'interrupted');
     flow.deliver(askSessionId, 'ASK-3');
     await finishTurn(askSessionId, 'The lawn is mown.');
-    // Posted again after the cut-off turn to start it, under the same id: the server keeps one message.
-    const posts = flow.fake.requests.filter((request) => request.method === 'POST' && request.path.endsWith('/prompt') && JSON.stringify(request.body).includes('ASK-3'));
-    assert.equal(new Set(posts.map((request) => Reflect.get(Object(request.body), 'id'))).size, 1, 'one message, however often it is posted');
-    assert.equal(flow.fake.inbox.filter((item) => item.text.includes('ASK-3')).length, 0, 'none left to run a second time');
+    await ask.waitForMessage('the answer', (message) => message.text.includes('The lawn is mown.'));
+    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore);
+    assert.equal(flow.listPrompts().filter((prompt) => prompt.text.includes('ASK-3')).length, 1, 'sent once');
+    assertShownAsOpen(flow.fakeTelegram, ask, open.question, open.record, shownColor);
+    // The turn is over: the answer starts one.
+    await answerByTap(open, 0);
+    await finishTurn(askSessionId, 'The gate is red.');
   });
 
-  it('the bot restarts with a question open: it is still answerable', async () => {
+  it('the bot restarts with a question open: it is still answerable, in the same message', async () => {
     await flow.beginTurn(askThreadId, 'ASK-4 paint the shed');
-    const formId = askQuestion(askSessionId, askFolder, [colorField]);
-    const question = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
-    await flow.waitFor('the question to be saved with its message', () => readPersistedState(flow.getLayout()).pendingQuestions?.[askKey]?.messageId === question.message_id);
+    const open = await askAndGoOn();
     const formReads = () => flow.fake.requests.filter((request) => request.method === 'GET' && request.path === '/api/form').length;
     const readsBefore = formReads();
     flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
     await flow.waitFor('the new bot to read the forms', () => formReads() > readsBefore && flow.fake.countStreams() > 0);
 
-    assert.equal(ask.listMessages().filter((message) => message.message_id > question.message_id && message.text.includes('Which color?')).length, 0, 'not posted again');
-    assert.equal(await ask.tapAndAwaitAnswer(question, 'qa_0_0'), 'red');
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'red' } });
+    assertShownAsOpen(flow.fakeTelegram, ask, open.question, open.record, shownColor);
+    await answerByTap(open, 0);
+    assert.equal(ask.listMessages().filter((message) => message.message_id > open.question.message_id && message.text.includes('Which color?')).length, 0, 'not posted again');
     await finishTurn(askSessionId, 'The shed is red.');
-  });
-
-  it('a question nobody answers is set aside with the given answer in the text, and a later tap arrives as a prompt', async () => {
-    asideSessionId = await flow.beginTurn(asideThreadId, 'ASIDE-1 paint the door');
-    const formId = askQuestion(asideSessionId, asideFolder, [colorField, sizeField]);
-    const first = await waitForQuestion(aside, 'Which color?');
-    await aside.tapAndAwaitAnswer(first, 'qa_0_0');
-    const second = await aside.waitForMessage('the second part', (message) => message.text.includes('Which sizes?'));
-
-    const end = await waitForFormEnd(formId);
-    const message = end?.cancelMessage ?? '';
-    assert.ok(message.startsWith('[Charness] The user has not answered yet (asked '), message);
-    assert.ok(message.includes('This is NOT an answer.'), message);
-    assert.ok(message.includes('red'), 'the answer given already is in it');
-    await waitForNote(aside, second, enDict['agent.question_set_aside_note']);
-    await finishTurn(asideSessionId, 'Going on without the sizes.');
-
-    const current = flow.fakeTelegram.getMessage(second.message_id);
-    assert.ok(current);
-    const [data] = aside.getKeyboardData(current).flat();
-    assert.ok(data.startsWith('qs_'), data);
-    await aside.tapAndAwaitAnswer(current, data);
-    await flow.waitFor('the late answer to reach the server', () => flow.listPrompts().some((prompt) => prompt.text.includes('[Late answer to your question asked ')));
-    const late = flow.listPrompts().find((prompt) => prompt.text.includes('[Late answer to your question asked '));
-    assert.equal(late?.sessionId, asideSessionId);
-    assert.ok(late?.text.includes('Question: Which sizes?\nAnswer: small'), late?.text);
-    flow.deliver(asideSessionId, '[Late answer');
-    await finishTurn(asideSessionId, 'Small door painted.');
   });
 
   it('a tool server asks for input: asked in the topic field by field, answered by a talker\'s button and a typed number', async () => {
@@ -306,24 +315,22 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     assert.equal(flow.listPrompts().length, promptsBefore, 'the typed number is no prompt');
   });
 
-  it('two tool servers and the agent ask at once: one thing at a time is shown, and each answer reaches its own', async () => {
+  it('two tool servers and the agent ask at once: one request at a time is shown, the question beside it, and each answer reaches its own', async () => {
     const after = ask.listMessages().at(-1)?.message_id ?? 0;
-    const listAsked = () => ask.listMessages().filter((message) => message.message_id > after && ask.getKeyboardData(message).flat().some((data) => /^(tf|qa)_/.test(data)));
+    const listRequests = () => ask.listMessages().filter((message) => message.message_id > after && ask.getKeyboardData(message).flat().some((data) => data.startsWith('tf_')));
     const firstForm = askToolServer(askFolder, [ticketFields[1]]);
     const first = await waitForRequest(ask, 'Count', after);
-    const question = askQuestion(askSessionId, askFolder, [colorField]);
+    const open = await askAndGoOn();
     const secondForm = askToolServer(askFolder, [ticketFields[0]]);
     await flow.waitFor('the second request to stand in line', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.length === 2);
-    assert.deepEqual(listAsked().map((message) => message.message_id), [first.message_id], 'only the first is on screen');
+    assert.deepEqual(listRequests().map((message) => message.message_id), [first.message_id], 'only the first request is on screen');
 
     flow.fakeTelegram.pushOperatorMessage(askThreadId, '2');
     assert.deepEqual(await waitForFormEnd(firstForm), { answer: { count: 2 } });
-    await waitForQuestion(ask, 'Which color?', first.message_id);
-    assert.equal(listAsked().length, 1, 'the question alone');
-    flow.fakeTelegram.pushOperatorMessage(askThreadId, '1');
-    assert.deepEqual(await waitForFormEnd(question), { answer: { q0: 'red' } });
     const last = await waitForRequest(ask, 'Project', first.message_id);
-    assert.equal(flow.fake.formEnds.has(secondForm), false, 'neither number was its answer');
+    assertShownAsOpen(flow.fakeTelegram, ask, open.question, open.record, shownColor);
+    await answerByTap(open, 0);
+    assert.equal(flow.fake.formEnds.has(secondForm), false, 'neither was its answer');
     await ask.tapAndAwaitAnswer(last, getButtonData(last, enDict['toolRequest.cancelButton']));
     assert.deepEqual(await waitForFormEnd(secondForm), { cancelMessage: null });
   });
@@ -364,7 +371,7 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
   });
 
   it('a request nobody answers is cancelled after the topic\'s wait', async () => {
-    await flow.beginTurn(asideThreadId, 'ASIDE-2 file it too');
+    asideSessionId = await flow.beginTurn(asideThreadId, 'ASIDE-2 file it too');
     const after = aside.listMessages().at(-1)?.message_id;
     const formId = askToolServer(asideFolder, ticketFields);
     const question = await waitForRequest(aside, 'File a ticket?', after);
@@ -414,28 +421,29 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await ask.waitForMessageText('the choice under the question', second, (text) => text.endsWith(enDict['webSearchConsent.saved'].replace('{label}', 'Allow search')));
   });
 
-  it('a message instead of an answer to a request with a question behind it: both are closed, told once, interrupted once', async () => {
+  it('a message instead of an answer to a request with another behind it: both are closed, told once, and the agent\'s question stays open', async () => {
     await flow.beginTurn(askThreadId, 'ASK-10 file the report');
     const after = ask.listMessages().at(-1)?.message_id ?? 0;
     const interruptsBefore = flow.countInterrupts(askSessionId);
-    // A field of buttons alone: words are no answer to it.
+    const open = await askAndGoOn();
+    // Fields of buttons alone: words are no answer to them.
     const request = askToolServer(askFolder, [ticketFields[0]]);
     await waitForRequest(ask, 'Project', after);
-    const behind = await askQuestionBehind();
+    const behind = askToolServer(askFolder, [ticketFields[0]]);
+    await flow.waitFor('both to stand in line', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.length === 2);
 
     await flow.sendPrompt(askThreadId, 'ASK-11 leave the report');
-    for (const formId of [request, ...behind]) assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
-    await flow.waitFor('the turn to be interrupted', () => flow.countInterrupts(askSessionId) > interruptsBefore);
-    await flow.endTurn(askSessionId, 'interrupted');
+    for (const formId of [request, behind]) assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
     flow.deliver(askSessionId, 'ASK-11');
     await finishTurn(askSessionId, 'The report is left.');
     await ask.waitForMessage('the answer', (message) => message.text.includes('The report is left.'));
 
     const said = ask.listMessages().filter((message) => message.message_id > after).map((message) => message.text);
     assert.equal(said.filter((text) => text === enDict['toolRequest.dropped']).length, 1);
-    assert.equal(said.filter((text) => text === enDict['agent.question_cancelled_for_prompt']).length, 0, 'not told a second time');
-    assert.ok(!said.some((text) => text.includes('Which color?')), 'the question behind it is never shown');
-    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore + 1);
+    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore, 'the tool call that asked just ends; the turn goes on with the message');
+    assertShownAsOpen(flow.fakeTelegram, ask, open.question, open.record, shownColor);
+    await answerByTap(open, 1);
+    await finishTurn(askSessionId, 'Blue it is.');
   });
 
   it('a message written before the request was shown closes nothing, and an answer leaves the web search question alone', async () => {
@@ -449,19 +457,16 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     flow.fakeTelegram.pushOperatorMessage(askThreadId, 'ASK-13 and mind the title');
     const request = askToolServer(askFolder, [ticketFields[1]]);
     await waitForRequest(ask, 'Count', after);
-    const [question, laterRequest] = await askQuestionBehind();
+    const laterRequest = askToolServer(askFolder, [ticketFields[0]]);
+    await flow.waitFor('both to stand in line', () => readPersistedState(flow.getLayout()).toolRequests?.[askKey]?.length === 2);
     release();
     await flow.waitFor('the message to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('ASK-13')));
     const checkIsOpen = (...formIds: string[]) => assert.deepEqual(formIds.filter((formId) => flow.fake.formEnds.has(formId)), []);
-    checkIsOpen(consent, request, question, laterRequest);
+    checkIsOpen(consent, request, laterRequest);
     assert.equal(flow.countInterrupts(askSessionId), interruptsBefore);
 
     flow.fakeTelegram.pushOperatorMessage(askThreadId, '3');
     assert.deepEqual(await waitForFormEnd(request), { answer: { count: 3 } });
-    await waitForQuestion(ask, 'Which color?', after);
-    checkIsOpen(consent, question);
-    flow.fakeTelegram.pushOperatorMessage(askThreadId, '1');
-    assert.deepEqual(await waitForFormEnd(question), { answer: { q0: 'red' } });
     const last = await waitForRequest(ask, 'Project', after);
     checkIsOpen(consent, laterRequest);
     await ask.tapAndAwaitAnswer(last, getButtonData(last, enDict['toolRequest.cancelButton']));
@@ -472,33 +477,23 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await finishTurn(askSessionId, 'Filed and found.');
   });
 
-  it('a question answered by a tap while a voice note closes the web search question keeps its answer, and its turn goes on', async () => {
+  it('a voice note instead of an answer to the web search question closes it, its words follow, and the agent\'s question stays open', async () => {
     await flow.beginTurn(askThreadId, 'ASK-16 look up the paint');
     const after = ask.listMessages().at(-1)?.message_id;
     const interruptsBefore = flow.countInterrupts(askSessionId);
     const consent = askConsent();
     const consentQuestion = await waitForRequest(ask, 'Allow web search?', after, 'wsc_');
-    const formId = askQuestion(askSessionId, askFolder, [colorField]);
-    const question = await waitForQuestion(ask, 'Which color?', after);
-    let release = () => {};
-    const isTapped = new Promise<void>((resolve) => { release = resolve; });
-    const countConsentEdits = () => flow.fakeTelegram.calls.filter((call) => call.method === 'editMessageText' && call.payload.message_id === consentQuestion.message_id).length;
-    const editsBefore = countConsentEdits();
-    flow.fakeTelegram.holdNextResponse('editMessageText', isTapped, (payload) => payload.message_id === consentQuestion.message_id);
+    const open = await askAndGoOn();
 
     flow.fakeTelegram.pushOperatorVoice(askThreadId, voiceFileId, 2);
-    await flow.waitFor('the voice note to close the web search question', () => countConsentEdits() > editsBefore);
-    flow.fakeTelegram.pushCallback(question.message_id, 'qa_0_0');
-    // Its answer waits behind the held edit. A later tap in the other topic, refused at once, tells that the bot has taken it up.
-    const asideMessage = aside.listMessages().at(-1);
-    assert.ok(asideMessage);
-    await aside.tapAndAwaitAnswer(asideMessage, 'qa_0_0', stranger);
-    release();
     assert.deepEqual(await waitForFormEnd(consent), { cancelMessage: null });
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'red' } });
+    await ask.waitForMessageText('the closed question', consentQuestion, (text) => text.endsWith(enDict['toolRequest.dropped']));
+    await flow.waitFor('the turn to be interrupted', () => flow.countInterrupts(askSessionId) > interruptsBefore);
+    await flow.endTurn(askSessionId, 'interrupted');
     await flow.waitFor('the words to reach the agent', () => flow.listPrompts().some((prompt) => prompt.text.includes('ASK-17')));
-    assert.equal(flow.countInterrupts(askSessionId), interruptsBefore, 'the turn that got its answer goes on');
     flow.deliver(askSessionId, 'ASK-17');
+    assertShownAsOpen(flow.fakeTelegram, ask, open.question, open.record, shownColor);
+    await answerByTap(open, 0);
     await finishTurn(askSessionId, 'Red paint and a brush.');
   });
 
@@ -523,20 +518,19 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await finishTurn(askSessionId, 'The login is fixed.');
   });
 
-  it('the agent\'s question deleted by /clear_messages is posted again, and a digit answers the one on screen', async () => {
+  it('the agent\'s question deleted by /clear_messages is posted again, and a tap answers the one on screen', async () => {
     await flow.beginTurn(askThreadId, 'ASK-18 paint the stairs');
-    const formId = askQuestion(askSessionId, askFolder, [colorField]);
-    const first = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
-    await flow.waitFor('the question to be saved with its message', () => readPersistedState(flow.getLayout()).pendingQuestions?.[askKey]?.messageId === first.message_id);
+    const { question: first, record } = await askAndGoOn();
 
     flow.fakeTelegram.pushOperatorMessage(askThreadId, '/clear_messages');
     const second = await waitForQuestion(ask, 'Which color?', first.message_id);
     assert.equal(flow.fakeTelegram.getMessage(first.message_id)?.isDeleted, true, 'precondition: the clean-up deleted the question');
-    await flow.waitFor('the question on screen to be pinned', () => flow.fakeTelegram.listPinnedMessageIds().includes(second.message_id));
+    await flow.waitFor('the question on screen to be pinned', () => isPinned(second));
+    const reposted = await waitForOpenQuestion(second);
+    assert.equal(reposted.id, record.id, 'the same open question');
+    assertShownAsOpen(flow.fakeTelegram, ask, second, reposted, shownColor);
 
-    flow.fakeTelegram.pushOperatorMessage(askThreadId, '2');
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'blue' } });
-    await waitForNote(ask, second, getAnswerNote('blue'));
+    await answerByTap({ question: second, record: reposted }, 1);
     await finishTurn(askSessionId, 'The stairs are blue.');
   });
 
@@ -558,20 +552,16 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     await flow.waitFor('the event stream', () => flow.fake.countStreams() > 0);
   });
 
-  it('the server restarts with a question open: the question is closed as not answered', async () => {
+  it('the server restarts with a question open: it stays open, and its answer reaches the conversation', async () => {
     await flow.beginTurn(askThreadId, 'ASK-9 paint the bench');
-    askQuestion(askSessionId, askFolder, [colorField]);
-    const question = await waitForQuestion(ask, 'Which color?', ask.listMessages().at(-1)?.message_id);
-    await flow.waitFor('the question to be pinned', () => flow.fakeTelegram.listPinnedMessageIds().includes(question.message_id));
+    const open = await askAndGoOn();
     const pid = flow.findServerPid();
     assert.ok(pid !== null, 'the bot\'s own server runs');
     flow.killServer(pid);
     flow.fake.dropForms();
+    await flow.waitFor('the bot to start its server again', () => ![null, pid].includes(flow.findServerPid()));
 
-    await waitForNote(ask, question, enDict['agent.question_unanswered_note']);
-    assert.equal(flow.fakeTelegram.getMessage(question.message_id)?.reply_markup, undefined, 'its buttons are gone');
-    await flow.waitFor('the pin to be released', () => !flow.fakeTelegram.listPinnedMessageIds().includes(question.message_id));
-    await flow.waitFor('the record to be gone', () => readPersistedState(flow.getLayout()).pendingQuestions?.[askKey] === undefined);
-    assert.equal(await ask.tapAndAwaitAnswer(question, 'qa_0_0'), enDict['cb.no_pending_question']);
+    assertShownAsOpen(flow.fakeTelegram, ask, open.question, open.record, shownColor);
+    await answerByTap(open, 0);
   });
 });

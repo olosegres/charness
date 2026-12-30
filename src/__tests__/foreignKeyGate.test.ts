@@ -36,7 +36,6 @@ const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestS
   apiError: 'telegramHandler',
   noResponse: 'telegramHandler',
   questionGone: 'nothing',
-  questionLost: 'nothing',
   // A request without buttons to ask it on is cancelled by the topic's handler, so its asker goes on.
   toolRequest: 'telegramHandler',
   webSearchConsent: 'telegramHandler',

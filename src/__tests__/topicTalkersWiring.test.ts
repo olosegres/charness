@@ -28,11 +28,10 @@ const speakerGateCallSiteMarkers = [
   "bot.on(message('voice'), async (ctx) => {",
   '  incomingFileMessageFilter,\n  async (ctx) => {',
   "bot.on('edited_message', async (ctx) => {",
-  'bot.action(/^qa_(\\d+)_(\\d+)$/, async (ctx) => {',
 ];
 
-test('the speaker gate is asked by the text, voice, file, edited-message and question-tap routes — as their first act', () => {
-  assert.equal(speakerGateCallSiteMarkers.length, 5, 'text, voice, file, edited message, and the `qa_` question button');
+test('the speaker gate is asked by the text, voice, file, and edited-message routes — as their first act', () => {
+  assert.equal(speakerGateCallSiteMarkers.length, 4, 'text, voice, file, edited message');
   for (const marker of speakerGateCallSiteMarkers) {
     const startIdx = botSource.indexOf(marker);
     assert.notEqual(startIdx, -1, `${marker} must exist`);
@@ -43,9 +42,9 @@ test('the speaker gate is asked by the text, voice, file, edited-message and que
 
 test('nothing else asks the speaker gate except the two commands that show a talker their own role (and the gate\'s own helpers) — every other route stays admin-only', () => {
   const callers = [...botSource.matchAll(/authoriseTopicSpeaker\(ctx\)/g)].length;
-  // 6 routes above + /whoami, /help and /esc (they read the role to word their answer) + the botCore port is a reference, not a call.
+  // The routes above + /whoami, /help and /esc (they read the role to word their answer) + the botCore port is a reference, not a call.
   assert.equal(callers, speakerGateCallSiteMarkers.length + 3, 'a new caller of authoriseTopicSpeaker widens what a talker can reach');
-  assert.match(botSource, /authoriseSpeaker:\s*authoriseTopicSpeaker,/, 'the compaction module\'s re-asked question tap is the one more route, through its port');
+  assert.match(botSource, /authoriseSpeaker:\s*authoriseTopicSpeaker,/, 'the taps on what the agent asked are the other routes, through their modules\' port');
   assert.match(botSource, /async function authoriseContext\(ctx: Context\)[^]*?if \(!userId \|\| !\(await checkIsAllowedUser\(ctx\)\)\)/, 'the admin gate itself is unchanged');
 });
 
@@ -71,7 +70,7 @@ test('the talker branch refuses a slash text (a forward\'s is words), deletes a 
   assert.match(body, /parseOAuthCallbackFromReply\(text\)\)\s*\{\s*if \(!arrival\.claimHandOver\(\)\) return;\s*await deleteThreadMessage/);
   assert.match(body, /if \(await refuseTalkerInTerminalTopic\(key, async \(refusal\) => \{\s*if \(arrival\.claimHandOver\(\)\) await replyToThread\(key, refusal\);\s*\}\)\) return;/);
   assert.match(body, /deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\)/);
-  assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ replyToMessageId: getTelegramReplyTargetId\(ctx\.message\), message: getPersonMessage\(ctx\.message\), arrival \}\)/);
+  assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ message: getPersonMessage\(ctx\.message\), arrival \}\)/);
   assert.match(body, /resumeSleepingSessionForPrompt\(key, arrival\)/);
   assert.match(body, /t\('access\.noAgentForTalkerNotice'\)/);
   assert.match(getFunctionBody('refuseTalkerInTerminalTopic'), /!checkIsTerminalTopic\(key\)[^]*t\('access\.terminalTopicRefusal'\)/);
@@ -145,22 +144,12 @@ test('a talker\'s voice note feeds no reminder step of an admin — it neither f
   assert.ok(!getTalkerTextRoute().includes('claimReminderTextCapture'));
 });
 
-test('an answer a topic member chose says so, on every route that gives one: the button, the typed number, the re-asked question\'s tap and number', () => {
-  const tap = getSourceSlice("bot.action(/^qa_(\\d+)_(\\d+)$/, async (ctx) => {", 'async function deliverPromptDuringStartup(');
-  assert.match(tap, /const answeredBy = speaker\.role === 'talker' && ctx\.from \? getTelegramTalkerContext\(ctx\.from\)\.nonOperatorSender : undefined;/);
-  assert.match(tap, /applyQuestionAnswer\(key, \[selectedLabel\], answeredBy\)/);
-  assert.match(getFunctionBody('deliverActivePrompt'), /await applyQuestionAnswer\(key, route\.labels, messageContext\?\.nonOperatorSender\);/);
-  assert.match(getFunctionBody('applyQuestionAnswerInner'), /recordAnswerAndAdvance\(pending, answeredBy === undefined \? answerForCurrent : getAnswerWithAttribution\(answerForCurrent, answeredBy\)\)/);
-  // The note the topic shows is still the chosen label, and only the label.
-  assert.match(getFunctionBody('applyQuestionAnswerInner'), /t\('agent\.question_answered_note', \{ answer: answerForCurrent\.join\(', '\) \}\)/);
-  assert.match(botSource, /deliverLabel: \(key, label, isTapped, messageContext, arrival\) => withThreadLocale\(key, \(\) => deliverActivePrompt\(key, getThreadAdapter\(key\), label, null, undefined, messageContext, \{ isTapped, arrival \}\)\)/);
-});
-
-test('the re-asked question\'s tap hands the label on with the context of the talker who tapped, and the number with the message\'s', () => {
-  const compaction = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'commands', 'compaction.ts'), 'utf8');
-  assert.match(compaction, /const outcome = await deliverLabel\(key, label, true, speaker\.role === 'talker' && ctx\.from \? getTelegramTalkerContext\(ctx\.from\) : undefined\);/);
-  assert.match(compaction, /async function answerReAskedQuestionByNumber\(key: SessionKey, text: string, messageContext\?: MessageContext, arrival\?: ArrivingInputTicket\)/);
-  assert.match(compaction, /const outcome = await deliverLabel\(key, label, false, messageContext, arrival\);/);
+test('an answer a topic member chose says so, on both routes that give one: the button and the reply', () => {
+  // What the module makes of it: questionSetAsideTap.test.ts, questionSetAside.test.ts.
+  const questions = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'commands', 'questionSetAside.ts'), 'utf8');
+  assert.match(questions, /return role === 'talker' && from \? getTelegramTalkerContext\(from\)\.nonOperatorSender : undefined;/);
+  assert.equal(questions.match(/answeredBy: getAnsweringMember\(/g)?.length, 2);
+  assert.match(getFunctionBody('processVoiceJob'), /answerSetAsideQuestionByReply\([^\n]*\}, reply\.role, arrival\)/);
 });
 
 test('the sender tracking ignores a post made as a chat (a linked channel\'s carries Telegram\'s service user) and rereads the role after a grant', () => {

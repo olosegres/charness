@@ -9,6 +9,7 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
+import type { QuestionPostOutcome } from '../connectors/telegram/commands/questionSetAside';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_MESSAGE_LEN, RENDERED_CHUNK_CAP } from '../connectors/telegram/messageSplit';
@@ -455,8 +456,8 @@ describe('a message of an answer, or the agent\'s question, that does not get th
       checkIsAbortError, checkIsSendNotStartedError, checkIsSendOutcomeUnknownError, checkIsApiError, getErrorDescription, getFailedSendOutcome, getSendFailureReason,
     });
     if (sender === 'question') {
-      const messageId = await (bot.sendQuestionMessage('topic', {}, undefined) as unknown as Promise<number | null>);
-      return { tries, isSent: messageId !== null };
+      const outcome = await (bot.sendQuestionMessage('topic', {}, undefined) as unknown as Promise<QuestionPostOutcome>);
+      return { tries, isSent: outcome.kind === 'sent' };
     }
     const outcome = await (bot.replyChunkDetailed('topic', html, plain, { isRetriedByCaller: sender === 'batch', signal }) as unknown as Promise<ThreadSendOutcome>);
     return { tries, isSent: outcome.kind === 'sent', outcome };

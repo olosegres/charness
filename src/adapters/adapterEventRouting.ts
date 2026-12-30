@@ -23,7 +23,6 @@ export const adapterEventNames = [
   'apiError',
   'noResponse',
   'questionGone',
-  'questionLost',
   'toolRequest',
   'webSearchConsent',
   'requestClosed',
@@ -68,7 +67,6 @@ export const foreignKeyEventRoutes = {
   // A wedged turn's recovery replays the request's prompt.
   noResponse: 'all',
   questionGone: 'none',
-  questionLost: 'none',
   // Asked in a topic with buttons; a conversation without them has the request cancelled, so its asker goes on.
   toolRequest: 'all',
   webSearchConsent: 'all',

@@ -195,7 +195,7 @@ describe('midTurnAnswerCheckPrompt — the reminder of a turn whose plain text t
 });
 
 describe('checkIsMidTurnAnswerWatched — which forwarded prompts have their mid-turn answer watched', () => {
-  it('a person\'s message that opened no request, in «Stream only», is watched; one that opened a request, one in a view with requests («Stream + answers» — a late answer to the agent\'s question there belongs to a request answered through answer_request — or «Answers only»), and a bot-made prompt are not', () => {
+  it('a person\'s message that opened no request, in «Stream only», is watched; one that opened a request, one in a view with requests («Stream + answers» or «Answers only»), and a bot-made prompt are not', () => {
     assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true }, 'stream'), true);
     assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null }, 'stream'), true);
     assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: 'req_1' }, 'stream'), false);
@@ -203,6 +203,11 @@ describe('checkIsMidTurnAnswerWatched — which forwarded prompts have their mid
     assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null }, 'answers'), false);
     assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: false }, 'stream'), false);
     assert.equal(checkIsMidTurnAnswerWatched({}, 'stream'), false);
+  });
+
+  it('an answer to the agent\'s own question is not watched: the person asked nothing, so a turn that only takes it in owes no answer', () => {
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null, isAnswerToQuestion: true }, 'stream'), false);
+    assert.equal(checkIsMidTurnAnswerWatched({ isPersonInput: true, requestId: null, isAnswerToQuestion: false }, 'stream'), true);
   });
 });
 

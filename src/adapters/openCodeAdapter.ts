@@ -6715,7 +6715,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // `directory` rides along: the reply must target the instance that owns
     // the request, not the serve-cwd default (QuestionNotFoundError bug —
     // sessions live in whatever instance was current at their creation).
-    session.pendingQuestion = { requestId, questions, directory };
+    const askingId = properties.sessionID;
+    const isSubagent = typeof askingId === 'string' && askingId !== session.sessionId;
+    session.pendingQuestion = { requestId, questions, directory, ...(isSubagent ? { isSubagent } : {}) };
 
     // Emit question event for the bot to display to user
     this.emit('question', key, session.pendingQuestion);
@@ -6796,25 +6798,6 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   /**
-   * @description Reply to a pending question with user-selected answers.
-   * Called by the bot when the user clicks an inline button or types a custom answer.
-   */
-  answerQuestion(key: SessionKey, answers: string[][]): void {
-    const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive || !session.pendingQuestion) return;
-
-    const { requestId, directory } = session.pendingQuestion;
-    session.pendingQuestion = null;
-
-    // Audit S15 / #41: surface failures via `error` so the bot's
-    // handleAgentError shows them in the thread, not just in console.
-    this.postQuestionReply(requestId, directory, answers).catch((e) => {
-      console.error(`[OpenCode] Failed to reply to question:`, e);
-      this.emit('error', key, e instanceof Error ? e : new Error(String(e)));
-    });
-  }
-
-  /**
    * @description Set the question `requestId` aside: REPLY to it with `text` as the custom answer of every question left open
    * (`givenAnswers` keeps the ones already collected), so the question tool returns and the agent goes on. Never a reject —
    * a `Question.RejectedError` ends OpenCode's agent loop (`continue_loop_on_deny` is off by default), which is the opposite
@@ -6879,9 +6862,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /**
    * @description Reject a pending question server-side WITHOUT answering it —
    * called when the user ABANDONS the question (sends a fresh prompt instead of
-   * answering, or the session is torn down while it is pending). Mirrors
-   * {@link answerQuestion} but POSTs to `/question/:id/reject` (empty body)
-   * instead of `/reply`. Without it the question stays "open" in the server's
+   * answering, or the session is torn down while it is pending): POSTs to
+   * `/question/:id/reject` (empty body). Without it the question stays "open" in the server's
    * registry and {@link restoreOpenQuestion} re-surfaces it on every reattach.
    * No-op if no active session / no pending question.
    */
@@ -6892,8 +6874,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const { requestId, directory } = session.pendingQuestion;
     session.pendingQuestion = null;
 
-    // Same failure surfacing as answerQuestion: route errors through `error` so
-    // the bot's handleAgentError shows them in the thread, not just console.
+    // A failure goes out as `error`, so the bot's handleAgentError shows it in the thread, not just in the console.
     this.apiRequest('POST', buildDirectoryScopedPath(`/question/${requestId}/reject`, directory), {}).catch((e) => {
       console.error(`[OpenCode] Failed to reject question:`, e);
       this.emit('error', key, e instanceof Error ? e : new Error(String(e)));

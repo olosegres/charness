@@ -78,7 +78,7 @@ export function getOpenQuestionForSession(
     if (!entry || (entry.sessionID !== sessionId && !options.checkIsSubagent?.(entry.sessionID))) continue;
     if (options.requestId !== undefined && entry.id !== options.requestId) continue;
     if (entry.id === options.exceptRequestId) continue;
-    return { requestId: entry.id, questions: entry.questions, directory: workDir };
+    return { requestId: entry.id, questions: entry.questions, directory: workDir, ...(entry.sessionID === sessionId ? {} : { isSubagent: true }) };
   }
 
   return null;

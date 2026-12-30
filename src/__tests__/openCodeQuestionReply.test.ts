@@ -90,7 +90,7 @@ describe('question reply targets the owning instance', () => {
     assert.equal(session.pendingQuestion?.requestId, requestId);
     assert.equal(session.pendingQuestion?.directory, owningDirectory);
 
-    adapter.answerQuestion(key, [['A']]);
+    assert.equal(adapter.setQuestionAside(key, requestId, 'asked', [null]), true);
 
     // Load-bearing: pre-fix the path had no ?directory= and the reply hit the
     // wrong instance (404 QuestionNotFoundError in the topic).
@@ -99,14 +99,14 @@ describe('question reply targets the owning instance', () => {
       apiCalls[0].urlPath,
       `/question/${requestId}/reply?directory=${encodeURIComponent(owningDirectory)}`,
     );
-    assert.deepEqual(apiCalls[0].body, { answers: [['A']] });
+    assert.deepEqual(apiCalls[0].body, { answers: [['asked']] });
   });
 
   it('reply stays unscoped when the event had no envelope directory', () => {
     const { adapter, apiCalls } = createAdapterWithSession();
 
     adapter['handleQuestionAsked'](key, questionProperties, undefined);
-    adapter.answerQuestion(key, [['B']]);
+    adapter.setQuestionAside(key, requestId, 'asked', [null]);
 
     assert.equal(apiCalls.length, 1);
     assert.equal(apiCalls[0].urlPath, `/question/${requestId}/reply`);

@@ -165,7 +165,7 @@ the scheduler's would owe an answer nobody asked for.
   the argument's description, reminded without the link. A call that was itself linked as a reply gets no such hint, so the next
   reminder opens the question, not the last reminder; neither does one of more than ten messages, whose line names only the first and
   the last id. The send service links only an id the bot recorded for this topic's
-  agent (`StateStore.agentMessageIds`, the latest 200, `utils/agentMessageIds.ts`; a sent message and a set-aside question are on
+  agent (`StateStore.agentMessageIds`, the latest 200, `utils/agentMessageIds.ts`; a sent message and a question are on
   record) and finds a lost link by comparing the reply id of Telegram's answer, never by its error text: a forum topic puts its root
   message in the reply field of every plain post.
 - Bearer tokens are HMAC-signed and scoped `thread:` (Claude, one conversation) or `dir:` (OpenCode, every

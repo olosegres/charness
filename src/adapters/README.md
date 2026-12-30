@@ -580,38 +580,33 @@ server) / `{subtype:"mcp_reconnect", serverName}` (a bare success ack) — shape
 session that outlived a bot restart.
 
 The adapter maps a `can_use_tool` request onto the bot's existing `question`
-event (identical shape to OpenCode's), so the pin + one-at-a-time + inline-button
-flow is reused verbatim; `answerQuestion` / `rejectQuestion` emit the matching
-`control_response`.
+event (identical shape to OpenCode's), so one question flow serves both; `setQuestionAside` / `rejectQuestion` emit the
+matching `control_response`.
 
-### Setting a question aside (`setQuestionAside`)
+### Telling the agent to go on (`setQuestionAside`)
 
-An unanswered question must not keep the agent standing still (`utils/questionWaitPlan.ts` words the text, `connectors/telegram/commands/questionSetAside.ts`
-decides when). `AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers): boolean` tells the agent «no answer yet, go on» IN the
-result of the question it is blocked on, and resolves the question — **a turn that goes on, never an interrupt**:
+The agent never stands on its question: as soon as the question is in the topic, the bot answers the agent's call with «it is in the topic, nobody
+answered yet, go on» (`utils/questionWaitPlan.ts` words it, `connectors/telegram/commands/questionSetAside.ts` owns the order).
+`AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers): boolean` puts that text INTO the result of the question tool —
+**a turn that goes on, never an interrupt**. The answer comes later, as a message:
 
 - **Claude (json-stream and per-turn):** the pending `can_use_tool` is answered with a **deny** whose `message` is `text` (the same path
   and sidecar clean-up as `rejectQuestion`, but no interrupt follows). The CLI hands the message to the model as the tool's result and the turn
   continues. Not `defer` (it ENDS the turn) and not an allow with a `response` (it would claim the user said something).
 - **OpenCode:** `/question/:id/reply` with the answers of the call — `givenAnswers[i]` for a question the owner already answered, `[text]` for
   every one left open. **Never `/reject`**: a `Question.RejectedError` blocks the loop (`continue_loop_on_deny` is off by default), which ends the
-  agent's turn — `reject` stays for a real cancellation.
-- **Returns `true` only when the reply or the deny was actually written**; `false` is a no-op — no question pending, another request id
-  pending (a timer that fires late finds the agent's NEXT question and sets nothing aside), an inactive session, or a backend with no question
-  path (the tmux-scrape Claude, the terminal). The bot edits the message and moves the question to its set-aside list only for `true`.
-- **The reply's own outcome (OpenCode).** `true` means the reply was STARTED; whether the server took it comes later through the optional
-  `onSettled(isSent)`. A failed set-aside reply is NOT posted through the `error` event (an answer's is): the question stays open on the server, so
-  the bot is told and re-hands the server's question to itself after a pause (`surfaceOpenQuestion`, which finds the record and tells the agent once
-  more as a question asked again; when that read fails — `surfaceOpenQuestion` resolves `emitted` / `none` / `readFailed` — it counts as another
-  failure), at most three times, then the topic is told that the agent may still wait and the pinned message's note says the server did not confirm the «go on» message (a statement about that message, not about the agent now).
+  agent's turn — `reject` stays for a session that stops.
+- **Returns `true` only when the reply or the deny was actually written**; `false` is a no-op: no such question held, an inactive session, or a
+  backend with no question path (the tmux-scrape Claude, the terminal).
+- **The reply's own outcome (OpenCode).** `true` means the reply was STARTED; whether the server took it comes through the optional
+  `onSettled(isSent)`, never through the `error` event: the question is still open on the server then, so the bot has it raised again after a pause
+  (`surfaceOpenQuestion`: `emitted` / `none` / `readFailed`) and tells the agent once more.
 - **A cache is not an authority.** OpenCode's adapter only caches the server's registry (a reattach that could not read it leaves it
   empty): `resyncOpenQuestion(key, requestId)` re-reads `GET /question` and answers `held` (that very question is open there; the cache now holds
-  it), `none` (the server holds none — or ANOTHER one: the bot's copy is stale, the cache is left alone) or `unknown` (read failed, inactive session);
-  after the bot closed a stale copy, `surfaceOpenQuestion(key)` hands the server's own question to the bot as a `question` event, the way a reattach
-  does — and after EVERY set-aside it is asked for the session's OTHER open question (`exceptRequestId`: the one just set aside left out; the model's
-  parallel tool calls leave siblings that were never shown). The Claude CLI IS the authority on what it waits on (the blocked `can_use_tool`, saved beside the session), so it has neither.
-- **The same question asked again** after the set-aside text gets the same call with a text worded «still open» (`isAlreadyOpen`), on the
-  question the agent holds now (its own request id), `givenAnswers` aligned with the new call.
+  it), `none` (the server holds none, or another one) or `unknown` (read failed, inactive session).
+- **More than one question at once.** After every telling `surfaceOpenQuestion(key, exceptRequestId)` raises the next one the agent stands on: the
+  model's parallel tool calls ask several, and an adapter shows one at a time. Claude's keeps them in a list, in the order asked.
+- **A question that was open when the bot stopped** is raised again at the adopt / reattach; the bot finds its record and tells the agent to go on.
 
 ## Selecting it (default + `/claude_mode`)
 
@@ -933,14 +928,14 @@ reasoning block — live: three answers held only thinking blocks and a tool cal
 
 - **Which messages.** `checkIsMidTurnAnswerWatched`: a person's own message that opened no request, in the view without requests
   («Stream only»: it takes the topic's view). In a view with requests every typed message opens one (a request's silent turn has the
-  wake-ups' own reminder), and what opens none there — a late answer to the agent's question, a re-asked question's label — belongs to
-  a request the agent answers through `answer_request`. Decided ONCE, in `deliverPersonPromptAtWrite` where the request is known, and
+  wake-ups' own reminder). An answer to the agent's own question (`isAnswerToQuestion`) is never watched: the agent asked for it, and acting
+  on it is enough. Decided ONCE, in `deliverPersonPromptAtWrite` where the request is known, and
   carried as `isMidTurnAnswerWatched` (`PromptDeliveryOptions` → the startup buffer → `forwardPromptToAgent` → `SendInputOptions`): a
   buffered or replayed prompt is never re-judged without its request.
 - **Armed** once such a message is in the RUNNING turn: json-stream — its echo arrives after the turn already streamed something of
   its own (`hasAgentOutputInTurn`; the echo of a turn's opening prompt comes first); OpenCode — it is posted while the session is busy
-  (not as the replacement of a provider retry, nor after a bot-issued abort whose idle has not come yet — `isAbortIdlePending`: the
-  free-text reply to a pending question is posted right after the abort, so it joins no running turn). OpenCode reads a post only at a later step, and every step is an assistant message
+  (not as the replacement of a provider retry, nor after a bot-issued abort whose idle has not come yet — `isAbortIdlePending`: it joins
+  no running turn then). OpenCode reads a post only at a later step, and every step is an assistant message
   whose `parentID` names the user message it read. So every prompt the bot posts (a note into the running turn too) carries an id
   the bot makes (`prompt_async`'s `messageID`, OpenCode's ascending format — `utils/openCodeMessageId.ts` — ascending among the bot's
   own ids and never before the newest id the session showed): the bot's posts sort in the order it made them, whatever order the

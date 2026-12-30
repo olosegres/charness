@@ -4,7 +4,7 @@ import { getReplyResultLine } from '../scheduler/sentReplyRule';
 import { addSentMessageLines, formatSentIdsLine } from '../utils/sentIdsSummary';
 import { answerStyleInstruction } from './answerStyle';
 import type { RequestLedger } from './requestLedger';
-import type { ClosedRequestRecord, RequestAnswerKind, RequestCloseReason } from './types';
+import type { ClosedRequestRecord, OpenRequestState, RequestAnswerKind, RequestCloseReason } from './types';
 import { getQueueRequestKind } from '../trackers/projectBalance';
 
 /**
@@ -113,6 +113,22 @@ function getFinalAnswerNoteSafely(deps: AnswerRequestDeps, key: SessionKey, requ
   }
 }
 
+/** @description What a word of the agent's to the requester changes in a request that stays open: a `progress` answer, a question it asked. */
+export function getProgressAnswerPatch(current: OpenRequestState): Partial<OpenRequestState> {
+  return {
+    progressAnswerCount: current.progressAnswerCount + 1,
+    // An answer proves the agent read the request: a later wake-up reminds, never re-posts it (R21),
+    // and a post retry still pending is moot (R28).
+    ...(current.prompt !== undefined && current.isPromptTakenIn !== true ? { isPromptTakenIn: true } : {}),
+    ...(current.nextPostRetryAt !== undefined ? { nextPostRetryAt: undefined } : {}),
+    // The agent spoke to the requester: no person's words are left unanswered (`isPersonInputUnanswered`) and no silent turn is
+    // pending — a turn that sent a progress note is never a silent one. Both are cleared HERE, not only at the turn's end
+    // (`decideTurnEnd`): the turn's watch is in memory and a restart may lose it, which must not leave the answered request «owed».
+    ...(current.isPersonInputUnanswered === true ? { isPersonInputUnanswered: undefined } : {}),
+    ...(current.silentTurnCount > 0 ? { silentTurnCount: 0 } : {}),
+  };
+}
+
 /** @description Deliver one answer and apply the close rules. */
 export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequestArgs): Promise<AnswerRequestOutcome> {
   await deps.ledger.whenLoaded();
@@ -161,18 +177,7 @@ export async function answerRequest(deps: AnswerRequestDeps, args: AnswerRequest
   const closeReason = isOfferRequest ? 'question' : closingAnswerReasons[args.kind];
   const changed = closeReason
     ? await deps.ledger.closeRequest(args.requestId, closeReason)
-    : await deps.ledger.updateOpenRequest(args.requestId, (current) => ({
-      progressAnswerCount: current.progressAnswerCount + 1,
-      // An answer proves the agent read the request: a later wake-up reminds, never re-posts it (R21),
-      // and a post retry still pending is moot (R28).
-      ...(current.prompt !== undefined && current.isPromptTakenIn !== true ? { isPromptTakenIn: true } : {}),
-      ...(current.nextPostRetryAt !== undefined ? { nextPostRetryAt: undefined } : {}),
-      // The agent spoke to the requester: no person's words are left unanswered (`isPersonInputUnanswered`) and no silent turn is
-      // pending — a turn that sent a progress note is never a silent one. Both are cleared HERE, not only at the turn's end
-      // (`decideTurnEnd`): the turn's watch is in memory and a restart may lose it, which must not leave the answered request «owed».
-      ...(current.isPersonInputUnanswered === true ? { isPersonInputUnanswered: undefined } : {}),
-      ...(current.silentTurnCount > 0 ? { silentTurnCount: 0 } : {}),
-    }));
+    : await deps.ledger.updateOpenRequest(args.requestId, getProgressAnswerPatch);
   // After the close: whoever hears it sees the request as it now stands.
   deps.onAnswerDelivered?.(key, args.requestId, args.kind);
   const finalNote = args.kind === 'final' ? getFinalAnswerNoteSafely(deps, key, lookup.request.createdAt) : null;

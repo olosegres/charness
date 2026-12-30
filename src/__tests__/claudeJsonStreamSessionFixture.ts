@@ -89,7 +89,7 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     pendingControlRequests: new Map(),
     compactionInProgress: false,
     pendingCompaction: null,
-    pendingQuestion: null,
+    waitingQuestions: [],
     apiErrorFired: false,
     rejectedResetAtMs: null,
     turnApiErrorCode: null,

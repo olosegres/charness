@@ -21,7 +21,7 @@ const personRoutes: ReadonlyArray<{ name: string; start: string; end: string; fi
   { name: 'a voice note', start: "bot.on(message('voice'), async (ctx) => {", end: 'const albumCollector = ', firstStep: 'await deliverPromptDuringStartup(' },
   { name: 'an album', start: 'const albumCollector = createMediaGroupCollector<AlbumItem>({', end: 'async function handleIncomingFile(', firstStep: 'deliverPromptByState(' },
   { name: 'a file', start: 'async function handleIncomingFile(', end: 'async function deliverPromptDuringStartup(', firstStep: 'await deliverPromptByState(' },
-  { name: 'a late answer', start: 'async function deliverLateAnswerPrompt(', end: 'async function retirePendingQuestion(', firstStep: 'return deliverPromptByState(' },
+  { name: 'a late answer', start: 'async function deliverLateAnswerPrompt(', end: 'function checkAdapterSupportsDraftStreaming(', firstStep: 'return deliverPromptByState(' },
   { name: '/schedule', start: "command('schedule', async (ctx, key, parsed) => {", end: 'const reminderWizards = ', firstStep: 'await sessionTransitions.run(' },
 ];
 

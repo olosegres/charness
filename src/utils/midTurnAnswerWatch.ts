@@ -25,7 +25,7 @@ import { answeredViaMcpFinalText, sentReplyRuleShortText } from '../scheduler/se
 
 /**
  * The bot's tools whose successful call puts something in front of the person: such a call after the message counts as its answer.
- * `answer_request` too: a watched message opened no request, but the turn may be answering an earlier one (a late answer to the agent's
+ * `answer_request` too: a watched message opened no request, but the turn may be answering an earlier one (an answer to the agent's
  * question joins it) — its successful answer is posted, and the agent is told to write no recap of it. With no open request the call
  * fails, so it never counts in the view without requests.
  */
@@ -79,6 +79,8 @@ export interface MidTurnTurnEnd {
 export interface ForwardedPromptOrigin {
   isPersonInput?: boolean;
   requestId?: string | null;
+  /** It answers the agent's own question: the person asked nothing, so there is nothing to answer. */
+  isAnswerToQuestion?: boolean;
 }
 
 /** @description A watch with nothing armed: a new session, and every turn end. */
@@ -112,12 +114,12 @@ export function checkIsAnswerTool(agentToolName: string): boolean {
 /**
  * @description Whether a prompt the bot forwards is a message whose mid-turn answer is watched: a person's own that opened no request,
  * in the topic's `view` only when it is the view without requests («Stream only»). In a view with requests every message a person types opens one,
- * and a request's silent turn already gets the wake-ups' reminder (`requests/README.md`); what opens none there — a late answer to the
- * agent's question, a re-asked question's label — belongs to a request the agent answers through `answer_request`. Decided ONCE where
+ * and a request's silent turn already gets the wake-ups' reminder (`requests/README.md`). An answer to the agent's own question
+ * is watched in no view. Decided ONCE where
  * the prompt's request is known, then carried with it (a buffered prompt keeps the decision).
  */
 export function checkIsMidTurnAnswerWatched(prompt: ForwardedPromptOrigin, view: TopicView): boolean {
-  return prompt.isPersonInput === true && (prompt.requestId ?? null) === null && !checkAreRequestsEnabled(view);
+  return prompt.isPersonInput === true && prompt.isAnswerToQuestion !== true && (prompt.requestId ?? null) === null && !checkAreRequestsEnabled(view);
 }
 
 /** @description Whether the turn that just ended owes the reminder: a watch armed and never answered, in a turn that ended normally. */

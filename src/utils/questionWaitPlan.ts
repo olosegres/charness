@@ -10,13 +10,11 @@
  * never phrased as the user's words.
  */
 
-import { getQuestionReplyRoute } from '../openCodeQuestionFlow';
-import type { OpenCodeQuestion, SetAsideQuestionRecord } from '../types';
+import { getQuestionReplyRoute, migratePendingQuestionState } from '../openCodeQuestionFlow';
+import type { OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord } from '../types';
 import { neutraliseHeaderLookalikes } from './authorMark';
 import { formatLocalClockWithDateIfNotToday } from './localClock';
 import { defaultQuestionWaitChoice, questionWaitMs, type QuestionWaitChoice } from './questionWaitChoices';
-
-const msPerMinute = 60_000;
 
 /** The most questions set aside and still open in one conversation; a further one closes the oldest. */
 export const maxSetAsideQuestions = 5;
@@ -65,81 +63,76 @@ function quoteWords(words: string): string {
   return JSON.stringify(neutraliseHeaderLookalikes(words));
 }
 
-/** What the agent's tool result says about a call's questions that were answered before the wait ended. */
+/** What the agent's tool result says about a call's questions that are answered already (the call was asked again). */
 function formatGivenAnswers(questions: OpenCodeQuestion[], answers: (string[] | null)[]): string | null {
   const given: string[] = [];
   questions.forEach((question, index) => {
     const answer = answers[index];
     if (answer) given.push(`${quoteWords(getQuestionText(question))} = ${quoteWords(formatAnswer(answer))}`);
   });
-  return given.length > 0 ? `(Answers already given in this call: ${given.join('; ')}.)` : null;
+  return given.length > 0 ? `Answers already given in this call: ${given.join('; ')}.` : null;
 }
 
-/** @description What {@link buildQuestionSetAsideText} words. */
-export interface QuestionSetAsideTextInput {
-  /** The questions of the call the agent is blocked on. */
+/** @description What {@link buildQuestionAskedText} words. */
+export interface QuestionAskedTextInput {
+  /** The questions of the call the agent asked. */
   questions: OpenCodeQuestion[];
-  /** One slot per question: the answer given before the wait ended, `null` while open. */
+  /** One slot per question: the answer given already (the call was asked again), `null` while open. */
   answers: (string[] | null)[];
-  askedAtMs: number;
-  /** The id of the question's message in the topic, `null` when its post never landed. */
+  /** The id of the question's message in the topic, `null` when the bot could not learn it. */
   messageId: number | null;
-  /** The moment the text is written: the end of the wait (or of an earlier set-aside, for the question asked again). */
-  nowMs: number;
-  /** The agent asked a question whose set-aside copy is still open: told it is the same one, not a new one. */
-  isAlreadyOpen?: boolean;
+  isSubagent?: boolean;
+  /** The questions this one closed, as one too many: the agent must not count on an answer to them. */
+  closedQuestions?: OpenCodeQuestion[];
 }
 
 /**
- * @description The text the agent gets as the result of its question when the wait ends: Claude's `can_use_tool` deny
- * message, OpenCode's custom answer of every question left open. It says the truth — nobody answered, the question stays
- * open, the answer arrives later as a message — and tells the agent to go on, so its turn does not stop on the tool call.
- * Answers given before the wait ended are named, so the agent does not lose them. The question's message id closes the text:
- * with it the agent's reminder is a reply to the question (`reply_to`).
+ * @description The text the agent gets at once as the result of its question: Claude's `can_use_tool` deny message, OpenCode's custom
+ * answer of every open question. It says the truth — the question is in the topic, nobody answered yet, an answer arrives later as a
+ * message — and tells the agent to go on, so its turn does not stop on the tool call. With the message id the agent can
+ * reply to its own question (`reply_to`).
  */
-export function buildQuestionSetAsideText(input: QuestionSetAsideTextInput): string {
-  const asked = formatLocalClockWithDateIfNotToday(input.askedAtMs, input.nowMs);
-  const waitedMinutes = Math.round((input.nowMs - input.askedAtMs) / msPerMinute);
-  const waited = waitedMinutes >= 1 ? `waited ${waitedMinutes} min` : 'set aside at once';
-  const firstLine = input.isAlreadyOpen
-    ? `[Charness] This question is still open: the user has not answered it yet (asked ${asked}). This is NOT an answer.`
-    : `[Charness] The user has not answered yet (asked ${asked}, ${waited}). This is NOT an answer.`;
+export function buildQuestionAskedText(input: QuestionAskedTextInput): string {
   const givenAnswers = formatGivenAnswers(input.questions, input.answers);
+  const closed = (input.closedQuestions ?? []).map((question) => `Your oldest open question (${quoteWords(getQuestionText(question))}) was closed unanswered: at most five stay open.`);
   return [
-    firstLine,
-    'The question stays open for them in the topic; do not ask it again and do not wait for it.',
-    'Go on with work that does not depend on it; if nothing is left, end your turn.',
-    'Their answer, when it comes, arrives as a new message headed "[Late answer to your question …]".',
-    ...(givenAnswers ? [givenAnswers] : []),
-    ...(input.messageId === null ? [] : [`Its message id is ${input.messageId}: use it as reply_to if you mention this question later.`]),
+    '[Charness] Your question is in the topic; nobody has answered it yet. This is NOT an answer.',
+    'Go on now with everything that does not depend on it; if nothing is left, end your turn. Do not wait for it and do not ask it again.',
+    ...(input.messageId === null ? [] : [`Its message id is ${input.messageId}: use it as reply_to if you mention the question later.`]),
+    input.isSubagent === true
+      ? 'You are a sub-agent: the answer goes to the main agent. Finish without it and name this open question in your report.'
+      : 'An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it.',
+    ...(givenAnswers === null ? [] : [givenAnswers]),
+    ...closed,
   ].join('\n');
 }
 
-/** One answer of a late-answer prompt: the question and what the person answered (a label, labels or typed text). */
+/** What the agent reads when its question could not be posted: nobody will see it, so nobody will answer. */
+export const questionNotShownText = '[Charness] Your question could not be shown to the user. This is NOT an answer. Go on with everything that does not depend on it, and ask again later if it still matters.';
+
+/** One answer of an answer prompt: the question and what the person answered (a label, labels or typed text). */
 export interface LateAnswerEntry {
   question: OpenCodeQuestion;
   answer: string[];
 }
 
-/** @description What {@link buildLateAnswerPrompt} words. */
-export interface LateAnswerPromptInput {
-  /** The questions answered now — one for an ordinary question, several when a call's remaining questions are answered together. */
+/** @description What {@link buildAnswerPrompt} words. */
+export interface AnswerPromptInput {
+  /** The questions answered now — one for an ordinary question, several when a call asked several. */
   entries: [LateAnswerEntry, ...LateAnswerEntry[]];
   askedAtMs: number;
-  setAsideAtMs: number;
-  /** The moment of the answer: clocks of an earlier day read with their date. */
+  /** The moment of the answer: a clock of an earlier day reads with its date. */
   nowMs: number;
+  isSubagent?: boolean;
 }
 
 /**
- * @description The message that carries a late answer to the agent, which went on without it: names the question, the
+ * @description The message that carries an answer to the agent, which went on without it: names the question, the
  * answer, and asks the agent to check what it did meanwhile. The words of the question and the answer cannot open a line
  * the way one of the bot's own headers does (`neutraliseHeaderLookalikes`) — an answer may be typed by a topic member.
  */
-export function buildLateAnswerPrompt(input: LateAnswerPromptInput): string {
+export function buildAnswerPrompt(input: AnswerPromptInput): string {
   const asked = formatLocalClockWithDateIfNotToday(input.askedAtMs, input.nowMs);
-  const setAside = formatLocalClockWithDateIfNotToday(input.setAsideAtMs, input.nowMs);
-  const isSeveral = input.entries.length > 1;
   const pairs = input.entries.map((entry) =>
     [
       `Question: ${neutraliseHeaderLookalikes(getQuestionText(entry.question))}`,
@@ -147,12 +140,46 @@ export function buildLateAnswerPrompt(input: LateAnswerPromptInput): string {
     ].join('\n'),
   );
   return [
-    `[Late answer to your question asked ${asked}, set aside ${setAside}]`,
+    input.isSubagent === true ? `[Answer to a question your sub-agent asked ${asked}]` : `[Answer to your question asked ${asked}]`,
     pairs.join('\n\n'),
-    isSeveral
-      ? 'You went on without them — check whether anything you did meanwhile conflicts with these answers, and adjust.'
-      : 'You went on without it — check whether anything you did meanwhile conflicts with this answer, and adjust.',
+    input.entries.length > 1
+      ? 'You did not wait for these answers: check whether anything you have done since conflicts with them, and adjust.'
+      : 'You did not wait for this answer: check whether anything you have done since conflicts with it, and adjust.',
   ].join('\n');
+}
+
+/**
+ * @description A question an agent stood on in a version of the bot that waited for its answer, as the open question it is now. `null`
+ * when nothing of it is left to answer.
+ */
+export function createRecordOfWaitingQuestion(id: string, saved: PendingQuestionState, nowMs: number): SetAsideQuestionRecord | null {
+  const { data, messageId, originalMessageId, answers, askedAt } = migratePendingQuestionState(saved);
+  const lateFromIndex = answers.findIndex((answer) => answer === null);
+  if (lateFromIndex === -1) return null;
+  return {
+    id,
+    messageId,
+    ...(originalMessageId != null && originalMessageId !== messageId ? { originalMessageId } : {}),
+    questions: data.questions,
+    answers,
+    lateFromIndex,
+    askedAt: askedAt ?? nowMs,
+    setAsideAt: nowMs,
+  };
+}
+
+/** @description A question the idle compaction of an older version asked again and that nobody answered, as an open question; its time was not saved. */
+export function createRecordOfReAskedQuestion(id: string, saved: ReAskedQuestionRecord, nowMs: number): SetAsideQuestionRecord {
+  return {
+    id,
+    messageId: saved.messageId,
+    ...(saved.predecessorMessageId != null ? { originalMessageId: saved.predecessorMessageId } : {}),
+    questions: [saved.question],
+    answers: [null],
+    lateFromIndex: 0,
+    askedAt: nowMs,
+    setAsideAt: nowMs,
+  };
 }
 
 /** Radix of a record id: letters and digits only, so the `_` that separates the parts of the button data never occurs in one. */

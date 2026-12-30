@@ -15,14 +15,13 @@
  *     reasons: that send is no answer (the step read an earlier message; OpenCode reads the new one only at its next step) → one more
  *     reminder
  *   → the person interrupts the turn (`/esc`) after a message it took in: no reminder
- *   → the agent asks a question with buttons and the person types a reply instead: the bot aborts the turn and posts the reply after
- *     the abort, so the reply is no mid-turn message — the aborted turn's idle (its step's message carries «Aborted», as the real
- *     server's does) owes no reminder
+ *   → the agent asks a question, the person taps its button while the turn goes on, and the turn that took the answer in only reasons:
+ *     the person asked nothing, so nothing is owed — no reminder; the turn is not interrupted
  *   → the person's message is posted while the agent is still streaming a sentence (tokens faster than the bot's batch window, nothing
  *     sent yet): the words streamed before the post still reach the topic; the next step sends the answer: no reminder
  *   → (TGC-69) the agent writes only the start of `Answered via MCP.` and asks a question at once: OpenCode emits no text before its
  *     question, so the text reaches the bot only when the question lands the streamed text — held by the phrase filter, it still lands
- *     ABOVE the question (the landing settles the filter); after the answer a step sends and the next closes with the phrase, which
+ *     ABOVE the question (the landing settles the filter); then a step sends and the next closes with the phrase, which
  *     never reaches the topic — and neither does a «🔧» / «✅» line of the send itself, which would stay under the answer: nothing
  *     the topic shows follows it, the «•••» line of that last step's reasoning included
  *   → the answer starts while Telegram has not confirmed the «•••» line yet: the line goes all the same, the turn still running
@@ -45,7 +44,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import {
@@ -154,6 +153,22 @@ function countLogLines(fragment: string): number {
 async function sendPrompt(text: string): Promise<void> {
   fakeTelegram.pushOperatorMessage(threadId, text);
   await getCharness().waitFor(`the prompt «${text}» to reach the server`, replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(text)));
+}
+
+/** The agent puts `asked` to the user, and the server is told at once to go on; resolves the message with the buttons. */
+async function askQuestion(sessionId: string, asked: typeof question | typeof secondQuestion): Promise<FakeTelegramMessage> {
+  fakeOpenCode.emitQuestionAsked(sessionId, asked.requestId, [{ question: asked.question, header: asked.header, options: asked.labels.map((label) => ({ label })) }]);
+  const message = await topic.waitForMessage('the question with its buttons', (candidate) =>
+    candidate.text.includes(asked.question) && topic.getKeyboardData(candidate).flat().some((data) => data.startsWith('qs_')));
+  await getCharness().waitFor('the server to be told to go on', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/question/${asked.requestId}/reply`).length === 1);
+  return message;
+}
+
+/** Tap the question's first option; the answer reaches the server as a prompt. */
+async function answerByTap(message: FakeTelegramMessage): Promise<void> {
+  const [data] = topic.getKeyboardData(message).flat();
+  await topic.tapAndAwaitAnswer(message, data);
+  await getCharness().waitFor('the answer to reach the server', replyTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.text.includes('[Answer to your question asked ')));
 }
 
 /** The session idles, and the bot has handled that idle (its log line). */
@@ -338,28 +353,21 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     assert.equal(countReminderPrompts(), remindersBefore);
   });
 
-  it('the agent asks a question and the person types a reply instead of tapping: the reply follows the bot\'s abort, no reminder', async () => {
+  it('the answer to the agent\'s question, taken in by the running turn that then only reasons: no reminder, and nothing is interrupted', async () => {
     const remindersBefore = countReminderPrompts();
     const sessionId = getTopicSessionId();
     await sendPrompt('OC-16 write the compiler');
     fakeOpenCode.emitSessionBusy(sessionId);
     fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-16_a', 'Working on OC-16.');
-    fakeOpenCode.emitQuestionAsked(sessionId, question.requestId, [{ question: question.question, header: question.header, options: question.labels.map((label) => ({ label })) }]);
-    await topic.waitForMessage('the question with its buttons', (message) =>
-      message.text.includes(question.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
-    const abortsHandledBefore = countLogLines(abortSwallowedLogLine);
-    const idlesBefore = countLogLines(sessionIdleLogLine);
-    const replyText = 'OC-17 neither, use a parser generator';
-    await sendPrompt(replyText);
-    await getCharness().waitFor('the bot to handle the aborted turn', replyTimeoutMs, () => countLogLines(abortSwallowedLogLine) > abortsHandledBefore && countLogLines(sessionIdleLogLine) > idlesBefore);
-    assert.equal(fakeOpenCode.listRequests('POST', `/question/${question.requestId}/reject`).length, 1, 'the question was set aside on the server');
-    // The reply's own turn.
-    fakeOpenCode.emitSessionBusy(sessionId);
-    fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-17_a', 'Using a parser generator.');
-    await topic.waitForMessage('the answer to the reply', (message) => message.text.includes('Using a parser generator.'));
+    const abortsBefore = fakeOpenCode.listRequests('POST', `/session/${sessionId}/abort`).length;
+    const questionMessage = await askQuestion(sessionId, question);
+    await answerByTap(questionMessage);
+    // The step that read the answer.
+    fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-17_a', 'Recursive descent it is.');
     await idleAndWait(sessionId);
     await runPlainTurn('OC-18');
     assert.equal(countReminderPrompts(), remindersBefore);
+    assert.equal(fakeOpenCode.listRequests('POST', `/session/${sessionId}/abort`).length, abortsBefore);
   });
 
   it('the person\'s message is posted while the agent is still streaming (nothing sent yet): the words streamed before it still reach the topic', async () => {
@@ -390,14 +398,10 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     fakeOpenCode.emitSessionBusy(sessionId);
     // In the same instant: the text (still in the adapter's batch window) and the question, which the adapter emits at once.
     fakeOpenCode.emitAssistantText(sessionId, 'msg_OC-22_a', phraseStartText);
-    fakeOpenCode.emitQuestionAsked(sessionId, secondQuestion.requestId, [{ question: secondQuestion.question, header: secondQuestion.header, options: secondQuestion.labels.map((label) => ({ label })) }]);
-    const questionMessage = await topic.waitForMessage('the question with its buttons', (message) =>
-      message.text.includes(secondQuestion.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
+    const questionMessage = await askQuestion(sessionId, secondQuestion);
     // The held start is settled within the filter's hold at the latest: wait it out, then read where it landed.
     const startMessage = await topic.waitForMessage('the start of the phrase', (message) => message.text === phraseStartText, replyTimeoutMs);
     assert.ok(startMessage.message_id < questionMessage.message_id, 'the text written before the question lands above it');
-    await topic.tapAndAwaitAnswer(questionMessage, 'qa_0_0');
-    await getCharness().waitFor('the answer to reach the server', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/question/${secondQuestion.requestId}/reply`).length === 1);
     // The next step sends the answer, and the one after it closes with the phrase.
     // The real server's MCP call has an empty title: its status line names the tool.
     fakeOpenCode.emitToolPart(sessionId, 'msg_OC-22_b', sendMessagesAgentToolName, { status: 'running' });

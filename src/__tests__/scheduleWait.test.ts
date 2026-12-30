@@ -65,6 +65,15 @@ describe('getRequestScheduleWait', () => {
     assert.equal(getRequestScheduleWait([createJob({ deliveryKind: 'check', checkCommand: 'true', isCheckFailing: false })], request), 'watching');
   });
 
+  it('an open question the agent asked under the request, or under one it replaced, watches it, also beside a failing check; another request\'s, or one asked under none, does not', () => {
+    const failing = createJob({ deliveryKind: 'check', checkCommand: 'false', isCheckFailing: true });
+    assert.equal(getRequestScheduleWait([], request, [{ openRequestId: 'req_Current1' }]), 'watching');
+    assert.equal(getRequestScheduleWait([], request, [{}, { openRequestId: 'req_Older001' }]), 'watching');
+    assert.equal(getRequestScheduleWait([failing], request, [{ openRequestId: 'req_Current1' }]), 'watching');
+    assert.equal(getRequestScheduleWait([], request, [{ openRequestId: 'req_Other' }, {}]), 'none');
+    assert.equal(getRequestScheduleWait([failing], request, [{ openRequestId: 'req_Other' }]), 'armed');
+  });
+
   it('a failing check alone only arms it — a watch that just fired', () => {
     assert.equal(getRequestScheduleWait([createJob({ deliveryKind: 'check', checkCommand: 'false', isCheckFailing: true })], request), 'armed');
   });

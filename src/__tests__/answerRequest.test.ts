@@ -16,9 +16,9 @@ import { StateStore } from '../state';
 import { removeStoreFolder } from './stateStoreTestKit';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { RequestLedger, requestHistoryMaxBytes } from '../requests/requestLedger';
-import { answerRequest, type AnswerRequestArgs } from '../requests/answerRequest';
+import { answerRequest, getProgressAnswerPatch, type AnswerRequestArgs } from '../requests/answerRequest';
 import { answerStyleInstruction } from '../requests/answerStyle';
-import type { RequestOrigin } from '../requests/types';
+import type { OpenRequestState, RequestOrigin } from '../requests/types';
 import type { AnswerDeliveryResult, AnswerSink, AnswerSinks, RequestAnswerDelivery } from '../platform/answerSink';
 import { RotatingJsonlFile } from '../utils/rotatingJsonlFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -251,6 +251,30 @@ describe('answerRequest close rules', () => {
 
     assert.deepEqual(sink.deliveries[0]?.delivery.supersededRequestIds, [first.id]);
     assert.equal(sink.deliveries[1]?.delivery.supersededRequestIds, undefined, 'the first replaced nothing');
+  });
+});
+
+describe('getProgressAnswerPatch — a word of the agent\'s to its requester, a question it asked them included', () => {
+  const owed: OpenRequestState = {
+    id: 'req_1',
+    origin: { kind: 'message', attributes: {} },
+    createdAt: 1,
+    prompt: 'deploy it',
+    progressAnswerCount: 2,
+    silentTurnCount: 3,
+    wakeCount: 0,
+    isWakeStopped: false,
+    isPersonInputUnanswered: true,
+    nextPostRetryAt: 5,
+  };
+
+  it('the request was read and answered: nothing is owed, no silent turn counts, no post is tried again', () => {
+    assert.deepEqual(getProgressAnswerPatch(owed), { progressAnswerCount: 3, isPromptTakenIn: true, nextPostRetryAt: undefined, isPersonInputUnanswered: undefined, silentTurnCount: 0 });
+  });
+
+  it('a request that owed nothing only counts the word', () => {
+    const { nextPostRetryAt: _retry, isPersonInputUnanswered: _owed, ...quiet } = owed;
+    assert.deepEqual(getProgressAnswerPatch({ ...quiet, isPromptTakenIn: true, silentTurnCount: 0 }), { progressAnswerCount: 3 });
   });
 });
 

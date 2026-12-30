@@ -22,6 +22,7 @@ import type {
   SeenWatermarkWriter,
   SendInputOptions,
   SubagentStatusEvent,
+  SurfaceOpenQuestionOutcome,
   ThinkingEvent,
   TurnEndedEvent,
 } from '../types';
@@ -283,6 +284,8 @@ interface PendingStreamQuestion {
   rawInput: Record<string, unknown>;
   /** The parsed questions (order matches the answer matrix). */
   questions: OpenCodeQuestion[];
+  /** Its control_response is being written: nothing answers it a second time, and it is saved until the write is over. */
+  isReplyBeingWritten?: boolean;
 }
 
 /** A sub-agent that runs now. */
@@ -461,7 +464,8 @@ export interface StreamSession {
    *  `compact_boundary` / failing `compact_status` / turn end / timeout. */
   pendingCompaction: PendingStreamCompaction | null;
   // — question —
-  pendingQuestion: PendingStreamQuestion | null;
+  /** The AskUserQuestion calls the CLI waits on, oldest first: calls of one step run in parallel, so there may be several. */
+  waitingQuestions: PendingStreamQuestion[];
   // — api error one-shot guard (re-armed on recovery) —
   apiErrorFired: boolean;
   /**
@@ -568,6 +572,11 @@ export interface StreamSession {
  * file was removed while the conversation slept, and the resume fails like on a stub.
  */
 type SpawnConversation = 'new' | 'resume' | 'resumeOrRestart';
+
+/** The questions the CLI waits on that nothing was answered to yet, oldest first. */
+function getUnansweredQuestions(session: StreamSession): PendingStreamQuestion[] {
+  return session.waitingQuestions.filter((question) => question.isReplyBeingWritten !== true);
+}
 
 /** Whether an adopted session's live state is not rebuilt yet: held until the boot's release, or replaying its downtime tail. */
 function checkIsSessionReplayPending(session: StreamSession): boolean {
@@ -933,7 +942,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       runningSubagents: new Map(), childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
       pendingInitResolve: null, startExitDetail: null, initRequestId: null, pendingControlRequests: new Map(),
       compactionInProgress: false, pendingCompaction: null,
-      pendingQuestion: null, apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, isTurnErrorHistoryKnown: true, swallowNextAbortError: false,
+      waitingQuestions: [], apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, isTurnErrorHistoryKnown: true, swallowNextAbortError: false,
       lastWatermarkOffset: -1,
       backgroundTasks: new Map(), notificationTurnPendingSince: null, isCliOwnTurn: false, lastTurnEndedAt: Date.now(), isCompactionResultPending: false, scheduledJobs: new Map(),
       claudeCodeVersion: null, applyingChunk: null,
@@ -1048,7 +1057,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       idleTimeoutMs: busyIdleWatchdogMs,
       outstandingToolCount: session.outstandingToolUseIds.size,
       subagentActive: [...session.runningSubagents.values()].some((subagent) => !checkIsBackgroundSubagent(session, subagent)),
-      hasPendingQuestion: session.pendingQuestion !== null,
+      hasPendingQuestion: session.waitingQuestions.length > 0,
       hasUnflushedAnswer: session.currentResponseText.length !== session.emittedLength,
     });
     if (!shouldClear) return;
@@ -1313,7 +1322,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       runningSubagents: new Map(), childResponseText: '', childEmittedLength: 0, childOutputTimer: null,
       pendingInitResolve: null, startExitDetail: null, initRequestId: null, pendingControlRequests: new Map(),
       compactionInProgress: false, pendingCompaction: null,
-      pendingQuestion: this.readQuestionSidecar(paths),
+      waitingQuestions: this.readQuestionSidecar(paths),
       apiErrorFired: false, rejectedResetAtMs: null, turnApiErrorCode: null, isTurnErrorHistoryKnown: false, swallowNextAbortError: false,
       lastWatermarkOffset: -1,
       // The frames that built the list and reported the version lie before the
@@ -1332,14 +1341,16 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       // Read from `releaseAdoptedTails` on: the boot restores its state first.
       isTailHeld: true,
     };
-    if (session.pendingQuestion) {
+    for (const question of session.waitingQuestions) {
       // The external process is still blocked on this question — busy, and the
       // question's internal tool_result echo must stay suppressed after answer.
       session.isBusy = true;
-      session.questionToolUseIds.add(session.pendingQuestion.toolUseId);
+      session.questionToolUseIds.add(question.toolUseId);
     }
     this.sessions.set(k, session);
     this.emit('started', key);
+    // The bot before went away while the agent stood on them: they are raised again, as OpenCode's are at a reattach.
+    for (const { requestId, questions } of session.waitingQuestions) this.emit('question', key, { requestId, questions });
     return true;
   }
 
@@ -1400,17 +1411,23 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.applyPendingConfigDirSwitch(session);
   }
 
-  /** Restore a pending question persisted by a previous bot life (see
-   *  {@link writeQuestionSidecar}). Parse-boundary narrowing; the questions
-   *  array re-runs the same validator as a live control_request, so a corrupt
-   *  sidecar yields `null`, never a malformed pending question. */
-  private readQuestionSidecar(paths: JsonStreamSessionPaths): PendingStreamQuestion | null {
+  /** Restore the questions a previous bot life left the agent standing on (see
+   *  {@link saveWaitingQuestions}): one saved question, or a list of them.
+   *  Parse-boundary narrowing; a corrupt sidecar yields none. */
+  private readQuestionSidecar(paths: JsonStreamSessionPaths): PendingStreamQuestion[] {
     let parsed: unknown;
     try {
       parsed = JSON.parse(fs.readFileSync(paths.questionFile, 'utf8'));
     } catch {
-      return null; // absent (the common case) or corrupt
+      return []; // absent (the common case) or corrupt
     }
+    return (Array.isArray(parsed) ? parsed : [parsed])
+      .map((saved) => this.parseSavedQuestion(saved))
+      .filter((question): question is PendingStreamQuestion => question !== null);
+  }
+
+  /** The questions array re-runs the same validator as a live control_request, so a corrupt entry yields `null`, never a malformed question. */
+  private parseSavedQuestion(parsed: unknown): PendingStreamQuestion | null {
     if (!checkIsRecord(parsed)) return null;
     const { requestId, toolUseId, rawInput, questions } = parsed;
     if (typeof requestId !== 'string' || typeof toolUseId !== 'string') return null;
@@ -2859,9 +2876,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       this.writeControlResponse(session, requestId, buildCanUseToolAllow(rawInput, toolUseId));
       return;
     }
-    session.pendingQuestion = { requestId, toolUseId, rawInput, questions };
+    // A replayed line of a question that waits already.
+    if (session.waitingQuestions.some((waiting) => waiting.requestId === requestId)) return;
+    session.waitingQuestions.push({ requestId, toolUseId, rawInput, questions });
     session.isBusy = true;
-    this.writeQuestionSidecar(session);
+    this.saveWaitingQuestions(session);
     // The agent waits now: a frame of the thought before the question, still in its batch window, would land under the question.
     this.finishReasoning(session);
     const payload: OpenCodePendingQuestion = { requestId, questions };
@@ -2869,25 +2888,24 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   /**
-   * @description Persist the pending question to the host dir. The external
+   * @description Persist the waiting questions to the host dir. The external
    * claude process stays BLOCKED on its `can_use_tool` across a bot restart,
    * but the control_request line lies BEFORE the persisted tail offset (it was
    * consumed pre-restart), so tail replay alone would never resurface it — the
-   * sidecar is what lets an adopting bot still answer over the FIFO. Removed
-   * the moment the question resolves (answer / reject); dies with the dir on
-   * stop.
+   * sidecar is what lets an adopting bot still answer over the FIFO. A question
+   * leaves it once its reply is WRITTEN: one that went with the bot before that
+   * would leave the CLI waiting for good. One question is saved bare, as every
+   * earlier version of the bot reads it. Dies with the dir on stop.
    */
-  private writeQuestionSidecar(session: StreamSession): void {
-    if (!session.pendingQuestion) return;
+  private saveWaitingQuestions(session: StreamSession): void {
+    const saved = session.waitingQuestions.map(({ requestId, toolUseId, rawInput, questions }) => ({ requestId, toolUseId, rawInput, questions }));
     try {
-      dataDirFs.writeFileSync(session.paths.questionFile, JSON.stringify(session.pendingQuestion));
+      if (saved.length > 0) dataDirFs.writeFileSync(session.paths.questionFile, JSON.stringify(saved.length === 1 ? saved[0] : saved));
+      else dataDirFs.unlinkSync(session.paths.questionFile);
     } catch (e) {
-      console.warn(`[ClaudeJson] cannot persist pending question for ${keyToString(session.key)}:`, e instanceof Error ? e.message : e);
+      // The stop took the folder with it.
+      if (saved.length > 0) console.warn(`[ClaudeJson] cannot persist the waiting question for ${keyToString(session.key)}:`, e instanceof Error ? e.message : e);
     }
-  }
-
-  private clearQuestionSidecar(session: StreamSession): void {
-    try { dataDirFs.unlinkSync(session.paths.questionFile); } catch { /* absent */ }
   }
 
   /** Map the AskUserQuestion `input.questions` to the shared question shape
@@ -2917,30 +2935,12 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     return result;
   }
 
-  answerQuestion(key: SessionKey, answers: string[][]): void {
-    const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive) return;
-    const pending = this.takePendingQuestion(session);
-    if (!pending) return;
-    // The turn resumes now; reset the idle-watchdog clock so the (possibly long)
-    // wait for the user's answer doesn't instantly trip it before output resumes.
-    session.lastStdoutActivityAt = Date.now();
-
-    // Build the answers map: question text → selected label(s) (comma-joined for
-    // multi-select), the exact shape AskUserQuestion expects.
-    const answersMap: Record<string, string> = {};
-    pending.questions.forEach((q, i) => {
-      const selected = answers[i] ?? [];
-      answersMap[q.question] = selected.join(',');
-    });
-    this.writeControlResponse(session, pending.requestId, buildCanUseToolAllow({ ...pending.rawInput, answers: answersMap }, pending.toolUseId));
-  }
-
   rejectQuestion(key: SessionKey): void {
     const session = this.sessions.get(keyToString(key));
-    const pending = session ? this.takePendingQuestion(session) : null;
-    if (!session || !pending) return;
-    this.writeControlResponse(session, pending.requestId, buildCanUseToolDeny('User declined to answer the question.', pending.toolUseId));
+    if (!session) return;
+    for (const pending of getUnansweredQuestions(session)) {
+      this.replyToQuestion(session, pending, buildCanUseToolDeny('User declined to answer the question.', pending.toolUseId));
+    }
   }
 
   /**
@@ -2948,34 +2948,48 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * a denied tool call's message as the tool's result and the turn goes on — no interrupt, unlike {@link rejectQuestion}'s
    * abandonment (the Agent SDK: «When denying, provide a message explaining why. Claude sees this message and may adjust its
    * approach»). The answers already given travel in `text` itself, so `givenAnswers` is not read here. Does nothing, and says
-   * so (`false`), unless `requestId` is the question pending now.
+   * so (`false`), unless `requestId` is a question the CLI waits on now. `onSettled`: whether the frame was written.
    */
-  setQuestionAside(key: SessionKey, requestId: string, text: string): boolean {
+  setQuestionAside(key: SessionKey, requestId: string, text: string, _givenAnswers: (string[] | null)[], onSettled?: (isSent: boolean) => void): boolean {
     const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive || session.pendingQuestion?.requestId !== requestId) return false;
-    const pending = this.takePendingQuestion(session);
-    if (!pending) return false;
+    const pending = session?.isActive ? getUnansweredQuestions(session).find((question) => question.requestId === requestId) : undefined;
+    if (!session || !pending) return false;
     // The turn resumes now, as after an answer: restart the idle-watchdog clock the wait for the person had run down.
     session.lastStdoutActivityAt = Date.now();
-    this.writeControlResponse(session, pending.requestId, buildCanUseToolDeny(text, pending.toolUseId));
+    this.replyToQuestion(session, pending, buildCanUseToolDeny(text, pending.toolUseId), onSettled);
     return true;
   }
 
-  /**
-   * Take the pending question out of the session — its sidecar goes too, so a restart cannot resurface it — and hand it to the
-   * caller, who answers, denies or sets aside its `can_use_tool` request. `null` when none is pending (already resolved: a
-   * second resolution is a no-op, never a second control_response).
-   */
-  private takePendingQuestion(session: StreamSession): PendingStreamQuestion | null {
-    const pending = session.pendingQuestion;
-    if (!pending) return null;
-    session.pendingQuestion = null;
-    this.clearQuestionSidecar(session);
-    return pending;
+  /** A question whose reply could not be written waits still: it is raised again, so the bot tells the agent once more. */
+  async surfaceOpenQuestion(key: SessionKey, exceptRequestId?: string): Promise<SurfaceOpenQuestionOutcome> {
+    const session = this.sessions.get(keyToString(key));
+    const question = session?.isActive ? getUnansweredQuestions(session).find(({ requestId }) => requestId !== exceptRequestId) : undefined;
+    if (!question) return 'none';
+    this.emit('question', key, { requestId: question.requestId, questions: question.questions });
+    return 'emitted';
   }
 
-  private writeControlResponse(session: StreamSession, requestId: string, response: Record<string, unknown>): void {
-    this.writeStdin(session, { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
+  /**
+   * Answer, deny or set aside a waiting question's `can_use_tool` request, once: from here on it is nobody's to answer, and it is
+   * forgotten when the frame is written. A write that failed leaves it waiting.
+   */
+  private replyToQuestion(session: StreamSession, question: PendingStreamQuestion, response: Record<string, unknown>, onSettled?: (isSent: boolean) => void): void {
+    question.isReplyBeingWritten = true;
+    this.writeControlResponse(session, question.requestId, response).then(
+      () => {
+        session.waitingQuestions = session.waitingQuestions.filter((waiting) => waiting !== question);
+        this.saveWaitingQuestions(session);
+        onSettled?.(true);
+      },
+      () => {
+        question.isReplyBeingWritten = false;
+        onSettled?.(false);
+      },
+    );
+  }
+
+  private writeControlResponse(session: StreamSession, requestId: string, response: Record<string, unknown>): Promise<void> {
+    return this.writeStdin(session, { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
   }
 
   // ─────────────────────────────────────────────────────────────────────────

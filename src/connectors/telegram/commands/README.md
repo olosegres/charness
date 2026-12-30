@@ -24,10 +24,9 @@ functions where the handlers used to be registered. A module never imports `bot.
   or, built once per module from its `replyToThread` port, `createWholeTextAnswerer(replyToThread)` → `(ctx, key, text)`.
   Never `.slice(0, n)` a text into `answerCbQuery`, and no module keeps its own copy of the cut (`cb.model_error`,
   `cb.effort_error`, the display-mode errors, `/limits`, `/accounts`, `/stt` all use the helper). A text the thread already
-  carries in full (a question's answer, a pending one's `qa_<i>_<j>` or a re-asked one's `reask_<i>`: the question message is edited to the
-  question as asked plus "✅ Answer: <answer>" in place of the buttons) uses `answerCallbackWithFittedText` — the toast only, cut
-  when long, no second copy — but only while that edit succeeded (`applyQuestionAnswer` says so; the `reask_` handler posts the label
-  whole itself, once, when its close failed); a message that could not be edited uses the whole-text variant. Telegram refuses a
+  carries in full (the answer to an open question, `qs_…`: its message is edited to the question as asked plus "✅ Answer: <answer>"
+  in place of the buttons) uses `answerCallbackWithFittedText` — the toast only, cut when long, no second copy; when that edit
+  failed and the toast was cut, the label is posted whole, once. Telegram refuses a
   toast over 200 characters, so a bare `answerCbQuery(text)` of a user-visible label is a bug.
 - **A late toast never changes what a handler does.** A handler that works first (a default-account change re-spawns every
   live topic, ~30 s; a model or effort pick re-spawns the session, and a re-spawn waits up to 5 s for the old process) answers
@@ -349,95 +348,60 @@ and the record dropped.
 
 ## `questionSetAside.ts`
 
-An agent's question the owner has not answered never keeps the agent standing still. When the question wait ends (default 30 min;
-`utils/questionWaitPlan.ts` holds the choices, the arithmetic and the agent-facing texts), the bot tells the agent «no answer yet, go on»
-through `AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers)` — Claude json-stream: the question's `can_use_tool` is DENIED
-with the text; OpenCode: the question is REPLIED to with it (never rejected: that ends OpenCode's loop) — and keeps the question open in
-the topic. The pieces:
+**Scenarios.** The agent asks something: the question stands in the topic with its option buttons and its pin (one notification), and the agent
+goes on at once with whatever does not depend on the answer. Seconds or hours later the owner taps an option, or replies to the question with text or
+voice: «✅ Answer: …» comes under it, the pin goes, and the agent gets the answer as a new message; a sleeping conversation is woken by it. An open
+question looks the same from its first second to its end, and it survives a restart of the bot, a compaction and the idle stop.
 
-- **The timer** (`armQuestionSetAsideTimer`): one per waiting question, armed by `handleAgentQuestion` and again by `restorePendingQuestions`
-  at boot, always for `askedAt + wait` (`PendingQuestionState.askedAt`, saved), so a restart keeps the ORIGINAL moment; none for «Wait for my
-  answer». `clearPendingQuestion` clears it. It is the bot's own and independent of the idle fire, of the agent's background work and of
-  queued input. `CHARNESS_TEST_TIMINGS` `questionSetAsideWaitMs` cuts a finite wait for a flow.
-- **A question asked again** (`answerQuestionAskedAgain`, called first by `handleAgentQuestion`): the agent that did not take «do not ask it
-  again» and puts the SAME question (`getSetAsideRecordAskedAgain`: the same question texts AND option labels, in order — the header does not
-  count — as a record's whole call or as the questions it still has open) while its set-aside copy is open is told AT ONCE, in the set-aside
-  text worded «still open», through `setQuestionAside` on the question it holds now; nothing else happens — no second message, no pin, no
-  record, no timer, nothing waiting. It runs in the lifecycle queue; when by then the record is gone, or the agent's side cannot be told,
-  the question is posted like a new one (`postQuestionAnew` = `postAgentQuestion`) rather than leave the agent blocked on a question nobody sees.
-- **The idle mark** (`setPendingQuestionAsideAtIdle`, called by the compaction module's idle fire through its `setQuestionAsideAtIdle` port):
-  a question still waiting is set aside NOW, earlier than its wait, instead of the idle compaction's reject + compact + stop + ask again —
-  unless the wait is «Wait for my answer» (that keeps today's flow). The wait every topic has is the instance's `settings.json`
-  `questionWait` (default 30 min) until the per-topic choice arrives.
-- **The set-aside** (`setPendingQuestionAside`, run in the question lifecycle queue — the one the post, the re-post and the answer share): does
-  nothing unless the question is still the one waiting AND the adapter holds the same `requestId` (a timer that fires late, after the agent
-  asked the next question, finds a different one and sets nothing aside). Then the question leaves `pendingQuestions` (so every reader of «the
-  agent is blocked on a question» — the busy and idle checks, the wake-up engine, the status line — says no, and the re-post to the bottom, which
-  reads that map, leaves the message alone), becomes a `SetAsideQuestionRecord` of `state.json` `setAsideQuestions` (at most
-  `maxSetAsideQuestions`; a further one closes the oldest as «not answered» and unpins it) and its message is EDITED, not re-posted: a note under
-  the options (`agent.question_set_aside_note`) and the same option buttons, whose data is `qs_<record id>_<option index>`.
-- **The question's message id** closes the text the agent gets, at the set-aside and when it asks the question again (no line when the post
-  never landed): the agent's later reminder names it as `reply_to` and so opens the question in one tap. Both callers put the id on the topic's
-  record of the agent's messages (`recordAgentMessageIds`; the send service links only ids on it, `src/scheduler/README.md`). A record that
-  cannot be written is logged and costs only that link.
-- **A reply the server did not take** (OpenCode; `setQuestionAside`'s `onSettled`): the question stays open on the server although the topic says the
-  agent went on. The bot hands the server's question to itself again after `retryDelayMs` (`surfaceOpenQuestion` → the question-asked-again route tells
-  the agent once more; a re-read that FAILS (`readFailed`) counts as one more failure, never as the end of the chain), at most `setAsideRetryLimit`
-  times, then the topic is told once (`agent.set_aside_reply_failed_notice`: send any message to move the agent on — the wedge backstop of
-  `deliverActivePrompt` aborts the turn) AND the pinned message's own note is rewritten (`agent.question_set_aside_not_taken_note`: the server did not
-  CONFIRM the «go on» message — «if the agent seems stuck, send it any message»; buttons and pin stay). The note is a fact about that message, never
-  the agent's state now: the agent can move on by itself, by the owner's message (the wedge abort) or by asking the next question, and no single signal
-  covers all three (nor a restart), so a note claiming it still waits would stay up false. It goes back to «went on» when a later tell is taken
-  (`rewriteSetAsideNote`, in the lifecycle queue so an answered record keeps its «✅ Answer»; best effort — in memory only, and a miss leaves a true note). `questionSetAsideRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow. After EVERY set-aside the server's OTHER open question of the session is
-  surfaced too (`exceptRequestId`). The counts of the tries (`retryAttempts`, `replyFailures`) are forgotten when the question is told, dropped or its timer
-  is armed afresh (`/question_wait`, a restart): one timer per conversation (`armSetAsideTimer`) serves the wait and its second chance.
-- **A live `qa_` button on the message of a question that was set aside meanwhile** — the edit to the `qs_` buttons is paced by the send gate, or was
-  refused — answers THAT question: `bot.ts`'s `qa_` handler asks `answerLiveTapOnSetAsideQuestion` first, which finds the record by the tapped message and
-  takes the tap through the same `answerSetAsideTap` as a `qs_` button (the toast is the label, the agent gets the late answer) when the button is for the
-  record's open question. Any other `qa_` tap — another message, another question of the call — stays with the live path, which answers
-  «no pending question» for a message of a set-aside record, so a stale button never answers the question the agent asks next.
-- **The bot holds the question and the adapter says it holds none** (at the end of the wait): json-stream — the CLI's own question is the authority, so the
-  bot's copy is stale and closes as «not answered» with one log line; OpenCode — the adapter only caches the server's registry, so the server is asked
-  (`resyncOpenQuestion(key, requestId)`): it holds THAT question → set aside after all; it holds none, or ANOTHER one → the bot's copy is closed as above and
-  the server's question is then handed to the bot as a new one (`surfaceOpenQuestion`: a `question` event, the way a reattach does), so it is shown
-  instead of being left unseen; it cannot be read → nothing closes, one log line, and the wait ends again after `setAsideRetryDelayMs`, at most
-  `setAsideRetryLimit` times.
-- **The pin stays** and belongs to the record: `releasePendingQuestionToSetAside` (`bot.ts`) drops the map entry that tracks «the pinned question»
-  WITHOUT unpinning, so the pin of the question the agent asks next neither retires it nor counts as a re-pin (silent). A record's pin is released
-  when the record closes.
-- **Ids** come from a per-topic counter (`setAsideQuestionSequences`) that only goes up and is never reset: an id is never reused, so an old
-  keyboard that stayed live can never answer a newer question. A message whose note edit Telegram refused never keeps its old `qa_` buttons
-  (`editQuestionMessageWithNote` replaces them by the record's, else takes them off), and a `qa_` tap on a record's message answers nothing
-  (`checkIsSetAsideQuestionMessage`).
-- **A late answer** is a tap on a button (`qs_<record id>_<option>`; a topic member may tap, `utils/talkerAccess.ts`) or a REPLY to the question's
-  message (either of its messages, when it was re-posted; the text is the answer, a bare option number in range picks that option; the operator and
-  a topic member alike, a forward and a slash command never). A bare typed number with nothing waiting is NOT one — it is an ordinary message — and
-  neither is other text: it cancels nothing, sends no interrupt, and the set-aside question stays open and pinned (it left `pendingQuestions`, which
-  is the only thing a free message cancels). `giveSetAsideAnswer` runs in the lifecycle queue: the questions of one call are answered in order — an
-  answer while another question of the record is still open is kept, its message closes «✅ Answer: …» and the next question is posted in the
-  set-aside look; the last one sends ONE late-answer message (`buildLateAnswerPrompt`, listing the answers from `lateFromIndex` on) through
-  `deliverLateAnswerPrompt` (`bot.ts`: buffered behind a start, waking a sleeping conversation, or written to the live session — NOT through the free-text
-  route of a waiting question, so it never cancels one the agent asks next), and only once it reached a session is the record over (its message closes with
-  the answer, its pin goes); a conversation with no session leaves it open — then a tap lost nothing, its buttons are there,
-  while the words of a reply are lost and the wake's notice says so (`isTapped`, handed down to `wakeSleepingSessionForPrompt`). A topic member's answer says who gave it INSIDE the `Answer:` line
-  (`getAnswerWithAttribution`, as the answer to a waiting question does) — never as an author mark ahead of the message, which would end at the
-  bot's own `[Late answer …]` header. Each answer is meant for the question it was tapped or replied to on (`LateAnswerTarget`: record, question
-  index, message): checked again inside the lifecycle queue, so a double tap on a call with several questions answers the first once and the
-  second is `gone` — told «already answered or closed» — never given to the next question. The next question of a call is posted BEFORE the answered
-  one closes; a post that fails takes nothing (the record stays on its question, the owner is told to try again). A late answer cancels an armed usage-limit wait first (`deliverLateAnswerPrompt`: `cancelApiRetry`, as typed text does). A VOICE reply is a reply: the voice
-  job hands its transcript to `answerSetAsideQuestionByReply` (`VoiceReply`: who, which role, which message, the genuine reply target) before any other voice
-  route. A reply answers with an option number, an option's own label or — for the operator only (`canAnswerWithFreeText`) — any words; a topic member's other
-  words are an ordinary prompt. A second tap on a record's last question while
-  the first answer is on its way answers nothing in the toast alone. A reply to a message other than the question that waits NOW is no pick for
-  it, but its words still cancel the waiting question like any text (`deliverActivePrompt`, `replyToMessageId`). The reply target is always
-  `getTelegramReplyTargetId`: a client attaches the topic's root message to a plain message typed in a topic («post in this topic»), and that is
-  no reply — no route reads `reply_to_message` itself.
+There is ONE state: a question is a `SetAsideQuestionRecord` of `state.json` `setAsideQuestions` from before it is posted until it is answered or
+closed (`utils/questionWaitPlan.ts` holds the pure rules and the agent-facing texts). Everything about a topic's questions runs in one queue
+(`runQuestionLifecycleOp`), so an ask, an answer and a close never overlap. The pieces:
+
+- **The order of an ask** (`handleQuestionAsked` → `askQuestion`), so that the bot may die at any step: what the agent said before lands
+  (`prepareQuestionPost`) → the record is saved with `messageId: null` → the question is posted, ONCE → its message id is saved → it is pinned, with the
+  notification → the agent is told through `AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers)` → a sixth question closes the oldest
+  (`maxSetAsideQuestions`; the agent reads that in the text of the sixth) → the server's OTHER question of the session is surfaced
+  (`surfaceOpenQuestion`). After a death in between the agent still stands on its question, the adapter raises it again at boot, and it is found as
+  «asked again»; a record that never reached the topic is posted then (`postUnpostedQuestions` does it when the agent no longer stands on it).
+- **The post** ends in one of three ways. `failed`: the agent reads that nobody saw the question, and the record goes. `unknown` (Telegram gave no answer,
+  the message may be there): `isPostUnconfirmed` is saved and it is NEVER posted twice; the first tap that carries the record's id tells which message
+  it is (`adoptTappedMessage`). `sent`: the usual way.
+- **Asked again** (`getSetAsideRecordAskedAgain`: the same question texts AND option labels, in order — the header does not count — as a record's whole
+  call or as the questions it still has open): no second message, no pin, no record; the agent is told that it is in the topic already.
+- **What the agent reads** closes with the question's message id, so that a later reminder can name it as `reply_to`. The id goes on the topic's record of
+  the agent's messages (`recordAgentMessageIds`; the send service links only ids on it, `src/scheduler/README.md`). A record that cannot be written costs
+  only that link.
+- **Telling the agent failed** (OpenCode: the reply is sent, its outcome comes through `onSettled`; or the adapter holds no such question and the server,
+  asked through `resyncOpenQuestion`, cannot say): the agent still stands. After `retryDelayMs` the server's own question is handed to the bot again and is
+  told once more; a read that fails counts as one more failure, so the chain never ends silently. After `setAsideRetryLimit` tries the topic is told
+  (`agent.set_aside_reply_failed_notice`) and the question gets a note (`agent.question_set_aside_not_taken_note`: the server did not CONFIRM the message —
+  never a claim that the agent waits now, which no signal could take back reliably). A later telling that is taken removes the note.
+  `questionSetAsideRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow.
+- **While a question is in work** (`checkIsQuestionInWork`: from the ask to the outcome of the telling) nothing needs to free the agent's turn.
+- **Buttons**: `qs_<record id>_<option>`, and `_<question index>` behind it for a later question of a call. Record ids come from a per-topic counter that
+  only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question.
+- **The pin belongs to the record** and is set directly, not through the pin of a scraped question (`pinThreadQuestion`), which would release the one before.
+- **An answer** is a tap (a topic member may tap, `utils/talkerAccess.ts`) or a REPLY to the question's message, typed or spoken: an option number in range, an
+  option's own label, or — for the operator only (`canAnswerWithFreeText`) — any words. A topic member's other words, a forward and a slash command are no
+  answer; plain text that replies to nothing goes to the agent as an ordinary message and leaves the question open. The reply target is always
+  `getTelegramReplyTargetId`: a client attaches the topic's root message to a plain message typed in a topic, and that is no reply.
+- **Giving it** (`giveSetAsideAnswer`): the questions of one call are answered in order. While another one is open the answer is kept, the next question is
+  posted first and only then the answered one closes; a post that fails takes nothing (the owner is told to try again). The last answer sends ONE message
+  (`buildAnswerPrompt`) through `deliverLateAnswerPrompt` (`bot.ts`: written to the live session, buffered behind a start, or waking a sleeping one; it
+  cancels an armed usage-limit wait first), and only once a session took it is the record over. With no session it stays open: a tap lost nothing, while
+  the words of a reply are lost and the notice says so (`isTapped`). An answer is meant for the question it was given on (`LateAnswerTarget`: record, question
+  index, message), checked inside the queue: the second of two taps is `gone`, never given to the next question.
+- **Who answered** rides INSIDE the answer (`getAnswerWithAttribution`), never as an author mark ahead of the message, which would end at the bot's own header.
+- **A request the agent works on** (`openRequestId`): once the question is in the topic it counts as a word to the requester, and while it is open the request is
+  not chased (`src/requests/README.md`).
+- **`/clear_messages`** (`showOpenQuestionsAgainWhenGone`): an open question whose message was deleted is posted again and pinned without a notification.
+- **What an older version left**: `convertSavedQuestions` (boot, ahead of the reattach) turns `pendingQuestions` and `reAskedQuestions` into records, and
+  `showConvertedQuestions` gives their messages the buttons and the pin of an open question. An agent that stood on one is told to go on by the way of
+  «asked again». Its old buttons (`qa_<question>_<option>`, `reask_<option>`) answer the question whose message they are on (`handleOldButtonTap`).
 - **Ends**: the release of a conversation's ids (`/new`, `/quit`, `/quitall`, leaving the folder), a switch to another backend or conversation, and a
-  boot that finds the conversation released (not active, no saved id) close every open record as «not answered» and release the pins
-  (`closeSetAsideQuestions`, in the lifecycle queue: after a set-aside in flight, so none is saved for a conversation that is gone; the list is emptied
-  first, so a late tap finds nothing). The idle stop, a suspend and an unexpected exit do NOT: the conversation is still there and a late answer wakes it
-  — nor does an AUTOMATIC usage-limit fallback across backends (`switchTopicToFallbackEntry` `isAutomatic` → `isConversationKept`): it parks the conversation
-  and bridges its context, so the records stay open and a late answer goes to the one now running; a switch the operator chose ends them.
+  boot that finds the conversation released close every open question as «not answered» and release the pins (`closeSetAsideQuestions`: the list is emptied
+  first, so a late tap finds nothing). Esc, the idle stop, a suspend, an unexpected exit and an AUTOMATIC usage-limit move across backends
+  (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it.
 
 ## `autoContinueLimits.ts`
 

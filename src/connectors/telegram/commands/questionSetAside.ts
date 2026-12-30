@@ -1,10 +1,9 @@
 /**
- * An agent's question the owner has not answered never keeps the agent standing still: when the question wait ends, the bot tells
- * the agent «no answer yet, go on» (`utils/questionWaitPlan.ts` words it, the adapter's `setQuestionAside` sends it), and keeps the
- * question OPEN in the topic — the same message with a note under its options, its buttons and its pin — so an answer given later
- * still reaches the agent, as a new message. This module owns the timer of that wait, the move of the question from «the agent is
- * blocked on it» (`pendingQuestions`) to the conversation's set-aside list (`state.json`), the message's edit, and what ends such a
- * question: a late answer (a tap on its buttons, a reply to its message), the end of its conversation, a sixth open question.
+ * An agent never waits for the answer to its question. Asking makes an OPEN QUESTION at once: a record of the conversation
+ * (`state.json` `setAsideQuestions`), one message in the topic with its buttons and its pin, and the agent told «it is in the topic,
+ * nobody answered yet, go on» as the result of its call (`utils/questionWaitPlan.ts` words it, the adapter's `setQuestionAside` sends
+ * it). An answer, whenever it comes, reaches the agent as a new message. This module owns the order of an ask, the answers (a tap, a
+ * reply to the message), and what else ends a question: the end of its conversation, a sixth open question.
  * README: contracts.
  */
 import type { Context, Telegraf } from 'telegraf';
@@ -14,106 +13,101 @@ import { keyToString } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import type { QuestionEnd } from '../../../openCodeQuestionFlow';
 import type { StateStore } from '../../../state';
-import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, PendingQuestionState, SetAsideQuestionRecord } from '../../../types';
+import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, SetAsideQuestionRecord } from '../../../types';
 import type { LatePromptOutcome } from '../../../utils/promptDelivery';
 import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
 import {
   addSetAsideQuestion,
-  buildLateAnswerPrompt,
-  buildQuestionSetAsideText,
+  buildAnswerPrompt,
+  buildQuestionAskedText,
   checkIsSetAsideRecordMessage,
+  createRecordOfReAskedQuestion,
+  createRecordOfWaitingQuestion,
   createSetAsideQuestionId,
   getQuestionReplyRouteWithSetAside,
-  getQuestionSetAsideDelayMs,
   getSetAsideAnswerTarget,
   getSetAsideRecordAskedAgain,
+  questionNotShownText,
   type LateAnswerEntry,
 } from '../../../utils/questionWaitPlan';
-import { setAsideRetryDelayMs, type QuestionWaitChoice } from '../../../utils/questionWaitChoices';
+import { setAsideRetryDelayMs } from '../../../utils/questionWaitChoices';
 import { getAnswerWithAttribution } from '../../../utils/authorMark';
 import { getTelegramTalkerContext } from '../inbound';
 import { getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
 import { buildQuestionOptionsKeyboard } from '../questionKeyboards';
-import type { BotCore, TopicSpeaker } from './botCore';
+import type { BotCore, ThreadMessageEdit, TopicSpeaker } from './botCore';
 
-/** The prefix of a set-aside question's button data: `qs_<record id>_<option index>`. */
+/** The prefix of an open question's button data: `qs_<record id>_<option index>`, and `_<question index>` for a later question of a call. */
 const setAsideButtonPrefix = 'qs_';
 
-/** After the agent's server could not confirm a waiting question, or did not take what sets it aside, it is tried again at most this many times (a pause of {@link setAsideRetryDelayMs} between). */
+/** After the agent's server could not be told to go on, it is tried again at most this many times (a pause of {@link setAsideRetryDelayMs} between). */
 export const setAsideRetryLimit = 3;
 
 /**
- * What the note under a set-aside question says: the agent went on, or its server did not CONFIRM the message that tells it to. The second is
- * worded as a fact about that message («did not confirm … if it seems stuck, send it any message»), never as the agent's state now: the
- * agent may move on afterwards on its own, by the owner's message (the wedge abort), or by asking the next question — and a note that
- * claimed it waits would stay up, false, with no single signal to take it down (a restart forgets it too). The way back to the plain note
- * ({@link notTakenNotes}) is best effort: when it is missed the note is still true.
+ * What became of the post of a question: `sent`; `unknown` — it may be in the topic, so it is not posted again, and the first tap on it
+ * tells which message it is; `failed` — nobody sees it.
  */
-type SetAsideNoteState = 'wentOn' | 'unconfirmed';
+export type QuestionPostOutcome = { kind: 'sent'; messageId: number } | { kind: 'unknown' } | { kind: 'failed' };
 
 /**
- * What the set-aside needs from the bot: the shared core, the pending-question state it moves the question out of, the
- * lifecycle queue it runs in (the same one the post, the re-post and the answer of a question run in, so they never overlap),
- * and the few bot-owned effects around the question message — its pin, its closing, its send gate.
+ * What the open questions need from the bot: the shared core, the lifecycle queue everything about a question runs in (the ask, the
+ * answers and the close never overlap), and the few bot-owned effects around the question's message.
  */
 export interface QuestionSetAsidePorts extends Pick<BotCore, 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread'> {
-  /** The state store (assigned at boot): the saved set-aside records and the counter their ids come from. */
-  getState: () => Pick<StateStore, 'takeNextSetAsideQuestionSequence' | 'getSetAsideQuestions' | 'setSetAsideQuestions' | 'pushMessageId' | 'recordAgentMessageIds'>;
-  pendingQuestions: Map<string, PendingQuestionState>;
+  /** The state store (assigned at boot): the saved records, the counter their ids come from, what an older version left. */
+  getState: () => Pick<StateStore,
+    | 'takeNextSetAsideQuestionSequence' | 'getSetAsideQuestions' | 'setSetAsideQuestions' | 'flush' | 'pushMessageId' | 'recordAgentMessageIds'
+    | 'getPendingQuestions' | 'clearPendingQuestion' | 'getReAskedQuestions' | 'clearReAskedQuestion'>;
   getThreadAdapter: (key: SessionKey) => Pick<AgentAdapter, 'setQuestionAside' | 'resyncOpenQuestion' | 'surfaceOpenQuestion'>;
   runQuestionLifecycleOp: <TResult>(key: SessionKey, op: () => Promise<TResult>) => Promise<TResult>;
-  /** Persist the pending question (the in-memory map and the saved state, which `bot.ts` keeps in lockstep). */
-  setPendingQuestion: (key: SessionKey, value: PendingQuestionState) => void;
-  /** Drop the pending question (memory and disk) and release its pin; not awaited. */
-  clearPendingQuestion: (key: SessionKey) => void;
   /**
-   * Take the pending question out of the pending state (memory and disk) because it was SET ASIDE: unlike a clear, the pin stays
-   * on the question's message — it belongs to the set-aside record now — so the pin of a question the agent asks next does not
-   * retire it, and does not count as a re-pin (silent). EVERYTHING it does is started before it returns its promise, so the
-   * caller's next statement may be sure the question is gone from the pending state.
+   * The question takes over from the agent's live status, and what the agent said before it lands above it. Everything but the landing is
+   * done when it returns; resolves once the text has landed (or its time is over).
    */
-  releasePendingQuestionToSetAside: (key: SessionKey) => Promise<void>;
-  /**
-   * Put a note under a question's message, and `keyboard` as its buttons (none: the buttons go). A text edit that fails leaves no
-   * stale buttons behind: they are replaced by `keyboard`, or taken off. Resolves whether the text edit landed.
-   */
+  prepareQuestionPost: (key: SessionKey) => Promise<void>;
+  /** Put a note under a question's message, and `keyboard` as its buttons (none: the buttons go). Resolves whether the text edit landed. */
   editQuestionMessageWithNote: (key: SessionKey, messageId: number, question: OpenCodeQuestion, note: string, keyboard?: InlineKeyboardMarkup) => Promise<boolean>;
+  /** The question's message as it was asked, with `keyboard` as its buttons; `gone`: the message is not in the topic any more. */
+  redrawQuestionMessage: (key: SessionKey, messageId: number, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined) => Promise<ThreadMessageEdit>;
   /** End a question's message without deleting it (the buttons go, a note says how it ended). */
   closeQuestionMessage: (key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd) => Promise<boolean>;
   unpinMessage: (key: SessionKey, messageId: number) => Promise<void>;
-  /** Pin a message of the topic with no notification (the owner is looking at it); resolves whether it is pinned. */
-  pinMessageSilently: (key: SessionKey, messageId: number) => Promise<boolean>;
-  /** Post a question as a new message of the topic with `keyboard` as its buttons; the id of the message, `null` when no send landed. */
-  sendQuestionMessage: (key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined) => Promise<number | null>;
+  /** Pin a question: with its one notification (a pin pierces a muted topic), or silently. Resolves whether it is pinned. */
+  pinMessage: (key: SessionKey, messageId: number, options: { isSilent: boolean }) => Promise<boolean>;
+  /** Post a question as a new message of the topic with `keyboard` as its buttons. */
+  sendQuestionMessage: (key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined) => Promise<QuestionPostOutcome>;
   /**
-   * Deliver a late answer to the agent as a message of the owner's, by the state of its session: written to a live one (behind
-   * whatever it is doing — it is NOT an answer to a question the agent waits on now, and never cancels one), buffered behind a start,
-   * or waking a sleeping conversation. `noSession`: nothing could take it (the topic was told). `isTapped`: a button gave it, which
-   * stays on the question then — nothing was lost, unlike words the person typed or spoke. `arrival`: the ticket of the voice note it was
-   * spoken in (`utils/arrivingInputs.ts`), claimed at the write.
+   * Deliver an answer to the agent as a message of the owner's, by the state of its session: written to a live one behind whatever it is
+   * doing, buffered behind a start, or waking a sleeping conversation. `noSession`: nothing could take it (the topic was told).
+   * `isTapped`: a button gave it, which stays on the question then — nothing was lost, unlike words the person typed or spoke.
+   * `arrival`: the ticket of the voice note it was spoken in (`utils/arrivingInputs.ts`), claimed at the write.
    */
   deliverLateAnswer: (key: SessionKey, text: string, isTapped: boolean, arrival?: ArrivingInputTicket) => Promise<LatePromptOutcome>;
-  /** The next agent output starts a message of its own, below the question (the answer path does the same). */
+  /** The next agent output starts a message of its own, below the question. */
   markNeedsNewMessage: (key: SessionKey) => void;
-  /** The question wait that applies to the topic (its own setting, else General's, else the default). */
-  getQuestionWaitChoice: (key: SessionKey) => QuestionWaitChoice;
-  /** A test instance's shorter wait (`CHARNESS_TEST_TIMINGS` `questionSetAsideWaitMs`), `undefined` in production. */
-  shortenedWaitMs: number | undefined;
-  /** The wait between two tries when the server could not confirm a question ({@link setAsideRetryDelayMs} unless a test shortens it). */
+  /** A person answered one question of a call: the topic is in use. */
+  notePersonClock: (key: SessionKey) => void;
+  /** The agent was told to go on: the topic shows it working again. */
+  showAgentWorking: (key: SessionKey) => void;
+  /** The conversation's open questions changed: the topic's name shows whether there is one. */
+  noteOpenQuestionsChanged: (key: SessionKey) => void;
+  /** The open request the agent works on, `undefined` for none. */
+  getRequestWorkedOn: (key: SessionKey) => string | undefined;
+  /** A question asked under this request is in the topic: a word to its requester. */
+  noteAskedUnderRequest: (key: SessionKey, requestId: string) => Promise<void>;
+  /** The wait between two tries when the server could not be told ({@link setAsideRetryDelayMs} unless a test shortens it). */
   retryDelayMs?: number;
-  /** Put a question the agent asks to the topic as a NEW waiting question (what a question that repeats no open one gets); not awaited. */
-  postQuestionAnew: (key: SessionKey, questionData: OpenCodePendingQuestion) => void;
 }
 
-/** Which question a late answer was meant for: its index in the record and the message it was given on (tapped, or replied to). */
+/** Which question an answer was meant for: its index in the record and the message it was given on (tapped, or replied to). */
 export interface LateAnswerTarget {
   recordId: string;
   questionIndex: number;
   messageId: number;
 }
 
-/** A text message of the topic as far as the late-answer route reads it: what it says, what it replies to, whether it is a forward. */
+/** A text message of the topic as far as the answer route reads it: what it says, what it replies to, whether it is a forward. */
 export interface SetAsideReplyCandidate {
   message_id: number;
   text: string;
@@ -122,214 +116,253 @@ export interface SetAsideReplyCandidate {
   isForwarded: boolean;
 }
 
-/**
- * @description Build the question set-aside over its ports. It returns the timer's arm and clear (the bot arms it when the
- * agent asks and when a restart restores a waiting question, and clears it with the pending question) and the set-aside
- * itself, which the idle fire and the asked-again check call too.
- */
+/** A question an older version of the bot left, now a record: what its messages still need. */
+interface ConvertedQuestion {
+  key: SessionKey;
+  recordId: string;
+  /** The message the question waited in before the idle compaction asked it again, whose «asked again below» never landed. */
+  unclosedPredecessorId: number | null;
+}
+
+/** @description Build the open questions over their ports. */
 export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   const {
-    getState, withThreadLocale, authoriseSpeaker, replyToThread, pendingQuestions, getThreadAdapter, runQuestionLifecycleOp, setPendingQuestion, clearPendingQuestion,
-    releasePendingQuestionToSetAside, editQuestionMessageWithNote, closeQuestionMessage, unpinMessage, pinMessageSilently, sendQuestionMessage, deliverLateAnswer,
-    markNeedsNewMessage, getQuestionWaitChoice, shortenedWaitMs, postQuestionAnew,
+    getState, withThreadLocale, authoriseSpeaker, replyToThread, getThreadAdapter, runQuestionLifecycleOp, prepareQuestionPost, editQuestionMessageWithNote,
+    redrawQuestionMessage, closeQuestionMessage, unpinMessage, pinMessage, sendQuestionMessage, deliverLateAnswer, markNeedsNewMessage, notePersonClock,
+    showAgentWorking, noteOpenQuestionsChanged, getRequestWorkedOn, noteAskedUnderRequest,
   } = ports;
   const retryDelayMs = ports.retryDelayMs ?? setAsideRetryDelayMs;
 
-  /** One timer per waiting question, by conversation: it fires at `askedAt + wait`, whatever the agent's process does. */
-  const timers = new Map<string, NodeJS.Timeout>();
-  /** How many times the wait of a question has ended again for want of the server's word, by conversation and request. */
-  const retryAttempts = new Map<string, number>();
-  /** How many times the reply that set a question aside failed to reach the agent's server, by conversation and request. */
+  /** The questions between their ask and the agent's «go on», by conversation: the agent stands on them, and will not for long. */
+  const questionsInWork = new Map<string, Set<string>>();
+  /** How many times telling the agent failed to reach its server, by conversation and request. */
   const replyFailures = new Map<string, number>();
   /** One pending re-try of such a reply per conversation. */
   const replyRetryTimers = new Map<string, NodeJS.Timeout>();
-  /** The set-aside records whose message says the server did not confirm the «go on» reply, by conversation and record id (in memory only: see {@link SetAsideNoteState}). */
+  /** The records whose message says the server did not confirm the «go on» reply, by conversation and record id (in memory only: a restart leaves the note, which stays true). */
   const notTakenNotes = new Set<string>();
+  /** What {@link convertSavedQuestions} turned into records and {@link showConvertedQuestions} has not drawn yet. */
+  let convertedQuestions: ConvertedQuestion[] = [];
 
   /** What is counted for a question: the conversation and the request (or, for the notes of a record, the record id). */
   const getAttemptKey = (key: SessionKey, id: string): string => `${keyToString(key)}:${id}`;
 
-  /** Forget every count of the conversation's questions (its question was answered, closed or timed again). */
-  function forgetAttempts(key: SessionKey): void {
-    const prefix = `${keyToString(key)}:`;
-    for (const counts of [retryAttempts, replyFailures]) {
-      for (const attemptKey of [...counts.keys()]) if (attemptKey.startsWith(prefix)) counts.delete(attemptKey);
-    }
-    for (const recordKey of [...notTakenNotes]) if (recordKey.startsWith(prefix)) notTakenNotes.delete(recordKey);
-  }
-
-  /** The conversation's open set-aside questions, oldest first. */
+  /** The conversation's open questions, oldest first. */
   function getSetAsideRecords(key: SessionKey): SetAsideQuestionRecord[] {
     return getState().getSetAsideQuestions()[keyToString(key)] ?? [];
   }
 
-  /** The option buttons of a set-aside question: their data names the record, `qs_<record id>_<option index>`. */
-  function buildSetAsideKeyboard(record: SetAsideQuestionRecord, question: OpenCodeQuestion): InlineKeyboardMarkup | undefined {
-    return buildQuestionOptionsKeyboard(question, (optionIndex) => `${setAsideButtonPrefix}${record.id}_${optionIndex}`);
+  /** Saved on disk before it returns: a question must not be asked, or answered, twice because the bot died a moment later. */
+  async function saveRecords(key: SessionKey, records: readonly SetAsideQuestionRecord[]): Promise<void> {
+    await getState().setSetAsideQuestions(key, records);
+    noteOpenQuestionsChanged(key);
+    await getState().flush();
   }
 
-  function stopSetAsideTimer(key: SessionKey): void {
+  function saveUpdatedRecord(key: SessionKey, updated: SetAsideQuestionRecord): Promise<void> {
+    return saveRecords(key, getSetAsideRecords(key).map((candidate) => (candidate.id === updated.id ? updated : candidate)));
+  }
+
+  /** The option buttons of the record's question `index`: their data names the record, and the question when it is not the first. */
+  function buildSetAsideKeyboard(record: SetAsideQuestionRecord, { index, question }: { index: number; question: OpenCodeQuestion }): InlineKeyboardMarkup | undefined {
+    const questionPart = index === 0 ? '' : `_${index}`;
+    return buildQuestionOptionsKeyboard(question, (optionIndex) => `${setAsideButtonPrefix}${record.id}_${optionIndex}${questionPart}`);
+  }
+
+  // ── an ask ──
+
+  /** Whether the agent stands on a question the bot is about to tell it to leave: nothing needs to free its turn. */
+  function checkIsQuestionInWork(key: SessionKey): boolean {
+    return questionsInWork.has(keyToString(key));
+  }
+
+  function endQuestionWork(key: SessionKey, requestId: string): void {
     const kStr = keyToString(key);
-    const timer = timers.get(kStr);
-    if (timer) clearTimeout(timer);
-    timers.delete(kStr);
-  }
-
-  /** The conversation's question left the pending state, or its wait is timed afresh: no timer, and no count of tries made for it. */
-  function clearQuestionSetAsideTimer(key: SessionKey): void {
-    stopSetAsideTimer(key);
-    forgetAttempts(key);
-  }
-
-  /** Set a question aside after `delayMs`: the one timer of the conversation — the wait's own, and the wait ending again after the server's silence. */
-  function armSetAsideTimer(key: SessionKey, requestId: string, delayMs: number): void {
-    stopSetAsideTimer(key);
-    const kStr = keyToString(key);
-    const timer = setTimeout(() => {
-      timers.delete(kStr);
-      void withThreadLocale(key, () => setPendingQuestionAside(key, requestId))
-        .catch((error) => console.error('[questionSetAside] setting the question aside failed:', error));
-    }, delayMs);
-    timer.unref();
-    timers.set(kStr, timer);
+    const inWork = questionsInWork.get(kStr);
+    inWork?.delete(requestId);
+    if (inWork?.size === 0) questionsInWork.delete(kStr);
   }
 
   /**
-   * @description Arm the timer of the conversation's waiting question: at `askedAt + wait` — the original ask moment, so a restart
-   * that restores the question arms the REST of its wait, not a new one — the question is set aside. No timer for a wait that
-   * never ends («Wait for my answer»). A question saved before `askedAt` existed counts from now (and keeps that from then on).
+   * @description The agent asked something, now or before the bot restarted (the adapter raises what it still stands on). A question
+   * already in work is not taken twice. What the agent said before it starts landing at once, ahead of anything that moves next.
    */
-  function armQuestionSetAsideTimer(key: SessionKey): void {
-    clearQuestionSetAsideTimer(key);
+  function handleQuestionAsked(key: SessionKey, asked: OpenCodePendingQuestion): void {
     const kStr = keyToString(key);
-    const pending = pendingQuestions.get(kStr);
-    if (!pending) return;
-    const nowMs = Date.now();
-    if (pending.askedAt === undefined) {
-      pending.askedAt = nowMs;
-      setPendingQuestion(key, pending);
-    }
-    const delayMs = getQuestionSetAsideDelayMs(pending.askedAt, getQuestionWaitChoice(key), nowMs, shortenedWaitMs);
-    if (delayMs === null) return;
-    armSetAsideTimer(key, pending.data.requestId, delayMs);
-  }
-
-  /**
-   * @description Set the conversation's waiting question `requestId` aside: the agent is told to go on without it, the question
-   * leaves `pendingQuestions` (so everything that asks «is the agent blocked on a question?» now says no), becomes a record of
-   * the conversation's set-aside list, and its message is edited to say so — keeping its buttons (their data now names the
-   * record) and its pin. A sixth open question closes the oldest as «not answered». Resolves whether the question was set aside:
-   * `false` — and nothing set aside — when it is no longer the one waiting (answered or closed while the timer waited its turn
-   * in the lifecycle queue, or the agent asked the next one meanwhile) or the backend cannot set a question aside.
-   *
-   * When the bot holds the question but the adapter says it holds none, what that means depends on the backend:
-   *  - json-stream: the CLI's own question is the authority (the bot reads its sidecar before it restores its copy), so none is held
-   *    — the bot's copy is stale (the agent was told and the bot died before it saved): one log line, and it is closed as «not
-   *    answered», never left as a waiting question nothing can end;
-   *  - OpenCode: the adapter only CACHES the server's registry (a reattach that could not read it leaves it empty), so «none» means
-   *    «not known»: the server is asked (`resyncOpenQuestion`). It holds the question → the adapter takes it and the question is set
-   *    aside after all; it confirms there is none → the bot's copy is closed as above; it cannot tell → nothing is closed, one log
-   *    line, and the wait ends again after {@link setAsideRetryDelayMs}, at most {@link setAsideRetryLimit} times.
-   */
-  async function setPendingQuestionAside(key: SessionKey, requestId: string): Promise<boolean> {
-    return runQuestionLifecycleOp(key, async () => {
-      const kStr = keyToString(key);
-      if (pendingQuestions.get(kStr)?.data.requestId !== requestId) return false;
-      const adapter = getThreadAdapter(key);
-      if (!adapter.setQuestionAside) return false;
-      // Taken BEFORE the adapter is told: from the moment it is told to the removal of the question from the pending state nothing
-      // is awaited, so a question the agent asks next (its handler runs on the event, outside this queue) cannot arrive in between
-      // and be removed with this one. The number only has to be unique, so one that is not used is no loss.
-      const sequence = await getState().takeNextSetAsideQuestionSequence(key);
-      const pending = pendingQuestions.get(kStr);
-      // The agent asked the next question while the counter was taken: this one is gone from the pending state already.
-      if (!pending || pending.data.requestId !== requestId) return false;
-      const nowMs = Date.now();
-      const askedAtMs = pending.askedAt ?? nowMs;
-      const text = buildQuestionSetAsideText({ questions: pending.data.questions, answers: pending.answers, askedAtMs, nowMs, messageId: pending.messageId });
-      const recordId = createSetAsideQuestionId(sequence);
-      // The adapter checks the request id once more, against the question it holds.
-      if (!adapter.setQuestionAside(key, requestId, text, pending.answers, handleReplySettled(key, requestId, recordId))) {
-        const resynced = await settleQuestionTheAdapterDoesNotHold(key, adapter, pending, text, recordId);
-        if (resynced === 'ended') return false;
-      }
-      forgetAttempt(key, requestId);
-
-      const record: SetAsideQuestionRecord = {
-        id: recordId,
-        messageId: pending.messageId,
-        // A re-posted question has two messages: the live copy (`messageId`) and the original it left up.
-        ...(pending.originalMessageId != null && pending.originalMessageId !== pending.messageId ? { originalMessageId: pending.originalMessageId } : {}),
-        questions: pending.data.questions,
-        answers: pending.answers,
-        lateFromIndex: pending.answers.findIndex((answer) => answer === null),
-        askedAt: askedAtMs,
-        setAsideAt: nowMs,
-      };
-      const released = releasePendingQuestionToSetAside(key);
-      markNeedsNewMessage(key);
-      await released;
-      const { records, evicted } = addSetAsideQuestion(getSetAsideRecords(key), record);
-      await getState().setSetAsideQuestions(key, records);
-      await recordQuestionMessage(key, record.messageId);
-
-      await showQuestionSetAside(key, record);
-      for (const closedRecord of evicted) await closeSetAsideRecord(key, closedRecord, 'unanswered');
-      // A question the agent's server holds BESIDE this one (its parallel tool calls) was never shown: it is handed to the bot now, as
-      // the question that waits. Not awaited — the server may still list this question for a moment, so it is left out.
-      void adapter.surfaceOpenQuestion?.(key, requestId);
-      return true;
+    const inWork = questionsInWork.get(kStr) ?? new Set<string>();
+    if (inWork.has(asked.requestId)) return;
+    questionsInWork.set(kStr, inWork.add(asked.requestId));
+    const isAskedAgain = getSetAsideRecordAskedAgain(getSetAsideRecords(key), asked.questions) !== null;
+    const prepared = isAskedAgain ? null : prepareForQuestion(key);
+    runQuestionLifecycleOp(key, () => askQuestion(key, asked, prepared)).catch((error) => {
+      console.error(`[openQuestions] ${kStr}: asking the question ${asked.requestId} failed:`, error);
+      endQuestionWork(key, asked.requestId);
+      // The agent stands on it still.
+      countReplyFailure(key, asked.requestId, null, 'was not told about its question');
     });
   }
 
-  /** Forget the counts of one question: it was told to go on, or it is gone. */
-  function forgetAttempt(key: SessionKey, requestId: string): void {
-    retryAttempts.delete(getAttemptKey(key, requestId));
-    replyFailures.delete(getAttemptKey(key, requestId));
+  /** Never rejects: the question goes to the topic whatever became of the text before it. */
+  async function prepareForQuestion(key: SessionKey): Promise<void> {
+    try {
+      await prepareQuestionPost(key);
+    } catch (error) {
+      console.error(`[openQuestions] ${keyToString(key)}: the agent's text ahead of its question did not land:`, error);
+    }
   }
 
   /**
-   * @description What the agent's server made of the reply that set question `requestId` aside (the one that became the record
-   * `recordId`), as `setQuestionAside`'s `onSettled` hands it over. A reply the server took ends the count of failures — and, when the
-   * question's message had been told «the server did not take it», takes that note back. One it did not take is
-   * {@link countReplyFailure}.
+   * One ask, in the lifecycle queue. The record is saved ahead of the post, and the agent is told last: the bot may die at any step, the
+   * agent then stands on the question still, it is raised again at the start, and the record is found.
    */
-  function handleReplySettled(key: SessionKey, requestId: string, recordId: string): (isSent: boolean) => void {
+  async function askQuestion(key: SessionKey, asked: OpenCodePendingQuestion, prepared: Promise<void> | null): Promise<void> {
+    const again = getSetAsideRecordAskedAgain(getSetAsideRecords(key), asked.questions);
+    if (again) {
+      await (prepared ?? Promise.resolve());
+      const shown = await postUnpostedQuestion(key, again.record);
+      if (shown) await tellAgentQuestionIsOpen(key, asked, shown, again.answers);
+      else await tellAgentQuestionIsNotShown(key, asked, again.answers);
+      return;
+    }
+    await (prepared ?? prepareForQuestion(key));
+    markNeedsNewMessage(key);
+    const openRequestId = getRequestWorkedOn(key);
+    const sequence = await getState().takeNextSetAsideQuestionSequence(key);
+    const nowMs = Date.now();
+    const record: SetAsideQuestionRecord = {
+      id: createSetAsideQuestionId(sequence),
+      messageId: null,
+      questions: asked.questions,
+      answers: asked.questions.map(() => null),
+      lateFromIndex: 0,
+      askedAt: nowMs,
+      setAsideAt: nowMs,
+      ...(asked.isSubagent === true ? { isSubagent: true } : {}),
+      ...(openRequestId === undefined ? {} : { openRequestId }),
+    };
+    // The oldest question is closed only for one that is in the topic, so until then there may be one more.
+    await saveRecords(key, [...getSetAsideRecords(key), record]);
+    const posted = await postUnpostedQuestion(key, record);
+    if (!posted) {
+      await tellAgentQuestionIsNotShown(key, asked, record.answers);
+      return;
+    }
+    const { records, evicted } = addSetAsideQuestion(getSetAsideRecords(key).filter((candidate) => candidate.id !== posted.id), posted);
+    if (evicted.length > 0) await saveRecords(key, records);
+    await tellAgentQuestionIsOpen(key, asked, posted, posted.answers, evicted);
+    for (const closedRecord of evicted) await closeSetAsideRecord(key, closedRecord, 'unanswered');
+  }
+
+  /**
+   * Put a saved question that is not in the topic there: posted, its message id saved ahead of everything else, pinned with its one
+   * notification. A record whose question is there, or may be, is handed back as it is. `null`: it could not be posted, the record is gone.
+   */
+  async function postUnpostedQuestion(key: SessionKey, record: SetAsideQuestionRecord): Promise<SetAsideQuestionRecord | null> {
+    if (record.messageId !== null || record.isPostUnconfirmed === true) return record;
+    const target = getSetAsideAnswerTarget(record);
+    const post: QuestionPostOutcome = target ? await sendQuestionMessage(key, target.question, buildSetAsideKeyboard(record, target)) : { kind: 'failed' };
+    if (post.kind === 'failed') {
+      console.warn(`[openQuestions] ${keyToString(key)}: the question ${record.id} could not be posted`);
+      await saveRecords(key, getSetAsideRecords(key).filter((candidate) => candidate.id !== record.id));
+      return null;
+    }
+    const posted: SetAsideQuestionRecord = post.kind === 'sent' ? { ...record, messageId: post.messageId } : { ...record, isPostUnconfirmed: true };
+    await saveUpdatedRecord(key, posted);
+    // Not through the pin of a scraped question, which would retire the pin of the question before this one.
+    if (posted.messageId !== null) await pinMessage(key, posted.messageId, { isSilent: false });
+    if (posted.openRequestId !== undefined) await noteAskedUnderRequest(key, posted.openRequestId);
+    return posted;
+  }
+
+  function tellAgentQuestionIsNotShown(key: SessionKey, asked: OpenCodePendingQuestion, answers: (string[] | null)[]): Promise<void> {
+    return tellAgent(key, asked.requestId, { text: questionNotShownText, answers, recordId: null });
+  }
+
+  async function tellAgentQuestionIsOpen(
+    key: SessionKey,
+    asked: OpenCodePendingQuestion,
+    record: SetAsideQuestionRecord,
+    /** One slot per question of the call the agent asks NOW: what the owner answered before. */
+    answers: (string[] | null)[],
+    evicted: readonly SetAsideQuestionRecord[] = [],
+  ): Promise<void> {
+    const text = buildQuestionAskedText({
+      questions: asked.questions,
+      answers,
+      messageId: record.messageId,
+      isSubagent: asked.isSubagent,
+      closedQuestions: evicted.flatMap((closedRecord) => getSetAsideAnswerTarget(closedRecord)?.question ?? []),
+    });
+    await tellAgent(key, asked.requestId, { text, answers, recordId: record.id });
+    await recordQuestionMessage(key, record.messageId);
+  }
+
+  /**
+   * @description The agent's call returns `text` and its turn goes on. An adapter that says it holds no such question means, by backend:
+   *  - json-stream: the CLI stands on none — nobody waits, the question stays open in the topic;
+   *  - OpenCode: the adapter only CACHES the server's list, so the server is asked (`resyncOpenQuestion`): it holds the question → the
+   *    adapter takes it and is told after all; it holds none → nobody waits, as above; it cannot tell → another try later
+   *    ({@link countReplyFailure}).
+   */
+  async function tellAgent(key: SessionKey, requestId: string, told: { text: string; answers: (string[] | null)[]; recordId: string | null }): Promise<void> {
+    const adapter = getThreadAdapter(key);
+    const send = (): boolean => adapter.setQuestionAside?.(key, requestId, told.text, told.answers, handleReplySettled(key, requestId, told.recordId)) === true;
+    let isTold = send();
+    if (!isTold) {
+      const server = adapter.resyncOpenQuestion ? await adapter.resyncOpenQuestion(key, requestId) : 'none';
+      isTold = server === 'held' && send();
+      if (!isTold) {
+        endQuestionWork(key, requestId);
+        if (server === 'none') console.warn(`[openQuestions] ${keyToString(key)}: the agent holds no question ${requestId} any more, there is nobody to tell`);
+        else countReplyFailure(key, requestId, told.recordId, `did not confirm that it holds the question ${requestId} (${server})`);
+      }
+    }
+    if (isTold) showAgentWorking(key);
+    // A question the agent's server holds BESIDE this one (its parallel tool calls) may never have been raised. Not awaited — the server
+    // may still list this question for a moment, so it is left out.
+    void adapter.surfaceOpenQuestion?.(key, requestId);
+  }
+
+  /**
+   * What the agent's server made of the reply to question `requestId`, as `setQuestionAside`'s `onSettled` hands it over. One it took
+   * ends the count of failures and takes the note «the server did not confirm» back.
+   */
+  function handleReplySettled(key: SessionKey, requestId: string, recordId: string | null): (isSent: boolean) => void {
     return (isSent) => {
-      if (isSent) {
-        replyFailures.delete(getAttemptKey(key, requestId));
-        if (notTakenNotes.delete(getAttemptKey(key, recordId))) void rewriteSetAsideNote(key, recordId, 'wentOn');
+      endQuestionWork(key, requestId);
+      if (!isSent) {
+        countReplyFailure(key, requestId, recordId, `did not take the reply to the question ${requestId}`);
         return;
       }
-      countReplyFailure(key, requestId, recordId, `did not take the reply that sets the question ${requestId} aside`);
+      replyFailures.delete(getAttemptKey(key, requestId));
+      if (recordId !== null && notTakenNotes.delete(getAttemptKey(key, recordId))) void rewriteQuestionNote(key, recordId, null);
     };
   }
 
   /**
-   * One more failure to get the question `requestId` aside on the agent's server — its reply was not taken, or the server could not be
-   * read to find the question again. The question stays OPEN there: the topic says «the agent went on» and nothing waits on the bot's
-   * side, yet the agent stands still on it. After a pause the question is handed to the bot again (`surfaceOpenQuestion`), which finds
-   * its record and tells the agent once more as a question asked again ({@link surfaceQuestionAgain}). At most
-   * {@link setAsideRetryLimit} times; then the topic is told — a message, and the pinned message's own note, which no longer says the
-   * agent went on but that the server did not confirm it — so a stuck agent is not left to a console line.
+   * One more failure to tell the agent to go on. The question stays OPEN on its server and the agent stands still on it, while the topic
+   * shows a question like any other. After a pause the question is handed to the bot again (`surfaceOpenQuestion`), which finds its
+   * record and tells the agent once more. At most {@link setAsideRetryLimit} times; then the topic is told — a message, and a note under
+   * the question — so a stuck agent is not left to a console line.
    */
-  function countReplyFailure(key: SessionKey, requestId: string, recordId: string, cause: string): void {
+  function countReplyFailure(key: SessionKey, requestId: string, recordId: string | null, cause: string): void {
     const attemptKey = getAttemptKey(key, requestId);
     const failures = (replyFailures.get(attemptKey) ?? 0) + 1;
     replyFailures.set(attemptKey, failures);
     const kStr = keyToString(key);
+    clearTimeout(replyRetryTimers.get(kStr));
+    replyRetryTimers.delete(kStr);
     if (failures > setAsideRetryLimit) {
-      console.warn(`[questionSetAside] ${kStr}: the agent's server ${cause} ${failures} times; it may still wait for it`);
+      console.warn(`[openQuestions] ${kStr}: the agent's server ${cause} ${failures} times; it may still wait for it`);
       replyFailures.delete(attemptKey);
-      clearTimeout(replyRetryTimers.get(kStr));
-      replyRetryTimers.delete(kStr);
-      notTakenNotes.add(getAttemptKey(key, recordId));
-      void rewriteSetAsideNote(key, recordId, 'unconfirmed');
+      if (recordId !== null) {
+        notTakenNotes.add(getAttemptKey(key, recordId));
+        void rewriteQuestionNote(key, recordId, withThreadLocale(key, () => t('agent.question_set_aside_not_taken_note')));
+      }
       void replyToThread(key, withThreadLocale(key, () => t('agent.set_aside_reply_failed_notice')));
       return;
     }
-    console.warn(`[questionSetAside] ${kStr}: the agent's server ${cause}; trying again in ${retryDelayMs / 1000} s (try ${failures} of ${setAsideRetryLimit})`);
-    clearTimeout(replyRetryTimers.get(kStr));
+    console.warn(`[openQuestions] ${kStr}: the agent's server ${cause}; trying again in ${retryDelayMs / 1000} s (try ${failures} of ${setAsideRetryLimit})`);
     const timer = setTimeout(() => {
       replyRetryTimers.delete(kStr);
       void surfaceQuestionAgain(key, requestId, recordId);
@@ -344,88 +377,10 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
    * none any more nothing waits and the count ends; when it could not be read the question may still be open there, which is another
    * failure — the chain never stops silently on a read that failed.
    */
-  async function surfaceQuestionAgain(key: SessionKey, requestId: string, recordId: string): Promise<void> {
+  async function surfaceQuestionAgain(key: SessionKey, requestId: string, recordId: string | null): Promise<void> {
     const outcome = await getThreadAdapter(key).surfaceOpenQuestion?.(key);
     if (outcome === 'readFailed') countReplyFailure(key, requestId, recordId, `could not be read to find the question ${requestId} again`);
     else if (outcome === 'none') replyFailures.delete(getAttemptKey(key, requestId));
-  }
-
-  /**
-   * The adapter would not set the bot's waiting question aside (see {@link setPendingQuestionAside} for what that means per backend).
-   * Resolves `told` when the adapter took it on a second try after it re-read the server's registry — the caller goes on to save the
-   * record — and `ended` when it did not: the bot's copy was closed (nothing is held), or left waiting with one more try armed.
-   * Nothing is awaited between the second try and the return, like the first.
-   */
-  async function settleQuestionTheAdapterDoesNotHold(key: SessionKey, adapter: Pick<AgentAdapter, 'setQuestionAside' | 'resyncOpenQuestion' | 'surfaceOpenQuestion'>, pending: PendingQuestionState, text: string, recordId: string): Promise<'told' | 'ended'> {
-    const kStr = keyToString(key);
-    const { requestId } = pending.data;
-    // A backend with no registry of its own to ask holds exactly what it says it holds.
-    const server = adapter.resyncOpenQuestion ? await adapter.resyncOpenQuestion(key, requestId) : 'none';
-    // The agent asked the next question, or this one was answered, while the server was asked: it is not this one's business any more.
-    if (pendingQuestions.get(kStr) !== pending) return 'ended';
-    if (server === 'held' && adapter.setQuestionAside?.(key, requestId, text, pending.answers, handleReplySettled(key, requestId, recordId))) return 'told';
-    if (server === 'none') {
-      await dropQuestionTheAdapterDoesNotHold(key, adapter, pending);
-      return 'ended';
-    }
-    const attemptKey = getAttemptKey(key, requestId);
-    const attempt = (retryAttempts.get(attemptKey) ?? 0) + 1;
-    retryAttempts.set(attemptKey, attempt);
-    const isRetried = attempt <= setAsideRetryLimit;
-    console.warn(`[questionSetAside] ${kStr}: the agent's server did not confirm the question ${requestId} (${server}); it stays waiting${isRetried ? `, the wait ends again in ${retryDelayMs / 1000} s (try ${attempt} of ${setAsideRetryLimit})` : ', no more tries'}`);
-    if (isRetried) armRetry(key, requestId);
-    return 'ended';
-  }
-
-  /** The wait of a question ends again after the server did not confirm it. */
-  function armRetry(key: SessionKey, requestId: string): void {
-    armSetAsideTimer(key, requestId, retryDelayMs);
-  }
-
-  /**
-   * @description The idle fire (`compaction.ts`) meets a question that still waits: it is set aside NOW — earlier than its wait —
-   * instead of the idle compaction rejecting it, compacting, stopping the process and asking it again. Not for «Wait for my
-   * answer» (today's flow stays for that choice), and not when nothing waits. Resolves whether the question was set aside; `false`
-   * leaves everything as it was, so the caller goes on with the flow it had.
-   */
-  async function setPendingQuestionAsideAtIdle(key: SessionKey): Promise<boolean> {
-    const pending = pendingQuestions.get(keyToString(key));
-    if (!pending || getQuestionWaitChoice(key) === 'untilAnswered') return false;
-    return setPendingQuestionAside(key, pending.data.requestId);
-  }
-
-  /**
-   * @description The agent asks a question whose set-aside copy is still open in the topic (`getSetAsideRecordAskedAgain`) — it did
-   * not take «do not ask it again». It is told AT ONCE, in the set-aside text worded «still open», that it is the same question and
-   * nobody answered it yet; nothing else happens: no second message, no pin, no record, no timer, nothing waiting. Returns whether it
-   * took the question over (the caller posts nothing then); the telling runs in the lifecycle queue, after whatever is in flight. When
-   * by then the record is gone (answered or closed meanwhile) or the agent's side cannot be told, the question is posted like a new
-   * one ({@link QuestionSetAsidePorts.postQuestionAnew}): an agent left blocked on a question nobody sees is the worse failure.
-   */
-  function answerQuestionAskedAgain(key: SessionKey, questionData: OpenCodePendingQuestion): boolean {
-    if (!getSetAsideRecordAskedAgain(getSetAsideRecords(key), questionData.questions)) return false;
-    void runQuestionLifecycleOp(key, () => tellAgentQuestionIsStillOpen(key, questionData))
-      .catch((error) => {
-        console.error('[questionSetAside] telling the agent its question is still open failed:', error);
-        return false;
-      })
-      .then((isTold) => {
-        if (isTold) return;
-        console.warn(`[questionSetAside] ${keyToString(key)}: the question ${questionData.requestId} the agent asked again could not be answered as «still open»; it is posted as a new one`);
-        postQuestionAnew(key, questionData);
-      });
-    return true;
-  }
-
-  /** The record the question repeats is read AGAIN, now that the queue got to it; resolves whether the agent was told. */
-  async function tellAgentQuestionIsStillOpen(key: SessionKey, questionData: OpenCodePendingQuestion): Promise<boolean> {
-    const found = getSetAsideRecordAskedAgain(getSetAsideRecords(key), questionData.questions);
-    if (!found) return false;
-    const { record, answers } = found;
-    const text = buildQuestionSetAsideText({ questions: record.questions, answers: record.answers, askedAtMs: record.askedAt, nowMs: Date.now(), messageId: record.messageId, isAlreadyOpen: true });
-    const isTold = getThreadAdapter(key).setQuestionAside?.(key, questionData.requestId, text, answers, handleReplySettled(key, questionData.requestId, record.id)) === true;
-    if (isTold) await recordQuestionMessage(key, record.messageId);
-    return isTold;
   }
 
   /**
@@ -437,65 +392,31 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
     try {
       await getState().recordAgentMessageIds(key, [messageId]);
     } catch (error) {
-      console.warn(`[questionSetAside] ${keyToString(key)}: the question's message id was not recorded, a reply_to cannot name it — ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`[openQuestions] ${keyToString(key)}: the question's message id was not recorded, a reply_to cannot name it — ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
   /**
-   * The bot's copy of a waiting question that the agent's side confirms it holds no such question for: stale, so it ends as «not
-   * answered». The question the agent's side holds INSTEAD (a backend whose server can hold another one than the bot knew of) was
-   * never shown: it is handed to the bot now, after the stale copy is gone, so it shows as the question that waits.
+   * Put `note` under record `recordId`'s question, or take it off (`null`). Decided inside the lifecycle queue against the record as it
+   * is THEN: one that was answered or closed meanwhile has a message that is no longer the note's to rewrite — its «✅ Answer» must stay.
    */
-  async function dropQuestionTheAdapterDoesNotHold(key: SessionKey, adapter: Pick<AgentAdapter, 'surfaceOpenQuestion'>, pending: PendingQuestionState): Promise<void> {
-    console.warn(`[questionSetAside] ${keyToString(key)}: the agent holds no question ${pending.data.requestId}, so there is nothing to set aside; the bot's copy is closed as not answered`);
-    forgetAttempt(key, pending.data.requestId);
-    clearPendingQuestion(key);
-    const question = pending.data.questions[pending.currentIndex];
-    if (pending.messageId !== null && question) await closeQuestionMessage(key, pending.messageId, question, 'unanswered');
-    await adapter.surfaceOpenQuestion?.(key);
-  }
-
-  /**
-   * @description Edit the question's message to the set-aside look: the question as asked, a note under it («the agent went on
-   * without your answer — you can still answer», or, when the agent's server did not confirm the message that tells it to go on, «the server
-   * did not confirm it — if the agent seems stuck, send it any message»), and the option buttons, whose data now names the record. The message is not
-   * re-posted, not deleted, not unpinned. When the edit fails the old buttons never stay (they would answer the agent's NEXT
-   * question): they are replaced by the record's, or taken off. The record is saved and open either way.
-   */
-  async function showQuestionSetAside(key: SessionKey, record: SetAsideQuestionRecord, state: SetAsideNoteState = 'wentOn'): Promise<void> {
-    const target = getSetAsideAnswerTarget(record);
-    if (record.messageId === null || !target) return;
-    const note = withThreadLocale(key, () => t(state === 'wentOn' ? 'agent.question_set_aside_note' : 'agent.question_set_aside_not_taken_note'));
-    const isEdited = await editQuestionMessageWithNote(key, record.messageId, target.question, note, buildSetAsideKeyboard(record, target.question));
-    if (!isEdited) console.warn(`[questionSetAside] the note could not be written under the question (record ${record.id})`);
-  }
-
-  /**
-   * The note of record `recordId`'s message changes with what became of the reply that told the agent to go on. Decided inside the
-   * lifecycle queue against the record as it is THEN: one that was answered or closed meanwhile has a message that is no longer the
-   * note's to rewrite — its «✅ Answer» must stay.
-   */
-  async function rewriteSetAsideNote(key: SessionKey, recordId: string, state: SetAsideNoteState): Promise<void> {
+  async function rewriteQuestionNote(key: SessionKey, recordId: string, note: string | null): Promise<void> {
     try {
       await runQuestionLifecycleOp(key, async () => {
         const record = getSetAsideRecords(key).find((candidate) => candidate.id === recordId);
-        if (record) await showQuestionSetAside(key, record, state);
+        const target = record ? getSetAsideAnswerTarget(record) : null;
+        if (!record || record.messageId === null || !target) return;
+        const keyboard = buildSetAsideKeyboard(record, target);
+        if (note === null) await redrawQuestionMessage(key, record.messageId, target.question, keyboard);
+        else await editQuestionMessageWithNote(key, record.messageId, target.question, note, keyboard);
       });
     } catch (error) {
-      console.error(`[questionSetAside] ${keyToString(key)}: rewriting the note of the set-aside question ${recordId} failed:`, error);
+      console.error(`[openQuestions] ${keyToString(key)}: rewriting the note of the question ${recordId} failed:`, error);
     }
   }
 
   /**
-   * @description Whether `messageId` is a message of one of the conversation's set-aside questions. A stale `qa_<i>_<j>` button on
-   * such a message (its edit to the set-aside look never landed) must never answer the question the agent asks next.
-   */
-  function checkIsSetAsideQuestionMessage(key: SessionKey, messageId: number): boolean {
-    return getSetAsideRecords(key).some((record) => checkIsSetAsideRecordMessage(record, messageId));
-  }
-
-  /**
-   * @description End a set-aside record that is no longer open (evicted by a sixth question, ended with its conversation): its
+   * @description End a record that is no longer open (closed by a sixth question, ended with its conversation): its
    * message is closed without deleting it, and its pin is released.
    */
   async function closeSetAsideRecord(key: SessionKey, record: SetAsideQuestionRecord, ending: QuestionEnd): Promise<void> {
@@ -506,13 +427,106 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
     await unpinMessage(key, record.messageId);
   }
 
-  // ── a late answer ──
+  /** An open question got another message (`post`): it is the record's now, pinned without a notification. */
+  async function showInNewMessage(key: SessionKey, record: SetAsideQuestionRecord, post: Exclude<QuestionPostOutcome, { kind: 'failed' }>): Promise<void> {
+    if (post.kind === 'unknown') {
+      await saveUpdatedRecord(key, { ...record, messageId: null, isPostUnconfirmed: true });
+      return;
+    }
+    const { isPostUnconfirmed: _confirmed, ...kept } = record;
+    await saveUpdatedRecord(key, { ...kept, messageId: post.messageId });
+    await pinMessage(key, post.messageId, { isSilent: true });
+    await recordQuestionMessage(key, post.messageId);
+  }
+
+  // ── the topic's messages ──
+
+  /**
+   * @description The topic's messages were deleted: an open question whose message went with them is posted again, silently — nobody would
+   * see it any more, and nobody could answer it.
+   */
+  function showOpenQuestionsAgainWhenGone(key: SessionKey): Promise<void> {
+    return runQuestionLifecycleOp(key, async () => {
+      for (const record of getSetAsideRecords(key)) {
+        const target = getSetAsideAnswerTarget(record);
+        if (record.messageId === null || !target) continue;
+        const keyboard = buildSetAsideKeyboard(record, target);
+        // Telegram has no call that asks for a message: an edit that changes nothing tells whether it is there.
+        if (await redrawQuestionMessage(key, record.messageId, target.question, keyboard) !== 'gone') continue;
+        const post = await sendQuestionMessage(key, target.question, keyboard);
+        if (post.kind === 'failed') continue;
+        const { originalMessageId: _deleted, ...kept } = record;
+        await showInNewMessage(key, kept, post);
+      }
+    });
+  }
+
+  // ── what an older version left ──
+
+  /**
+   * @description Boot, ahead of the reattach: what an older version of the bot saved as a question that waits (`pendingQuestions`) or
+   * that the idle compaction asked again (`reAskedQuestions`) becomes an open question. The adapter then raises what its agent stands on,
+   * the record is found, and the agent goes on. `getServedKey` leaves out a conversation of a platform this instance does not serve.
+   */
+  async function convertSavedQuestions(getServedKey: (keyString: string) => SessionKey | null): Promise<void> {
+    const waiting = getState().getPendingQuestions();
+    const reAsked = getState().getReAskedQuestions();
+    for (const keyString of new Set([...Object.keys(waiting), ...Object.keys(reAsked)])) {
+      const key = getServedKey(keyString);
+      if (key === null) continue;
+      const createId = async (): Promise<string> => createSetAsideQuestionId(await getState().takeNextSetAsideQuestionSequence(key));
+      const savedReAsk = reAsked[keyString];
+      const savedWaiting = waiting[keyString];
+      const nowMs = Date.now();
+      const reAskedRecord = savedReAsk ? createRecordOfReAskedQuestion(await createId(), savedReAsk, nowMs) : null;
+      const waitingRecord = savedWaiting ? createRecordOfWaitingQuestion(await createId(), savedWaiting, nowMs) : null;
+      const added = [reAskedRecord, waitingRecord].filter((record): record is SetAsideQuestionRecord => record !== null);
+      await getState().setSetAsideQuestions(key, [...getSetAsideRecords(key), ...added]);
+      if (savedReAsk) await getState().clearReAskedQuestion(key);
+      if (savedWaiting) await getState().clearPendingQuestion(key);
+      for (const record of added) {
+        const isPredecessorLeft = record === reAskedRecord && savedReAsk?.isPosted !== false && savedReAsk?.isPredecessorClosed !== true;
+        convertedQuestions.push({ key, recordId: record.id, unclosedPredecessorId: isPredecessorLeft ? savedReAsk?.predecessorMessageId ?? null : null });
+      }
+    }
+    if (convertedQuestions.length > 0) await getState().flush();
+  }
+
+  /** @description Boot, once the conversations are back: the messages of the converted questions get the buttons and the pin of an open one. */
+  async function showConvertedQuestions(): Promise<void> {
+    const converted = convertedQuestions;
+    convertedQuestions = [];
+    for (const { key, recordId, unclosedPredecessorId } of converted) {
+      await runQuestionLifecycleOp(key, async () => {
+        const record = getSetAsideRecords(key).find((candidate) => candidate.id === recordId);
+        const target = record ? getSetAsideAnswerTarget(record) : null;
+        if (!record || !target) return;
+        if (record.messageId !== null) {
+          await redrawQuestionMessage(key, record.messageId, target.question, buildSetAsideKeyboard(record, target));
+          await pinMessage(key, record.messageId, { isSilent: true });
+        }
+        if (unclosedPredecessorId !== null) await closeQuestionMessage(key, unclosedPredecessorId, target.question, 'askedAgain');
+      });
+    }
+  }
+
+  /** @description Boot, once the conversations are back: a question the bot died on before it was in the topic goes there now. */
+  async function postUnpostedQuestions(key: SessionKey): Promise<void> {
+    await runQuestionLifecycleOp(key, async () => {
+      for (const record of getSetAsideRecords(key)) {
+        const posted = await postUnpostedQuestion(key, record);
+        if (posted !== record && posted) await recordQuestionMessage(key, posted.messageId);
+      }
+    });
+  }
+
+  // ── an answer ──
 
   /**
    * Who answered, as the agent must read it: the description of a topic member (`topic member "Tess Talker" (@tess)`), `undefined`
-   * for the operator. The late-answer message is the BOT's block — a member's author mark ahead of it would end at its own header
+   * for the operator. The answer message is the BOT's block — a member's author mark ahead of it would end at its own header
    * («everything after it up to the next line that starts with `[` is theirs»), so the attribution travels INSIDE each answer, as
-   * it does for the answer to a waiting question.
+   * it always did.
    */
   function getAnsweringMember(from: User | undefined, role: 'admin' | 'talker'): string | undefined {
     return role === 'talker' && from ? getTelegramTalkerContext(from).nonOperatorSender : undefined;
@@ -521,13 +535,13 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   /** The records whose last answer is on its way to the agent: a second tap on one of them answers nothing. */
   const answeringRecords = new Set<string>();
 
-  /** The late answers of a record — the questions from `lateFromIndex` on — with the one given now (already attributed, like the kept ones). */
+  /** The answers of a record the agent does not have yet — of the questions from `lateFromIndex` on — with the one given now (already attributed, like the kept ones). */
   function buildLateEntries(record: SetAsideQuestionRecord, questionIndex: number, answer: string[]): [LateAnswerEntry, ...LateAnswerEntry[]] {
     const [first, ...rest] = record.questions.slice(record.lateFromIndex).map((question, offset): LateAnswerEntry => {
       const index = record.lateFromIndex + offset;
       return { question, answer: index === questionIndex ? answer : record.answers[index] ?? [] };
     });
-    if (!first) throw new Error(`set-aside question ${record.id} has no late question`);
+    if (!first) throw new Error(`the open question ${record.id} has nothing left to answer`);
     return [first, ...rest];
   }
 
@@ -539,12 +553,12 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   type LateAnswerOutcome = 'answered' | 'collected' | 'noSession' | 'notPosted' | 'gone';
 
   /**
-   * @description Give the answer `answer` to the question `target` names of a set-aside record. The record's questions are answered in
+   * @description Give the answer `answer` to the question `target` names of an open record. The record's questions are answered in
    * order, as on screen:
    *  - while another question of the record is still open the answer is KEPT: the next question is posted as a message of its own
-   *    with the set-aside look, and only then does the answered question's message close with «✅ Answer: …» (the agent hears
+   *    with its own buttons, and only then does the answered question's message close with «✅ Answer: …» (the agent hears
    *    nothing yet; an answer whose next question could not be posted is not taken);
-   *  - the last one sends ONE late-answer message with every late answer to the agent (`deliverLateAnswer`); only once it reached
+   *  - the last one sends ONE message with every answer to the agent (`deliverLateAnswer`); only once it reached
    *    a session is the record over — its message closes with the answer, its pin is released. A conversation with no session to
    *    take it leaves the record open.
    * Everything is decided inside the question lifecycle queue, against the record as it is THEN: an answer meant for a question that
@@ -564,6 +578,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
       if (!isLastOpenQuestion) {
         if (request.arrival?.claimHandOver() === false) return { kind: 'noSession' as const };
         const collected = await collectLateAnswer(key, record, open, request.answer, attributed);
+        if (collected !== null) notePersonClock(key);
         return collected === null ? { kind: 'notPosted' as const } : { kind: 'collected' as const, isAnswerShown: collected };
       }
       answeringRecords.add(answeringKey);
@@ -573,11 +588,11 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
     if (step.kind === 'collected') return { outcome: 'collected', isAnswerShown: step.isAnswerShown };
 
     try {
-      const prompt = buildLateAnswerPrompt({
+      const prompt = buildAnswerPrompt({
         entries: buildLateEntries(step.record, step.open.index, attributed),
         askedAtMs: step.record.askedAt,
-        setAsideAtMs: step.record.setAsideAt,
         nowMs: Date.now(),
+        isSubagent: step.record.isSubagent,
       });
       const delivery = await deliverLateAnswer(key, prompt, request.isTapped, request.arrival);
       if (delivery === 'noSession') return { outcome: 'noSession', isAnswerShown: false };
@@ -591,7 +606,7 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   /** The record's last open question was answered and delivered: the record is over. Its message carries the answer, its pin goes. */
   async function finishSetAsideRecord(key: SessionKey, record: SetAsideQuestionRecord, question: OpenCodeQuestion, answer: string[]): Promise<boolean> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
-    await getState().setSetAsideQuestions(key, getSetAsideRecords(key).filter((candidate) => candidate.id !== record.id));
+    await saveRecords(key, getSetAsideRecords(key).filter((candidate) => candidate.id !== record.id));
     if (record.messageId === null) return false;
     const isAnswerShown = await closeQuestionMessage(key, record.messageId, question, { answer: answer.join(', ') });
     await unpinMessage(key, record.messageId);
@@ -599,8 +614,8 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   }
 
   /**
-   * One answer of a record with more questions still open. The next open question is posted FIRST, as a message of its own in the
-   * set-aside look; only once it is there is the answer kept in the saved record and the answered question's message closed with it
+   * One answer of a record with more questions still open. The next open question is posted FIRST, as a message of its own; only once
+   * it is there is the answer kept in the saved record and the answered question's message closed with it
    * («✅ Answer: …», its pin released, the new message pinned). A post that fails changes nothing — the answer is not taken, the
    * record stays on this question — and resolves `null`. Otherwise resolves whether the answered question's message shows the answer.
    * `answer` is the plain one (the note under the question), `attributed` the one the record keeps for the agent.
@@ -608,30 +623,18 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   async function collectLateAnswer(key: SessionKey, record: SetAsideQuestionRecord, open: { index: number; question: OpenCodeQuestion }, answer: string[], attributed: string[]): Promise<boolean | null> {
     const answers = record.answers.slice();
     answers[open.index] = attributed;
-    const nextQuestion = record.questions[answers.findIndex((candidate) => candidate === null)];
-    const nextMessageId = nextQuestion ? await sendQuestionMessage(key, nextQuestion, buildSetAsideKeyboard(record, nextQuestion)) : null;
-    if (nextMessageId === null) {
-      console.warn(`[questionSetAside] the next question of record ${record.id} could not be posted; the answer was not taken`);
+    // The first message of the answered question is not the next one's.
+    const { originalMessageId: _answeredOriginal, ...kept } = record;
+    const next = getSetAsideAnswerTarget({ ...kept, answers });
+    const post: QuestionPostOutcome = next ? await sendQuestionMessage(key, next.question, buildSetAsideKeyboard(record, next)) : { kind: 'failed' };
+    if (post.kind === 'failed') {
+      console.warn(`[openQuestions] the next question of record ${record.id} could not be posted; the answer was not taken`);
       return null;
     }
-    // The record keeps what it needs for the questions left: the first message of the answered question is not theirs.
-    const updated: SetAsideQuestionRecord = {
-      id: record.id,
-      messageId: nextMessageId,
-      questions: record.questions,
-      answers,
-      lateFromIndex: record.lateFromIndex,
-      askedAt: record.askedAt,
-      setAsideAt: record.setAsideAt,
-    };
-    await getState().setSetAsideQuestions(key, getSetAsideRecords(key).map((candidate) => (candidate.id === record.id ? updated : candidate)));
-    let isAnswerShown = false;
-    if (record.messageId !== null) {
-      isAnswerShown = await closeQuestionMessage(key, record.messageId, open.question, { answer: answer.join(', ') });
-      await unpinMessage(key, record.messageId);
-    }
-    await pinMessageSilently(key, nextMessageId);
-    await showQuestionSetAside(key, updated);
+    await showInNewMessage(key, { ...kept, answers }, post);
+    if (record.messageId === null) return false;
+    const isAnswerShown = await closeQuestionMessage(key, record.messageId, open.question, { answer: answer.join(', ') });
+    await unpinMessage(key, record.messageId);
     return isAnswerShown;
   }
 
@@ -641,16 +644,33 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   }
 
   /**
-   * @description A tap on a button of a set-aside question (`qs_<record id>_<option index>`). A topic member may answer the agent's
-   * question, as for a waiting one (the speaker gate, not the admin one). The tap must be on the message of the question that is
+   * @description A tap on a button of an open question (`qs_<record id>_<option index>[_<question index>]`). A topic member may answer
+   * the agent's question (the speaker gate, not the admin one). The tap must be on the message of the question that is
    * open NOW — a button left on a message that carries a result, or on one of another record, answers nothing — and the toast is
    * the label (the closed question carries it whole). The answer is meant for the question it was tapped on: one that is no longer
    * the open one by the time it is taken (a double tap) is not given to the next.
    */
-  async function handleSetAsideTap(ctx: Context, recordId: string, optionIndex: number): Promise<void> {
+  async function handleSetAsideTap(ctx: Context, recordId: string, optionIndex: number, questionIndex: number): Promise<void> {
     const speaker = await authoriseSpeaker(ctx);
     if (!speaker) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-    await answerSetAsideTap(ctx, speaker, getSetAsideRecords(speaker.key).find((candidate) => candidate.id === recordId), optionIndex);
+    const { key } = speaker;
+    const tappedMessageId = getCallbackMessageId(ctx);
+    const findRecord = (): SetAsideQuestionRecord | undefined => getSetAsideRecords(key).find((candidate) => candidate.id === recordId);
+    let record = findRecord();
+    // Tapped before the bot saved, or ever learnt, which message its question became.
+    if (record?.messageId === null && tappedMessageId !== null) {
+      record = await runQuestionLifecycleOp(key, () => adoptTappedMessage(key, findRecord(), tappedMessageId, questionIndex));
+    }
+    await answerSetAsideTap(ctx, speaker, record, optionIndex);
+  }
+
+  /** The tapped message carries the record's button: it is the message of the question whose post was never confirmed. */
+  async function adoptTappedMessage(key: SessionKey, record: SetAsideQuestionRecord | undefined, messageId: number, questionIndex: number): Promise<SetAsideQuestionRecord | undefined> {
+    if (!record || record.messageId !== null || getSetAsideAnswerTarget(record)?.index !== questionIndex) return record;
+    const { isPostUnconfirmed: _confirmed, ...kept } = record;
+    const adopted: SetAsideQuestionRecord = { ...kept, messageId };
+    await saveUpdatedRecord(key, adopted);
+    return adopted;
   }
 
   /**
@@ -681,20 +701,17 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
   }
 
   /**
-   * @description A LIVE button (`qa_<question>_<option>`) tapped on the message of a question the bot has SET ASIDE meanwhile: the
-   * edit that swaps its buttons for the `qs_` ones is paced by the send gate, so for a moment the message still shows the old ones
-   * (and may keep them when the edit is refused). The question is still open and answerable, so the tap answers IT, through the
-   * set-aside path, as its own `qs_` button would — never «no pending question», and never the question the agent asks next (that
-   * one is answered by its own message's buttons only). Resolves whether the tap was taken; `false` leaves it to the live path (the
-   * message is no set-aside question's, or the button is for a question of the call that is not the open one).
+   * A button an OLDER version of the bot put on a question (`qa_<question>_<option>`, or `reask_<option>`: `questionIndex`
+   * null): the swap of its buttons has not landed yet, or never did. The message tells which question it is, so the tap answers IT, as its
+   * own button would — unless the button is for a question of the call that is not the open one.
    */
-  async function answerLiveTapOnSetAsideQuestion(ctx: Context, speaker: TopicSpeaker, questionIndex: number, optionIndex: number): Promise<boolean> {
+  async function handleOldButtonTap(ctx: Context, questionIndex: number | null, optionIndex: number): Promise<void> {
+    const speaker = await authoriseSpeaker(ctx);
+    if (!speaker) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
     const tappedMessageId = getCallbackMessageId(ctx);
-    if (tappedMessageId === null) return false;
-    const record = getSetAsideRecords(speaker.key).find((candidate) => candidate.messageId === tappedMessageId);
-    if (!record || getSetAsideAnswerTarget(record)?.index !== questionIndex) return false;
-    await answerSetAsideTap(ctx, speaker, record, optionIndex);
-    return true;
+    const record = getSetAsideRecords(speaker.key).find((candidate) => tappedMessageId !== null && candidate.messageId === tappedMessageId);
+    const isOpenQuestion = record !== undefined && (questionIndex === null || getSetAsideAnswerTarget(record)?.index === questionIndex);
+    await answerSetAsideTap(ctx, speaker, isOpenQuestion ? record : undefined, optionIndex);
   }
 
   /**
@@ -727,39 +744,41 @@ export function createQuestionSetAside(ports: QuestionSetAsidePorts) {
     return true;
   }
 
-  /** Register the buttons of a set-aside question (`qs_<record id>_<option index>`), disjoint from the live (`qa_`) and re-asked (`reask_`) ones. */
+  /** Register the buttons of an open question (`qs_<record id>_<option index>`, a later question of a call with its index behind). */
   function registerQuestionSetAsideCallbacks(bot: Telegraf): void {
-    bot.action(new RegExp(`^${setAsideButtonPrefix}([0-9a-z]+)_(\\d+)$`), (ctx) => handleSetAsideTap(ctx, ctx.match[1], parseInt(ctx.match[2], 10)));
+    bot.action(new RegExp(`^${setAsideButtonPrefix}([0-9a-z]+)_(\\d+)(?:_(\\d+))?$`), (ctx) =>
+      handleSetAsideTap(ctx, ctx.match[1], parseInt(ctx.match[2], 10), ctx.match[3] === undefined ? 0 : parseInt(ctx.match[3], 10)));
+    bot.action(/^qa_(\d+)_(\d+)$/, (ctx) => handleOldButtonTap(ctx, parseInt(ctx.match[1], 10), parseInt(ctx.match[2], 10)));
+    bot.action(/^reask_(\d+)$/, (ctx) => handleOldButtonTap(ctx, null, parseInt(ctx.match[1], 10)));
   }
 
   // ── the end of a conversation ──
 
   /**
    * @description The conversation ended or was replaced (`/new`, `/quit`, `/quitall`, leaving the folder, another conversation or
-   * backend): every open set-aside question ends as «not answered», its pin released, and the saved list is emptied FIRST — a late
-   * tap finds nothing. Run in the question lifecycle queue, so it orders after a set-aside in flight (the question it is about to
+   * backend): every open question ends as «not answered», its pin released, and the saved list is emptied FIRST — a late
+   * tap finds nothing. Run in the question lifecycle queue, so it orders after an ask in flight (the question it is about to
    * save is closed too, not left open for a conversation that is gone) and after an answer on its way.
    */
   function closeSetAsideQuestions(key: SessionKey): Promise<void> {
     return runQuestionLifecycleOp(key, async () => {
       const records = getSetAsideRecords(key);
       if (records.length === 0) return;
-      await getState().setSetAsideQuestions(key, []);
+      await saveRecords(key, []);
       for (const record of records) await closeSetAsideRecord(key, record, 'unanswered');
     });
   }
 
   return {
-    armQuestionSetAsideTimer,
-    clearQuestionSetAsideTimer,
-    setPendingQuestionAside,
-    setPendingQuestionAsideAtIdle,
-    answerQuestionAskedAgain,
-    checkIsSetAsideQuestionMessage,
-    answerLiveTapOnSetAsideQuestion,
+    handleQuestionAsked,
+    checkIsQuestionInWork,
     registerQuestionSetAsideCallbacks,
     answerSetAsideQuestionByReply,
     giveSetAsideAnswer,
+    showOpenQuestionsAgainWhenGone,
+    convertSavedQuestions,
+    showConvertedQuestions,
+    postUnpostedQuestions,
     closeSetAsideQuestions,
   };
 }

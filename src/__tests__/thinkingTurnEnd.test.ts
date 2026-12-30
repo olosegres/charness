@@ -94,7 +94,7 @@ describe('json-stream adapter — an ended turn ends its thinking line', () => {
   it('a question ends the thought before it, so no late frame of it lands under the question', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { adapter, session, phases } = createReasoningTurn();
-    adapter['writeQuestionSidecar'] = () => {};
+    adapter['saveWaitingQuestions'] = () => {};
     adapter.on('question', () => phases.push('question'));
     feedFrame(adapter, session, {
       type: 'control_request', request_id: 'req-ask',

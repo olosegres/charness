@@ -1,7 +1,7 @@
 /**
  * @description How `bot.ts` (which a test cannot import: its module-scope `parseEnv()` exits the process) hands a tool server's
  * requests (`connectors/telegram/commands/toolRequests.ts`) what they decide on: the message a text was written in, a voice note's
- * own one for its transcript, and the agent's question, which stands in line with them. What they decide is
+ * own one for its transcript. What they decide is
  * `toolRequestsCommand.test.ts`; the routes at process level are `openCodeV2QuestionE2e.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -36,20 +36,8 @@ test('the text of a start command says so', () => {
   assert.match(getFunctionBody('deliverStartText'), /isStartText: true/);
 });
 
-test('a question of the agent goes through the line, asked for the first time or anew', () => {
-  assert.match(getFunctionBody('handleAgentQuestion'), /\n {2}postAgentQuestionInTurn\(key, questionData\);/);
-  assert.match(botSource, /postQuestionAnew: postAgentQuestionInTurn,/);
-  assert.match(getFunctionBody('dropPendingQuestion'), /toolRequests\.handleQuestionDropped\(key\);/);
-  assert.match(getFunctionBody('handleQuestionLost'), /toolRequests\.dropHeldQuestion\(key, requestId\);/);
-});
-
-test('a stop also ends a question that stands in line, unseen', () => {
-  assert.equal(botSource.match(/if \(checkHasUnansweredQuestion\(key\)\) await retirePendingQuestion\(key\);/g)?.length, 3);
-  assert.doesNotMatch(botSource, /if \(pendingQuestions\.has\([^)]*\)+ await retirePendingQuestion/);
-});
-
 test('the saved requests are shown only after the saved questions are back', () => {
-  const restore = botSource.indexOf('      restorePendingQuestions();');
+  const restore = botSource.indexOf('      restoreOpenQuestions();');
   assert.ok(restore !== -1 && botSource.indexOf('toolRequests.showWaitingRequests()') > restore);
 });
 
@@ -65,7 +53,7 @@ test('a cleared topic gets what still waits for the person back, also when only 
   const again = /await showDeletedRequestsAgain\(key\);/g;
   assert.equal(body.match(again)?.length, 2);
   assert.match(body, /await showDeletedRequestsAgain\(key\);\n\s+return;/, 'the way out for missing rights');
-  assert.match(getFunctionBody('showDeletedRequestsAgain'), /showPendingQuestionAgainWhenGone\(key\)[\s\S]*showReAskedQuestionAgainWhenGone\(key\)[\s\S]*toolRequests\.showAgainWhenGone\(key\)[\s\S]*webSearchConsent\.showAgainWhenGone\(key\)/);
+  assert.match(getFunctionBody('showDeletedRequestsAgain'), /showOpenQuestionsAgainWhenGone\(key\)[\s\S]*toolRequests\.showAgainWhenGone\(key\)[\s\S]*webSearchConsent\.showAgainWhenGone\(key\)/);
 });
 
 test('a conversation that ends takes its requests along, whether it still ran or not', () => {
@@ -76,15 +64,13 @@ test('a conversation that ends takes its requests along, whether it still ran or
   assert.match(getFunctionBody('switchThreadAdapter').split('prev.stopSession(key)')[0], end);
   // Another conversation is picked: before it is up, whose own requests are not to be ended.
   assert.match(getFunctionBody('resumePickedSession').split('await adapter.resumeSession(')[0], end);
-  // The topic is gone: before the question's end shows what waits behind it.
-  assert.match(getFunctionBody('clearInMemoryThreadState').split('clearPendingQuestion(key)')[0], end);
+  // The topic is gone.
+  assert.match(getFunctionBody('clearInMemoryThreadState'), end);
   for (const registration of ["command('c'", "command(escapeCommandNames"]) assert.match(getCommandBody(registration), end, registration);
 });
 
-test('an answer to the agent\'s question leaves the web search question alone', () => {
+test('the web search question is asked once whether a person\'s message rejects it, and an answer to the agent\'s own question never does', () => {
   const body = getFunctionBody('deliverActivePrompt');
-  const answered = body.indexOf('await applyQuestionAnswer(');
-  assert.notEqual(answered, -1);
-  assert.ok(body.indexOf('await rejectConsent()') > answered, 'asked only of a text that answered nothing');
   assert.equal(body.match(/webSearchConsent\.rejectByMessage\(/g)?.length, 1);
+  assert.doesNotMatch(getFunctionBody('deliverLateAnswerPrompt'), /deliverActivePrompt|rejectByMessage/);
 });

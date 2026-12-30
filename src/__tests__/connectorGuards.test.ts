@@ -361,17 +361,12 @@ describe('the guards are wired where they must run', () => {
   it('the boot restore of persisted questions and retries skips an unserved conversation (R10)', () => {
     const botSource = readSource('bot.ts');
     // Each skip must come before the scan first acts on the conversation.
-    for (const [scanHeader, firstAction] of [
-      ['function restorePendingQuestions(', 'getThreadAdapter(key)'],
-    ] as const) {
-      const start = botSource.indexOf(scanHeader);
-      assert.ok(start >= 0, scanHeader);
-      const body = botSource.slice(start, botSource.indexOf('\n}\n', start));
-      const skip = body.indexOf('if (!checkIsServedConversation(key, ENV.servedPlatforms)) continue;');
-      const action = body.indexOf(firstAction);
-      assert.ok(action >= 0, `${scanHeader}: ${firstAction}`);
-      assert.ok(skip >= 0 && skip < action, `${scanHeader} acts on every conversation`);
-    }
+    const restoreQuestions = botSource.slice(botSource.indexOf('function restoreOpenQuestions('), botSource.indexOf('\n}\n', botSource.indexOf('function restoreOpenQuestions(')));
+    const questionSkip = restoreQuestions.search(/const key = getServedConversationKey\(keyString\);\n\s*if \(key === null\) continue;/);
+    const questionAction = restoreQuestions.indexOf('getThreadAdapter(key)');
+    assert.ok(questionSkip >= 0 && questionSkip < questionAction, 'the open questions\' restore acts on every conversation');
+    assert.match(botSource, /function getServedConversationKey\([^\n]*\n[^\n]*\n\s*return key !== null && checkIsServedConversation\(key, ENV\.servedPlatforms\) \? key : null;/);
+    assert.match(botSource, /await convertSavedQuestions\(getServedConversationKey\);/, 'the questions an older bot saved are read through the same filter');
     // The retries' restore is `restoreApiRetryTimers` (apiRetryKick.ts, whose own test proves a skipped record is
     // neither armed nor dropped): the bot hands it the served filter, and the module skips before it arms a timer.
     const restoreStart = botSource.indexOf('function restoreApiRetries(');

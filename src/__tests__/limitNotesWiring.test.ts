@@ -54,7 +54,6 @@ describe('L8: which callers of the forward mark their prompt a carrier of the ac
       // one that arrived in a start's window — every one through `deliverPromptByState`, which sets it from its intake) and a session post
       // (a tracker's request or update, a scheduled run, a fired check's wake — a scheduled run that rides a request has its own forward,
       // `forwardScheduledRun`, and one that opens the scheduler's request in a topic `forwardTopicSchedulerRequestRun`).
-      'cancelPendingQuestionAndForward',
       'createSessionPostDeps',
       'deliverPromptByState',
       // The plumbing that carries it from the caller to the live forward, buffered or not.
@@ -74,9 +73,8 @@ describe('L8: which callers of the forward mark their prompt a carrier of the ac
 
   it('the answer to the agent\'s own question is no carrier (a tap\'s label arrives with no request), and a person\'s free text is', () => {
     const delivery = getFunctionBody('deliverPromptByState');
-    assert.match(delivery, /\(opening\) => deliverPersonPromptAtWrite\(key, text, \{ opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, shellInput: getShellInput\(text, intake, messageContext\), isTapped, arrival \}\)/);
-    assert.match(getFunctionBody('deliverActivePrompt'), /cancelPendingQuestionAndForward\(key, adapter, text, sentAtMs, messageContext, opening, intake !== null, arrival\)/);
-    assert.match(getFunctionBody('cancelPendingQuestionAndForward'), /isAccountsNoteCarrier = false,/, 'off unless the caller says it opened a request');
+    assert.match(delivery, /\(opening\) => deliverPersonPromptAtWrite\(key, text, \{ opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isAnswerToQuestion: intake === null, shellInput: getShellInput\(text, intake, messageContext\), isTapped, arrival \}\)/);
+    assert.match(getFunctionBody('deliverLateAnswerPrompt'), /deliverPromptByState\(key, text, null, /, 'the answer opens no request');
   });
 
   it('the bookkeeping prompts — a wake-up, the answer tail, the todo reminder, the lost-work note, a wedge replay, a held prompt — never carry the flag', () => {

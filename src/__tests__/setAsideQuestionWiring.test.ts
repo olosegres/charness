@@ -1,19 +1,16 @@
 /**
- * @description The places `bot.ts` hands the set-aside questions their lifecycle — the composition root cannot be imported by a
+ * @description The places `bot.ts` hands the agent's open questions their lifecycle — the composition root cannot be imported by a
  * test (its module scope parses the environment and exits), so, like the other wiring guards, the source of the isolated functions
  * is read:
  *
- *   • a conversation that ENDED or was REPLACED closes its set-aside questions: the release of its saved ids (`/new`, `/quit`,
+ *   • every question an adapter raises goes to the one module, behind the text the agent said before it;
+ *   • a conversation that ENDED or was REPLACED closes its open questions: the release of its saved ids (`/new`, `/quit`,
  *     `/quitall`, leaving the folder), a switch to another backend or conversation, and a boot that finds it released;
- *   • one that only SLEEPS or died keeps them: the idle stop, a suspend and an unexpected exit never close them — a late answer
+ *   • one that only SLEEPS or died keeps them: the idle stop, a suspend and an unexpected exit never close them — an answer
  *     wakes the conversation;
- *   • a reply to a set-aside question's message is taken before the talker branch, so an operator and a topic member alike answer;
- *   • a waiting question's own end (`clearPendingQuestion`) never touches a set-aside one;
- *   • the buttons are registered once, beside the compaction's, disjoint from `qa_` and `reask_`;
- *   • the idle fire reaches the set-aside module through the compaction's port, and the wait a topic has is its own choice
- *     (`/question_wait`), else the instance's `settings.json` value (`questionWait`); a changed wait sets the timers again;
- *   • a question the agent asks again while its set-aside copy is open is answered by the module before anything is posted, and
- *     the module posts a question it cannot answer that way through the one function that posts a new question.
+ *   • a message of a person's own words ends no question: it stops only a turn that still stands on one after the bot told it to go on;
+ *   • a reply to a question's message is taken before the talker branch, so an operator and a topic member alike answer;
+ *   • the buttons are registered once, ahead of the compaction's: a button an older bot left (`qa_`, `reask_`) is the module's.
  * The real flows are `questionSetAsideE2e.test.ts` (the release, `/new`, a restart) and `openCodeQuestionE2e.test.ts`.
  */
 
@@ -33,18 +30,18 @@ test('the conversations that end or are replaced close their set-aside questions
 });
 
 test('a conversation that only sleeps or died keeps its set-aside questions: no stop, suspend or unexpected exit closes them', () => {
-  for (const name of ['handleAgentSuspended', 'handleAgentStopped', 'handleAgentClosed', 'clearGoneProcessFrames', 'clearPendingQuestion', 'dropPendingQuestion', 'notePersonActivity']) {
+  for (const name of ['handleAgentSuspended', 'handleAgentStopped', 'handleAgentClosed', 'clearGoneProcessFrames', 'notePersonActivity', 'deliverActivePrompt']) {
     assert.doesNotMatch(getFunctionBody(name), /closeSetAsideQuestions/, name);
   }
 });
 
-test('the boot closes the questions of a conversation that cannot be resumed, after the sessions reattached', () => {
-  const restore = getFunctionBody('restoreSetAsideQuestions');
-  assert.match(restore, /checkIsServedConversation\(\s*key\s*,\s*ENV\.servedPlatforms\s*\)/, 'a platform this instance does not serve is left alone');
-  assert.match(restore, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)/, 'one that can be resumed keeps them');
+test('the boot: what an older bot saved is converted ahead of the reattach, which raises what the agents stand on; then the questions of a conversation that cannot be resumed are closed', () => {
+  assert.match(botSource, /reattachSessions: async \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*await convertSavedQuestions\(getServedConversationKey\);[^}]*return reattachExistingSessions\(/);
+  const restore = getFunctionBody('restoreOpenQuestions');
+  assert.match(restore, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)\)\s*\{\s*postUnpostedQuestions\(key\)/, 'one that can be resumed keeps them, and one the bot died on before it was in the topic goes there');
   assert.match(restore, closeCall);
-  const afterReattach = getSourceSlice('restoreAfterReattach: () => {', 'recoverLimitEpisodesFromDisk();');
-  assert.ok(afterReattach.indexOf('restoreReAskedQuestions();') !== -1 && afterReattach.indexOf('restoreSetAsideQuestions();') > afterReattach.indexOf('restoreReAskedQuestions();'), 'the step runs in the restore that follows the reattach');
+  assert.match(restore, /showConvertedQuestions\(\)/);
+  assert.match(getSourceSlice('restoreAfterReattach: () => {', 'recoverLimitEpisodesFromDisk();'), /restoreOpenQuestions\(\);/, 'the step runs in the restore that follows the reattach');
 });
 
 test('a reply to a set-aside question\'s message is taken before the talker branch of the text handler', () => {
@@ -55,17 +52,23 @@ test('a reply to a set-aside question\'s message is taken before the talker bran
   assert.match(handler, /answerSetAsideQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*isForwarded:\s*checkIsTelegramForward\(ctx\.message\)[^}]*\},\s*speaker\.role,\s*arrival\s*\)/, 'a forward is told apart, and the role rides along');
 });
 
-test('the buttons of a set-aside question are registered once, beside the compaction\'s', () => {
+test('the buttons of a set-aside question are registered once, ahead of the compaction\'s, which answers the `reask_` ones an older bot left', () => {
   assert.equal(botSource.match(/registerQuestionSetAsideCallbacks\(bot\);/g)?.length, 1);
-  assert.ok(botSource.indexOf('registerQuestionSetAsideCallbacks(bot);') > botSource.indexOf('registerCompactionCallbacks();'));
+  assert.ok(botSource.indexOf('registerQuestionSetAsideCallbacks(bot);') < botSource.indexOf('registerCompactionCallbacks();'));
 });
 
-test('a late answer is delivered without the free-text route of a waiting question: it cancels none and aborts no turn', () => {
+test('an answer is delivered past the route of a person\'s own words: it stops no turn', () => {
   const late = getFunctionBody('deliverLateAnswerPrompt');
   assert.match(late, /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*null\s*,\s*undefined\s*,\s*undefined\s*,\s*isTapped\s*,\s*arrival\s*\)/, 'no request opened for it, and no message context: a member\'s attribution travels inside the answer');
-  assert.doesNotMatch(late, /cancelPendingQuestionAndForward|checkIsWedgedOnQuestion|pendingQuestions/);
-  assert.doesNotMatch(getFunctionBody('deliverPromptByState'), /cancelPendingQuestionAndForward|checkIsWedgedOnQuestion/);
-  assert.doesNotMatch(getFunctionBody('deliverPersonPromptAtWrite'), /cancelPendingQuestionAndForward|checkIsWedgedOnQuestion|pendingQuestions/);
+  for (const name of ['deliverLateAnswerPrompt', 'deliverPromptByState', 'deliverPersonPromptAtWrite']) assert.doesNotMatch(getFunctionBody(name), /checkIsStuckOnQuestion|SIGINT/, name);
+});
+
+test('a person\'s own words stop a turn only when the agent stands on a question the bot is not about to tell it to leave', () => {
+  const active = getFunctionBody('deliverActivePrompt');
+  assert.match(active, /else if \(requestOutcome !== 'kept' && await checkIsStuckOnQuestion\(key, adapter\)\) \{/);
+  assert.doesNotMatch(active, /rejectQuestion|closeSetAsideQuestions/, 'the question in the topic stays open');
+  const stuck = getFunctionBody('checkIsStuckOnQuestion');
+  assert.equal(stuck.match(/checkIsQuestionInWork\(key\)/g)?.length, 2, 'asked again after the server was read');
 });
 
 test('a late answer cancels an armed usage-limit wait first, like typed text — before anything is written to the session', () => {
@@ -104,47 +107,17 @@ test('a backend switch closes the set-aside questions only when the operator cho
   assert.doesNotMatch(getFunctionBody('executeBackendSwitch'), /isConversationKept/, 'the operator\'s manual switch ends the conversation it leaves');
 });
 
-test('a reply to a message other than the question that waits is no pick for it, but its words still cancel the waiting question; the reply target is the genuine one', () => {
-  const active = getFunctionBody('deliverActivePrompt');
-  assert.match(active, /isReplyToAnotherMessage\s*=\s*replyToMessageId\s*!=\s*null\s*&&\s*replyToMessageId\s*!==\s*pending\.messageId\s*&&\s*replyToMessageId\s*!==\s*pending\.originalMessageId/);
-  assert.match(active, /route\.kind\s*===\s*'answer'\s*&&\s*!isForwarded\s*&&\s*!isReplyToAnotherMessage/, 'only the pick is refused');
-  assert.ok(active.indexOf('cancelPendingQuestionAndForward(') > active.indexOf("route.kind === 'answer'"), 'the cancel stays after the pick');
-  assert.doesNotMatch(active.slice(active.indexOf('isReplyToAnotherMessage'), active.indexOf('cancelPendingQuestionAndForward(')), /deliverPromptByState/, 'a reply elsewhere does not skip the cancel');
-  const handler = getSourceSlice("bot.on(message('text'), async (ctx) => {", "//  Voice message handler");
-  assert.equal(handler.match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\),\s*arrival\s*\}\)/g)?.length, 2, 'the operator\'s two routes read the genuine reply target');
-  assert.equal(getFunctionBody('deliverTalkerText').match(/deliverActivePrompt\([^;]*\{\s*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\),\s*message:\s*getPersonMessage\(ctx\.message\),\s*arrival\s*\}\)/g)?.length, 2, 'and a topic member\'s');
-  assert.match(handler, /answerSetAsideQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)[^}]*\}/, 'the late-answer route reads the same value');
-  assert.doesNotMatch(botSource, /reply_to_message\??\.message_id/, 'no route reads the raw reply: «post in this topic» is no reply');
-});
-
-test('the idle fire sets a waiting question aside through the module, and the wait it reads is the topic\'s own choice, else the instance setting', () => {
-  assert.match(botSource, /setQuestionAsideAtIdle:\s*\(key\)\s*=>\s*setPendingQuestionAsideAtIdle\(key\)/, 'the compaction port is the module\'s idle entry');
-  assert.match(botSource, /getQuestionWaitChoice:\s*\(key\)\s*=>\s*resolveQuestionWait\(state\.getQuestionWaitOverride\(key\),\s*readInstanceQuestionWait\(\)\s*\?\?\s*undefined\)/, 'the topic\'s choice wins over the instance value of settings.json');
-  assert.match(botSource, /readInstanceQuestionWait\s*=\s*createQuestionWaitSettingsReader\(\(\)\s*=>\s*getInstanceSettingsPath\(\)/);
-});
-
-test('/question_wait is a registered, listed command wired to the one reader of the instance value, and a changed wait sets the waiting questions\' timers again', () => {
-  assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWait,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),(?:\s*\/\/[^\n]*)*\s*noteQuestionWaitChanged:\s*\(key\)\s*=>\s*rearmQuestionSetAsideTimers\(key\)/, 'the module reads the same instance value the timers do');
+test('/question_wait is a registered, listed command wired to the one reader of the instance value', () => {
+  assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWait,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),(?:\s*\/\/[^\n]*)*\s*noteQuestionWaitChanged:\s*\(\)\s*=>\s*rearmQuestionSetAsideTimers\(\)/, 'a changed wait sets the timers of the tool requests again');
   assert.equal(botSource.match(/registerQuestionWaitCommands\(\);/g)?.length, 1);
   assert.equal(botSource.match(/registerQuestionWaitCallbacks\(\);/g)?.length, 1);
   assert.match(botSource, /const botCommands = new Set\([^;]*'question_wait'/s, 'a stray /question_wait is never forwarded to the agent as text');
   assert.match(botSource, /\{ command: 'question_wait', description: /, 'and it is in the menu');
-  const rearm = getFunctionBody('rearmQuestionSetAsideTimers');
-  assert.match(rearm, /armQuestionSetAsideTimer\(key\)/, 'one conversation\'s timer');
-  assert.match(rearm, /pendingQuestions\.keys\(\)[^]*armQuestionSetAsideTimer\(pendingKey\)/, 'and, when the instance value changed, every waiting one');
 });
 
-test('a question the agent asks again is taken over by the set-aside module before anything is posted, and a question it cannot take is posted by the one posting function', () => {
+test('every question an adapter raises goes to the module, once what the agent said before it is settled', () => {
   const handler = getFunctionBody('handleAgentQuestion');
-  const persistedCheckAt = handler.indexOf('persistedQuestion.data.requestId === questionData.requestId');
-  const askedAgainAt = handler.indexOf('answerQuestionAskedAgain(key, questionData)');
-  const postAt = handler.indexOf('postAgentQuestionInTurn(key, questionData)');
-  assert.ok(persistedCheckAt !== -1 && askedAgainAt > persistedCheckAt, 'after the restart-idempotence check');
-  assert.ok(postAt > askedAgainAt, 'and before the question is posted');
-  assert.match(handler, /if \(answerQuestionAskedAgain\(key, questionData\)\) return;/, 'a question taken over is not posted');
-  assert.match(botSource, /postQuestionAnew:\s*postAgentQuestionInTurn\b/, 'the module hands a question it cannot answer back to the function that posts one');
-  assert.match(getFunctionBody('postAgentQuestionInTurn'), /if \(!toolRequests\.holdQuestion\(key, questionData\)\) postAgentQuestion\(key, questionData\);/, 'at once, unless a tool server\'s request is on screen');
-  const posting = getFunctionBody('postAgentQuestion');
-  for (const step of ['closeReAskedQuestion(key)', 'setPendingQuestion(key,', 'armQuestionSetAsideTimer(key)', 'postPendingQuestionAt(key)']) assert.ok(posting.includes(step), `a new question still ${step}`);
-  assert.doesNotMatch(posting, /answerQuestionAskedAgain/, 'the posting function never takes a question over: the module posts through it');
+  assert.ok(handler.indexOf('answeredPhraseFilter.settle(key)') !== -1 && handler.indexOf('answeredPhraseFilter.settle(key)') < handler.indexOf('handleQuestionAsked(key, questionData)'));
+  assert.equal(botSource.match(/handleQuestionAsked\(/g)?.length, 1);
+  assert.doesNotMatch(botSource, /buildPendingQuestionKeyboard|`qa_/, 'no other question is posted');
 });

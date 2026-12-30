@@ -58,7 +58,7 @@ more; an older board's `lim_rem` button still opens the picker.
 - **A turn start (`forwardPromptToLiveAgent`).** The note is the LAST block of the ONE prompt text the forward writes, after the todo
   lines — never a write of its own (`noteText.ts`: `appendLimitNote` / `stripLimitNote`). Only a prompt its caller marked
   `isAccountsNoteCarrier`, never a slash command, only on Claude json-stream / per-turn and OpenCode (`checkIsAccountsNoteCarried`).
-  The carriers are exactly: a person's message that opened a request (text, voice, free text that cancels a question, a file, an
+  The carriers are exactly: a person's message that opened a request (text, voice, a file, an
   album, `/schedule`, the one buffered behind a start — the answer to the agent's own question opens none, so it is no carrier) and a
   session post (a tracker's request or update, a scheduled run, a fired check's wake). Every other prompt — the retry nudge, the
   hand-over, a wedge replay, a request wake-up, the todo reminder, the lost-work note, a compaction — leaves the flag off

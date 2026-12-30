@@ -8,7 +8,7 @@
  *   boot → the topic is bound → `/claude`
  *   → a prompt whose turn narrates, then asks: the narration stands in the topic, whole and not deleted, ABOVE the question
  *     (on the topic's default thinking display, which shows thinking only as a placeholder it deletes)
- *   → a tap on an option: the agent got the answer, the narration is still there
+ *   → a tap on an option: the agent gets the answer as a prompt, the narration is still there
  *
  * Nothing leaves the machine: the Bot API is on loopback and the agent is a fake. Everything the test starts is stopped in `after`.
  */
@@ -23,11 +23,9 @@ import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegr
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   fakeAskQuestion,
-  fakeAskToolName,
   fakeClaudeLogFileNames,
   fakeNarrateToken,
   fakeNarrationText,
-  type FakeClaudeToolCall,
 } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
@@ -79,9 +77,9 @@ function removeInstanceSync(): void {
   removeIsolatedInstanceSync(layout, charness);
 }
 
-/** The answers the fake's `AskUserQuestion` got, in order. */
+/** The answers the agent got to its question, in order: each is a prompt of the bot's. */
 function getGivenAnswers(): string[] {
-  return readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).filter((call) => call.tool === fakeAskToolName).map((call) => call.outcome);
+  return readJsonLines<{ text: string }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text).filter((text) => text.includes('[Answer to your question asked '));
 }
 
 /** The topic's messages that carry the narration and are still there. */
@@ -136,7 +134,7 @@ describe('the agent\'s narration before a question reaches the topic (process le
     const question = await waitingTopic.waitForMessage('the question', (message) =>
       message.message_id > sentMessageId
       && message.text.includes(fakeAskQuestion.question)
-      && waitingTopic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
+      && waitingTopic.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')));
 
     // The narration is landed before the question is posted; on failure the topic's messages show what stood there instead.
     await getCharness().waitFor('the narration to stand in the topic', replyTimeoutMs, () => listNarrationMessages().length > 0).catch((error: unknown) => {
@@ -147,7 +145,7 @@ describe('the agent\'s narration before a question reaches the topic (process le
     assert.ok(narration, 'the narration is in the topic');
     assert.ok(narration.message_id < question.message_id, `the narration (${narration.message_id}) stands above the question (${question.message_id})`);
 
-    const optionData = waitingTopic.getKeyboardData(question).flat().find((data) => data.startsWith('qa_'));
+    const optionData = waitingTopic.getKeyboardData(question).flat().find((data) => data.startsWith('qs_'));
     assert.ok(optionData, 'the question has an option button');
     const answersBefore = getGivenAnswers().length;
     fakeTelegram.pushCallback(question.message_id, optionData);

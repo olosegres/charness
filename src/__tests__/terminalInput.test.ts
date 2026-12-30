@@ -35,7 +35,7 @@ const agentName = 'claude-json-stream' as typeof terminalAdapterName;
 const albumPaths = ['/home/user/.charness/files/167/a.jpg', '/home/user/.charness/files/167/b.jpg'];
 
 const botFunctionNames = [
-  'albumCollector', 'cancelPendingQuestionAndForward', 'checkIsArrivalRoutedAtWrite', 'checkIsPersonPromptRefused', 'createPersonBufferedSettle', 'deliverActivePrompt',
+  'albumCollector', 'checkIsArrivalRoutedAtWrite', 'checkIsPersonPromptRefused', 'checkIsStuckOnQuestion', 'createPersonBufferedSettle', 'deliverActivePrompt',
   'deliverPersonPromptAtWrite', 'deliverPersonPromptInRequest', 'deliverPromptByState', 'deliverPromptDuringStartup', 'deliverPromptOrBuffer', 'forwardPromptToAgent',
   'forwardPromptToLiveAgent', 'handleSingleFile', 'noTopicRequest', 'openTopicRequest', 'personPromptsEndedInDelivery', 'personPromptsInDelivery',
   'processVoiceJob', 'promptDeliveryDeps', 'replayBufferedPrompts', 'reportDroppedPersonPrompt', 'personDropsBeingTold', 'typeIntoShell',
@@ -101,17 +101,16 @@ function createWorld() {
     limitHeldPrompts: { releaseAll: () => { const text = held.text; held.text = null; return text; }, releaseWithForward: (_key: SessionKey, body: string) => (held.text === null ? body : `${body}\n\n${held.text}`), holdPrompt: () => false },
     lastForwardedPrompt: new Map<string, string>(),
     lastWakeNotes: new Map<string, unknown>(),
-    pendingQuestions: new Map<string, unknown>(),
     topicsStuckUntilNextTurn: new Set<string>(),
     getThreadMessageState: () => ({}),
     checkIsMidTurnAnswerWatched: () => false,
     checkIsRequestBackend: () => false,
     getLimitNotes: () => ({ noteTurnStart: () => {} }),
-    // No command ends the conversation, no question waits.
+    // No command ends the conversation, the agent stands on no question.
     conversationEndings: { checkIsEnding: () => false, checkIsRefusingMessages: () => false },
     taskPause: null,
     requestWakeUpEngine: null,
-    answerReAskedQuestionByNumber: async () => false,
+    checkIsQuestionInWork: () => false,
     answerSetAsideQuestionByReply: async () => false,
     claimReminderTextCapture: () => null,
     toolRequests: { handleRequestText: async () => 'none' },
@@ -363,11 +362,11 @@ describe('a message goes where the topic pointed when it came: to the shell or t
     assert.deepEqual(world.told, ['agent.queued_prompt_dropped_by_command']);
   });
 
-  it('what was said to the shell answers no question of the agent that took the topic over, and closes none', async () => {
+  it('what was said to the shell answers no request of the agent that took the topic over, and ends no turn of it', async () => {
     const world = createWorld();
     world.adapter.name = agentName;
     const acted: string[] = [];
-    world.scope.answerReAskedQuestionByNumber = async () => { acted.push('answered'); return true; };
+    Object.assign(world.adapter, { checkIsWedgedOnQuestion: async () => { acted.push('asked whether it stands on a question'); return true; } });
     world.scope.toolRequests = { handleRequestText: async () => { acted.push('handled'); return 'consumed'; } };
     await world.bot.deliverActivePrompt(key, world.adapter, '1', { source: 'voice', requesterId: '1' }, 0, undefined, { arrival: world.arrival });
     assert.deepEqual(acted, []);

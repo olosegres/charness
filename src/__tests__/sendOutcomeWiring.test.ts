@@ -128,11 +128,10 @@ test('a sub-agent line that is closed while it waits for its turn is taken back,
 });
 
 test('the question goes out as a message of an answer does, tried again only after a post that failed', () => {
-  // The send itself is `sendQuestionMessage`, which the first post, the next question of a call and a late answer's next question share.
-  assert.match(getFunctionBody('sendQuestionMessage'), /const \{ html, plain \} = buildQuestionTexts\(question\);\n\s*return replyChunkWithFallback\(key, html, plain, \{ replyMarkup: keyboard \}\);/);
-  const post = getFunctionBody('postPendingQuestionAt');
-  assert.match(post, /await sendQuestionMessage\(/, 'the post goes through it');
-  assert.equal(post.includes('await replyToThread('), false, 'and has no send of its own that cannot tell an unknown outcome from a failure');
+  // The one send of a question (a new one, the next of a call, one shown again), which tells «it may be there» from «it is not».
+  const send = getFunctionBody('sendQuestionMessage');
+  assert.match(send, /const \{ html, plain \} = buildQuestionTexts\(question\);\n\s*const outcome = await replyChunkDetailed\(key, html, plain, \{ replyMarkup: keyboard \}\);/);
+  assert.match(send, /kind: outcome\.kind === 'unknown' \|\| outcome\.isPossiblyLanded === true \? 'unknown' : 'failed'/);
 });
 
 test('the logged-out and limit-resumed notices go through the one-notice slot', () => {

@@ -33,7 +33,7 @@ import { createCommandHarness } from './commandModuleHarness';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { buildJsonStreamTmuxSessionName, buildWrapperScript, getJsonStreamSessionPaths, resolveJsonStreamSessionDir } from '../utils/jsonStreamHost';
-import type { JsonStreamTailOffset, TurnEndedEvent } from '../types';
+import type { JsonStreamTailOffset, OpenCodePendingQuestion, TurnEndedEvent } from '../types';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 
 const key: SessionKey = makeTelegramKey(-100999781, 81);
@@ -186,6 +186,30 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     assert.equal(await checkSettlesSoon(replayed), true, 'the replay is read once released');
     assert.deepEqual(errors.map((error) => [error.kind, error.isReplayed === true]), [['usageLimit', true]], 'the limit error, read after the release, as a replayed one');
     assert.ok(outputs.some((text) => text.includes('replayed text')), 'the downtime text is delivered too');
+  });
+
+  it('a question the process still stands on is raised at the adopt, and the word to go on is written to it (TGC-180)', async () => {
+    const paths = getJsonStreamSessionPaths(resolveJsonStreamSessionDir(dataDir, key));
+    fs.mkdirSync(paths.dir, { recursive: true });
+    const questions = [{ question: 'Which one?', options: [{ label: 'A' }, { label: 'B' }] }];
+    // As the version before saved it: one question, bare. Its line lies before the saved offset, so the replay never brings it.
+    fs.writeFileSync(paths.questionFile, JSON.stringify({ requestId: 'req_waiting', toolUseId: 'toolu_waiting', rawInput: { questions }, questions }));
+    const adapter = new ClaudeJsonStreamAdapter();
+    const raised: string[] = [];
+    adapter.on('question', (_key: SessionKey, question: OpenCodePendingQuestion) => raised.push(question.requestId));
+
+    const session = await adoptLiveProcess(adapter, '', { sessionId: claudeSessionId, offsetBytes: 0 });
+
+    assert.deepEqual(raised, ['req_waiting']);
+    assert.equal(session.isBusy, true, 'its turn is not over');
+    const isWritten = new Promise<boolean>((resolve) => {
+      assert.equal(adapter.setQuestionAside(key, 'req_waiting', 'go on', [null], resolve), true);
+    });
+    assert.equal(await isWritten, true);
+    assert.equal(fs.existsSync(paths.questionFile), false);
+    const frame = Buffer.alloc(4096);
+    const frameLength = fs.readSync(openFds[openFds.length - 1], frame);
+    assert.ok(frame.toString('utf8', 0, frameLength).includes('"message":"go on"'), 'the process reads it');
   });
 
   it('a process launched without a model of its own still names the model it answered with after a restart (TGC-71)', async () => {

@@ -14,13 +14,12 @@
  *     none" gate the plan (S4) calls for — the abandon/teardown callers just
  *     invoke it, so this method is where the fire/no-fire decision actually lives.
  *
- *  2. The bot-side WIRING (S2 + S3): `cancelPendingQuestionAndForward` (abandon-
- *     by-prompt, S2) and the three teardown initiators (`releaseThreadSession` =
- *     /new, the `/quit` command, `unbindThread` = leaving the folder, all S3) must
- *     call `rejectQuestion` while the session is still active, before the session
+ *  2. The bot-side WIRING (S3): the three teardown initiators
+ *     (`releaseThreadSession` = /new, the `/quit` command, `unbindThread` =
+ *     leaving the folder) and `/esc` (S4) must call `rejectQuestion` while the
+ *     session is still active, before the session or its turn
  *     is stopped/released. These live in the side-effecting `bot.ts` entrypoint
- *     (Telegram + I/O deps), so — exactly like `voiceQuestionCancelWiring.test.ts`
- *     — the seam is locked with a source-scan of the isolated function bodies
+ *     (Telegram + I/O deps), so the seam is locked with a source-scan of the isolated function bodies
  *     rather than by booting the whole bot. The live server round-trip is already
  *     proven (the two zombie questions were rejected → `GET /question` empty, no
  *     nudge), so this guards the wiring, not the HTTP.
@@ -150,26 +149,12 @@ function sliceBody(startMarker: string): string {
 
 const rejectCallRe = /\.rejectQuestion\?\.\(\s*(?:key|bKey)\s*\)/;
 
-test('S2: cancelPendingQuestionAndForward rejects the question before the SIGINT', () => {
-  const body = sliceBody('async function cancelPendingQuestionAndForward');
-  assert.match(body, rejectCallRe, 'abandon-by-prompt must reject the question server-side');
-  // Order matters: reject while the session is still live, before the SIGINT
-  // kills the turn.
-  const rejectIdx = body.search(rejectCallRe);
-  const sigintIdx = body.indexOf("sendSignal(key, 'SIGINT')");
-  assert.notEqual(sigintIdx, -1, 'the SIGINT must still be present');
-  assert.ok(rejectIdx < sigintIdx, 'reject must run BEFORE the SIGINT');
-});
-
-test('S4: the /esc command closes the question and stops the turn BEFORE it waits for the Telegram edit of the question\'s buttons', () => {
+test('S4: the /esc command closes the question on the agent before it stops the turn, and leaves it open in the topic', () => {
   const body = sliceBody('command(escapeCommandNames');
   const rejectIdx = body.search(rejectCallRe);
   const escapeIdx = body.indexOf('adapter.sendEscape(key)');
-  const retireIdx = body.indexOf('retirePendingQuestion(key)');
-  assert.ok(rejectIdx !== -1 && escapeIdx !== -1 && retireIdx !== -1, '/esc must reject, interrupt and retire the buttons');
-  // The retire is an edit through the global send pacer (seconds on a busy instance): nothing the agent needs waits for it.
-  assert.ok(rejectIdx < escapeIdx, 'reject must run BEFORE the interrupt (the deny / the server reject reaches the agent first)');
-  assert.ok(escapeIdx < retireIdx, 'the interrupt must run BEFORE the awaited retire of the question\'s buttons');
+  assert.ok(rejectIdx !== -1 && escapeIdx !== -1 && rejectIdx < escapeIdx, 'reject must run BEFORE the interrupt (the deny / the server reject reaches the agent first)');
+  assert.doesNotMatch(body, /closeSetAsideQuestions/);
 });
 
 test('S3: releaseThreadSession (/new) rejects before stopping the adapters', () => {

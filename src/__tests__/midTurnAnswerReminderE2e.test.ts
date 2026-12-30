@@ -16,6 +16,7 @@
  *     line, the answer and the turn's other text, never the phrase (the bot's log says it hid it); no reminder
  *   → only in a thinking block and a tool call (the live incident): the bot continues the conversation with ONE reminder line; the
  *     agent answers that reminder hidden again, and no second reminder follows after that silent reminder turn
+ *   → the answer to the agent's own question, taken in by a running turn and answered in text only: no reminder
  *
  * And the turns of the topic whose text goes on after a tool call (`getFakeTurnStepsToken`), every message of the topic in order:
  *
@@ -114,9 +115,14 @@ function removeInstanceSync(): void {
 
 interface PromptRecord { text: string }
 
+/** Every prompt the agent was written. */
+function listPrompts(): string[] {
+  return readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text);
+}
+
 /** The reminder lines the agent was written, in either wording. */
 function listReminderPrompts(): string[] {
-  return readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text).filter(checkIsMidTurnReminder);
+  return listPrompts().filter(checkIsMidTurnReminder);
 }
 
 function countReminderPrompts(): number {
@@ -381,13 +387,17 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
   /** The question a turn put, with its buttons. */
   function waitForQuestion(afterMessageId: number): Promise<FakeTelegramMessage> {
     return topic.waitForMessage('the question', (message) =>
-      message.message_id > afterMessageId && message.text.includes(fakeAskQuestion.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
+      message.message_id > afterMessageId && message.text.includes(fakeAskQuestion.question) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')));
   }
 
-  function answerQuestion(question: FakeTelegramMessage): void {
-    const optionData = topic.getKeyboardData(question).flat().find((data) => data.startsWith('qa_'));
+  /** Tap the question's first option; resolves once the agent got the answer. */
+  async function answerQuestion(question: FakeTelegramMessage): Promise<void> {
+    const optionData = topic.getKeyboardData(question).flat().find((data) => data.startsWith('qs_'));
     assert.ok(optionData, 'the question has an option button');
+    const countAnswers = () => listPrompts().filter((text) => text.includes('[Answer to your question asked ')).length;
+    const answersBefore = countAnswers();
     fakeTelegram.pushCallback(question.message_id, optionData);
+    await getCharness().waitFor('the answer to reach the agent', replyTimeoutMs, () => countAnswers() > answersBefore);
   }
 
   it(`the «${toolLine}» line of a turn that says nothing after its tool goes when the turn ends`, async () => {
@@ -405,8 +415,24 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     await new Promise<void>((resolve) => setTimeout(resolve, textPartsGapMs));
     await topic.sendAndAwaitReply('/whoami', operator.id.toString());
     assert.deepEqual(topic.listMessages().filter((message) => message.message_id > question.message_id && message.text === thinkingLine).map((message) => message.message_id), []);
-    answerQuestion(question);
     await waitForTurnEnd('STEP-11', endedTurnsBefore);
+    await answerQuestion(question);
+  });
+
+  it('the answer to the agent\'s question, taken in by a running turn that answers it in text only: no reminder', async () => {
+    const remindersBefore = countReminderPrompts();
+    const newestBefore = Math.max(...topic.listMessages().map((message) => message.message_id));
+    const askedTurnsBefore = startStepsTurn('STEP-20', [{ ask: true }]);
+    const question = await waitForQuestion(newestBefore);
+    await waitForTurnEnd('STEP-20', askedTurnsBefore);
+
+    const endedTurnsBefore = countEndedTurns();
+    fakeTelegram.pushOperatorMessage(threadId, `MID-15 ${fakeMidTurnHoldToken} a long task`);
+    await topic.waitForMessage('the MID-15 turn to work', (message) => message.text.includes('Working on MID-15.'));
+    await answerQuestion(question);
+    await waitForTurnEnd('MID-15', endedTurnsBefore);
+    await sendPlainMessageAfterTurn('PLAIN-8');
+    assert.equal(countReminderPrompts(), remindersBefore, 'the person asked nothing: nothing is owed');
   });
 
   it('what the settings keep stays: the «thought for» line above a question, and it and the output of a tool after the turn', async () => {
@@ -416,10 +442,10 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     const question = await waitForQuestion(settingsReply.message_id);
     const thoughtLine = await topic.waitForMessage('the «thought for» line', (message) => thoughtForLineRe.test(message.text));
     assert.ok(thoughtLine.message_id > settingsReply.message_id && thoughtLine.message_id < question.message_id, 'the thought stands above the question');
-    answerQuestion(question);
     await topic.waitForMessage('the tool line', (message) => message.text === toolLine);
     await waitForTurnEnd('STEP-12', endedTurnsBefore);
     await topic.waitForNoMessage('the tool line to go', (message) => message.text === toolLine);
+    await answerQuestion(question);
     const nextReply = await topic.sendAndAwaitReply('STEP-129 a plain message', 'Working on STEP-129.');
     const turnMessages = topic.listMessages().filter((message) => message.message_id > question.message_id && message.message_id < nextReply.message_id);
     assert.ok(topic.listMessages().some((message) => message.message_id === thoughtLine.message_id), 'the thought is still there');

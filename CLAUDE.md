@@ -58,6 +58,9 @@ per-backend controls are optional methods the bot checks before calling.
   (a notification, no sound). So a pending interactive question is PINNED (`pinThreadQuestion` /
   `unpinThreadQuestion`, unpinned on resolve) — exactly one notification per question, re-pins are silent.
   Design any "the user must notice this" signal the same way.
+- **An agent never waits on its question.** Asking makes an OPEN question at once (`state.json` `setAsideQuestions`, `commands/questionSetAside.ts`): one message with
+  buttons and a pin, and the agent's call returns «go on». The answer comes later as a message of its own (`deliverLateAnswerPrompt`). Nothing may treat an open question as a
+  blocked or busy agent. Only a tool server's request (OpenCode 2) and the tmux Claude's own question block.
 - **One topic ↔ one project folder ↔ one agent session; the bind is mandatory.** The folder is a subfolder
   of `WORK_ROOT` (unset → the launch `$PWD`) or that root itself (stored `.`); an unbound topic refuses every
   agent-facing action. General needs no `/bind`: without a stored folder it has the root (`getTopicFolder`), stored at
@@ -68,9 +71,9 @@ per-backend controls are optional methods the bot checks before calling.
   `isTalkerAllowed` flag opens `/esc` (+ aliases), `/status`, `/whoami`, `/help` (pinned by a test). A talker's text takes ONE early branch
   (`handleTalkerText`: no armed input step, no folder picker, no raw shell); their words reach the agent under an author mark,
   with line-leading `[` escaped so they can never pass for the bot's own headers (`utils/authorMark.ts`). Foreign words — forwarded or a
-  talker's — are content, never control (`checkIsForeignWords`), except answering the agent's question (a button, a bare number, or — for a question
-  the bot set aside — a reply to its message that is an option number or an option's own label; a talker's other reply words are an ordinary prompt,
-  never the answer), and that answer says who chose it (`getAnswerWithAttribution`; a re-asked question's label arrives under the author mark). A talker can make
+  talker's — are content, never control (`checkIsForeignWords`), except answering the agent's question (a button, or a reply to its message that is an
+  option number or an option's own label; a talker's other reply words are an ordinary prompt, never the answer), and that answer says who chose it
+  (`getAnswerWithAttribution`). A talker can make
   the agent run anything in that topic's folder: adding one is trusting them with the bot's OS account.
 - **Per-thread isolation.** Routing, sessions, prefs and history key on `SessionKey` `{platform, space,
   thread}`; each connector owns its serialisation (Telegram: the frozen `"<chatId>:<threadId>"`, which also

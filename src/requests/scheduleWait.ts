@@ -1,5 +1,6 @@
 import { checkIsReminderSchedule } from '../scheduler/deliveryKind';
 import type { ScheduleRecord } from '../scheduler/types';
+import type { SetAsideQuestionRecord } from '../types';
 import type { OpenRequestState } from './types';
 import { getQueueRequestKind } from '../trackers/projectBalance';
 
@@ -17,6 +18,9 @@ import { getQueueRequestKind } from '../trackers/projectBalance';
  *               as waiting (the agent that handled the wake is not silent; any other turn reads it as `none`); between turns a
  *               failing check nobody handled (the agent died in the wake) must not hold the request forever, so it does not count there
  *
+ * An open question the agent asked under the request (`SetAsideQuestionRecord.openRequestId`) reads as `watching` too: the requester has
+ * it, and their answer goes on with the request.
+ *
  * Platform-neutral: a Telegram topic in a view with requests gets the same reading from the jobs its agent armed.
  *
  * A reading never decides alone: between turns it holds a request only while the request owes nobody an answer
@@ -25,17 +29,27 @@ import { getQueueRequestKind } from '../trackers/projectBalance';
  */
 export type RequestScheduleWait = 'none' | 'armed' | 'watching';
 
+/** Whether what carries `requestId` belongs to `request`: to it, or to a request it replaced. */
+function checkIsOfRequest(requestId: string | undefined, request: Pick<OpenRequestState, 'id' | 'supersededRequestIds'>): boolean {
+  if (requestId === undefined) return false;
+  return requestId === request.id || (request.supersededRequestIds ?? []).includes(requestId);
+}
+
 /** @description Whether `job` was armed under `request`: under it, or under a request it replaced. */
 export function checkIsJobArmedUnderRequest(job: Pick<ScheduleRecord, 'requestId'>, request: Pick<OpenRequestState, 'id' | 'supersededRequestIds'>): boolean {
-  if (job.requestId === undefined) return false;
-  return job.requestId === request.id || (request.supersededRequestIds ?? []).includes(job.requestId);
+  return checkIsOfRequest(job.requestId, request);
 }
 
 /**
  * @description The reading of `request` over its conversation's jobs (`jobs` need not be filtered: every job of the
- * conversation may be passed).
+ * conversation may be passed) and the agent's questions that are open in it.
  */
-export function getRequestScheduleWait(jobs: readonly ScheduleRecord[], request: Pick<OpenRequestState, 'id' | 'supersededRequestIds'>): RequestScheduleWait {
+export function getRequestScheduleWait(
+  jobs: readonly ScheduleRecord[],
+  request: Pick<OpenRequestState, 'id' | 'supersededRequestIds'>,
+  openQuestions: readonly Pick<SetAsideQuestionRecord, 'openRequestId'>[] = [],
+): RequestScheduleWait {
+  if (openQuestions.some((question) => checkIsOfRequest(question.openRequestId, request))) return 'watching';
   let wait: RequestScheduleWait = 'none';
   for (const job of jobs) {
     if (checkIsReminderSchedule(job) || job.isPaused === true || !checkIsJobArmedUnderRequest(job, request)) continue;

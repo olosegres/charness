@@ -288,6 +288,8 @@ export interface OpenCodePendingQuestion {
    * `?directory=` — see `buildDirectoryScopedPath` in `openCodeAdapter.ts`.
    */
   directory?: string;
+  /** A sub-agent asks it: the answer reaches the main agent, which is told whose question it was. */
+  isSubagent?: boolean;
 }
 
 /**
@@ -357,7 +359,7 @@ export interface ReAskedQuestionRecord {
 }
 
 /**
- * @description A question the agent asked that nobody answered within the question wait: the bot told the agent to go on
+ * @description An OPEN QUESTION: the agent asked it, the bot told the agent at once to go on
  * without it (`utils/questionWaitPlan.ts`) and keeps the question open in the topic — its message, buttons and pin — so an
  * answer given later still reaches the agent, as a new message. Plain serialisable data, kept in `state.json`.
  */
@@ -370,8 +372,13 @@ export interface SetAsideQuestionRecord {
    * (`checkIsSetAsideRecordMessage`).
    */
   id: string;
-  /** The Telegram message that shows the question (its buttons, its pin); `null` when its post never landed. */
+  /** The Telegram message that shows the question (its buttons, its pin); `null` until its post is confirmed. */
   messageId: number | null;
+  /**
+   * With `messageId: null`: the post ended without an answer of Telegram's, so the question MAY be in the topic — it is never posted
+   * again, and the first tap on it tells which message it is. Without the flag nobody posted it yet (the bot died on the way).
+   */
+  isPostUnconfirmed?: boolean;
   /**
    * The message the question was FIRST asked in, when a re-post put a copy at the bottom (`PendingQuestionState.originalMessageId`):
    * the copy is `messageId`, the original stays up with «asked again below». A reply to either answers the record. Absent when the
@@ -379,18 +386,22 @@ export interface SetAsideQuestionRecord {
    */
   originalMessageId?: number | null;
   questions: OpenCodeQuestion[];
-  /** One slot per question (same order as `questions`): the answer given before the wait ended, `null` while it is still open. */
+  /** One slot per question (same order as `questions`): the answer given, `null` while it is still open. */
   answers: (string[] | null)[];
   /**
-   * The index of the first question that was still open when the agent was told to go on: the questions from it on are answered
-   * LATE (the ones before it went to the agent with the set-aside text). Their answers are collected here, one at a time, and the
-   * agent gets them in one late-answer message once the last is in.
+   * The index of the first question whose answer the agent does not have: 0, but for a question an older version of the bot asked,
+   * whose first answers went to the agent with its call's result. The answers from it on are collected here, one at a time, and the
+   * agent gets them in one message once the last is in.
    */
   lateFromIndex: number;
   /** When the question was first asked, epoch ms. */
   askedAt: number;
-  /** When the agent was told to go on without it, epoch ms. */
+  /** When it became an open question, epoch ms: `askedAt`, but for one an older version asked. An older version cannot read a record without it. */
   setAsideAt: number;
+  /** A sub-agent of the conversation asked it: its answer goes to the main agent. */
+  isSubagent?: boolean;
+  /** The open request the agent worked on when it asked: that request is not chased while the question is open (`requests/scheduleWait.ts`). */
+  openRequestId?: string;
 }
 
 /**
@@ -982,7 +993,6 @@ export interface ClaudeAccountChange {
  * - 'statusWithdrawn' (key: SessionKey) — OpenCode, both versions; the last status line no longer holds (a send tool's «❌» once a send delivered), so the bot takes it away
  * - 'question' (key: SessionKey, question: { requestId: string, questions: QuestionInfo[] }) — interactive question for user
  * - 'questionGone' (key: SessionKey) — Claude-only; the scraped TUI selector left the screen (answered / dismissed), so the bot removes its pin. Claude has no `pendingQuestions` entry, so it can't lean on the OpenCode `clearPendingQuestion` unpin path; this event is the normal-answer unpin trigger. Hard-teardown paths (stop / quit / unbind / closed / error) still route through `clearPendingQuestion` for BOTH backends.
- * - 'questionLost' (key: SessionKey, requestId: string | null) — OpenCode 2: the question `requestId` the bot shows can no longer be answered (its turn ended, its server restarted, another client closed it); `null`: a conversation come back to holds none, so whatever the bot still shows of it is lost. The bot closes the question as not answered
  * - 'toolRequest' (key: SessionKey, request: ToolServerRequest) — OpenCode 2: a tool server asks for input; the bot asks it in the topic
  * - 'webSearchConsent' (key: SessionKey, request: WebSearchConsentRequest) — OpenCode 2: the web search asks which provider to use
  * - 'requestClosed' (key: SessionKey, formId: string) — OpenCode 2: one of the two above can no longer be answered
@@ -1770,9 +1780,6 @@ export interface AgentAdapter extends EventEmitter {
 
   // — Interactive questions (OpenCode) —
 
-  /** Reply to a pending question with selected answers */
-  answerQuestion?(key: SessionKey, answers: string[][]): void;
-
   /**
    * @description Reject (close) a pending question server-side WITHOUT answering
    * it — used when the user ABANDONS the question (sends a fresh prompt instead
@@ -1786,23 +1793,22 @@ export interface AgentAdapter extends EventEmitter {
   rejectQuestion?(key: SessionKey): void;
 
   /**
-   * @description Set the pending question ASIDE without answering it and without ending the turn: the question's tool call
-   * returns `text` — the bot's «nobody answered yet, go on, the answer comes later as a message»
-   * (`buildQuestionSetAsideText`) — and the agent carries on with its work. Not {@link rejectQuestion}, which is the
+   * @description Return the call of the question `requestId` without an answer and without ending the turn: the question's tool call
+   * returns `text` — the bot's «it is in the topic, nobody answered yet, go on, an answer comes as a message»
+   * (`buildQuestionAskedText`) — and the agent carries on with its work. Not {@link rejectQuestion}, which is the
    * abandonment path (the turn is interrupted, or on OpenCode the agent's loop ends).
    *  - Claude json-stream / per-turn: the `can_use_tool` request is DENIED with `text` as its message, which the model
    *    reads as the tool's result; no interrupt follows.
    *  - OpenCode: the question is REPLIED to with `text` as the custom answer of every question left open; never rejected,
    *    since a reject ends OpenCode's agent loop.
-   * `requestId` is the question the `text` was written for: nothing happens unless it is the question pending NOW, so a timer
-   * that fires late — after that question was answered and the agent asked the next one — cannot set the wrong one aside.
+   * `requestId` is the question the `text` was written for: nothing happens unless the agent stands on that very question.
    * `givenAnswers` is one slot per question: the answer already collected for it (kept as it is — OpenCode's reply takes the
    * whole answer matrix at once), `null` for one left open.
    * @returns `true` only when the question's tool call was answered (the reply or the deny was sent); `false` for a no-op: no
-   * question pending, another one pending, an inactive session, or a backend that implements neither question path (the
-   * tmux-scrape Claude, the terminal). The bot says «the agent went on» in the topic only for `true`.
-   * `onSettled` (a backend whose reply is a network call: OpenCode) is told once whether the send was taken (`true`) or failed
-   * (`false`): a failed one leaves the question open on the backend's side, so «the agent went on» may be untrue and the caller
+   * such question waits, an inactive session, or a backend that implements neither question path (the
+   * tmux-scrape Claude, the terminal).
+   * `onSettled` is told once whether the send was taken (`true`) or failed
+   * (`false`): a failed one leaves the agent standing on the question, so the caller
    * must see to it; such a failure does not surface through the `error` event.
    */
   setQuestionAside?(key: SessionKey, requestId: string, text: string, givenAnswers: (string[] | null)[], onSettled?: (isSent: boolean) => void): boolean;
@@ -1819,10 +1825,10 @@ export interface AgentAdapter extends EventEmitter {
   resyncOpenQuestion?(key: SessionKey, requestId: string): Promise<'held' | 'none' | 'unknown'>;
 
   /**
-   * @description Read the backend's OWN registry of open questions for this session and, when it holds one, hand it to the bot as a
-   * `question` event — the way a reattach does — so it is shown in the topic. The bot calls it after it closed a copy of a question
-   * the registry no longer holds: the question the registry holds NOW was never shown. Best-effort: nothing is emitted for an empty
-   * registry or a failed read, and it never throws. Only for a backend that has such a registry ({@link resyncOpenQuestion}).
+   * @description Hand a question the agent stands on NOW, other than `exceptRequestId`, to the bot as a
+   * `question` event — the way a reattach does. The bot calls it after it answered one question of parallel tool calls (another may
+   * never have been raised), and to try a reply again that did not get through. OpenCode reads its server's registry, json-stream what
+   * its CLI waits on. Best-effort: nothing is emitted when there is none or the read failed, and it never throws.
    * Resolves what became of it, so a caller that counts on the question being shown can tell a failed read from an empty registry.
    */
   surfaceOpenQuestion?(key: SessionKey, exceptRequestId?: string): Promise<SurfaceOpenQuestionOutcome>;

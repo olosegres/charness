@@ -126,9 +126,9 @@ test('wiring: what a person hands the agent forgets what was shown before it, by
   assert.match(getFunctionBody('forwardPromptToLiveAgent'), /\n  markNeedsNewMessage\(key\);\n  noteInputReachesAgent\(key\);/);
   assert.match(getFunctionBody('noteInputReachesAgent'), /\{\n  identicalOutputGuard\.reset\(keyToString\(key\)\);\n\}/);
   const lines = botSource.split('\n').map((line) => line.trim());
-  const pastTheForward = lines.flatMap((line, index) => (/^adapter\.(?:sendInput|sendEnter|sendArrow|sendTab|sendEscape|answerQuestion)\(/.test(line) ? [{ line, before: lines[index - 1] }] : []));
+  const pastTheForward = lines.flatMap((line, index) => (/^adapter\.(?:sendInput|sendEnter|sendArrow|sendTab|sendEscape)\(/.test(line) ? [{ line, before: lines[index - 1] }] : []));
   assert.deepEqual(pastTheForward.filter(({ before }) => before !== 'noteInputReachesAgent(key);'), []);
-  assert.ok(pastTheForward.length >= 12, `y, n, enter, up, down, tab, esc, a menu's option typed and tapped, a sign-in code, a shell command, an answer: ${pastTheForward.length}`);
+  assert.ok(pastTheForward.length >= 11, `y, n, enter, up, down, tab, esc, a menu's option typed and tapped, a sign-in code, a shell command: ${pastTheForward.length}`);
   // The interrupt is a key too; the bot's own ones, before a prompt or a stop, are no person's input.
   assert.match(getSourceSlice("command('c', ", "command('y', "), /noteInputReachesAgent\(key\);\n    adapter\.sendSignal\(key, 'SIGINT'\);/);
 });

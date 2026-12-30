@@ -790,7 +790,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     assert.ok(kickPorts.includes('saveFiredLimitProbe: (key, firedAt) => {\n    void state.setLimitProbeFired(key, firedAt)'), 'the kick\'s port saves it');
     const restore = getFunction('function restoreFiredLimitProbesAtBoot(');
     assert.ok(restore.includes('entries: apiRetryTimers,') && restore.includes('state.getLimitProbesFired(),') && restore.includes('retryRecurrenceGraceMs,'));
-    assert.match(botSource, /reattachSessions: \(\) => \{\n\s*restoreFiredLimitProbesAtBoot\(\);\n\s*return reattachExistingSessions\(/, 'before the reattach replays an adopted session\'s error');
+    assert.match(botSource, /reattachSessions: async \(\) => \{\n[^}]*\n\s*restoreFiredLimitProbesAtBoot\(\);\n\s*return reattachExistingSessions\(/, 'before the reattach replays an adopted session\'s error');
     assert.ok(getFunction('function armApiRetryTimer(').includes('clearSavedFiredLimitProbe(key);'), 'a newer retry ends it');
     assert.ok(getFunction('function cancelApiRetry(').includes('clearSavedFiredLimitProbe(key);'), 'a cancel ends it');
     assert.ok(getFunction('function handleApiError(').includes('apiRetryTimers.delete(k);\n    clearSavedFiredLimitProbe(key);'), 'a give-up ends it');

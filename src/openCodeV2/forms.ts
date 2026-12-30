@@ -16,12 +16,10 @@ export const webSearchFormKind = 'websearch.provider';
 /** What the asker is told of a form the bot cancels: the turn goes on with it. */
 export const openCodeV2RefusedFormMessage = '[Charness] The chat cannot show this request, so it was cancelled. Go on without it.';
 
-/** A built-in question that waits: what the bot shows, and where the answers go. */
+/** A built-in question that waits: what the bot shows, and whose it is. */
 export interface OpenCodeV2Question extends OpenCodePendingQuestion {
   /** The session that asks: the topic's own, or a sub-agent's of it. */
   formSessionId: string;
-  /** The form's field of each question, in their order. */
-  fields: Array<{ key: string; isList: boolean }>;
 }
 
 /**
@@ -35,7 +33,6 @@ export function readOpenCodeV2Question(form: OpenCodeV2Form): OpenCodeV2Question
   return {
     requestId: form.id,
     formSessionId: form.sessionID,
-    fields: form.fields.map((field) => ({ key: field.key, isList: field.type === 'multiselect' })),
     questions: form.fields.map((field) => ({
       question: field.description ?? field.title ?? field.key,
       header: field.title ?? '',
@@ -43,15 +40,6 @@ export function readOpenCodeV2Question(form: OpenCodeV2Form): OpenCodeV2Question
       ...(field.type === 'multiselect' ? { multiple: true } : {}),
     })),
   };
-}
-
-/** @description The reply's `answer`: each question's answers under its field; one that got none is left out («Unanswered»). */
-export function buildOpenCodeV2FormAnswer(question: OpenCodeV2Question, answers: readonly string[][]): Record<string, string | string[]> {
-  return Object.fromEntries(question.fields.flatMap(({ key, isList }, index): Array<[string, string | string[]]> => {
-    const given = answers[index] ?? [];
-    if (given.length === 0) return [];
-    return [[key, isList ? given : given.join(', ')]];
-  }));
 }
 
 /**

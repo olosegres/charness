@@ -1,6 +1,6 @@
 /**
  * @description The forms of the OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`, `forms.ts`): the agent's built-in question
- * runs on the bot's question flow (`question`, `answerQuestion`, `setQuestionAside`, `rejectQuestion`, …), and every other form
+ * runs on the bot's question flow (`question`, `setQuestionAside`, `rejectQuestion`, …), and every other form
  * is cancelled with a line in its topic. Against the fake server, reached as an operator's own; the same on the real binary:
  * `openCodeV2Harness/openCodeV2QuestionLive.test.ts`.
  *
@@ -10,7 +10,7 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { t } from '../i18n';
-import type { SessionKey } from '../sessionKey';
+import { keyToString, type SessionKey } from '../sessionKey';
 import type { OpenCodePendingQuestion } from '../types';
 import {
   adapter,
@@ -61,15 +61,13 @@ const targetsQuestion = { question: 'Which targets?', header: 'Targets', options
 
 interface QuestionSeen {
   questions: Array<{ thread: string; data: OpenCodePendingQuestion }>;
-  lost: Array<{ thread: string; requestId: string | null }>;
 }
 
 /** An adapter and what it told the bot of its questions. */
 function createAsking(): QuestionSeen {
-  const heard: QuestionSeen = { questions: [], lost: [] };
+  const heard: QuestionSeen = { questions: [] };
   createAdapter();
   adapter.on('question', (topic: SessionKey, data: OpenCodePendingQuestion) => heard.questions.push({ thread: topic.thread, data }));
-  adapter.on('questionLost', (topic: SessionKey, requestId: string | null) => heard.lost.push({ thread: topic.thread, requestId }));
   return heard;
 }
 
@@ -100,13 +98,15 @@ async function waitForQuestion(heard: QuestionSeen, count = 1): Promise<OpenCode
   return heard.questions[count - 1].data;
 }
 
+/** The question the adapter holds as the agent's open one. */
+const getHeldQuestionId = () => adapter['sessions'].get(keyToString(key))?.question?.requestId;
+
 async function waitForFormEnd(formId: string) {
   await waitUntil(() => fake.formEnds.has(formId), `the end of the form ${formId}`);
   return fake.formEnds.get(formId);
 }
 
 const cancelRoute = /^DELETE \/api\/session\/[^/]+\/form\//;
-const replyRoute = /^POST \/api\/session\/[^/]+\/form\/[^/]+\/reply$/;
 
 /** A tool call of the step that runs now. */
 function runTool(sessionId: string, callId: string, name: string): void {
@@ -133,27 +133,6 @@ describe('the built-in question on OpenCode 2', () => {
     assert.equal(await adapter.checkIsWedgedOnQuestion?.(key), true);
   });
 
-  test('the answers go to the form, each under its field: one text, or a list for several choices', async () => {
-    const heard = createAsking();
-    const sessionId = await startWork();
-    const formId = askQuestion(sessionId);
-    await waitForQuestion(heard);
-    adapter.answerQuestion?.(key, [['regex'], ['arm', 'a typed one']]);
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'regex', q1: ['arm', 'a typed one'] } });
-    assert.equal(await adapter.checkIsWedgedOnQuestion?.(key), false);
-    assert.deepEqual(heard.lost, [], 'the bot\'s own answer is no loss');
-    assert.deepEqual(seen.errors, []);
-  });
-
-  test('a question with no answer is left out of the reply', async () => {
-    const heard = createAsking();
-    const sessionId = await startWork();
-    const formId = askQuestion(sessionId);
-    await waitForQuestion(heard);
-    adapter.answerQuestion?.(key, [[], ['x86']]);
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q1: ['x86'] } });
-  });
-
   test('a rejected question is cancelled with no message, once, ahead of the interrupt and the text that follow', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
@@ -168,7 +147,6 @@ describe('the built-in question on OpenCode 2', () => {
     assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
     const calls = fake.requests.slice(from).filter((request) => request.method !== 'GET' && /\/(form|interrupt|prompt)/.test(request.path));
     assert.deepEqual(calls.map((request) => `${request.method} ${request.path.split('/').slice(4).join('/')}`), [`DELETE form/${formId}`, 'POST interrupt', 'POST prompt']);
-    assert.deepEqual(heard.lost, []);
     assert.deepEqual(seen.errors, []);
   });
 
@@ -234,8 +212,8 @@ describe('the built-in question on OpenCode 2', () => {
     try {
       adapter.sendInput(key, 'a prompt the server is slow to take');
       await waitUntil(() => getPosts(sessionId).length === 2, 'the held prompt');
-      // The answer waits its turn behind the prompt.
-      adapter.answerQuestion?.(key, [['regex'], []]);
+      // The bot's text waits its turn behind the prompt.
+      adapter.setQuestionAside?.(key, formId, 'go on', [null, null]);
       assert.equal(await adapter.checkIsWedgedOnQuestion?.(key), false);
       assert.equal(await adapter.surfaceOpenQuestion?.(key), 'none');
       assert.equal(fake.formEnds.has(formId), false, 'the close has not reached the server');
@@ -277,10 +255,9 @@ describe('the built-in question on OpenCode 2', () => {
     await reconnect(sessionId);
     await sleep(waitStepMs * 10);
     assert.equal(heard.questions.length, 1);
-    assert.deepEqual(heard.lost, []);
   });
 
-  test('one the server no longer holds after a reconnect is lost: the bot is told which', async () => {
+  test('one the server no longer holds after a reconnect is let go, and not raised again', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
     const formId = askQuestion(sessionId);
@@ -288,22 +265,23 @@ describe('the built-in question on OpenCode 2', () => {
     fake.dropForms();
     fake.activeSessionIds.clear();
     await reconnect(sessionId);
-    await waitUntil(() => heard.lost.length === 1, 'the loss');
-    assert.deepEqual(heard.lost, [{ thread: key.thread, requestId: formId }]);
+    await waitUntil(() => getHeldQuestionId() === undefined, 'the question is let go');
+    assert.equal(adapter.setQuestionAside?.(key, formId, 'go on', [null, null]), false);
     assert.equal(await adapter.checkIsWedgedOnQuestion?.(key), false);
+    assert.equal(heard.questions.length, 1);
   });
 
-  test('one that another client answers or cancels is lost to the bot', async () => {
+  test('one that another client answers or cancels is let go', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
     const formId = askQuestion(sessionId);
     await waitForQuestion(heard);
     fake.settleForm(formId, { cancelMessage: null });
-    await waitUntil(() => heard.lost.length === 1, 'the loss');
-    assert.deepEqual(heard.lost, [{ thread: key.thread, requestId: formId }]);
+    await waitUntil(() => getHeldQuestionId() === undefined, 'the question is let go');
+    assert.equal(adapter.setQuestionAside?.(key, formId, 'go on', [null, null]), false);
   });
 
-  test('a conversation come back to shows the question that waits, and says so when none does', async () => {
+  test('a conversation come back to raises the question that waits, and none when none does', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
     const formId = askQuestion(sessionId);
@@ -313,23 +291,14 @@ describe('the built-in question on OpenCode 2', () => {
     const again = createAsking();
     await adapter.resumeSession(key, folder, sessionId);
     assert.equal((await waitForQuestion(again)).requestId, formId);
-    assert.deepEqual(again.lost, []);
-    adapter.answerQuestion?.(key, [['regex'], []]);
+    adapter.setQuestionAside?.(key, formId, 'go on', [null, null]);
     await waitForFormEnd(formId);
     await adapter.stopSessionForResume(key);
 
     const third = createAsking();
     await adapter.resumeSession(key, folder, sessionId);
-    assert.deepEqual(third.lost, [{ thread: key.thread, requestId: null }]);
-    assert.deepEqual(third.questions, []);
-  });
-
-  test('a new conversation says nothing of a lost question', async () => {
-    const heard = createAsking();
-    const sessionId = await start();
-    await reconnect(sessionId);
     await sleep(waitStepMs * 10);
-    assert.deepEqual(heard.lost, []);
+    assert.deepEqual(third.questions, []);
   });
 
   test('after a restart of the bot, a question and a permission of a sub-agent\'s own sub-agent still reach the topic (TGC-127)', async (context) => {
@@ -348,58 +317,17 @@ describe('the built-in question on OpenCode 2', () => {
     assert.deepEqual(fake.permissions.get('ses_grandchild1'), []);
   });
 
-  test('a sub-agent\'s question is asked in its parent\'s topic and answered to the sub-agent', async () => {
+  test('a sub-agent\'s question is asked in its parent\'s topic and set aside at the sub-agent', async () => {
     const heard = createAsking();
     const sessionId = await startWork();
     runSubagent(sessionId, 'ses_child1');
     const formId = askQuestion('ses_child1', [lexerField]);
     await waitForQuestion(heard);
     assert.equal(heard.questions[0].thread, key.thread);
-    adapter.answerQuestion?.(key, [['regex']]);
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'regex' } });
-    assert.ok(listFormCalls(formId).some((request) => request.path === `/api/session/ses_child1/form/${formId}/reply`));
-  });
-
-  test('an answer the server took and did not confirm is no failure: the same answer sent again meets its own', async () => {
-    const heard = createAsking();
-    const sessionId = await startWork();
-    const formId = askQuestion(sessionId, [lexerField]);
-    await waitForQuestion(heard);
-    hold(fake.failCalls(replyRoute, 'noAnswer', { count: 1 }));
-    adapter.answerQuestion?.(key, [['regex']]);
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'regex' } });
-    await waitUntil(() => listFormCalls(formId).filter((request) => request.method === 'POST').length === 2, 'the repeat');
-    await sleep(waitStepMs * 10);
-    assert.deepEqual(seen.errors, []);
-    assert.equal(heard.questions.length, 1);
-  });
-
-  test('an answer to a question another client has closed is told as not taken', async () => {
-    const heard = createAsking();
-    const sessionId = await startWork();
-    const formId = askQuestion(sessionId, [lexerField]);
-    await waitForQuestion(heard);
-    fake.dropStreams();
-    fake.settleForm(formId, { answer: { q0: 'hand-written' } });
-    adapter.answerQuestion?.(key, [['regex']]);
-    await waitUntil(() => seen.errors.length === 1, 'the error');
-    assert.match(seen.errors[0], /already settled/);
-  });
-
-  test('an answer the server did not take is told, and the question is asked again until one is taken', async () => {
-    const heard = createAsking();
-    const sessionId = await startWork();
-    const formId = askQuestion(sessionId, [lexerField]);
-    await waitForQuestion(heard);
-    hold(fake.failCalls(replyRoute, 500, { count: 1 }));
-    adapter.answerQuestion?.(key, [['regex']]);
-    assert.equal((await waitForQuestion(heard, 2)).requestId, formId);
-    assert.equal(seen.errors.length, 1);
-    adapter.answerQuestion?.(key, [['regex']]);
-    assert.deepEqual(await waitForFormEnd(formId), { answer: { q0: 'regex' } });
-    await sleep(waitStepMs * 10);
-    assert.equal(heard.questions.length, 2);
-    assert.equal(seen.errors.length, 1);
+    assert.equal(heard.questions[0].data.isSubagent, true, 'the bot tells a sub-agent that the answer goes to the agent that started it');
+    adapter.setQuestionAside?.(key, formId, 'go on', [null]);
+    assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: 'go on' });
+    assert.ok(listFormCalls(formId).some((request) => request.method === 'DELETE' && request.path === `/api/session/ses_child1/form/${formId}`));
   });
 
   test('a rejection the server did not take is made again until it does; the question is not shown again', async () => {
@@ -413,7 +341,6 @@ describe('the built-in question on OpenCode 2', () => {
     assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
     await sleep(waitStepMs * 10);
     assert.equal(heard.questions.length, 1);
-    assert.deepEqual(heard.lost, []);
     assert.deepEqual(seen.errors, []);
   });
 
@@ -430,7 +357,6 @@ describe('the built-in question on OpenCode 2', () => {
   });
 
   const closings: Array<[string, (formId: string) => void]> = [
-    ['answered', () => adapter.answerQuestion?.(key, [['arm']])],
     ['rejected', () => adapter.rejectQuestion?.(key)],
     ['closed by another client', (formId) => fake.settleForm(formId, { cancelMessage: null })],
   ];
@@ -444,8 +370,8 @@ describe('the built-in question on OpenCode 2', () => {
       assert.equal((await waitForQuestion(heard, 2)).requestId, newer);
       close(newer);
       assert.equal((await waitForQuestion(heard, 3)).requestId, older);
-      adapter.answerQuestion?.(key, [['regex']]);
-      assert.deepEqual(await waitForFormEnd(older), { answer: { q0: 'regex' } });
+      adapter.setQuestionAside?.(key, older, 'go on', [null]);
+      assert.deepEqual(await waitForFormEnd(older), { cancelMessage: 'go on' });
       await sleep(waitStepMs * 10);
       assert.equal(heard.questions.length, 3);
     });
@@ -489,7 +415,6 @@ describe('the built-in question on OpenCode 2', () => {
     endTurn(sessionId, 'interrupted');
     await sleep(waitStepMs * 10);
     assert.equal(heard.questions.length, 2);
-    assert.deepEqual(heard.lost, []);
   });
 
   test('a sub-agent\'s question comes back all the same: the interrupt stops the conversation\'s own turn only', async () => {

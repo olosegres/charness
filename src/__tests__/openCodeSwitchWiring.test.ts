@@ -12,8 +12,8 @@ import type { IdleVerdict } from '../selfUpdate/updatePolicy';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { createBotFunctions } from './botSource';
 
-const topics: SessionKey[] = ['41', '42', '43', '44', '45', '46'].map((thread) => ({ platform: 'telegram', space: '-1001111111111', thread }));
-const [working, unread, asking, held, requesting] = topics;
+const topics: SessionKey[] = ['41', '42', '43', '44'].map((thread) => ({ platform: 'telegram', space: '-1001111111111', thread }));
+const [working, unread, requesting] = topics;
 
 const idle: IdleVerdict = { isIdle: true };
 
@@ -25,8 +25,7 @@ function createBot({ isSwitching = false, busy = [], verdict = idle }: { isSwitc
     getBotIdleVerdict: () => verdict,
     getServedBindings: () => topics.map((key) => ({ key })),
     getThreadAdapter: () => ({ checkIsWorking: (key: SessionKey) => checkIsBusy(key, working), checkHasUnconsumedInput: (key: SessionKey) => checkIsBusy(key, unread) }),
-    pendingQuestions: new Map(busy.includes(asking) ? [[keyToString(asking), {}]] : []),
-    toolRequests: { checkHasHeldQuestion: (key: SessionKey) => checkIsBusy(key, held), checkHasToolRequest: (key: SessionKey) => checkIsBusy(key, requesting) },
+    toolRequests: { checkHasToolRequest: (key: SessionKey) => checkIsBusy(key, requesting) },
   });
 }
 
@@ -38,7 +37,7 @@ describe('a restart of the bot', () => {
 
   it('for the switch waits for every topic that is not done, and names it', () => {
     const readBusy = (options: Parameters<typeof createBot>[0]): unknown => createBot(options).readOpenCodeSwitchBusy();
-    const allBusy: OpenCodeSwitchBusy = { topics: [working, unread, asking, held, requesting] };
+    const allBusy: OpenCodeSwitchBusy = { topics: [working, unread, requesting] };
     assert.deepEqual(readBusy({ busy: allBusy.topics }), allBusy);
     assert.deepEqual(readBusy({ verdict: { isIdle: false, reason: 'wizard' } }), { topics: [] }, 'something else keeps the bot');
     assert.equal(readBusy({}), null);
