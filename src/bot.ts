@@ -12474,8 +12474,10 @@ function resolveClaudeProfileNameForDir(configDir: string | null): string | null
 /** A topic's way back from a refused model (`claudeModels.ts`) as one of the topic's moves: a person's pick and a usage limit go before it. */
 async function runModelWayBack(key: SessionKey, run: (move: ClaudeModelMove) => Promise<void>): Promise<void> {
   const move = topicMoves.begin(keyToString(key), { isPick: false });
-  // A usage limit met meanwhile may have left a wait for its reset: that carries the work on, and nothing is sent into it.
-  const getFirstPrompt = (): LimitResumeMessage | null => (getArmedUsageLimit(key) === null ? buildLimitResumeMessage(key) : null);
+  // A usage limit or a refused sign-in met meanwhile may have left a wait, for the reset or for an account: that carries the work on, and
+  // nothing is sent into it.
+  const checkIsWaiting = (): boolean => getArmedUsageLimit(key) !== null || state.checkIsWaitingForClaudeAccount(key);
+  const getFirstPrompt = (): LimitResumeMessage | null => (checkIsWaiting() ? null : buildLimitResumeMessage(key));
   try {
     await run({
       waitForPicks: async () => { await move.checkIsLeading(); },

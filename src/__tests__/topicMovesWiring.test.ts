@@ -226,7 +226,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic's records. `isWaitArmed`: it waits for the reset; `isLimitStanding`: the limit that stopped it is not settled — the armed wait, or with
    * «wait for the reset» off the limit alone.
    */
-  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean }
+  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean; isAccountAwaited?: boolean }
 
   /** What stops the work, and what a person does while the bot decides. */
   interface Stop {
@@ -344,6 +344,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         liftClaudeProfileCreditExhaustion: () => {},
         getClaudeProfileInfo: () => undefined,
         getClaudeModel: () => null,
+        checkIsWaitingForClaudeAccount: () => topic.isAccountAwaited === true,
         getAgent: () => ({}),
         getClaudeAccountSource: () => topic.claudeRecord?.source ?? null,
         getTopicDefaults: () => ({ openCode: undefined }),
@@ -564,6 +565,11 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     });
     assert.deepEqual(steps, ['notice', 'wait']);
     assert.equal(topic.isWaitArmed, true);
+  });
+
+  it('every Claude account refused meanwhile: nothing is sent into the wait for one that can work either', async () => {
+    const { steps } = await wayBack(async ({ topic }) => { topic.isAccountAwaited = true; });
+    assert.deepEqual(steps, ['notice']);
   });
 
   it('a usage limit met meanwhile that takes the topic to another account: its move alone carries the work on', async () => {
