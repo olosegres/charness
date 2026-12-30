@@ -58,6 +58,7 @@ import type { BotCore, ThreadMessageEdit, TopicSpeaker } from './botCore';
 
 /** The prefix of an open question's button data: `qs_<record id>_<option index>`, and `_<question index>` for a later question of a call. */
 const openQuestionButtonPrefix = 'qs_';
+const openQuestionButtonPattern = new RegExp(`^${openQuestionButtonPrefix}([0-9a-z]+)_(\\d+)(?:_(\\d+))?$`);
 
 /** After the agent's server could not be told to go on, it is tried again at most this many times (a pause of {@link tellRetryDelayMs} between). */
 export const tellRetryLimit = 3;
@@ -213,6 +214,12 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   /** @description Whether a message shows a question of `key` that can still be answered, an open or a withdrawn one. */
   function checkIsQuestionMessage(key: SessionKey, messageId: number): boolean {
     return listAnswerableRecords(key).some((record) => checkIsMessageOfRecord(record, messageId));
+  }
+
+  /** @description Whether `data` is of a button of such a question: it names the question, also on a message the bot never learnt of. */
+  function checkIsQuestionButton(key: SessionKey, data: string): boolean {
+    const recordId = openQuestionButtonPattern.exec(data)?.[1];
+    return listAnswerableRecords(key).some((record) => record.id === recordId);
   }
 
   /** The conversation's questions whose agent did not confirm yet that it goes on, oldest first. */
@@ -1115,7 +1122,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /** Register the buttons of an open question (`qs_<record id>_<option index>`, a later question of a call with its index behind). */
   function registerOpenQuestionCallbacks(bot: Telegraf): void {
-    bot.action(new RegExp(`^${openQuestionButtonPrefix}([0-9a-z]+)_(\\d+)(?:_(\\d+))?$`), (ctx) =>
+    bot.action(openQuestionButtonPattern, (ctx) =>
       handleOpenQuestionTap(ctx, ctx.match[1], parseInt(ctx.match[2], 10), ctx.match[3] === undefined ? 0 : parseInt(ctx.match[3], 10)));
     bot.action(/^qa_(\d+)_(\d+)$/, (ctx) => handleOldButtonTap(ctx, parseInt(ctx.match[1], 10), parseInt(ctx.match[2], 10)));
     bot.action(/^reask_(\d+)$/, (ctx) => handleOldButtonTap(ctx, null, parseInt(ctx.match[1], 10)));
@@ -1242,6 +1249,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     handleQuestionAsked,
     checkIsQuestionInWork,
     checkIsQuestionMessage,
+    checkIsQuestionButton,
     registerOpenQuestionCallbacks,
     answerOpenQuestionByReply,
     answerOpenQuestionByPlainWords,

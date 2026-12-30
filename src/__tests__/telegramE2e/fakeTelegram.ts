@@ -339,8 +339,9 @@ export class FakeTelegram {
    */
   isOwnTopicRenameDelivered = false;
   /**
-   * Whether `deleteWebhook` with `drop_pending_updates` — what a COLD launch sends — empties the updates that wait, as Telegram does. Off by
-   * default: a flow that pushes updates before its first boot (itself a cold one) expects to get them.
+   * Whether a COLD start leaves out what waited, as with Telegram: the read it makes first (`timeout: 0`) confirms by its `offset`, and
+   * `deleteWebhook` with `drop_pending_updates` empties the updates that wait. Off by default: a flow that pushes updates before its first
+   * boot (itself a cold one) expects to get them.
    */
   isPendingDroppedByLaunch = false;
   /**
@@ -1256,8 +1257,9 @@ export class FakeTelegram {
   private async getUpdates(payload: Record<string, unknown>, socket: Socket): Promise<Array<Record<string, unknown>>> {
     const limit = Number(payload.limit ?? maxUpdatesPerPoll);
     if (typeof payload.offset === 'number') {
-      const firstUnconfirmedIndex = this.pendingUpdates.findIndex((update) => Number(update.update_id) >= Number(payload.offset));
-      this.pendingUpdates.splice(0, firstUnconfirmedIndex === -1 ? this.pendingUpdates.length : firstUnconfirmedIndex);
+      const unconfirmed = this.pendingUpdates.filter((update) => Number(update.update_id) >= Number(payload.offset));
+      if (payload.timeout === 0 && !this.isPendingDroppedByLaunch) return unconfirmed.slice(0, Math.min(limit, maxUpdatesPerPoll));
+      this.pendingUpdates.splice(0, this.pendingUpdates.length, ...unconfirmed);
     }
     if (Number(payload.timeout ?? 0) === 0) return this.pendingUpdates.slice(0, Math.min(limit, maxUpdatesPerPoll));
     return this.takeUpdates(limit, socket, this.longPollHoldMs);

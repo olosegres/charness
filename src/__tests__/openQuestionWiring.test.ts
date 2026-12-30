@@ -190,19 +190,22 @@ test('the withdrawal reads the bot as it is: what Telegram brought and the queue
   assert.ok(ports.includes(hours) && questions.includes(hours), 'the message and the note count the same hours');
 });
 
-test('an edit of a question\'s message Telegram never answered is told apart, so that it is made again', () => {
-  assert.match(getFunctionBody('editQuestionMessageWithNote'), /if \(outcome === 'edited' \|\| outcome === 'unknown'\) return outcome;/);
-});
-
-test('a cold start takes the answers that waited like live ones, notes what it drops, and only then drops it', () => {
+test('a cold start takes the answers that waited like live ones and notes what it does not; the launch drops what waits only when that read did not get to the end', () => {
   const start = getFunctionBody('handleUpdatesThatWaitedForColdStart');
   assert.match(start, /checkIsQuestionMessage,/);
+  assert.match(start, /checkIsQuestionButton,/);
+  assert.match(start, /\(request\) => callTelegramAtBoot\('getUpdates', \(\) => bot\.telegram\.callApi\('getUpdates', request\)\)/, 'one dropped connection costs nobody an answer');
   assert.match(start, /for \(const update of answers\) await bot\.handleUpdate\(update\);/, 'authorisation, roles, voice and the wording are the live path\'s');
   assert.match(start, /state\.noteWordsMissedTill\(Date\.now\(\)\);/);
   assert.match(start, /if \(await checkIsSpeakerInTopic\(keyToString\(key\), senderId\)\) state\.notePersonWordsMissed\(key, Date\.now\(\)\);/, 'nobody the bot does not listen to counts');
-  const called = botSource.indexOf('await handleUpdatesThatWaitedForColdStart();');
-  assert.ok(called !== -1 && called < botSource.indexOf('drop_pending_updates: bootMode.dropPendingUpdates'));
-  assert.match(botSource, /if \(bootMode\.dropPendingUpdates\) \{\s*try \{\s*await handleUpdatesThatWaitedForColdStart\(\);/);
+  const called = botSource.indexOf('const isBacklogRead = await handleUpdatesThatWaitedForColdStart();');
+  assert.ok(called !== -1 && called < botSource.indexOf('drop_pending_updates: isBacklogDropped'));
+  assert.match(botSource, /let isBacklogDropped = bootMode\.dropPendingUpdates;\s*if \(isBacklogDropped\) \{\s*try \{\s*const isBacklogRead = await handleUpdatesThatWaitedForColdStart\(\);\s*isBacklogDropped = !isBacklogRead;/);
+  assert.match(botSource, /bot\.launch\(\{\s*dropPendingUpdates: isBacklogDropped,/);
+});
+
+test('an edit of a question\'s message Telegram never answered is told apart, so that it is made again', () => {
+  assert.match(getFunctionBody('editQuestionMessageWithNote'), /if \(outcome === 'edited' \|\| outcome === 'unknown'\) return outcome;/);
 });
 
 test('/question_wait is a registered, listed command wired to the one reader of the setting', () => {

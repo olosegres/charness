@@ -10,7 +10,7 @@
 
 **A question that is over no longer stays pinned with its buttons because Telegram did not answer at that moment.** The bot took the buttons and the pin off once. When Telegram refused that or could not be reached, the message looked open for good, and a tap on it did nothing. Now the bot tries again every minute until it is done, also after a restart and after `/new`.
 
-**An answer you give while the bot is off now counts, also after hours.** After more than a minute the bot starts without the messages that came meanwhile, and your answer to the agent's question was lost with them. Now a reply to the question, or a tap on its button, reaches the agent once the bot is back. Telegram keeps what waits for a bot for a day; when the bot was off longer, the agent is told so and never that nobody wrote.
+**An answer you give while the bot is off now counts, also after hours.** After more than a minute the bot starts without the messages that came meanwhile, and your answer to the agent's question was lost with them. Now a reply to the question, or a tap on its button, reaches the agent once the bot is back. So does a message you write while the bot is starting: it was lost too. Telegram keeps what waits for a bot for a day; when the bot was off longer, the agent is told so and never that nobody wrote.
 
 **`/question_wait` now sets when an unanswered question is withdrawn: after 1, 3, 6, 12 or 24 hours, after a time of your own, or never.** Choose it in General for all topics or in one topic for itself; a time of your own is typed, from 1 hour to 30 days («6h», «2d», «1d 12h»). The earlier choices («Don't wait», 10 min, 30 min, 1 h, «Wait for my answer») are gone, because an agent never waits any more. A saved one is dropped, and the 24 hours apply.
 

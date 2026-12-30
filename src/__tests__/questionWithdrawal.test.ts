@@ -520,6 +520,24 @@ describe('the message of a question that ended while Telegram did not take the e
   });
 });
 
+describe('a button that names its question by its data', () => {
+  it('of an open and of a withdrawn question, whose message the bot never learnt; not of one that is over, of another topic or of another kind', async () => {
+    const asked = await ask([database]);
+    const { messageId: _unlearnt, ...unconfirmed } = asked;
+    await store.updateQuestions(topic, { open: [{ ...unconfirmed, messageId: null, isPostUnconfirmed: true }] });
+    const { checkIsQuestionButton } = world.questions;
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0`), true);
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0_1`), true);
+    assert.equal(checkIsQuestionButton(otherTopic, `qs_${asked.id}_0`), false);
+    for (const data of [`qs_${asked.id}x_0`, `qs_${asked.id}`, `mdl_${asked.id}_0`]) assert.equal(checkIsQuestionButton(topic, data), false, data);
+    await pass(24 * hourMs);
+    assert.equal(getWithdrawn().length, 1);
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0`), true);
+    await world.questions.closeOpenQuestions(topic);
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0`), false);
+  });
+});
+
 describe('a sweep that must not count', () => {
   it('one by a clock that was set back since: the time runs on, by the right clock', async () => {
     const host: CallApiHost = { callApi: async () => [] };

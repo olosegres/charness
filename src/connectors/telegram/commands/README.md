@@ -394,7 +394,7 @@ off for hours and the owner replied to the question or tapped it meanwhile: the 
 - **What people wrote comes first.** A look that comes more than five periods after the last one (a boot, a suspended server), or while Telegram was not heard for three
   minutes, withdraws nothing, nor does any after it until a `getUpdates` SENT since then was answered and what it brought is handled (`firstUpdateBatchNote.ts`
   `checkHasHeardSince`, `checkIsHearing`): the poll that was open before a sleep may hang for minutes and says nothing.
-- **A start after more than a minute drops the waiting updates**: the answers among them are taken first (`waitingUpdates.ts`). The rest is noted, `questionWordsMissedTill` for all and
+- **A start after more than a minute leaves out what waited**, all but the answers (`waitingUpdates.ts`). The rest is noted, `questionWordsMissedTill` for all and
   `questionPersonWordsMissedAt` for a topic with questions where somebody the bot listens to wrote or tapped, and the note then says that instead of «nobody». A standstill
   of over 24 hours counts too: Telegram keeps updates no longer.
 - **The time counts** from `countedFrom` — the notification of the question, a later question of a call from its own; an answer no session took starts it

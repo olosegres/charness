@@ -8729,6 +8729,7 @@ const {
   answerOpenQuestionByReply,
   answerOpenQuestionByPlainWords,
   checkIsQuestionMessage,
+  checkIsQuestionButton,
   noteAgentSpoke,
   getOpenQuestionsNote,
   closeQuestionByAgent,
@@ -17541,21 +17542,22 @@ async function applyOwnerTopicRename(key: SessionKey, newName: string): Promise<
 }
 
 /**
- * @description A COLD start drops the updates that waited while the bot was down. They are read once first (`waitingUpdates.ts`): an answer to
+ * @description A COLD start hands nobody the updates that waited while the bot was down. They are read once (`waitingUpdates.ts`): an answer to
  * a question of the agent takes the way of a live message or tap, an owner's rename of a topic is applied, and that anything else was
- * written in a topic with questions is noted, for the agent is told whether somebody was there. Never throws for a read that failed: what
- * was not read is dropped by the launch.
+ * written in a topic with questions is noted, for the agent is told whether somebody was there. Resolves whether all that waited was read:
+ * Telegram has none of it left then. Never throws for a read that failed.
  */
-async function handleUpdatesThatWaitedForColdStart(): Promise<void> {
-  const updates = await readWaitingUpdates(
-    (request) => bot.telegram.callApi('getUpdates', request),
-    (error) => console.warn('[boot] reading the updates that waited failed — they are dropped:', error instanceof Error ? error.message : error),
+async function handleUpdatesThatWaitedForColdStart(): Promise<boolean> {
+  const { updates, isComplete } = await readWaitingUpdates(
+    (request) => callTelegramAtBoot('getUpdates', () => bot.telegram.callApi('getUpdates', request)),
+    (error) => console.warn('[boot] reading the updates that waited failed — the rest is dropped:', error instanceof Error ? error.message : error),
     botAllowedUpdates,
   );
   const botInfo = bot.botInfo ?? await bot.telegram.getMe();
   const { renames, answers, missed } = sortWaitingUpdates(updates, {
     getKey: (update) => (topicIsolationGate.checkIsUpdateActive(update) ? getThreadKey(new Context<Update>(update, bot.telegram, botInfo)) : null),
     checkIsQuestionMessage,
+    checkIsQuestionButton,
   });
   state.noteWordsMissedTill(Date.now());
   for (const { key, senderId } of missed) {
@@ -17563,7 +17565,8 @@ async function handleUpdatesThatWaitedForColdStart(): Promise<void> {
   }
   for (const update of answers) await bot.handleUpdate(update);
   const appliedCount = await applyTopicRenames(renames, botInfo.id);
-  console.log(`Cold start: ${renames.length} topic rename(s) waited while the bot was down, ${appliedCount} applied; ${answers.length} answer(s) to the agents' questions taken; the other waiting updates are dropped`);
+  console.log(`Cold start: ${renames.length} topic rename(s) waited while the bot was down, ${appliedCount} applied; ${answers.length} answer(s) to the agents' questions taken; the other updates that waited are left out`);
+  return isComplete;
 }
 
 /**
@@ -23190,11 +23193,12 @@ export async function startBot(): Promise<void> {
     updateEngine?.start();
   };
 
-  // 8. Launch. `dropPendingUpdates` follows the boot classifier: on a hot
+  // 8. Launch. What waited follows the boot classifier: on a hot
   //    reload we KEEP the buffered backlog so a message typed during the
   //    ~1s reload window still routes to its live agent; on a cold start
-  //    we drop stale updates that piled up while the bot was actually
-  //    down (otherwise the user gets a flood of replies to old messages).
+  //    stale updates that piled up while the bot was actually down are left
+  //    out (otherwise the user gets a flood of replies to old messages): read
+  //    and confirmed, or dropped by the launch when that read failed.
   // 9. Readiness status (plan 2026-07-12): tell the owner whether the bot can
   //    work, or what setup is still missing. Sent BEFORE bot.launch() on
   //    purpose: Telegraf v4's long-poll `launch()` awaits the polling loop and
@@ -23225,17 +23229,19 @@ export async function startBot(): Promise<void> {
   // The local speech engine: clean up after an earlier run, re-attach to / start its install. Starts no process.
   void bootSttLocalEngine().catch((e) => console.warn('[STT] boot step failed:', e instanceof Error ? e.message : e));
 
-  console.log(`Launching Telegraf bot (long polling, dropPendingUpdates=${bootMode.dropPendingUpdates})...`);
   // The marks of the topic names are written once the updates that waited are handled — an owner's rename made while the bot was down is
-  // learned first (on a COLD start, which drops the waiting updates, it is read before the drop) — and looked at again every few minutes.
+  // learned first — and looked at again every few minutes.
   // `launch` below returns only when the bot stops.
-  if (bootMode.dropPendingUpdates) {
+  let isBacklogDropped = bootMode.dropPendingUpdates;
+  if (isBacklogDropped) {
     try {
-      await handleUpdatesThatWaitedForColdStart();
+      const isBacklogRead = await handleUpdatesThatWaitedForColdStart();
+      isBacklogDropped = !isBacklogRead;
     } catch (error) {
       console.warn('[boot] taking up the answers and topic renames that waited failed:', error instanceof Error ? error.message : error);
     }
   }
+  console.log(`Launching Telegraf bot (long polling, dropPendingUpdates=${isBacklogDropped})...`);
   topicIndicator.start();
   // Not waited for: a server that does not come up is tried for a minute.
   void withOperatorLocale(() => openCodeSwitch.finish());
@@ -23246,12 +23252,12 @@ export async function startBot(): Promise<void> {
     log: (line) => console.log(`[lost-input] ${line}`),
   });
   // `launch` resets the webhook before it polls, and a failure of that one call would end the boot: made here first, under the
-  // retry, it leaves `launch` a call that just went through (the same drop flag, so a cold start still drops what piled up).
+  // retry, it leaves `launch` a call that just went through (the same drop flag).
   // Inside the try: a refused token stops the OpenCode server like any failed launch.
   try {
-    await callTelegramAtBoot('deleteWebhook', () => bot.telegram.deleteWebhook({ drop_pending_updates: bootMode.dropPendingUpdates }));
+    await callTelegramAtBoot('deleteWebhook', () => bot.telegram.deleteWebhook({ drop_pending_updates: isBacklogDropped }));
     await bot.launch({
-      dropPendingUpdates: bootMode.dropPendingUpdates,
+      dropPendingUpdates: isBacklogDropped,
       allowedUpdates: botAllowedUpdates,
     });
     console.log('');
