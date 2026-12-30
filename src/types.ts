@@ -801,6 +801,17 @@ export interface SendInputOptions {
    * other has it once its `sendInput` returned or its `sendInputAndWait` resolved. Changes nothing of how a failure is told.
    */
   onOutcome?: (isTaken: boolean) => void;
+  /**
+   * Awaited right before the input is posted, once it is known as what: whoever keeps it saves that, and after a stop of the bot asks
+   * {@link AgentAdapter.checkHasPostedInput} instead of sending it again. Only by a backend with that method.
+   */
+  onBeforePost?: (posted: PostedInput) => Promise<void>;
+}
+
+/** @name PostedInput @description An input as its backend stores it: in which conversation, under which id. */
+export interface PostedInput {
+  sessionId: string;
+  messageId: string;
 }
 
 /**
@@ -1344,6 +1355,8 @@ export interface AgentAdapter extends EventEmitter {
    * `sendInput` returns before the server has answered and says nothing of how it went.
    */
   sendInputUntilAccepted?(key: SessionKey, input: string, options?: SendInputOptions): Promise<boolean>;
+  /** Whether the backend has what {@link SendInputOptions.onBeforePost} named; rejects when it does not say. Optional: only OpenCode 1. */
+  checkHasPostedInput?(key: SessionKey, posted: PostedInput): Promise<boolean>;
   sendSignal(key: SessionKey, signal: string): void;
 
   // — Session history —

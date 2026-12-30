@@ -14,6 +14,7 @@
 
 import type { PromptsNotTakenIn } from '../requests/requestHeader';
 import type { ScheduleRecord } from '../scheduler/types';
+import type { PostedInput } from '../types';
 
 /** Held per conversation at most; a scheduler firing all through a long wait must not flood the resume. */
 export const limitHeldPromptsMax = 10;
@@ -44,6 +45,11 @@ export interface HeldScheduledRun {
   heldPrompt?: string;
 }
 
+/** As what a kept prompt was posted, and the prompts held over a wait that went with it. */
+export interface PostedKeptPrompt extends PostedInput {
+  carried: readonly LimitHeldPrompt[];
+}
+
 /** What a prompt kept while OpenCode is not ready is: `person` is a message of a person's, the rest as over a pause. */
 export type OpenCodeHeldKind = PauseHeldKind | 'person';
 
@@ -64,12 +70,16 @@ export interface OpenCodeHeldPrompt {
   isMidTurnAnswerWatched?: boolean;
   isAccountsNoteCarrier?: boolean;
   run?: HeldScheduledRun;
+  /** It was about to be posted, and nobody knows whether it was taken: its agent is asked before it is sent again. */
+  posted?: PostedKeptPrompt;
 }
 
 /** A kept prompt on its way to the agent. */
 export interface KeptPromptWrite {
   /** When its person sent it. */
   sentAtMs?: number;
+  /** Save as what it is about to be posted ({@link OpenCodeHeldPrompt.posted}). */
+  onBeforePost: (posted: PostedKeptPrompt) => Promise<void>;
   /** The write landed: called in that very tick, ahead of any save, so that the save has it as kept no more. */
   onDelivered: () => void;
 }

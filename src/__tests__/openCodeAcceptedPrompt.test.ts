@@ -9,9 +9,13 @@
 import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as waitForImmediate } from 'node:timers/promises';
-import { OpenCodeAdapter, type OpenCodeSession } from '../adapters/openCodeAdapter';
+import { OpenCodeAdapter, OpenCodeApiStatusError, type OpenCodeSession } from '../adapters/openCodeAdapter';
 import { keyToString, type SessionKey } from '../sessionKey';
+import type { PostedInput, SendInputOptions } from '../types';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
+
+/** What each prompt of {@link createWorld} was posted as. */
+type PostBody = { messageID: string };
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '42' };
 
@@ -25,28 +29,29 @@ interface PostAnswer {
 function createWorld() {
   const adapter = new OpenCodeAdapter();
   const posts: PostAnswer[] = [];
+  const postedIds: string[] = [];
   const errors: string[] = [];
   const lost: string[][] = [];
   adapter.on('error', (_key: SessionKey, error: Error) => errors.push(error.message));
   adapter.on('messagesLost', (_key: SessionKey, texts: string[]) => lost.push(texts));
   // An abort is answered at once, a prompt when the test says so.
-  adapter['apiRequest'] = ((_method: string, path: string) => (path.endsWith('/prompt_async')
-    ? new Promise<void>((resolve, reject) => { posts.push({ resolve, reject }); })
+  adapter['apiRequest'] = ((_method: string, path: string, body?: PostBody) => (path.endsWith('/prompt_async')
+    ? new Promise<void>((resolve, reject) => { posts.push({ resolve, reject }); postedIds.push(body?.messageID ?? ''); })
     : Promise.resolve())) as OpenCodeAdapter['apiRequest'];
   const putSession = (overrides: Partial<OpenCodeSession> = {}): OpenCodeSession => {
     const session = createOpenCodeSessionFixture({ key, sessionId: 'ses_own', isModelInfoShown: true, ...overrides });
     adapter['sessions'].set(keyToString(key), session);
     return session;
   };
-  const send = (): { read: () => Promise<Outcome> } => {
+  const send = (onBeforePost?: SendInputOptions['onBeforePost']): { read: () => Promise<Outcome> } => {
     let outcome: Outcome = 'waiting';
-    void adapter.sendInputUntilAccepted(key, 'fix it', { isPersonInput: true }).then(
+    void adapter.sendInputUntilAccepted(key, 'fix it', { isPersonInput: true, onBeforePost }).then(
       (isAccepted) => { outcome = isAccepted ? 'accepted' : 'stopped'; },
       (error: Error) => { outcome = `failed: ${error.message}`; },
     );
     return { read: async () => { await waitForImmediate(); return outcome; } };
   };
-  return { adapter, posts, errors, lost, putSession, send };
+  return { adapter, posts, postedIds, errors, lost, putSession, send };
 }
 
 describe('a prompt whose sender must know that OpenCode took it', () => {
@@ -133,5 +138,56 @@ describe('a prompt whose sender must know that OpenCode took it', () => {
     world.adapter.sendEscape(key);
     assert.equal(await sent.read(), 'stopped');
     assert.equal(world.adapter.checkHasUnconsumedInput(key), false);
+  });
+
+  it('goes out once its sender has noted what it is posted as', async () => {
+    world.putSession();
+    const noted: PostedInput[] = [];
+    let endNote = (): void => {};
+    const sent = world.send((input) => {
+      noted.push(input);
+      return new Promise((resolve) => { endNote = resolve; });
+    });
+    assert.equal(await sent.read(), 'waiting');
+    assert.equal(world.posts.length, 0);
+    endNote();
+    await sent.read();
+    assert.deepEqual(noted, [{ sessionId: 'ses_own', messageId: world.postedIds[0] }]);
+    world.posts[0]?.resolve();
+    assert.equal(await sent.read(), 'accepted');
+  });
+
+  it('stopped by the person while that is noted never goes out', async () => {
+    world.putSession();
+    let endNote = (): void => {};
+    const sent = world.send(() => new Promise((resolve) => { endNote = resolve; }));
+    await sent.read();
+    world.adapter.sendEscape(key);
+    endNote();
+    assert.equal(await sent.read(), 'stopped');
+    assert.equal(world.posts.length, 0);
+  });
+});
+
+describe('whether OpenCode has a message that was posted', () => {
+  const posted: PostedInput = { sessionId: 'ses_own', messageId: 'msg_1' };
+
+  function askWith(answer: () => Promise<unknown>): { isThere: Promise<boolean>; paths: string[] } {
+    const adapter = new OpenCodeAdapter();
+    const paths: string[] = [];
+    adapter['apiRequest'] = ((_method: string, path: string) => { paths.push(path); return answer(); }) as OpenCodeAdapter['apiRequest'];
+    return { isThere: adapter.checkHasPostedInput(key, posted), paths };
+  }
+
+  it('is read from the conversation it was posted into', async () => {
+    const { isThere, paths } = askWith(async () => [{ info: { id: 'msg_0' } }, { info: { id: 'msg_1' } }]);
+    assert.deepEqual([await isThere, paths], [true, ['/session/ses_own/message']]);
+    assert.equal(await askWith(async () => [{ info: { id: 'msg_0' } }]).isThere, false);
+  });
+
+  it('is «no» for a conversation that is gone, and not known when the server does not say', async () => {
+    assert.equal(await askWith(() => Promise.reject(new OpenCodeApiStatusError(404, 'not found'))).isThere, false);
+    await assert.rejects(askWith(() => Promise.reject(new Error('fetch failed'))).isThere, /fetch failed/);
+    await assert.rejects(askWith(async () => undefined).isThere, /no known shape/);
   });
 });

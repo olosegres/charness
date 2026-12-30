@@ -431,6 +431,8 @@ describe('the hold: handing on', () => {
       listOpenRequests: () => [],
       trackTurn: fail,
       getAgentLabel: () => 'Claude',
+      notePosted: fail,
+      settleIfPosted: fail,
     });
     world.deliver = (key, prompt) => deliver(key, prompt, () => {});
     hold.setView(switching);

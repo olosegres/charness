@@ -28,6 +28,8 @@ interface World {
   deliverPerson: (write: KeptPromptWrite) => Promise<'forwarded' | 'noSession' | 'held'>;
   post: (write: KeptPromptWrite) => Promise<PostToSessionResult>;
   openRequests: Array<{ id: string; prompt?: string }>;
+  /** Whether the agent has what an earlier hand-over posted. */
+  checkIsPosted: () => Promise<boolean>;
 }
 
 function createWorld() {
@@ -38,6 +40,7 @@ function createWorld() {
     deliverPerson: async (write) => { write.onDelivered(); return 'forwarded'; },
     post: async (write) => { write.onDelivered(); return { ok: true, isHeld: false }; },
     openRequests: [],
+    checkIsPosted: async () => false,
   };
   const ports: KeptPromptDeliveryPorts = {
     checkHasConversation: () => world.hasConversation,
@@ -64,6 +67,11 @@ function createWorld() {
     listOpenRequests: () => world.openRequests,
     trackTurn: async (_key, requestId, turn) => { world.log.push(`track:${requestId}:${JSON.stringify(turn)}`); },
     getAgentLabel: () => 'OpenCode',
+    notePosted: async () => {},
+    settleIfPosted: (_key, posted) => {
+      world.log.push(`asked:${posted.messageId}`);
+      return world.checkIsPosted();
+    },
   };
   const deliver = createKeptPromptDelivery(ports);
   let deliveredCount = 0;
@@ -210,5 +218,32 @@ describe('a kept prompt of the bot', () => {
     world.start = { isUp: false, isHopeless: true, text: 'Bind a folder first.' };
     assert.equal(await getOutcome(deliver({ kind: 'lostWork' })), 'over');
     assert.deepEqual(world.log, ['start:bot', 'start:bot']);
+  });
+});
+
+describe('a kept prompt that was posted when the bot stopped', () => {
+  const posted = { sessionId: 'ses_1', messageId: 'msg_1', carried: [] };
+
+  it('is not written again when the agent has it, and its request is watched', async () => {
+    const { world, deliver, getDeliveredCount } = createWorld();
+    world.checkIsPosted = async () => true;
+    world.openRequests = [{ id: 'r2' }];
+    assert.equal(await getOutcome(deliver({ requestId: 'r1', posted })), 'over');
+    assert.equal(await getOutcome(deliver({ kind: 'request', requestId: 'r2', posted })), 'over');
+    assert.deepEqual(world.log, ['start:person', 'asked:msg_1', 'settle:r1:forwarded', 'start:person', 'asked:msg_1', 'track:r2:{"isRequestPrompt":true}']);
+    assert.equal(getDeliveredCount(), 2);
+  });
+
+  it('is written when the agent does not have it', async () => {
+    const { world, deliver } = createWorld();
+    assert.equal(await getOutcome(deliver({ posted })), 'over');
+    assert.deepEqual(world.log, ['start:person', 'asked:msg_1', 'person:hello:now', 'settle:none:forwarded']);
+  });
+
+  it('stays, and is not written, while the agent does not say', async () => {
+    const { world, deliver, getDeliveredCount } = createWorld();
+    world.checkIsPosted = () => Promise.reject(new Error('timed out'));
+    assert.equal(await getOutcome(deliver({ posted })), 'OpenCode: timed out\nYour message is kept.');
+    assert.deepEqual([world.log, getDeliveredCount()], [['start:person', 'asked:msg_1'], 0]);
   });
 });

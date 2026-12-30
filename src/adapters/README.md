@@ -855,9 +855,11 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   `sendInput` says nothing of all that: a prompt counts as handed over at once, and a post that fails is told in the topic (`error`). A
   message that was kept until OpenCode was ready (`openCodeHold.ts`) goes through `sendInputUntilAccepted`, which settles once the server
   took it, so it is gone from where it is kept only then; a post that failed leaves it there. Every way out of a wait must settle it.
-  Its limit: when the server took the message and only its answer was lost, the post counts as failed and the message is sent twice.
-  The scheduled runs a prompt carries after a usage limit are held as long, with any message (`SendInputOptions.onOutcome`), under the same
-  limit: they go again with each such message, so more than twice while the server keeps taking messages without answering in time.
+  The id it is posted under is saved first (`onBeforePost`), with the scheduled runs it carries: when the bot stopped before it heard that
+  the server took it, or the answer was lost, the server is asked for that id before the message is sent again (`checkHasPostedInput`).
+  The scheduled runs a prompt carries after a usage limit are held as long, with any message (`SendInputOptions.onOutcome`). Their limit: with
+  a message that was not kept nobody asks, so when only the server's answer was lost they go again with each such message, more than twice
+  while the server keeps taking messages without answering in time.
   A prompt that waits for its post is input not taken in yet (`checkHasUnconsumedInput`): the move to OpenCode 2 waits for it, for the
   conversation it reads there quotes such a prompt, and what it carries would be held and told once more.
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole

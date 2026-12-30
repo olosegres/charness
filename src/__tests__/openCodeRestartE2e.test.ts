@@ -170,8 +170,8 @@ async function beginTurn(topic: { threadId: number }, label: string): Promise<{ 
 }
 
 /** Start the bot again and wait until it listens to the server. */
-async function comeBack(): Promise<void> {
-  charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+async function comeBack(launch?: OpenCodeHoldViewControl['launch']): Promise<void> {
+  charness = await startCharnessOnInstance(getLayout(), fakeTelegram, launch);
   await getCharness().waitFor('the bot to listen again', replyTimeoutMs, () => fakeOpenCode.countEventStreams() === 1);
 }
 
@@ -266,6 +266,17 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
     const answer = 'Gone on.';
     const goOn: Record<string, () => Promise<void>> = {
       'HELD-CANCEL': async () => { hold.set(openCodeNotSwitching); },
+      // The server has the message, and the bot stops before it hears so.
+      'HELD-UNHEARD': async () => {
+        fakeOpenCode.isPromptAnswerWithheld = true;
+        hold.set(openCodeNotSwitching);
+        await getCharness().waitFor('the message to be on the server', replyTimeoutMs, () => listArrived('HELD-UNHEARD').length > 0);
+        fakeOpenCode.isPromptAnswerWithheld = false;
+        await getCharness().stop();
+        // The next case holds messages as well.
+        await comeBack(hold.launch);
+        await getCharness().waitFor('the message to be kept no more', replyTimeoutMs, () => readPersistedState(getLayout()).limitHeldPrompts?.[idleTopicKey] === undefined);
+      },
       'HELD-STOP': async () => {
         hold.set(openCodeNotSwitching);
         await getCharness().stop();

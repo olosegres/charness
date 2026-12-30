@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, ConversationForHandover, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, ConversationForHandover, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, PostedInput, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -128,6 +128,7 @@ interface TakenPrompt {
   settle: ((outcome: TakenPromptOutcome) => void) | null;
   /** {@link SendInputOptions.onOutcome}: beside whoever waits, and beside what is told in the topic. */
   onOutcome: SendInputOptions['onOutcome'];
+  onBeforePost: SendInputOptions['onBeforePost'];
 }
 
 /** `stopped`: a stop came before its post; an error: why the server does not have it. */
@@ -1170,7 +1171,7 @@ const apiRequestTimeoutMs = 30_000;
 const notFoundStatus = 404;
 
 /** The server answered a call with an error status. */
-class OpenCodeApiStatusError extends Error {
+export class OpenCodeApiStatusError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
@@ -2521,6 +2522,18 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     });
   }
 
+  async checkHasPostedInput(_key: SessionKey, { sessionId, messageId }: PostedInput): Promise<boolean> {
+    let records: unknown;
+    try {
+      records = await this.apiRequest<unknown>('GET', `/session/${sessionId}/message`);
+    } catch (e) {
+      if (e instanceof OpenCodeApiStatusError && e.status === notFoundStatus) return false;
+      throw e;
+    }
+    if (!Array.isArray(records)) throw new Error(`the messages of ${sessionId} came in no known shape`);
+    return records.some((record: OpenCodeMessageRecord | null) => record?.info?.id === messageId);
+  }
+
   /** Take a prompt for the topic's agent: it is posted at once, or when what holds it back is over. */
   private sendPromptAsync(key: SessionKey, text: string, options: SendInputOptions = {}, settle: TakenPrompt['settle'] = null): void {
     const prompt: TakenPrompt = {
@@ -2531,6 +2544,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       postedMessageId: null,
       settle,
       onOutcome: options.onOutcome,
+      onBeforePost: options.onBeforePost,
     };
     const keyString = keyToString(key);
     const notPosted = this.promptsNotPosted.get(keyString) ?? new Set();
@@ -2721,6 +2735,13 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         }
         if (this.sessionIdsWithPendingCompaction.has(session.sessionId)) {
           await this.removePendingCompaction(session);
+          if (!this.checkIsPromptWanted(session, prompt)) {
+            this.takeBackStoppedPrompt(session, prompt);
+            return;
+          }
+        }
+        if (prompt.onBeforePost) {
+          await prompt.onBeforePost({ sessionId: session.sessionId, messageId: postedMessageId });
           if (!this.checkIsPromptWanted(session, prompt)) {
             this.takeBackStoppedPrompt(session, prompt);
             return;

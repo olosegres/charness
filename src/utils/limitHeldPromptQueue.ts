@@ -9,6 +9,7 @@ import {
   type HeldScheduledRun,
   type LimitHeldPrompt,
   type OpenCodeHeldPrompt,
+  type PostedKeptPrompt,
   type PauseHeldKind,
 } from './limitHeldPrompts';
 
@@ -197,6 +198,12 @@ export class LimitHeldPromptQueue {
   /** @description What is kept for `key` while OpenCode is not ready, in the order it came. */
   listOpenCodePrompts(key: SessionKey): OpenCodeHeldPrompt[] {
     return this.deps.store.getLimitHeldPrompts(key).flatMap(({ openCode }) => openCode ?? []);
+  }
+
+  /** @description Note as what a kept prompt is about to be posted ({@link OpenCodeHeldPrompt.posted}). */
+  notePostedOpenCodePrompt(key: SessionKey, id: string, posted: PostedKeptPrompt): void {
+    const held = this.deps.store.getLimitHeldPrompts(key);
+    this.deps.store.setLimitHeldPrompts(key, held.map((prompt) => (prompt.openCode?.id === id ? { ...prompt, openCode: { ...prompt.openCode, posted } } : prompt)));
   }
 
   /** @description The prompt reached the agent, or never will: it is kept no more. */

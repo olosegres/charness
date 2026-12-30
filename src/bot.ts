@@ -49,7 +49,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
+import type { AgentAdapter, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, PostedInput, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import { createMidTurnPlainText } from './utils/midTurnPlainText';
 import type { PlatformId, SessionKey } from './sessionKey';
@@ -2890,6 +2890,17 @@ const openCodeHold = createOpenCodeHold({
     listOpenRequests: (key) => topicRequestLedger?.listOpenRequestsOf(key) ?? [],
     trackTurn: async (key, requestId, turn) => { await requestWakeUpEngine?.trackForwardedTurn(key, requestId, turn); },
     getAgentLabel: (key) => getThreadAdapter(key).label,
+    notePosted: async (key, id, posted) => {
+      limitHeldPrompts.notePostedOpenCodePrompt(key, id, posted);
+      // Where that fails, only a stop of the bot ahead of the server's answer can still send it twice.
+      await state.flush().catch((error) => console.error(`[openCodeHold] ${keyToString(key)}: a prompt on its way could not be saved as such:`, error));
+    },
+    settleIfPosted: async (key, posted) => {
+      const isPosted = await getThreadAdapter(key).checkHasPostedInput?.(key, posted);
+      if (isPosted !== true) return false;
+      limitHeldPrompts.claim(key, posted.carried).commit();
+      return true;
+    },
   }),
   resumeOpenRequests: (key) => {
     if (!getThreadAdapter(key).checkIsActive(key)) scheduleTrackerRestartWake(key, 'OpenCode is ready again and a request is open');
@@ -8452,7 +8463,9 @@ async function forwardPromptToLiveAgent(
     const { keptPrompt } = options;
     if (keptPrompt !== undefined && adapter.sendInputUntilAccepted) {
       // Kept until the backend has it. One the person stopped is done with as well, whatever that stop left of the conversation.
-      written = adapter.sendInputUntilAccepted(key, promptText, sendInputOptions).then((isAccepted) => { if (!isAccepted) keptPrompt.onDelivered(); });
+      const carried = heldClaims.flatMap(({ items }) => items);
+      const onBeforePost = (posted: PostedInput): Promise<void> => keptPrompt.onBeforePost({ ...posted, carried });
+      written = adapter.sendInputUntilAccepted(key, promptText, { ...sendInputOptions, onBeforePost }).then((isAccepted) => { if (!isAccepted) keptPrompt.onDelivered(); });
     } else {
       written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
     }

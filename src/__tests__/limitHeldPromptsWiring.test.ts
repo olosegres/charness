@@ -13,7 +13,7 @@ import { claudeJsonStreamAdapterName, terminalAdapterName } from '../adapters/ad
 import { OpenCodeAdapter } from '../adapters/openCodeAdapter';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
-import { getHeldPromptsText, getTextWithHeldPrompts, heldPromptsHeader, type LimitHeldPrompt } from '../utils/limitHeldPrompts';
+import { getHeldPromptsText, getTextWithHeldPrompts, heldPromptsHeader, type LimitHeldPrompt, type PostedKeptPrompt } from '../utils/limitHeldPrompts';
 import { checkIsSlashCommandPrompt, getPromptWithMessageContext } from '../utils/messageContext';
 import { checkIsReplayablePrompt } from '../utils/wedgeRecovery';
 import { createBotFunctions } from './botSource';
@@ -249,7 +249,11 @@ describe('a run held over a usage limit, with a message to OpenCode 1', () => {
 
   it('stays held with a kept message that the server did not take, and leaves with it', async () => {
     let isMessageKept = true;
-    const keptPrompt = { onDelivered: () => { isMessageKept = false; } };
+    const carried: Array<readonly LimitHeldPrompt[]> = [];
+    const keptPrompt = {
+      onBeforePost: async (posted: PostedKeptPrompt) => { carried.push(posted.carried); },
+      onDelivered: () => { isMessageKept = false; },
+    };
     const failed = assert.rejects(async () => topic.forward(key, adapter, 'one', undefined, { isPersonInput: true, keptPrompt }), /fetch failed/);
     await waitForImmediate();
     posts[0]?.reject(new Error('fetch failed'));
@@ -260,5 +264,6 @@ describe('a run held over a usage limit, with a message to OpenCode 1', () => {
     posts[1]?.resolve();
     await sent;
     assert.deepEqual([posts[1]?.text, isMessageKept, topic.listHeld()], [withRun('one'), false, []]);
+    assert.deepEqual(carried, [[{ text: run }], [{ text: run }]], 'what goes with it is noted ahead of the post: a bot stopped then has it told once');
   });
 });
