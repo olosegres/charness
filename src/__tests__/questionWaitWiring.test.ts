@@ -19,13 +19,18 @@ function getFunctionBody(name: string): string {
   return botSource.slice(start, botSource.indexOf('\n}\n', start));
 }
 
-test('the typed time is read after a talker\'s words are routed away, before a pending retry is cancelled and before any route of the operator\'s text', () => {
+test('the typed time is read before every other reading of the operator\'s text: a reply that answers a question ends the step too', () => {
   const body = getFunctionBody('handleSpeakerText');
-  const talker = body.indexOf('await handleTalkerText(');
   const ownTime = body.indexOf('questionWait.takeOwnTimeText(');
+  const replyAnswer = body.indexOf('await answerOpenQuestionByReply(');
+  const talker = body.indexOf('await handleTalkerText(');
   const retry = body.indexOf('cancelApiRetry(key);');
-  assert.ok(talker >= 0 && ownTime > talker && retry > ownTime, `${talker} < ${ownTime} < ${retry}`);
-  assert.match(body, /!ctx\.message\.text\.trim\(\)\.startsWith\('\/'\) && \(await questionWait\.takeOwnTimeText\(/, 'a command is no time');
+  assert.ok(ownTime >= 0 && replyAnswer > ownTime && talker > ownTime && retry > ownTime, `${ownTime} < ${replyAnswer}, ${talker}, ${retry}`);
+  assert.match(
+    body,
+    /speaker\.role !== 'talker' && !ctx\.message\.text\.trim\(\)\.startsWith\('\/'\) && \(await questionWait\.takeOwnTimeText\(/,
+    'a talker\'s words are never a setting, and a command is no time',
+  );
   assert.ok(body.indexOf('await deliverOperatorText(') > ownTime);
 });
 

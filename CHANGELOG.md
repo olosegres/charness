@@ -8,7 +8,7 @@
 
 **A question nobody answers is withdrawn after 24 hours, and the agent decides what to do about it.** Its buttons and its pin go, so old questions no longer pile up at the top of the topic. The agent is told, also when it sleeps: it asks again, drops the question, or takes the answer from what you wrote. You can still answer a withdrawn question by replying to it. While you are away this happens once: what the agent asks again waits for you, pinned, until you are back.
 
-**`/question_wait` now chooses after how long a question nobody answered is withdrawn: 24 hours unless you choose otherwise.** Tap 1, 3, 6, 12 or 24 hours or «Never withdraw», or tap «My own time» and type it («6h», «2d», «1d 12h»), in General for all topics or in one topic for itself. A message of yours that is not a time still goes to the agent. The earlier choices («Don't wait», 10 min, 30 min, 1 h, «Wait for my answer») are gone, so a saved one is dropped and the 24 hours apply.
+**`/question_wait` now chooses after how long a question nobody answered is withdrawn: 24 hours unless you choose otherwise.** Tap 1, 3, 6, 12 or 24 hours or «Never withdraw», or tap «My own time» and type it («6h», «2d», «1d 12h»), in General for all topics or in one topic for itself. Any other message of yours still goes to the agent; one the bot takes for a mistyped time gets a hint that says the agent did not get it. The earlier choices («Don't wait», 10 min, 30 min, 1 h, «Wait for my answer») are gone, so a saved one is dropped and the 24 hours apply.
 
 **A tool server's question on OpenCode 2 is open for 30 minutes, whatever the question wait is set to.** It cannot be answered later, so it no longer closes earlier or later because of a setting that was made for the agent's own questions.
 

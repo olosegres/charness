@@ -72,12 +72,12 @@ interface Walk {
 
 const englishWalk: Walk = {
   language: 'en', dict: enDict, from: { ...operator, language_code: 'en' },
-  notATime: 'in 5 mins', tooShort: '0.5h', tooLong: '40d', twoDays: '2d', dayAndHalf: '1d 12h', message: 'fix the login page please',
+  notATime: '5 mins', tooShort: '0.5h', tooLong: '40d', twoDays: '2d', dayAndHalf: '1d 12h', message: 'fix 3 bugs',
 };
 
 const russianWalk: Walk = {
   language: 'ru', dict: ruDict, from: { ...operator, language_code: 'ru' },
-  notATime: 'минут 5', tooShort: '0,5ч', tooLong: '40д', twoDays: '2 дня', dayAndHalf: '1д 12ч', message: 'почини страницу входа',
+  notATime: '5 минут', tooShort: '0,5ч', tooLong: '40д', twoDays: '2 дня', dayAndHalf: '1д 12ч', message: '2 вопроса по коду',
 };
 
 let layout: IsolatedInstanceLayout | null = null;

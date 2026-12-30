@@ -27,6 +27,11 @@ const bareNumberRe = /^\d+(?:[.,]\d+)?$/;
 const devanagariDigitRe = /[०-९]/g;
 const devanagariZero = '०'.charCodeAt(0);
 
+/** @description Whether `word` (in lower case) names an hour or a day, in a topic of `locale`. */
+export function checkIsTimeUnitWord(word: string, locale: string): boolean {
+  return hourWords.includes(word) || dayWords.includes(word) || (hourWordsOfLocale[locale]?.includes(word) ?? false);
+}
+
 function readNumber(digits: string): number {
   return Number(digits.replace(',', '.'));
 }

@@ -16030,17 +16030,10 @@ async function handleSpeakerText(
   arrival: ArrivingInputTicket,
 ): Promise<void> {
   const { key } = speaker;
-  // A REPLY to an open question is its answer — from the operator and from a topic member alike. It is not a prompt.
-  const isLateAnswer = await answerOpenQuestionByReply(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), speaker.role, arrival);
-  if (isLateAnswer || arrival.checkIsLost()) return;
-  if (speaker.role === 'talker') {
-    await handleTalkerText(ctx, key, arrival);
-    return;
-  }
-
   // The typed «own time» of `/question_wait` is words for the bot, not for the agent, so it is read before a pending retry is
-  // cancelled. A command is no time: it ends the step below. Another typed step armed meanwhile wins (`checkIsOtherInputAwaited`).
-  const isOwnTime = !ctx.message.text.trim().startsWith('/') && (await questionWait.takeOwnTimeText(key, {
+  // cancelled. It is read first: a reply that answers a question is for the agent too, and ends the step. A command is no time (it
+  // ends the step below); another typed step armed meanwhile wins (`checkIsOtherInputAwaited`).
+  const isOwnTime = speaker.role !== 'talker' && !ctx.message.text.trim().startsWith('/') && (await questionWait.takeOwnTimeText(key, {
     text: ctx.message.text,
     senderId: ctx.from?.id,
     replyToMessageId: getTelegramReplyTargetId(ctx.message),
@@ -16048,6 +16041,14 @@ async function handleSpeakerText(
   }, arrival));
   if (isOwnTime) {
     await state.pushMessageId(key, ctx.message.message_id);
+    return;
+  }
+
+  // A REPLY to an open question is its answer — from the operator and from a topic member alike. It is not a prompt.
+  const isLateAnswer = await answerOpenQuestionByReply(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), speaker.role, arrival);
+  if (isLateAnswer || arrival.checkIsLost()) return;
+  if (speaker.role === 'talker') {
+    await handleTalkerText(ctx, key, arrival);
     return;
   }
 
