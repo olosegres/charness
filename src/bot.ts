@@ -2939,7 +2939,7 @@ function readOpenCodeSwitchBusy(): OpenCodeSwitchBusy | null {
   const topics = getServedBindings().map(({ key }) => key).filter((key) => {
     const adapter = getThreadAdapter(key);
     const isWorking = adapter.checkIsWorking ? adapter.checkIsWorking(key) : adapter.checkIsBusy?.(key) === true;
-    return isWorking || pendingQuestions.has(keyToString(key)) || toolRequests.checkHasHeldQuestion(key) || toolRequests.checkHasToolRequest(key);
+    return isWorking || adapter.checkHasUnconsumedInput?.(key) === true || pendingQuestions.has(keyToString(key)) || toolRequests.checkHasHeldQuestion(key) || toolRequests.checkHasToolRequest(key);
   });
   return topics.length === 0 && getUpdateIdleVerdict(true).isIdle ? null : { topics };
 }

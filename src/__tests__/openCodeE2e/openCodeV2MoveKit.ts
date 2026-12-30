@@ -41,7 +41,7 @@ const flowModels: FakeOpenCodeV2Model[] = [
   { ...otherModel, name: 'Fake 1' },
 ];
 /** In every notice of an account that needs signing in. */
-export const signInWords = 'needs signing in again';
+export const signInWords = 'needs signing in';
 const fakeKey = 'sk-fake-key-of-the-flow-0123456789';
 const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You exceeded your current quota.', status: 429 };
 const quotaResetMs = 2 * 60 * 60 * 1000;

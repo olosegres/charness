@@ -124,9 +124,14 @@ export class OpenCodeV2Flow {
 
   private readonly removeInstanceSync = (): void => {
     // The bot's own servers outlive the bot.
-    for (const pid of this.listServerPids()) this.killServer(pid);
+    this.stopServersSync();
     removeIsolatedInstanceSync(this.layout, this.charness);
   };
+
+  /** Every server the bot started is gone. */
+  protected stopServersSync(): void {
+    for (const pid of this.listServerPids()) this.killServer(pid);
+  }
 
   /** Where the bot looks for its own OpenCode 2 binary. */
   getServerBinaryPath(): string {
@@ -177,17 +182,23 @@ export class OpenCodeV2Flow {
 
   /** Put the stand-in at the managed path of the pinned binary. */
   writeServerBinary(): void {
-    assert.ok(this.server);
     const binaryPath = this.getServerBinaryPath();
     fs.mkdirSync(path.dirname(binaryPath), { recursive: true });
-    fs.writeFileSync(binaryPath, [
+    fs.writeFileSync(binaryPath, this.buildServerBinary(), { mode: 0o755 });
+  }
+
+  /** The stand-in for the binary of OpenCode 2: it says that it is `version`, and serves. */
+  protected buildServerBinary(version = pinnedOpenCodeV2Version): string {
+    assert.ok(this.server);
+    return [
       '#!/bin/sh',
+      `[ "$1" = --version ] && echo 'opencode v${version}' && exit 0`,
       `export ${fakeServeUpstreamEnvName}='${this.server.url}'`,
       `export ${fakeServeUpstreamPasswordEnvName}='${serverPassword}'`,
       `[ -e "$XDG_DATA_HOME/${brokenServerMark}" ] && exit 1`,
       `exec '${process.execPath}' --import '${pathToFileURL(tsxLoaderPath).href}' '${path.join(__dirname, 'fakeOpenCodeV2Serve.ts')}' "$@"`,
       '',
-    ].join('\n'), { mode: 0o755 });
+    ].join('\n');
   }
 
   async setUp(): Promise<void> {
