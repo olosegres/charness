@@ -201,6 +201,20 @@ describe('StateStore: who made an account pick, and the waits for an account (th
     assert.deepEqual(store.listClaudeAccountWaits(), []);
   });
 
+  it('what the end of the wait keeps to is added to the wait, across a reload, and goes with it', async () => {
+    await store.setWaitingForClaudeAccount(topicC, true, { stoppedOn: 'refused', isFreeOnly: true, failedStarts: { picked: 1 } });
+    const sinceMs = store.getClaudeAccountWait(topicC)?.sinceMs;
+    await store.setWaitingForClaudeAccount(topicC, true, { failedStarts: { other: 2 } });
+    const wait = { key: keyToString(topicC), sinceMs, stoppedOn: 'refused', isFreeOnly: true, failedStarts: { picked: 1, other: 2 } };
+    assert.deepEqual(store.getClaudeAccountWait(topicC), wait);
+    const reloaded = createStore();
+    await reloaded.init();
+    assert.deepEqual(reloaded.getClaudeAccountWait(topicC), wait);
+    await store.setWaitingForClaudeAccount(topicC, false);
+    await store.setWaitingForClaudeAccount(topicC, true);
+    assert.deepEqual(Object.keys(store.getClaudeAccountWait(topicC) ?? {}).sort(), ['key', 'sinceMs'], 'the next wait starts anew');
+  });
+
   it('a wait stored as a bare key (before the moment was kept) reads as begun at this boot, and ends like any', async () => {
     await store.flush();
     const statePath = path.join(dataDir, 'state.json');

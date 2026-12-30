@@ -19,6 +19,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import { getCaughtErrnoCode } from './errnoCode';
 import { checkIsRecord } from './checkIsRecord';
+import { usageLimitDefaultMs } from '../apiErrorRetry';
 import {
   fetchUsageBuckets,
   markClaudeUsageSnapshotStale,
@@ -95,6 +96,21 @@ export function resolveOpenCodeRefusedUntil(input: { resetAtMs: number | undefin
   if (resetAtMs !== undefined && resetAtMs > nowMs) return new Date(resetAtMs).toISOString();
   const shortWindowReset = listResetsAhead(usage, nowMs).find((bucket) => bucket.kind === 'session')?.resetsAt;
   return getUsedUpWindowReset(usage, nowMs) ?? shortWindowReset ?? new Date(nowMs + input.fallbackMs).toISOString();
+}
+
+/** @description Whether the bot itself saw the sign-in `loginKey` refused, and that still holds: an agent's word does not count. */
+export function checkIsRefusalSeen(record: OpenCodeProviderUsageRecord | undefined, loginKey: string, nowMs: number): boolean {
+  return record?.refusal?.isReportedByAgent !== true && getOpenCodeRefusedUntil(record?.refusal, loginKey, nowMs) !== undefined;
+}
+
+/** @description `record` of a ChatGPT login with the refusal of its sign-in `loginKey` for the usage limit ({@link resolveOpenCodeRefusedUntil}). */
+export function addOpenCodeRefusal(
+  record: OpenCodeProviderUsageRecord | undefined,
+  refusal: { loginKey: string; resetAtMs?: number; isReportedByAgent?: boolean },
+  nowMs: number,
+): OpenCodeProviderUsageRecord {
+  const until = resolveOpenCodeRefusedUntil({ resetAtMs: refusal.resetAtMs, usage: record?.usage, nowMs, fallbackMs: usageLimitDefaultMs });
+  return { ...record, authKind: 'subscription', refusal: { until, loginKey: refusal.loginKey, ...(refusal.isReportedByAgent === true ? { isReportedByAgent: true } : {}) } };
 }
 
 const usedUpPercent = 100;
@@ -262,11 +278,16 @@ export function parseChatGptUsageResponse(body: unknown, nowMs: number): ClaudeU
     if (buckets.some((bucket) => bucket.kind === kind)) continue;
     buckets.push({ kind, percent: clampPercent(window.used_percent), resetsAt: readResetsAt(window, nowMs), scopeModel: null });
   }
-  const isRefused = rateLimit.limit_reached === true || rateLimit.allowed === false;
   const fullestPercent = Math.max(...buckets.map((bucket) => bucket.percent));
   const fullest = buckets.find((bucket) => bucket.percent === fullestPercent);
-  if (isRefused && fullest !== undefined) fullest.percent = usedUpPercent;
+  if (checkIsChatGptLimitReached(body) && fullest !== undefined) fullest.percent = usedUpPercent;
   return buckets;
+}
+
+/** @description Whether a ChatGPT usage response says that the account is refused for its usage limit now; it may name no window then. */
+export function checkIsChatGptLimitReached(body: unknown): boolean {
+  const rateLimit = checkIsRecord(body) ? body.rate_limit : null;
+  return checkIsRecord(rateLimit) && (rateLimit.limit_reached === true || rateLimit.allowed === false);
 }
 
 /** Reject malformed credentials before a header error can quote their contents. */
@@ -293,7 +314,7 @@ export function fetchChatGptUsage(
       Accept: 'application/json',
       ...(accountId === null ? {} : { 'ChatGPT-Account-Id': accountId }),
     },
-    parse: (body) => parseChatGptUsageResponse(body, nowMs),
+    parse: (body) => ({ buckets: parseChatGptUsageResponse(body, nowMs), isLimitReached: checkIsChatGptLimitReached(body) }),
     fetchImpl: options.fetchImpl,
     timeoutMs: options.timeoutMs,
     signal: options.signal,
@@ -334,7 +355,8 @@ export interface OpenCodeUsagePoller {
 /**
  * @description The poller of OpenCode providers' usage. For each provider in `auth.json`: an API key or an unknown record
  * is stored as its kind alone (no usage); a subscription with a reader is polled — an expired token is not sent and marks
- * the snapshot stale, a failed poll keeps the last figures marked stale. A provider `auth.json` does not list (one
+ * the snapshot stale, a failed poll keeps the last figures marked stale, and an answer that says only that the account is refused for its
+ * usage limit is noted as such a refusal. A provider `auth.json` does not list (one
  * enabled by an environment variable) is left as it is. A failure is logged once per change of its reason — a poll every
  * ten minutes must not fill the log — and never reported to error tracking (nothing for us to fix).
  */
@@ -363,11 +385,13 @@ export function createOpenCodeUsagePoller(deps: OpenCodeUsagePollerDeps): OpenCo
       saveIfChanged(providerId, previous, { authKind: 'subscription' });
       return;
     }
-    const markStale = (reason: string): void => {
+    const markStale = (reason: string, isLimitReached = false): void => {
       logFailureOnce(providerId, previous, reason);
       // Read again: a refusal noted while the endpoint was asked must not be written over.
       const current = deps.getRecord(providerId);
-      saveIfChanged(providerId, current, { ...current, authKind: 'subscription', usage: markClaudeUsageSnapshotStale(current?.usage, reason, now()) });
+      const next: OpenCodeProviderUsageRecord = { ...current, authKind: 'subscription', usage: markClaudeUsageSnapshotStale(current?.usage, reason, now()) };
+      const loginKey = getOpenCodeLoginKey(credential);
+      saveIfChanged(providerId, current, isLimitReached && !checkIsRefusalSeen(current, loginKey, now()) ? addOpenCodeRefusal(next, { loginKey }, now()) : next);
     };
     if (credential.accessToken === null) { markStale('not signed in'); return; }
     if (credential.expiresAtMs !== null && credential.expiresAtMs <= now()) { markStale('token expired'); return; }
@@ -383,7 +407,7 @@ export function createOpenCodeUsagePoller(deps: OpenCodeUsagePollerDeps): OpenCo
       fallbackLoginKey = getOpenCodeLoginKey(fallback);
       rejectedWorkerTokenHash = getWorkerTokenHash(credential.accessToken);
     }
-    if (!result.ok) { markStale(result.error); return; }
+    if (!result.ok) { markStale(result.error, result.isLimitReached); return; }
     deps.saveRecord(providerId, {
       authKind: 'subscription', usage: mergeClaudeUsageSnapshot(previous?.usage, result.buckets, 'api', now()),
       ...(rejectedWorkerTokenHash ? { rejectedWorkerTokenHash } : {}),

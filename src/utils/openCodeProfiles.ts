@@ -18,7 +18,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { usageLimitDefaultMs } from '../apiErrorRetry';
 import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { getCaughtErrnoCode } from './errnoCode';
 import { dataDirFs } from '../dataDirFs';
@@ -30,21 +29,22 @@ import { getXdgCacheHome } from './xdgCacheHome';
 import { getLinkedClaudeAccountState, readLinkedClaudeAccount } from './claudeAgentAccounts';
 import { deriveClaudeProfileId, type ClaudeProfileNameEntry } from './claudeProfileLabels';
 import { checkIsValidClaudeProfileName } from './claudeProfiles';
-import type { ClaudeUsageSnapshot } from './claudeUsage';
+import type { ClaudeProfilesReport, ClaudeUsageSnapshot } from './claudeUsage';
 import { getOpenCodeAuthFilePath, getOpenCodeDataHome, getOpenCodeStoreDataHome } from './openCodeAuthLogin';
 import { readOpenCodeLogins, type OpenCodeLoginsRead } from './openCodeStoreCredentials';
 import { readOpenCodeWorkerCredential } from './openCodeWorkerCredential';
-import type { OpenCodeLoginLimit } from './fallbackChain';
+import { parseOpenCodeModelLabel, type OpenCodeLoginLimit } from './fallbackChain';
 import { checkIsValidProviderId, compareOpenCodeProviders, getOpenCodeProviderName, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
 import {
   chatGptProviderId,
   createOpenCodeUsagePoller,
   getOpenCodeLoginKey,
+  addOpenCodeRefusal,
+  checkIsRefusalSeen,
   getOpenCodeRefusedUntil,
   getUsedUpWindowReset,
   getWorkerTokenHash,
   readChatGptTokenProfile,
-  resolveOpenCodeRefusedUntil,
   type OpenCodeAuthKind,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
@@ -134,11 +134,17 @@ export interface OpenCodeWorkerAccount {
   limitedUntil?: string;
 }
 
-/** @description When every signed-in account of `provider` is used up, the instant the first of them is free again; else `null`. */
-export function getUsedUpProviderUntil(accounts: readonly OpenCodeWorkerAccount[], provider: string): string | null {
-  const signedIn = accounts.filter((account) => account.provider === provider && account.loggedIn);
-  const limits = signedIn.flatMap(({ limitedUntil }) => limitedUntil ?? []).sort((a, b) => Date.parse(a) - Date.parse(b));
-  return limits.length === signedIn.length ? limits[0] ?? null : null;
+/**
+ * @description The provider of the OpenCode model a worker launched off a `claude_profiles` answer runs — the model asked by, else the
+ * role's own — when every signed-in account of it is used up, with the first reset; `null`: one can take the worker, none is signed in, or
+ * the answer is for a worker on Claude.
+ */
+export function getUsedUpWorkerProvider(answer: Pick<ClaudeProfilesReport, 'openCodeModel' | 'worker' | 'openCodeAccounts'>): { provider: string; untilIso: string } | null {
+  const model = answer.openCodeModel ?? (answer.worker?.cli === 'opencode' ? answer.worker.model : undefined);
+  const provider = model === undefined ? undefined : parseOpenCodeModelLabel(model)?.providerId;
+  const signedIn = (answer.openCodeAccounts ?? []).filter((account) => account.provider === provider && account.loggedIn);
+  const [untilIso] = signedIn.flatMap(({ limitedUntil }) => limitedUntil ?? []).sort((a, b) => Date.parse(a) - Date.parse(b));
+  return provider === undefined || untilIso === undefined || signedIn.some(({ limitedUntil }) => limitedUntil === undefined) ? null : { provider, untilIso };
 }
 
 /** @description The folder of OpenCode 1's named logins, whichever version runs. */
@@ -774,12 +780,8 @@ export function createOpenCodeWorkerAccounts(options: {
     if (login === null) return false;
     const { loginKey, record } = login;
     // What the bot saw itself is not weakened by an agent's word.
-    const isKnown = getOpenCodeRefusedUntil(record?.refusal, loginKey, nowMs) !== undefined && record?.refusal?.isReportedByAgent !== true;
-    if (refusal.isReportedByAgent === true && isKnown) return true;
-    const until = resolveOpenCodeRefusedUntil({ resetAtMs: refusal.resetAtMs, usage: record?.usage, nowMs, fallbackMs: usageLimitDefaultMs });
-    const next: OpenCodeProviderUsageRecord = {
-      ...record, authKind: 'subscription', refusal: { until, loginKey, ...(refusal.isReportedByAgent === true ? { isReportedByAgent: true } : {}) },
-    };
+    if (refusal.isReportedByAgent === true && checkIsRefusalSeen(record, loginKey, nowMs)) return true;
+    const next = addOpenCodeRefusal(record, { ...refusal, loginKey }, nowMs);
     if (account.id === openCodeStoreAccountId) options.saveStoreUsage(chatGptProviderId, next);
     else options.usageStore.save(account.id, { ...next, loginKey });
     return true;

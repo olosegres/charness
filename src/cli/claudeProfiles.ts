@@ -65,7 +65,7 @@ import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
 import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews, getClaudeViewsForAsker } from '../utils/claudeProfileUsageViews';
-import { buildClaudeProfilesVerdict, describeOpenCodeSubscription, formatClaudeLaunchLines, formatClaudeUsageWindows, formatOpenCodeUsageWindows, getRecommendedClaudeConfigDir, openCodeV2AccountsHeader } from '../utils/claudeProfilesAnswer';
+import { buildClaudeProfilesVerdict, describeOpenCodeSubscription, describeUsedUpWorkerProvider, formatClaudeLaunchLines, formatClaudeUsageWindows, formatOpenCodeUsageWindows, getRecommendedClaudeConfigDir, openCodeV2AccountsHeader } from '../utils/claudeProfilesAnswer';
 import { buildClaudeWorkerLaunch } from '../utils/claudeAccountSettings';
 import { createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot } from '../instanceSettings';
 import {
@@ -360,7 +360,7 @@ export async function runClaudeProfilesCli(
   const exclusions = describeClaudeChainExclusions(report);
   const handOver = describeClaudeResumeHandOver(report, args.currentProfile);
   if (args.isBest && askKind.isOpenCodeAsk) {
-    stderr(isWithoutOpenCodeWorkers ? `${buildClaudeProfilesVerdict(report, null)}\n` : `${worker === null ? `OpenCode worker (${args.model ?? '?'})` : describeWorkerRole(worker)} — no Claude account to pick\n`);
+    stderr(isWithoutOpenCodeWorkers || describeUsedUpWorkerProvider(report) !== null ? `${buildClaudeProfilesVerdict(report, null)}\n` : `${worker === null ? `OpenCode worker (${args.model ?? '?'})` : describeWorkerRole(worker)} — no Claude account to pick\n`);
     if (args.isJson) stdout(`${JSON.stringify(report, null, 2)}\n`);
     return openCodeRoleBestExitCode;
   }
@@ -392,6 +392,6 @@ export async function runClaudeProfilesCli(
   if (openCodeAccounts.length > 0) stdout(`${isWithoutOpenCodeWorkers ? openCodeV2AccountsHeader : 'OpenCode accounts (choose by provider; --model <provider>/<model>):'}\n${openCodeAccounts.map((account) => formatOpenCodeAccountCliLine(account, nowMs)).join('\n')}\n`);
   if (launchText !== '') stdout(launchText);
   const accountLine = handOver ?? `recommended for ${pickModel ?? 'any model'}: ${report.recommended ?? 'none'} (${outcome})`;
-  stdout(`${worker === null ? accountLine : describeWorkerRoleVerdict(worker, accountLine)}\n`);
+  stdout(`${worker === null ? accountLine : describeWorkerRoleVerdict(worker, accountLine, describeUsedUpWorkerProvider(report))}\n`);
   return 0;
 }

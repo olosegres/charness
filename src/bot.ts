@@ -155,7 +155,7 @@ import {
   getNativeWindowsDoctorLine,
   getNativeWindowsGeneralNotice,
 } from './utils/nativeWindows';
-import { getStateStore, KeyLock, resolveDataDir, type BindingData, type OpenCodeSignInWaitRecord, type ParkedSession, type StateStore } from './state';
+import { getStateStore, KeyLock, resolveDataDir, type BindingData, type ClaudeAccountWaitRule, type OpenCodeSignInWaitRecord, type ParkedSession, type StateStore } from './state';
 import { appendDiagLog } from './diagLog';
 import { releaseLock } from './instanceLock';
 import { gracefulShutdown, lastSendsWaitMaxMs, waitAndSaveLastSends } from './shutdown';
@@ -655,12 +655,14 @@ import {
   checkCanAccountTakeWake,
   checkIsAccountUsable,
   checkIsWakeMoveAllowed,
+  checkIsStartHeld,
   checkIsWakePinned,
   getWakeCandidateAccounts,
   getPersonStartAccount,
   getPickedConversationState,
   getWakeMoveOrder,
   getWakeMoveSource,
+  getWakeOwnAccount,
   checkIsWarmOwnPlaceWaitOn,
   wakeQueueBootSettleMs,
   type ClaudeProfileOverrideSource,
@@ -11530,9 +11532,10 @@ const accountWaitReleasesInFlight = new Set<string>();
 /**
  * @description The conversations a refused turn left with no account to move to (`claudeAccountWaits`) go on once one can work, each on
  * its own: its cold wake waits for a slot in the wake queue (`accountLoad/wakeQueue.ts`) — the account it is admitted on is the one it
- * resumes on, in that account's turn, never all at once — and only then is its wait record cleared (a restart before that finds it
- * still waiting, in the same order), the conversation moved onto the admitted account and given the continue prompt — or its open
- * requests' prompts not taken in —, its requests woken again, as after a usage-limit wait. A person who writes in it meanwhile, or a
+ * resumes on, in that account's turn, never all at once —, the conversation is moved onto the admitted account and given the continue
+ * prompt — or its open requests' prompts not taken in —, its requests woken again, as after a usage-limit wait. Its wait record goes
+ * once its agent is up: a restart before that, or a start that fails, finds it still waiting, in the same order, and the account that did
+ * not start is left out for a while (`ClaudeAccountWaitRule`). A person who writes in it meanwhile, or a
  * release (`/new`, `/quit`, `/quitall`, leaving its folder), ends the wait: nothing resumes here then. Run after every round of the
  * accounts' states and at boot; a conversation already on its way is not started twice.
  */
@@ -11560,16 +11563,38 @@ async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<voi
   const slot = await awaitColdWakeSlot(key, { heldSinceMs: sinceMs });
   // Ended meanwhile — a person wrote in it, or it was released: their words went to the agent, nothing to continue here.
   if (slot.kind === 'cancelled' || !state.checkIsWaitingForClaudeAccount(key)) return;
+  if (slot.kind === 'goNow') {
+    // No slot chose its account: the one it runs on, or the one its work stopped on, while that can take it.
+    const candidates = getWakeCandidatesOf(key, null);
+    const own = resolveWakeAccount(key, null, Date.now());
+    if (candidates.length === 0) return;
+    await recordWakeAdmissionMove(key, candidates.includes(own) ? own : candidates[0]);
+  }
   const move = topicMoves.begin(keyToString(key), { isPick: false });
+  const endWait = (): void => {
+    void state.setWaitingForClaudeAccount(key, false).catch((e) => console.warn(`[accounts] ${keyToString(key)}: ending the wait for an account failed:`, e instanceof Error ? e.message : e));
+  };
+  let startedOn: string | null = null;
+  let isAgentUp = false;
   try {
     move.shared.interruption ??= readInterruption(key, getTopicFallbackPosition(key), 'signIn');
-    await state.setWaitingForClaudeAccount(key, false);
-    if (!await move.checkIsLeading()) return;
-    await applyClaudeProfileToThread(key, { isAfterLimit: true });
-    console.log(`[accounts] ${keyToString(key)}: a Claude account can work again — the conversation goes on (${state.resolveClaudeProfileName(key)})`);
-    await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });
+    do {
+      isAgentUp = !await move.checkIsLeading(); // a pick carries the work on
+      if (!isAgentUp) {
+        startedOn = state.resolveClaudeProfileName(key);
+        await applyClaudeProfileToThread(key, { isAfterLimit: true });
+        console.log(`[accounts] ${keyToString(key)}: a Claude account can work again — the conversation goes on (${startedOn})`);
+        isAgentUp = await resumeTopicOnNewSession(key, { move, onAgentUp: endWait, getFirstPrompt: () => buildLimitResumeMessage(key) });
+      }
+    } while (move.takeBack()); // that pick's agent did not start: the work is the release's again
+    if (isAgentUp) endWait(); // also when a command or a newer move took the conversation over meanwhile
   } finally {
     move.end();
+    // Not with the wait gone: a person wrote meanwhile.
+    if (!isAgentUp && startedOn !== null && state.checkIsWaitingForClaudeAccount(key)) {
+      console.warn(`[accounts] ${keyToString(key)}: no agent started on ${startedOn} — the conversation waits on, and that account is left out for a while`);
+      await state.setWaitingForClaudeAccount(key, true, { failedStarts: { [startedOn]: Date.now() } });
+    }
   }
 }
 
@@ -11753,10 +11778,15 @@ function checkNeedsColdWakeSlot(key: SessionKey, targetAccount: string | null = 
   if (checkIsColdSleepingWake(key, targetAccount, reading)) return true;
   // Warm, its own account can take it: it goes at once while that account has a free place (its cache is there), or when the operator
   // pinned it there (it runs over the cap).
-  const account = targetAccount ?? state.resolveClaudeProfileName(key);
+  const account = resolveWakeAccount(key, targetAccount, nowMs);
   const view = reading === null ? getClaudeProfileUsageView(account) : getWakeAccountView(reading, account);
   const places = reading === null ? readAccountPlaces(null) : reading.places;
-  return checkIsClaudeAccountFull(places, account) && !(targetAccount === null && checkIsConversationPinnedToUsable(key, view, nowMs));
+  return checkIsClaudeAccountFull(places, account) && !(account === state.resolveClaudeProfileName(key) && targetAccount === null && checkIsConversationPinnedToUsable(key, view, nowMs));
+}
+
+/** The account a wake of `key` would run on: the one a limit wait was aimed at, else its own (`accountLoad/wakeAdmission.ts` `getWakeOwnAccount`). */
+function resolveWakeAccount(key: SessionKey, targetAccount: string | null, nowMs: number): string {
+  return targetAccount ?? getWakeOwnAccount(state.resolveClaudeProfileName(key), state.getClaudeAccountWait(key), nowMs);
 }
 
 /** Whether a wake of `key` would bring a SLEEPING conversation of a served Claude backend back: not live, not starting, a session to resume. */
@@ -11774,7 +11804,7 @@ function checkIsColdSleepingWake(key: SessionKey, targetAccount: string | null =
   if (!checkIsSleepingClaudeWake(key)) return false;
   const nowMs = reading?.nowMs ?? Date.now();
   if (!checkIsLastModelCallWarm(getConversationLastModelCallAt(key, nowMs), nowMs)) return true;
-  const account = targetAccount ?? state.resolveClaudeProfileName(key);
+  const account = resolveWakeAccount(key, targetAccount, nowMs);
   const view = reading === null ? getClaudeProfileUsageView(account) : getWakeAccountView(reading, account);
   return !checkCanAccountTakeWake(view, getThreadClaudeModel(key), nowMs);
 }
@@ -11796,28 +11826,30 @@ function readWakeQueueConversation(key: SessionKey, targetAccount: string | null
 /**
  * The accounts a wake of `key` may be admitted on now, best first ({@link readWakeQueueConversation}); empty: none can take it. A
  * conversation the operator pinned, or whose automatic switch is OFF, keeps its own account and goes there as soon as that can take a kept
- * wake (usable, no weekly window used up: the five-hour ceiling does not hold it back).
+ * wake (usable, no weekly window used up: the five-hour ceiling does not hold it back). While it waits for an account, the rule of that
+ * wait holds too (`ClaudeAccountWaitRule`).
  */
 function getWakeCandidatesOf(key: SessionKey, targetAccount: string | null, reading: WakeAccountReading = readWakeAccounts(), isWarmOwnWaiting = false): string[] {
   const { nowMs, views, viewsByName, places, expiredApiNames } = reading;
   const model = getThreadClaudeModel(key);
-  const ownAccount = targetAccount ?? state.resolveClaudeProfileName(key);
+  const wait = state.getClaudeAccountWait(key);
+  const ownAccount = resolveWakeAccount(key, targetAccount, nowMs);
   const ownView = getWakeAccountView(reading, ownAccount);
   const source = state.getClaudeAccountSource(key);
   const chainScope = getClaudeLaunchChainScope(state.getFallbackChain());
   return getWakeCandidateAccounts({
     ownAccount,
     // A wake aimed at another rung goes where the bot aimed it: no pick of the operator's is in play.
-    isOwnPinned: targetAccount === null && checkIsWakePinned(source, checkIsAccountUsable(ownView, nowMs)),
+    isOwnPinned: targetAccount === null && ownAccount === state.resolveClaudeProfileName(key) && checkIsWakePinned(source, checkIsAccountUsable(ownView, nowMs)),
     isMoveAllowed: checkIsWakeMoveAllowed(state.checkIsClaudeAutoSwitchOnLimitEnabled(key), ownView),
-    moveOrder: getWakeMoveOrder({ views, model, nowMs, chainScope, hasPlaces: places !== null, expiredApiNames }),
+    moveOrder: getWakeMoveOrder({ views, model, nowMs, chainScope, hasPlaces: places !== null, expiredApiNames, isFreeOnly: wait?.isFreeOnly }),
     canTakeKeptWake: (account) => {
       const view = viewsByName.get(account);
-      return view !== undefined && checkCanAccountTakeKeptWake(view, model, nowMs);
+      return view !== undefined && !checkIsStartHeld(wait, account, nowMs) && checkCanAccountTakeKeptWake(view, model, nowMs);
     },
     canTakeWake: (account) => {
       const view = viewsByName.get(account);
-      return view !== undefined && checkCanAccountTakeWake(view, model, nowMs);
+      return view !== undefined && !checkIsStartHeld(wait, account, nowMs) && checkCanAccountTakeWake(view, model, nowMs);
     },
     places,
     isWarmOwnWaiting,
@@ -12182,7 +12214,13 @@ async function moveOffRefusedClaudeAccount(
   move.end();
   if (outcome === 'noTarget') {
     console.log(`[accounts] ${k}: profile ${from.profile} was refused (${claudeAuthRefusalWords[reason]}) and no other account can take the conversation over — it waits for one`);
-    await waitForClaudeAccount(key);
+    // The topic was told that nothing else takes the work over: the end of the wait keeps to that (TGC-149).
+    const failedPick = move.shared.interruption?.failedPick;
+    await waitForClaudeAccount(key, {
+      stoppedOn: from.profile,
+      ...(failedPick === undefined ? {} : { isFreeOnly: true }),
+      ...(failedPick?.to?.backend === 'claude' ? { failedStarts: { [failedPick.to.profile]: Date.now() } } : {}),
+    });
   } else if (outcome === 'failed') {
     await surfaceLoggedOutNotice(key);
   }
@@ -12193,10 +12231,10 @@ async function moveOffRefusedClaudeAccount(
  * requests are no longer woken (a reminder would only meet the same refusal, and its give-up would read as the agent's silence), a
  * topic gets the pinned logged-out notice, a tracker issue the bot's own answer saying in plain words that no account of the AI can
  * work, why, that the operator was told, and that the work goes on once one is signed in again
- * ({@link resumeConversationsWaitingForAccount}).
+ * ({@link resumeConversationsWaitingForAccount}), by the wait's `rule`.
  */
-async function waitForClaudeAccount(key: SessionKey): Promise<void> {
-  await state.setWaitingForClaudeAccount(key, true);
+async function waitForClaudeAccount(key: SessionKey, rule: ClaudeAccountWaitRule): Promise<void> {
+  await state.setWaitingForClaudeAccount(key, true, rule);
   await requestWakeUpEngine?.stopWakingForLimitWait(key);
   if (checkIsTelegramKey(key) || !requestLimitWaitAnswerDeps) {
     await surfaceLoggedOutNotice(key);

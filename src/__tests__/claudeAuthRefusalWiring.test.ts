@@ -48,7 +48,7 @@ test('an `auth` error of a json-stream conversation is the move; every other bac
   assertOrder(move, 'markClaudeAccountRefused(from.profile, refusal)', 'await moveInterruptedWork(key, plan, move, {', 'the account is marked before the move reads the accounts, and a pick made during the write is looked for after it');
   assert.equal(decision.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 2, 'no Claude account, nothing to mark');
   assert.equal(move.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 1, 'a move that failed');
-  assert.match(move, /if \(outcome === 'noTarget'\) \{[^]*?await waitForClaudeAccount\(key\);/, 'nowhere to go: the conversation waits for an account');
+  assert.match(move, /if \(outcome === 'noTarget'\) \{[^]*?await waitForClaudeAccount\(key, \{\s*stoppedOn: from\.profile,/, 'nowhere to go: the conversation waits for an account');
 });
 
 test('a tracker issue hears the move in plain words before it happens; a topic hears the move\'s own notice', () => {
@@ -61,7 +61,7 @@ test('a tracker issue hears the move in plain words before it happens; a topic h
 
 test('with nowhere to go the conversation waits: marked, its requests no longer woken, a tracker issue told why in plain words', () => {
   const wait = getFunctionBody('waitForClaudeAccount');
-  assertOrder(wait, 'state.setWaitingForClaudeAccount(key, true)', 'stopWakingForLimitWait(key)', 'the conversation is marked waiting before its requests stop being woken');
+  assertOrder(wait, 'state.setWaitingForClaudeAccount(key, true, rule)', 'stopWakingForLimitWait(key)', 'the conversation is marked waiting before its requests stop being woken');
   assert.match(wait, /if \(checkIsTelegramKey\(key\) \|\| !requestLimitWaitAnswerDeps\) \{\s*await surfaceLoggedOutNotice\(key\);/);
   assert.match(wait, /identity: 'claudeAccountWait',\s*body: t\('requests\.account\.noneUsableAnswer', \{ reasons \}\),\s*isWakeStopped: true,/);
 });
@@ -86,9 +86,9 @@ test('every round of the accounts\' states tells the operator and resumes the wa
     'General\'s alert asks for a command that reaches the very account it is about (its name, or its id where the name finds another account)',
   );
   const resume = getFunctionBody('releaseAccountWait');
-  // The wait record is kept until the wake queue admits it (a restart finds it still waiting); a person who wrote meanwhile, or a
-  // release, ends it: no continue prompt.
-  assert.match(resume, /const slot = await awaitColdWakeSlot\(key, \{ heldSinceMs: sinceMs \}\);[^]*?if \(slot\.kind === 'cancelled' \|\| !state\.checkIsWaitingForClaudeAccount\(key\)\) return;\s*const move = topicMoves\.begin\(keyToString\(key\), \{ isPick: false \}\);\s*try \{\s*move\.shared\.interruption \?\?= readInterruption\(key, getTopicFallbackPosition\(key\), 'signIn'\);\s*await state\.setWaitingForClaudeAccount\(key, false\);\s*if \(!await move\.checkIsLeading\(\)\) return;\s*await applyClaudeProfileToThread\(key, \{ isAfterLimit: true \}\);/);
+  // The wait record is kept until an agent is up (`claudeAccountWait.test.ts`); a person who wrote meanwhile, or a release, ends it: no
+  // continue prompt.
+  assert.match(resume, /const slot = await awaitColdWakeSlot\(key, \{ heldSinceMs: sinceMs \}\);[^]*?if \(slot\.kind === 'cancelled' \|\| !state\.checkIsWaitingForClaudeAccount\(key\)\) return;[^]*?const move = topicMoves\.begin\(keyToString\(key\), \{ isPick: false \}\);[^]*?move\.shared\.interruption \?\?= readInterruption\(key, getTopicFallbackPosition\(key\), 'signIn'\);/);
   assertOrder(resume, 'applyClaudeProfileToThread(key, { isAfterLimit: true })', 'resumeTopicOnNewSession(key,', 'moved onto an account that works before the continue prompt');
   assert.match(resume, /if \(!checkNeedsColdWakeSlot\(key\) && getWakeCandidatesOf\(key, null\)\.length === 0\) return;/, 'a live one with no account to go to keeps waiting');
 });

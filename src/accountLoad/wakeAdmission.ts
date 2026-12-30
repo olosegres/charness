@@ -15,6 +15,7 @@ import {
 } from '../utils/claudeUsage';
 import { getClaudeProfileUsability } from '../utils/claudeAuthRefusal';
 import { checkIsLastModelCallWarm } from '../utils/compactOnIdle';
+import type { ClaudeAccountWaitRule } from '../state';
 
 /**
  * @description The pure decisions of the wake queue (`wakeQueue.ts`, plan `2026-12-14-account-load-and-context-caps` B): which
@@ -53,6 +54,23 @@ export const wakeQueueBootSettleMs = 10_000;
  */
 export function resolveClaudeProfileOverrideSource(stored: ClaudeProfileOverrideSource | undefined, isTelegramKey: boolean): ClaudeProfileOverrideSource {
   return stored ?? (isTelegramKey ? 'operator' : 'limit');
+}
+
+/** How long an account on which no agent started is left out of the end of a wait for an account: a round of the accounts comes every few minutes. */
+export const failedStartHoldMs = 60 * 60_000;
+
+/** @description Whether the wait leaves `account` out at `nowMs`: no agent started there a moment ago. */
+export function checkIsStartHeld(wait: ClaudeAccountWaitRule | undefined, account: string, nowMs: number): boolean {
+  const failedAtMs = wait?.failedStarts?.[account];
+  return failedAtMs !== undefined && nowMs - failedAtMs < failedStartHoldMs;
+}
+
+/**
+ * @description The account a wake of a conversation counts as its own: the one it resolves to (`resolved`), but while it waits for an
+ * account and none started there, the one its work stopped on.
+ */
+export function getWakeOwnAccount(resolved: string, wait: ClaudeAccountWaitRule | undefined, nowMs: number): string {
+  return wait?.stoppedOn !== undefined && checkIsStartHeld(wait, resolved, nowMs) ? wait.stoppedOn : resolved;
 }
 
 /** What the account tests read of an account: its sign-in, the CLI's refusal, its limit mark and its used-up credit. */
@@ -131,7 +149,8 @@ export function checkIsWakeMoveAllowed(isAutoSwitchOn: boolean, ownView: WakeAcc
  * the list's API-billed accounts first, then the soonest weekly reset, then the most five-hour room) over the same accounts, so places in use
  * rank first, the own account wins a tie, and this order breaks the rest ({@link getWakeCandidateAccounts}). Either way an API account
  * whose credit ran out by the operator's own expiry day (`expiredApiNames`, `listExpiredApiProfileNames`) is left out, as the launch order
- * leaves it out: a conversation moved there would only meet «Credit balance is too low».
+ * leaves it out: a conversation moved there would only meet «Credit balance is too low». `isFreeOnly` ({@link ClaudeAccountWaitRule})
+ * leaves out every account paid per request.
  */
 export function getWakeMoveOrder(input: {
   views: readonly ClaudeProfileUsageView[];
@@ -140,12 +159,14 @@ export function getWakeMoveOrder(input: {
   chainScope: ClaudeLaunchChainScope | null;
   hasPlaces: boolean;
   expiredApiNames?: ReadonlySet<string>;
+  isFreeOnly?: boolean;
 }): string[] {
   const { model, nowMs, chainScope } = input;
-  const expiredApiNames = input.expiredApiNames ?? new Set<string>();
-  const views = input.views.filter((view) => !expiredApiNames.has(view.name));
+  const leftOutNames = new Set(input.expiredApiNames);
+  for (const { name, billing } of input.views) if (input.isFreeOnly === true && billing === 'api') leftOutNames.add(name);
+  const views = input.views.filter((view) => !leftOutNames.has(view.name));
   if (chainScope === null) return sortClaudeProfilesByLaunchRank(views.filter((view) => view.billing !== 'api'), model, nowMs).map((view) => view.name);
-  if (!input.hasPlaces) return [...chainScope.enabledNames].filter((name) => !expiredApiNames.has(name));
+  if (!input.hasPlaces) return [...chainScope.enabledNames].filter((name) => !leftOutNames.has(name));
   return sortClaudeProfilesByLaunchOrder(views.filter((view) => chainScope.enabledNames.has(view.name)), chainScope, model, nowMs).map((view) => view.name);
 }
 

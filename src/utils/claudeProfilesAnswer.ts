@@ -30,7 +30,7 @@ import {
   type ClaudeUsageSnapshot,
 } from './claudeUsage';
 import { quoteShellWord } from '../remoteRun/ssh';
-import { getUsedUpProviderUntil, type OpenCodeWorkerAccount } from './openCodeProfiles';
+import { getUsedUpWorkerProvider, type OpenCodeWorkerAccount } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
 import { shellSingleQuote } from './tmuxExec';
 import { describeWorkerRoleVerdict, launchOnClaudeFallback, noOpenCodeWorkersWords } from './workerRoles';
@@ -61,12 +61,17 @@ function buildClaudeAccountVerdict(report: ClaudeProfilesReport, currentProfile:
   return `recommended: ${report.recommended} → ${describeClaudeProfileLaunch(report, report.recommended)} (${outcome})${notOffered}`;
 }
 
+/** @description Why no account of the provider can take the OpenCode worker of this answer, for its first line; `null` when one can. */
+export function describeUsedUpWorkerProvider(report: ClaudeProfilesReport): string | null {
+  const usedUp = getUsedUpWorkerProvider(report);
+  return usedUp === null ? null : `every signed-in account of \`${usedUp.provider}\` is at its limit, the first until ${usedUp.untilIso}`;
+}
+
 /** The first line of an OpenCode ask by `model`: its account comes from the OpenCode lines, none from the Claude ones; on OpenCode 2 there is none to take. */
-function describeOpenCodeModelVerdict(openCodeModel: string, isWithoutWorkers: boolean, accounts: readonly OpenCodeWorkerAccount[]): string {
+function describeOpenCodeModelVerdict(openCodeModel: string, isWithoutWorkers: boolean, usedUpWords: string | null): string {
   if (isWithoutWorkers) return `OpenCode worker: ${noOpenCodeWorkersWords} → ${launchOnClaudeFallback}`;
   const provider = parseOpenCodeModelLabel(openCodeModel)?.providerId ?? openCodeModel;
-  const usedUpUntil = getUsedUpProviderUntil(accounts, provider);
-  if (usedUpUntil !== null) return `OpenCode worker: every signed-in account of \`${provider}\` is at its limit, the first until ${usedUpUntil} → ${launchOnClaudeFallback}`;
+  if (usedUpWords !== null) return `OpenCode worker: ${usedUpWords} → ${launchOnClaudeFallback}`;
   return `OpenCode worker: pick a signed-in account of \`${provider}\` from \`openCodeAccounts\` (no Claude account needed); never one marked ✗, and one whose usage reads \`?\` only when no other is left`;
 }
 
@@ -78,9 +83,9 @@ function describeOpenCodeModelVerdict(openCodeModel: string, isWithoutWorkers: b
  */
 export function buildClaudeProfilesVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
   if (report.pickReason === 'workersBusy') return describeClaudeLaunchOutcome(report, currentProfile);
-  if (report.openCodeModel !== undefined) return describeOpenCodeModelVerdict(report.openCodeModel, report.isWithoutOpenCodeWorkers === true, report.openCodeAccounts ?? []);
+  if (report.openCodeModel !== undefined) return describeOpenCodeModelVerdict(report.openCodeModel, report.isWithoutOpenCodeWorkers === true, describeUsedUpWorkerProvider(report));
   const accountVerdict = buildClaudeAccountVerdict(report, currentProfile);
-  return report.worker === undefined ? accountVerdict : describeWorkerRoleVerdict(report.worker, accountVerdict);
+  return report.worker === undefined ? accountVerdict : describeWorkerRoleVerdict(report.worker, accountVerdict, describeUsedUpWorkerProvider(report));
 }
 
 /** The launch environment line: what a worker launched off this answer carries besides its account. `null` when nothing launches off it. */

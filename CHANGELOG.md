@@ -28,6 +28,8 @@
 
 **An account or model you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another place to go on while the topic had hit a limit, and no agent started there, the wait for the reset was over with it: nothing went on, neither at once nor at the reset. Now the topic goes back to where its work stopped, and the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case. With nothing else free the topic hears that, the wait for the reset stands, and the work goes on at the reset on the account that hit the limit. The same holds for an account you pick in General for all topics.
 
+**A topic that waits for a Claude account that can work no longer stops for good when the next account does not start.** After a refused sign-in and a picked account that did not start, the bot started that same account again a few minutes later, or moved the topic to an account paid per request. When the agent did not come up there either, the wait was over and nothing went on. Now an account that did not start is left out for an hour, the bot goes to no paid account by itself after such a pick, and the topic waits until an agent is really up.
+
 **A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
 
 **A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
@@ -58,7 +60,7 @@
 
 **`/limits` now shows when the OpenCode account a topic runs on is not signed in.** Before, no account on the board had the ✓ then, and the message did not name the reason. Now the ✓ stays on that account, and the message says «Second — 🔑 not signed in».
 
-**A ChatGPT account that is used up no longer looks free.** When the bot could not read an account's usage, for example because its sign-in had run out, `/limits`, `/accounts` and the list agents choose an account from showed 0 % once the old reset had passed, and agents launched work on an account that refused it. Now such a window shows «?», and an account that was refused for its usage limit is marked as used up until its reset. It also counts as used up when ChatGPT itself says so although its windows look empty.
+**A ChatGPT account that is used up no longer looks free.** When the bot could not read an account's usage, for example because its sign-in had run out, `/limits`, `/accounts` and the list agents choose an account from showed 0 % once the old reset had passed, and agents launched work on an account that refused it. Now such a window shows «?», and an account that was refused for its usage limit is marked as used up until its reset. It also counts as used up when ChatGPT itself says so although its windows look empty or are missing from the answer. An agent that asks for a worker of a role set to OpenCode in `/workers` is now told so as well, and to launch it on Claude.
 
 **`/login` in a topic no longer offers the subscription's link when the main Claude account pays per request.** It opens the Claude Console sign-in, as 🔑 in `/accounts` does. The message for that account also no longer offers to paste an API key, which the bot then refused to store.
 

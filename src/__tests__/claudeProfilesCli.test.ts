@@ -606,6 +606,26 @@ describe('runClaudeProfilesCli — the report of a bot cache', () => {
     assert.match(none.stderr, /no usable Claude profile: none usable — no account names a time it frees up \(not offered — not in the \/limits list: default, work\)/);
   });
 
+  it('a role on OpenCode whose accounts are all used up: the verdict line and --best say so instead of «no Claude account to pick»', async () => {
+    writeProfilesState({ default: [], work: [] });
+    const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({
+      ...state,
+      openCodeProviderUsage: { openai: { authKind: 'subscription', usage: { fetchedAt: new Date().toISOString(), source: 'api', buckets: [usageBucket('weekly_all', 100, inHours(30))] } } },
+    }));
+    const storeHome = path.join(dataDir, 'xdg');
+    fs.mkdirSync(path.join(storeHome, 'opencode'), { recursive: true });
+    fs.writeFileSync(path.join(storeHome, 'opencode', 'auth.json'), JSON.stringify({ openai: { type: 'oauth', access: 'not-a-jwt', refresh: 'r', expires: 0 } }));
+    fs.writeFileSync(path.join(path.dirname(process.env.ENV_FILE ?? ''), 'settings.json'), JSON.stringify({ workerRoles: { reviewer: { cli: 'opencode', model: 'openai/gpt-x' } } }));
+    resetInstanceSettingsCache();
+    const usedUpLine = /reviewer: the bot's default is opencode run --model openai\/gpt-x[^\n]*, but every signed-in account of `openai` is at its limit, the first until \S+ → launch it on Claude: [^\n]*\n$/;
+    assert.match((await runProfiles(['--role', 'reviewer'])).stdout, usedUpLine);
+    const best = await runProfiles(['--best', '--role', 'reviewer']);
+    assert.deepEqual([best.status, best.stdout], [openCodeRoleBestExitCode, '']);
+    assert.match(best.stderr, usedUpLine);
+    assert.match((await runProfiles(['--best', '--model', 'openai/gpt-x'])).stderr, /every signed-in account of `openai` is at its limit/);
+  });
+
   it('claude-profiles lists every OpenCode account before the verdict — OpenCode\'s own login of each provider and every named login, with the environment a worker on it runs with — and --json carries them as `openCodeAccounts`', async () => {
     writeProfilesState({ default: [], work: [] });
     const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')) as Record<string, unknown>;
