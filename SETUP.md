@@ -676,6 +676,9 @@ session really uses, with the next start's beside it. OpenCode takes the same
 level and runs the nearest variant its model offers (`ultracode` is the model's highest variant, `auto` sends no variant). In a topic, `/effort` shows the level and whether it is the topic's own or «as in General», and «As in
 General» drops the topic's pick (a live session is brought to the default at once).
 
+Before you go back to an older version of the bot, remove `questionWithdrawHours` from this file: that version does not know the key, so it
+would take the whole file as broken and every setting as not set.
+
 The file is checked strictly: an unknown level or a mistyped key is logged once as `[Settings] settings.json
 defaultEffort: …` (naming the field, never echoing a value) and the built-in defaults apply until it is fixed — a
 stale copy of an earlier valid file is not used. A `/effort` tap in General over a broken file replaces it. The one
