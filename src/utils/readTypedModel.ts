@@ -3,6 +3,10 @@ import { checkIsClaudeModelName, readTypedClaudeModelName } from './claudeModelP
 /** «5.5», «опус 5.5», «Opus 5.5.1»: meant as a model, though the bot cannot tell which. */
 const mistypedModelRe = /^(?:claude\s+)?(?:\p{L}+\s+)?\d+(?:[.,-]\d+)*$/iu;
 const claudeWordRe = /claude|fable|opus|sonnet|haiku/i;
+/** The shape of a model id, unlike a bare word: `claude-next`, `opus5`, `vertex:my_claude[1m]`. */
+const modelIdShapeRe = /^(?=.*[-_:\d])\w[\w.:@-]*(?:\[1m\])?$/;
+/** `CLAUDE.md`, `claude.ai`: a file or a site. A version ends in digits. */
+const nameEndingRe = /\.\p{L}+$/u;
 
 /**
  * @name TypedModelReading
@@ -13,7 +17,7 @@ export type TypedModelReading = { kind: 'take'; model: string } | { kind: 'hint'
 
 /**
  * @description Read a text as the name of a Claude model. One the bot does not know (a gateway's own) looks like any word for the agent, so
- * it is taken only as a reply to the prompt, or with a Claude word in it. Whom a text is for in the first place:
+ * it is taken only as a reply to the prompt, or when it has the shape of an id and a Claude word in it. Whom a text is for in the first place:
  * `connectors/telegram/commands/typedStep.ts`.
  */
 export function readTypedModel(text: string, { isReplyToPrompt }: { isReplyToPrompt: boolean }): TypedModelReading {
@@ -21,5 +25,6 @@ export function readTypedModel(text: string, { isReplyToPrompt }: { isReplyToPro
   if (checkIsClaudeModelName(model)) return { kind: 'take', model };
   if (mistypedModelRe.test(model)) return { kind: 'hint' };
   if (/\s/.test(model)) return isReplyToPrompt ? { kind: 'hint' } : { kind: 'release' };
-  return isReplyToPrompt || claudeWordRe.test(model) ? { kind: 'take', model } : { kind: 'release' };
+  const isLikeModelId = claudeWordRe.test(model) && modelIdShapeRe.test(model) && !nameEndingRe.test(model);
+  return isReplyToPrompt || isLikeModelId ? { kind: 'take', model } : { kind: 'release' };
 }
