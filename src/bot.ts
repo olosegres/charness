@@ -13700,13 +13700,13 @@ async function showOpenCodeTopicSignIn(key: SessionKey): Promise<void> {
   await showConnectMethodPicker(key, target?.providerId ?? defaultConnectProviderId, target?.profile);
 }
 
-/** The sign-in method menu of a named OpenCode login (its provider's methods; one method starts at once). */
-async function showOpenCodeLoginSignInMethods(key: SessionKey, profile: OpenCodeProfile): Promise<void> {
+/** The sign-in method menu of a named OpenCode login: the methods of `provider`, its own unless given (one method starts at once). */
+async function showOpenCodeLoginSignInMethods(key: SessionKey, profile: OpenCodeProfile, provider: string = profile.provider): Promise<void> {
   if (openCodeAccountRemovals.checkIsBeingRemoved(profile.id)) {
     await replyToThread(key, getOpenCodeAccountUnavailableText(profile.id));
     return;
   }
-  return showConnectMethodPicker(key, profile.provider, profile);
+  return showConnectMethodPicker(key, provider, profile);
 }
 
 /**
@@ -17499,7 +17499,7 @@ bot.action(/^resume_(\d+)$/, async (ctx) => {
   }
 });
 
-// The button of a sign-in notice opens the sign-in of the account the topic waits for; it returns nothing but that menu.
+// The button of a sign-in notice opens the sign-in the topic waits for: that provider's, on that account.
 bot.action(openCodeSignInAction, async (ctx) => {
   const key = await authoriseContext(ctx);
   if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
@@ -17511,7 +17511,7 @@ bot.action(openCodeSignInAction, async (ctx) => {
   }
   await ctx.answerCbQuery();
   const profile = wait.account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), wait.account);
-  if (profile !== undefined) await showOpenCodeLoginSignInMethods(key, profile);
+  if (profile !== undefined) await showOpenCodeLoginSignInMethods(key, profile, wait.provider);
   else await showConnectMethodPicker(key, wait.provider);
 });
 

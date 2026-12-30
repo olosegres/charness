@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import { enDict } from '../../i18n/en';
 import { getOpenCodeV2StoreDataHome } from '../../openCodeV2/storePaths';
 import { createOpenCodeProfile } from '../../utils/openCodeProfiles';
 import type { FallbackChainEntry } from '../../utils/fallbackChain';
@@ -39,6 +40,9 @@ const flowModels: FakeOpenCodeV2Model[] = [
   { ...keylessModel, name: 'Claude Sonnet' },
   { ...otherModel, name: 'Fake 1' },
 ];
+/** In every notice of an account that needs signing in. */
+export const signInWords = 'needs signing in again';
+const fakeKey = 'sk-fake-key-of-the-flow-0123456789';
 const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You exceeded your current quota.', status: 429 };
 const quotaResetMs = 2 * 60 * 60 * 1000;
 
@@ -155,6 +159,37 @@ export class OpenCodeV2MoveFlow extends OpenCodeV2Flow {
     this.scheduleRetry(sessionId, usedUpQuota, resetMs);
     await this.waitFor('the server\'s retry to be stopped', () => this.countInterrupts(sessionId) > interruptsBefore);
     this.announceTurnEnd(sessionId, 'interrupted');
+  }
+
+  /**
+   * `/login` of the topic with an API key; resolves the menu's labels once the bot said that the account is signed in. `menu`: one that is up.
+   */
+  async signInByKey(topic: MoveTopic, menu?: FakeTelegramMessage): Promise<string[]> {
+    const driver = this.createDriver(topic.threadId);
+    const ways = menu ?? await this.openSignInWays(topic, () => this.fakeTelegram.pushOperatorMessage(topic.threadId, '/login'));
+    await driver.tapAndAwaitAnswer(ways, driver.getButtonData(ways, enDict['connect.method_apiKey']));
+    await driver.waitForMessage('the key prompt', (message) => message.message_id > ways.message_id && message.text.includes('API key'));
+    await driver.sendAndAwaitReply(fakeKey, '· API key');
+    return driver.getKeyboardLabels(ways).flat();
+  }
+
+  /** The menu of the ways to sign in that `act` opens in the topic. */
+  async openSignInWays(topic: MoveTopic, act: () => unknown): Promise<FakeTelegramMessage> {
+    const driver = this.createDriver(topic.threadId);
+    const newest = this.getNewestMessageId(topic);
+    await act();
+    return driver.waitForMessage('the ways to sign in', (message) => message.message_id > newest && driver.getKeyboardLabels(message).flat().includes(enDict['connect.method_apiKey']));
+  }
+
+  getNewestMessageId(topic: MoveTopic): number {
+    return Math.max(0, ...this.createDriver(topic.threadId).listMessages().map((message) => message.message_id));
+  }
+
+  /** The sign-in notice that `act` brings into the topic. */
+  async awaitSignInNotice(topic: MoveTopic, act: () => unknown): Promise<FakeTelegramMessage> {
+    const newest = this.getNewestMessageId(topic);
+    await act();
+    return this.createDriver(topic.threadId).waitForMessage('the sign-in notice', (message) => message.message_id > newest && message.text.includes(signInWords));
   }
 
   readState(): PersistedState {
