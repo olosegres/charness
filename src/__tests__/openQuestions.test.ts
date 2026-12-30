@@ -23,7 +23,7 @@ import type { ThreadMessageEdit } from '../connectors/telegram/commands/botCore'
 import type { LatePromptOutcome } from '../utils/promptDelivery';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString, type SessionKey } from '../sessionKey';
-import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, SurfaceOpenQuestionOutcome, UntoldQuestionRecord } from '../types';
+import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, SurfaceOpenQuestionOutcome, UnclosedQuestionMessage, UntoldQuestionRecord } from '../types';
 import type { QuestionEnd } from '../openCodeQuestionFlow';
 import { getQuestionOverText, maxOpenQuestions, maxUntoldQuestions, questionNotShownText } from '../utils/openQuestionPlan';
 import { enDict } from '../i18n/en';
@@ -66,6 +66,8 @@ interface Harness {
   savedRecords: Map<string, OpenQuestionRecord[]>;
   /** The questions saved as «its agent was not told to go on yet», by conversation. */
   savedUntold: Map<string, UntoldQuestionRecord[]>;
+  /** The messages of ended questions that may still look open, by conversation. */
+  savedUnclosed: Map<string, UnclosedQuestionMessage[]>;
   /** What an older version of the bot left in the state. */
   waiting: Record<string, PendingQuestionState>;
   reAsked: Record<string, ReAskedQuestionRecord>;
@@ -130,6 +132,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
   if (options.existingRecords) savedRecords.set(keyString, options.existingRecords);
   const savedUntold: Harness['savedUntold'] = new Map();
   if (options.existingUntold) savedUntold.set(keyString, options.existingUntold);
+  const savedUnclosed: Harness['savedUnclosed'] = new Map();
   const waiting: Harness['waiting'] = {};
   const reAsked: Harness['reAsked'] = {};
   const delivered: Harness['delivered'] = [];
@@ -177,7 +180,9 @@ function createHarness(options: HarnessOptions = {}): Harness {
       // Nothing is withdrawn here: `questionWithdrawal.test.ts` runs both modules over the real store.
       getWithdrawnQuestions: () => ({}),
       getUntoldQuestions: () => Object.fromEntries(savedUntold),
-      updateQuestions: async (savedKey, { open, untold }) => {
+      getUnclosedQuestionMessages: () => Object.fromEntries(savedUnclosed),
+      updateQuestions: async (savedKey, { open, untold, unclosed }) => {
+        if (unclosed !== undefined) savedUnclosed.set(keyToString(savedKey), [...unclosed]);
         if (untold !== undefined) savedUntold.set(keyToString(savedKey), [...untold]);
         if (open === undefined) return;
         savedRecords.set(keyToString(savedKey), [...open]);
@@ -243,7 +248,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
   };
   const settle = async (): Promise<void> => { await queue.run(async () => {}); await sleep(0); };
   return {
-    ports, questions: createOpenQuestions(ports), events, adapterCalls, surfaceCalls, edits, closes, unpins, pins, savedRecords, savedUntold, waiting, reAsked, delivered, replies,
+    ports, questions: createOpenQuestions(ports), events, adapterCalls, surfaceCalls, edits, closes, unpins, pins, savedRecords, savedUntold, savedUnclosed, waiting, reAsked, delivered, replies,
     resyncRequestIds, sentQuestions, pushedMessageIds, agentMessageIds, requestNotes, settle, restart: () => createOpenQuestions(ports),
   };
 }
@@ -730,7 +735,8 @@ describe('a sixth open question', () => {
     assert.deepEqual(harness.closes, [{ messageId: 500, ending: 'unanswered' }]);
     assert.deepEqual(harness.unpins, [500]);
     assert.ok(harness.adapterCalls[0].text.includes('Your oldest open question ("Question number 0?") was closed unanswered: at most five stay open.'), harness.adapterCalls[0].text);
-    assert.ok(harness.events.indexOf('close:500') > harness.events.indexOf('post'));
+    assert.ok(harness.events.indexOf('close:500') > harness.events.indexOf('tell'), 'the agent does not wait for it');
+    assert.ok(harness.events.indexOf('tell') > harness.events.indexOf('post'));
   });
 });
 

@@ -190,6 +190,10 @@ test('the withdrawal reads the bot as it is: what Telegram brought and the queue
   assert.ok(ports.includes(hours) && questions.includes(hours), 'the message and the note count the same hours');
 });
 
+test('an edit of a question\'s message Telegram never answered is told apart, so that it is made again', () => {
+  assert.match(getFunctionBody('editQuestionMessageWithNote'), /if \(outcome === 'edited' \|\| outcome === 'unknown'\) return outcome;/);
+});
+
 test('a cold start takes the answers that waited like live ones, notes what it drops, and only then drops it', () => {
   const start = getFunctionBody('handleUpdatesThatWaitedForColdStart');
   assert.match(start, /checkIsQuestionMessage,/);

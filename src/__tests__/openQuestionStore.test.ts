@@ -144,6 +144,19 @@ describe('StateStore set-aside question collection', () => {
     assert.equal('untoldQuestions' in readStateFile(), false);
   });
 
+  it('the messages still to be closed survive a reload, also of a topic with no question left, and an empty list leaves no field', async () => {
+    const unclosed = [{ messageId: 101, question: createRecord('1', 101).questions[0], ending: { answer: 'Yes' } }];
+    const store = await createStore();
+    await store.updateQuestions(threadA, { open: [], unclosed });
+    await store.flush();
+
+    const reloaded = await createStore();
+    assert.deepEqual(reloaded.getUnclosedQuestionMessages(), { [keyToString(threadA)]: unclosed });
+    await reloaded.updateQuestions(threadA, { unclosed: [] });
+    await reloaded.flush();
+    assert.equal('unclosedQuestionMessages' in readStateFile(), false);
+  });
+
   describe('the withdrawn questions', () => {
     const createWithdrawn = (id: string, messageId: number): WithdrawnQuestionRecord =>
       ({ ...createRecord(id, messageId), withdrawnAt: 1_800_100_000_000, isAgentTold: false });

@@ -2552,7 +2552,7 @@ async function editQuestionMessageWithNote(key: SessionKey, messageId: number, q
   const outcome = html !== null
     ? await editThreadMessageWithOutcome(key, messageId, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), plainText)
     : await editThreadMessageWithOutcome(key, messageId, plainText, buildKeyboardExtra(keyboard));
-  if (outcome === 'edited' || outcome === 'unknown') return 'edited';
+  if (outcome === 'edited' || outcome === 'unknown') return outcome;
   const isKeyboardReplaced = keyboard !== undefined && await editThreadKeyboard(key, messageId, keyboard, 'questionNote');
   if (!isKeyboardReplaced) await editThreadKeyboard(key, messageId, null, 'questionNote');
   return outcome;

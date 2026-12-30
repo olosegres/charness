@@ -37,9 +37,9 @@ export interface WithdrawnNotePost {
 export interface QuestionWithdrawalPorts
   extends Pick<
     ReturnType<typeof createOpenQuestions>,
-    'withdrawQuestions' | 'showDueWithdrawals' | 'listUntoldWithdrawnQuestions' | 'takeUntoldWithdrawnQuestions' | 'settleWithdrawnNote'
+    'withdrawQuestions' | 'closeDueMessages' | 'listUntoldWithdrawnQuestions' | 'takeUntoldWithdrawnQuestions' | 'settleWithdrawnNote'
   > {
-  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getPersonWroteBesideQuestionsAt' | 'getPersonWordsMissedAt' | 'getWordsMissedTill' | 'noteWordsMissedTill' | 'startQuestionWithdrawal'>;
+  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getUnclosedQuestionMessages' | 'getPersonWroteBesideQuestionsAt' | 'getPersonWordsMissedAt' | 'getWordsMissedTill' | 'noteWordsMissedTill' | 'startQuestionWithdrawal'>;
   /** The conversation of a saved key when this instance serves it. */
   getServedConversationKey: (keyString: string) => SessionKey | null;
   /** The hours after which a topic's unanswered question is withdrawn (`0` = never), read afresh. */
@@ -187,12 +187,11 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
     }
   }
 
-  /** The messages that do not say yet that their question is withdrawn. */
-  async function showDueWithdrawals(): Promise<void> {
-    for (const [keyString, records] of Object.entries(getState().getWithdrawnQuestions())) {
+  /** The messages of ended questions, however they ended, that may still look open. */
+  async function closeDueMessages(): Promise<void> {
+    for (const keyString of Object.keys(getState().getUnclosedQuestionMessages())) {
       const key = getServedConversationKey(keyString);
-      if (key === null || !records.some((record) => record.isMessageDue === true)) continue;
-      await ports.showDueWithdrawals(key).catch(logFailure('showing a withdrawal', key));
+      if (key !== null) await ports.closeDueMessages(key).catch(logFailure('closing the message of a question', key));
     }
   }
 
@@ -214,7 +213,7 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
     if (isSweeping) return;
     isSweeping = true;
     try {
-      await showDueWithdrawals();
+      await closeDueMessages();
       await withdrawInOneConversation();
       tellAgentsOfWithdrawals();
     } finally {
@@ -229,7 +228,7 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
       const key = getServedConversationKey(keyString);
       if (key !== null) ports.settleWithdrawnNote(key, false).catch(logFailure('taking up a note that was not written', key));
     }
-    void showDueWithdrawals();
+    void closeDueMessages();
     timer = setInterval(() => { sweep().catch((error) => console.error('[questionWithdrawal] the sweep failed:', error)); }, sweepMs);
     timer.unref();
   }

@@ -374,6 +374,10 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it. Esc in the moment before the agent was told to go on denies a
   Claude agent's call with words that say so (`questionInterruptedText`): nobody answered, and nobody declined. The end of a conversation also
   forgets its withdrawn questions.
+- **The message of a question that is over** loses its buttons and its pin, however the question ended (`endMessages`: answered, closed, withdrawn, asked again, a sixth
+  one, the end of the conversation, the answered question of a call). It is saved as still to be closed (`unclosedQuestionMessages`, the newest 20 of a topic) in the
+  save that ends the question, and leaves that list once Telegram took both or gave a final answer (the message is gone). One it refused for now or never answered is
+  tried again at the start and by every sweep of `questionWithdrawal.ts`, also after `/new`.
 
 ## `questionWithdrawal.ts`
 
@@ -399,7 +403,7 @@ off for hours and the owner replied to the question or tapped it meanwhile: the 
   whether a person wrote or tapped in the topic since it was asked (`questionPersonWroteAt`, noted by `noteAcceptedUpdate` in `bot.ts` behind both gates, by the time the
   message was sent, a tap by the time it came, only while the topic has questions). Of a question older than `questionWithdrawSince` silence is not claimed.
 - **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` in ONE save (`updateQuestions`) → the message is edited
-  and unpinned (`isMessageDue` until Telegram took both, or said that the message is gone: every sweep tries again) → the note, which waits for neither. The message and the note
+  and unpinned → the note, which waits for neither. The message and the note
   name the time that passed (`getWithdrawnWaitHours`), not the setting. A question whose answer is on its way is left,
   and so is the whole conversation while its agent is being told to go on after another question. An agent that was never told of a question which is withdrawn by
   then reads that (`QuestionOver` `withdrawn`), and the question is not asked anew.
