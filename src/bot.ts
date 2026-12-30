@@ -13695,7 +13695,12 @@ async function switchTopicToFallbackEntryNow(
     const isBackgroundStopped = move.shared.isBackgroundStopUntold;
     move.shared.isBackgroundStopUntold = false;
     const endOfNotice: FallbackChainEntry = end.to.backend === 'claude' && move.isModelPicked ? { ...end.to, model: null } : end.to;
-    const notice = `${getFallbackSwitchedNotice(getFallbackNoticeSource(limited, endOfNotice), endOfNotice, runningModel, reason)}${isBackgroundStopped ? `\n${t('fallback.backgroundStopped')}` : ''}`;
+    // Quit meanwhile, the topic is where a person picked, but nothing goes on there (TGC-178).
+    const isQuit = move.conversationEnd === 'quit';
+    const placeNotice = isQuit
+      ? t('backendSwitch.switched', { to: formatBackendSwitchTarget(buildBackendSwitchTargetOfRung(endOfNotice)) })
+      : getFallbackSwitchedNotice(getFallbackNoticeSource(limited, endOfNotice), endOfNotice, runningModel, reason);
+    const notice = `${placeNotice}${isBackgroundStopped ? `\n${t('fallback.backgroundStopped')}` : ''}`;
     console.log(`[fallback] ${k}: switched from ${limited ? formatFallbackEntryById(limited) : '?'} to ${formatFallbackEntryById(end.to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${move.shared.handOver ? ' (cross-backend, bridged)' : ''}; resuming`);
     const giveUp = (): FallbackMoveOutcome => {
       console.log(`[fallback] ${k}: the wait for a sign-in was ended during the move; nothing goes on`);
@@ -13703,7 +13708,7 @@ async function switchTopicToFallbackEntryNow(
     };
     if (checkIsWaitGone()) return giveUp();
     // A pick made in the topic was answered there, but not that background work was stopped; one made in General was not told here.
-    if (!isSignInAwaited && (!end.isOvertaken || end.to.backend !== 'claude' || state.getClaudeAccountSource(key) !== 'operator')) {
+    if (!isQuit && !isSignInAwaited && (!end.isOvertaken || end.to.backend !== 'claude' || state.getClaudeAccountSource(key) !== 'operator')) {
       await say(notice);
     } else if (isBackgroundStopped) {
       await say(t('fallback.backgroundStopped'));

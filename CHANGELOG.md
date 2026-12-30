@@ -30,7 +30,7 @@
 
 **A topic that waits for a Claude account that can work no longer stops for good when the next account does not start.** After a refused sign-in and a picked account that did not start, the bot started that same account again a few minutes later, or moved the topic to an account paid per request. When the agent did not come up there either, the wait was over and nothing went on. Now an account that did not start is left out for an hour, the bot goes to no paid account by itself after such a pick, and the topic waits until an agent is really up.
 
-**A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
+**A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away. Nor does a topic say any more that it continues on the account you picked there when `/quitall` came while the agent was starting.
 
 **A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
 
