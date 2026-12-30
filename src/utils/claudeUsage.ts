@@ -519,6 +519,8 @@ export interface ClaudeProfilesReport {
   claudeUnsetEnv?: readonly string[];
   /** An OpenCode ask by `model` (`<provider>/<model>`): no Claude account is picked for it; its account comes from `openCodeAccounts`. */
   openCodeModel?: string;
+  /** The bot runs OpenCode 2, on whose accounts no detached worker can be started yet. */
+  isWithoutOpenCodeWorkers?: true;
   /** The per-account cap the pick ranked with (`accountLoad.maxPerAccount`); absent while none is set. Each entry's `placesInUse` is its count. */
   maxPerAccount?: number;
   /** The asker's own detached workers now, with the per-conversation cap (`accountLoad.maxWorkersPerConversation`); absent while none is set or the asker is unknown. */

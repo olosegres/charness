@@ -6,3 +6,5 @@ export const openCodeSwitchIdlePollMs = 5000;
 export const openCodeSwitchIdleLimitMs = 2 * 60 * 60_000;
 /** A hot worker that still runs this long after its reload was asked for is not going to be replaced. */
 export const openCodeSwitchHotRestartLimitMs = 60_000;
+/** A restart does not wait longer than this for the screen: Telegram may not answer. */
+export const openCodeSwitchLastRedrawLimitMs = 5000;

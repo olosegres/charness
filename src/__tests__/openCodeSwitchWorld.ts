@@ -52,6 +52,10 @@ export interface World {
   problems: OpenCodeSwitchProblem[];
   deadAccounts: Array<string | null>;
   downAccounts: Set<string | null>;
+  /** Whether OpenCode 2 is on the disk. */
+  isBinaryHere: { value: boolean };
+  /** A port here does nothing until its promise resolves. */
+  gates: Map<PortName, Promise<void>>;
   signingIn: KeyRef[];
   announcedKeys: KeyRef[];
   /** Resolves when the bot restarted, was killed, or neither (`quiet`) after its work was done. */
@@ -62,6 +66,8 @@ export interface World {
   mend: () => void;
   isWorkerReplaced: { value: boolean };
   now: { value: number };
+  /** The screen under test; {@link SavedWorld.screen} is kept either way. */
+  redraw: { value: (message: OpenCodeSwitchMessage) => Promise<void> };
 }
 
 export function createWorld(saved: Partial<SavedWorld> = {}): World {
@@ -82,12 +88,15 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
     problems: [],
     deadAccounts: [],
     downAccounts: new Set(),
+    isBinaryHere: { value: false },
+    gates: new Map(),
     signingIn: [],
     announcedKeys: [],
     isGone: () => isGone,
     mend: () => { fault = null; },
     isWorkerReplaced: { value: true },
     now,
+    redraw: { value: async () => {} },
     settle: async (steps = 40) => {
       for (let step = 0; step < steps; step += 1) await new Promise((resolve) => { setImmediate(resolve); });
     },
@@ -127,6 +136,8 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
       const wrapAsync = <TArguments extends unknown[], TResult>(port: PortName, effect: (...values: TArguments) => TResult): (...values: TArguments) => Promise<TResult> => {
         const wrapped = wrap(port, effect);
         return async (...values) => {
+          const gate = result.gates.get(port);
+          if (gate !== undefined) await gate;
           let value: TResult;
           try {
             value = wrapped(...values);
@@ -145,8 +156,11 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
         writeFile: wrap('writeFile', (file) => { world.file = structuredClone(file); }),
         deleteFile: wrap('deleteFile', () => { world.file = null; }),
         listProblems: wrapAsync('listProblems', () => result.problems),
-        listDeadAccounts: wrapAsync('listDeadAccounts', () => result.deadAccounts),
-        installBinary: wrapAsync('installBinary', () => undefined),
+        listDeadAccounts: wrapAsync('listDeadAccounts', () => [...result.deadAccounts]),
+        installBinary: wrapAsync('installBinary', (_signal, onDownload) => {
+          if (!result.isBinaryHere.value) onDownload();
+          result.isBinaryHere.value = true;
+        }),
         listSignInFirst: wrap('listSignInFirst', () => [...new Set(world.formerKeys.map(({ provider }) => provider))]),
         startTrialServer: wrapAsync('startTrialServer', () => addServer(2)),
         readBusy: () => result.busy.value,
@@ -181,7 +195,11 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
           return { stopped, failed: [], unprovenEndpoint: null, unreadRecords: [] };
         }),
         setHoldView: (view, { isAtStart }) => { result.views.push({ view, isAtStart }); },
-        redraw: async (message) => { if (checkIsAlive()) world.screen = { message, status: bot.getStatus() }; },
+        redraw: async (message) => {
+          if (!checkIsAlive()) return;
+          world.screen = { message, status: bot.getStatus() };
+          await result.redraw.value(message);
+        },
         now: () => now.value,
         sleep: async (ms) => {
           await new Promise((resolve) => { setImmediate(resolve); });

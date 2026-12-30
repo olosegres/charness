@@ -31,6 +31,8 @@ export interface OpenCodeSwitch {
   cancel: () => boolean;
   /** Do what this start could not (`getStatus().setup`); `false`: it is being done, or only a restart helps. May restart the bot. */
   retry: () => Promise<boolean>;
+  /** Where the switch is shown; `null`: nowhere yet. */
+  getMessage: () => OpenCodeSwitchMessage | null;
   /** The screen is this message from now on. */
   showIn: (message: OpenCodeSwitchMessage) => void;
 
@@ -45,7 +47,7 @@ export interface OpenCodeSwitch {
   checkHasServerAnswered: (account: string | null) => boolean;
   /** Awaited ahead of storing a person's own API key: the ones brought along go in first, and theirs in front of them. */
   waitForKeys: (account: string | null) => Promise<void>;
-  /** The person has signed in: the key brought along for it is not needed. */
+  /** The person has signed in: a key brought along for it is not needed, and the screen does not name the account any more. */
   noteSignedIn: (key: KeyRef) => void;
   stop: () => void;
 }
@@ -62,7 +64,7 @@ export function createOpenCodeSwitch(ports: OpenCodeSwitchPorts): OpenCodeSwitch
   let isRedrawWaiting = false;
 
   const setup = createOpenCodeSwitchSetup(ports, files, noteChange);
-  const job = createOpenCodeSwitchJob(ports, files, { waitForStart: setup.waitUntilFinished, listProblems, onChange: () => { void noteChange(); } });
+  const job = createOpenCodeSwitchJob(ports, files, { waitForStart: setup.waitUntilFinished, listProblems, getMessage: () => message, onChange: noteChange });
 
   function getHoldView(): OpenCodeHoldView {
     return {
@@ -134,6 +136,7 @@ export function createOpenCodeSwitch(ports: OpenCodeSwitchPorts): OpenCodeSwitch
     },
     cancel: job.cancel,
     retry: async () => (job.checkIsRunning() || job.checkIsStuck() ? false : setup.retry()),
+    getMessage: () => message,
     showIn: (next) => {
       message = next;
       try {

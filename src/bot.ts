@@ -49,7 +49,7 @@ import {
 import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
-import type { AgentAdapter, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, PostedInput, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
+import type { AgentAdapter, AgentPluginState, AgentSessionList, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, PostedInput, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
 import { checkIsMidTurnAnswerWatched, midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
 import { createMidTurnPlainText } from './utils/midTurnPlainText';
 import type { PlatformId, SessionKey } from './sessionKey';
@@ -143,12 +143,15 @@ import {
   getDoctorVoiceLines,
   getPrivacyDoctorLine,
   type DoctorLine,
+  getExternalOpenCodeDoctorLine,
+  getOpenCodeV2DoctorLine,
+  type DoctorHome,
 } from './utils/doctorLine';
 import { detectHostSystem, readHostSystemFacts } from './utils/hostSystem';
 import { createVoiceOutcomeRecord, type VoiceOutcome } from './utils/voiceOutcome';
 import { getContainerRuntime } from './configDirFile';
 import { getRealEnvFilePath } from './configDirectory';
-import { getCliVersionDisplay } from './utils/cliVersionRead';
+import { getCliVersionDisplay, type CliVersionReading } from './utils/cliVersionRead';
 import { formatGroupWelcome } from './connectors/telegram/groupWelcome';
 import {
   getNativeWindowsConsoleLine,
@@ -356,7 +359,10 @@ import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { buildEnsureNotice, tellEnsureOutcome } from './utils/ensureNotice';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendNoticeError, AgentBackendUnavailableError, ConversationNotMovedError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
+import { checkIsOpenCodeV2Installed, readInstalledOpenCodeV2Version } from './openCodeV2/binaryVersion';
+import { getOpenCodeV2BinaryPath } from './openCodeV2/openCodeV2Server';
 import { checkIsOpenCodeV2ActivationUnreadableOf, getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
+import { checkExternalOpenCodeServer, getOpenCodeServerCheckLine } from './openCodeV2/serverCheck';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
 import { holdForLastPick, TopicMoves, type TopicMove } from './utils/topicMoves';
@@ -588,7 +594,7 @@ import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './open
 import { createOpenCodeSignInWaits, type OpenCodeSignInStanding } from './openCodeSignInWaits';
 import { createOpenCodeHandovers, type TakenOpenCodeHandover } from './openCodeHandover';
 import { createOpenCodeHold } from './openCodeHold';
-import { carryOpenCodeKey } from './opencodeProvision/carryKeys';
+import { carryOpenCodeKey, listOpenCodeKeysToCarry, type KeyRef } from './opencodeProvision/carryKeys';
 import { getProcessLibc, pickAsset } from './opencodeProvision/releaseAssets';
 import { createOpenCodeSwitchDiskPorts } from './opencodeSwitch/diskPorts';
 import { createOpenCodeSwitch } from './opencodeSwitch/openCodeSwitch';
@@ -722,6 +728,10 @@ import { createBackendSwitch } from './connectors/telegram/commands/backendSwitc
 import { createOpenCodeMoveOffer } from './connectors/telegram/commands/openCodeMoveOffer';
 import { decideOperatorSwitch, type OperatorSwitchOutcome } from './utils/operatorSwitchPlan';
 import { buildBackendSwitchNotStartedNotice, checkNeedsBackendSwitchConfirmation, getBackendFamily, getBackendSwitchModelToPin, formatBackendFamily, formatBackendSwitchBridgeLabel, formatBackendSwitchTarget, type BackendFamily, type BackendSwitchOutcome, type BackendSwitchTarget } from './utils/backendSwitchPlan';
+import { createOpenCodeSwitchScreen } from './connectors/telegram/commands/openCodeSwitch';
+import { formatRunnersTime } from './connectors/telegram/commands/runners';
+import { getAccountsNotSignedIn, getAccountsToSignInAgain, type OpenCodeSwitchAccounts } from './utils/openCodeSwitchAccounts';
+import { readOpenCodeLogins } from './utils/openCodeStoreCredentials';
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
 import type { ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
@@ -3002,8 +3012,7 @@ const openCodeSwitch = createOpenCodeSwitch({
       console.warn('[OpenCode switch] the topics of a key brought along could not go on:', error instanceof Error ? error.message : error));
   },
   setHoldView: (view, { isAtStart }) => (isAtStart ? openCodeHold.startWith(view) : openCodeHold.setView(view)),
-  // The screen in General comes with its command.
-  redraw: async () => {},
+  redraw: (message) => redrawOpenCodeSwitch(message),
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); }),
   timings: {
@@ -10053,6 +10062,23 @@ async function getCliVersion(cmd: string, args: string[] = ['--version']): Promi
   }
 }
 
+/** @description The version of the binary the bot's OpenCode servers run, or of the server the operator runs for it. */
+async function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
+  const externalUrl = getOpenCodeV2Activation()?.externalUrl;
+  if (externalUrl !== undefined) {
+    const { check } = await checkExternalOpenCodeServer(externalUrl);
+    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false };
+  }
+  return getRunningOpenCodeVersion() === 1 ? readOpenCodeVersion() : readInstalledOpenCodeV2Version(resolveDataDir());
+}
+
+/** @description Is there an OpenCode the bot can start? Not while its activation file cannot be read: none starts then. */
+function checkIsOpenCodeAvailable(): boolean {
+  const version = getRunningOpenCodeVersion();
+  if (version === 2) return getOpenCodeV2Activation()?.externalUrl !== undefined || checkIsOpenCodeV2Installed(resolveDataDir());
+  return version === 1 && checkIsInstalled('opencode');
+}
+
 /** @description Claude Code's line of `/version`: its version, «still being read», or «unavailable» (missing, or silent about its version). */
 function formatClaudeCodeVersionDisplay(display: ClaudeCodeVersionDisplay): string {
   if (display.kind === 'read') return display.version;
@@ -10069,11 +10095,11 @@ command('version', async (_ctx, key) => {
 
   // Claude Code's version is the bot's own shared read of the binary it launches (`utils/agentPlugin.ts`), awaited at most 2 s
   // (then «still being read»: the read goes on); a kept version is read again in the background for the next `/version`.
-  // OpenCode's is read from the binary its server runs, with the deadline a loaded host needs (`readOpenCodeVersion`).
+  // OpenCode's is read from the binary its server runs, with the deadline a loaded host needs.
   const [tmuxV, claudeDisplay, openCodeReading] = await Promise.all([
     getCliVersion('tmux', ['-V']),
     getClaudeCodeVersionDisplay(getClaudeBinary()),
-    readOpenCodeVersion(),
+    readOpenCodeVersionInUse(),
   ]);
   void refreshClaudeCodeVersion(getClaudeBinary());
   const claudeV = formatClaudeCodeVersionDisplay(claudeDisplay);
@@ -10389,6 +10415,22 @@ function getDoctorAboutLines(): string[] {
   ];
 }
 
+/** OpenCode's line: the binary the bot's servers run, or the server the operator runs; on OpenCode 2 with whether the Charness plugin works there. */
+async function getOpenCodeDoctorLine(doctorHome: DoctorHome): Promise<DoctorLine> {
+  const version = getRunningOpenCodeVersion();
+  if (version === null) return { status: 'warn', label: 'OpenCode', hint: t('openCodeSwitch.activationUnreadableReason') };
+  const getPluginState = async (): Promise<AgentPluginState> => await getAdapter(openCodeAdapterName).getPluginState?.() ?? 'unknown';
+  const externalUrl = getOpenCodeV2Activation()?.externalUrl;
+  if (externalUrl !== undefined) {
+    const { address, check } = await checkExternalOpenCodeServer(externalUrl);
+    if (check.kind !== 'ok') return getExternalOpenCodeDoctorLine({ address, version: null, refusal: getOpenCodeServerCheckLine(check) }, t);
+    return getExternalOpenCodeDoctorLine({ address, version: check.version, pluginState: await getPluginState() }, t);
+  }
+  const display = getCliVersionDisplay(await readOpenCodeVersionInUse());
+  if (version === 1) return getCliDoctorLine(display, { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode'), doctorHome) }, t);
+  return getOpenCodeV2DoctorLine({ display, pluginState: await getPluginState(), binary: formatDoctorPath(getOpenCodeV2BinaryPath(resolveDataDir()), doctorHome) }, t);
+}
+
 async function runDoctor(): Promise<DoctorLine[]> {
   const lines: DoctorLine[] = [];
   // The home folder, read once for every path line of this reply (shown as `~`).
@@ -10462,12 +10504,12 @@ async function runDoctor(): Promise<DoctorLine[]> {
 
   // 5. The CLIs and their versions — informational, auto-install kicks in on first /claude or /opencode anyway. Claude Code:
   //    the bot's shared read of the binary it launches, as `/version` reads it; OpenCode: the binary its server runs.
-  const [claudeDisplay, openCodeReading] = await Promise.all([
+  const [claudeDisplay, openCodeLine] = await Promise.all([
     getClaudeCodeVersionDisplay(getClaudeBinary()),
-    readOpenCodeVersion(),
+    getOpenCodeDoctorLine(doctorHome),
   ]);
   lines.push(getCliDoctorLine(claudeDisplay, { label: t('doctor.claudeCliLabel'), binary: formatDoctorPath(getClaudeBinary(), doctorHome) }, t));
-  lines.push(getCliDoctorLine(getCliVersionDisplay(openCodeReading), { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode'), doctorHome) }, t));
+  lines.push(openCodeLine);
 
   // 6. State validity (and archive notice).
   const bindings = state.listBindings();
@@ -14667,6 +14709,8 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
     },
   );
   const askAnswer = { mark: asker.mark, openCodeModel: askKind.openCodeModel };
+  // Also while the activation file cannot be read: no OpenCode server starts then either.
+  const isWithoutOpenCodeWorkers = getRunningOpenCodeVersion() !== 1;
   // At the cap nothing may launch, of either CLI: no role launch, no OpenCode account to launch on (and no catalog read for them).
   if (report.pickReason === 'workersBusy') return composeClaudeProfilesAnswer(report, askAnswer);
   // Every OpenCode account of every provider: the provider catalog (peeked — never starting the server) adds the providers OpenCode
@@ -14682,7 +14726,8 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   const answer = composeClaudeProfilesAnswer(report, {
     ...askAnswer,
     claudeLaunch,
-    worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, openCodeCatalog),
+    worker: buildWorkerRoleReportForQuery(workerRoles, query.role, report.profiles, { catalog: openCodeCatalog, isWithoutWorkers: isWithoutOpenCodeWorkers }),
+    isWithoutOpenCodeWorkers,
     openCodeAccounts: openCodeWorkerAccounts.getAccounts(accountsCatalog),
   });
   const reservation = planClaudeProfilesReservation(answer, { mark: asker.mark, resumeSessionId: query.resumeSessionId, isOpenCodeAsk: askKind.isOpenCodeAsk });
@@ -14975,6 +15020,51 @@ const { registerSelfUpdateCommands, registerSelfUpdateCallbacks } = createSelfUp
 });
 
 registerSelfUpdateCommands();
+
+/** The keys that come along to OpenCode 2; none when they cannot be read: the switch says that itself, as what stops it. */
+function readOpenCodeKeysToCarry(): KeyRef[] {
+  try {
+    return listOpenCodeKeysToCarry(resolveDataDir());
+  } catch (error) {
+    console.warn('[OpenCode switch] the keys to bring along cannot be read:', error instanceof Error ? error.message : error);
+    return [];
+  }
+}
+
+/** What the screen of `/opencode2` says of the accounts (`utils/openCodeSwitchAccounts.ts`). Starts no server. */
+async function readOpenCodeSwitchAccounts(): Promise<OpenCodeSwitchAccounts> {
+  const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
+  const { accounts } = readOpenCodeAccountsOfCatalog(catalog);
+  const getStoreTitle = (provider: string): OpenCodeAccountTitle => ({
+    name: getOpenCodeStoreAccountLabel(state.getOpenCodeDefaultLabels(), provider),
+    providerName: getOpenCodeProviderName(catalog, provider),
+  });
+  const getKeyTitle = ({ account, provider }: KeyRef): OpenCodeAccountTitle => (
+    account === null ? getStoreTitle(provider) : { name: getOpenCodeAccountLabel(account), providerName: getOpenCodeProviderName(catalog, provider) });
+  if (getRunningOpenCodeVersion() === 1) return { signInAgain: getAccountsToSignInAgain(accounts, readOpenCodeKeysToCarry()), notSignedIn: [], getKeyTitle };
+  const { credentials } = readOpenCodeLogins(getOpenCodeDefaultDataHome(resolveDataDir()));
+  const notSignedIn = getAccountsNotSignedIn({
+    accounts,
+    signInFirst: state.getOpenCodeSwitch()?.signInFirst ?? [],
+    signedInProviders: credentials === null ? null : new Set(Object.keys(credentials)),
+    openKeys: openCodeSwitch.getStatus().setup.openKeys,
+    getStoreTitle,
+  });
+  return { signInAgain: [], notSignedIn, getKeyTitle };
+}
+
+const { registerOpenCodeSwitchCommands, registerOpenCodeSwitchCallbacks, redraw: redrawOpenCodeSwitch } = createOpenCodeSwitchScreen({
+  ...botCore,
+  getOpenCodeSwitch: () => openCodeSwitch,
+  getGeneralKey: (chatId) => makeTelegramKey(chatId, chatId < 0 ? GENERAL_THREAD_ID : DM_GENERAL_THREAD_ID),
+  readAccounts: readOpenCodeSwitchAccounts,
+  getTopicName: (key) => getGeneralTopicName(key) ?? getTopicNameOrFolder(state.getBinding(key), getFolderLabel) ?? key.thread,
+  getAccountName: getOpenCodeAccountLabel,
+  checkIsDownloadNeeded: () => !checkIsOpenCodeV2Installed(resolveDataDir()),
+  formatTime: formatRunnersTime,
+});
+
+registerOpenCodeSwitchCommands();
 
 registerCompactionCommands();
 
@@ -16017,7 +16107,7 @@ const botCommands = new Set([
   'disconnect', 'stop', 'stopall', 'stop-all', 'quit-all', 'status', 'c', 'y', 'n', 'enter', 'up', 'down', 'tab', 'esc', 'escape', 'interrupt', 'output', 'clear_messages',
   'bind', 'topic', 'unbind', 'where', 'ls', 'list', 'new', 'whoami', 'version', 'help', 'language', 'lang',
   'doctor', 'mcp', 'rename_session', 'compact', 'compact_on_idle', 'compact_summary', 'compact_self_review', 'bot_skills', 'workers', 'worker_models', 'question_wait', 'topic_status', 'task_agents', 'runners', 'auto_continue_limits', 'limits', 'limits_autoswitch', 'limits_reminders', 'limit_reminders', 'trace', 'timestamps', 'timezone', 'schedule', 'reminders', 'todo', 'thinking', 'tool_results',
-  'subagent', 'claude_mode', 'effort', 'verbosity', 'quit', 'q', 'quitall', 'sleep', 'pair', 'account', 'accounts', 'fallback', 'stt', 'voice', 'speech', 'update', 'access',
+  'subagent', 'claude_mode', 'effort', 'verbosity', 'quit', 'q', 'quitall', 'sleep', 'pair', 'account', 'accounts', 'fallback', 'stt', 'voice', 'speech', 'opencode2', 'update', 'access',
 ]);
 
 /**
@@ -17878,6 +17968,7 @@ registerTodoCallbacks();
 registerSttCallbacks();
 
 registerSelfUpdateCallbacks();
+registerOpenCodeSwitchCallbacks();
 
 // «⏭ Skip once» on the `/limits` board and the `/limits_autoswitch` screen: drop THIS armed resume and
 // leave the on/off setting alone. The episode is identified by the `fireAt` baked
@@ -22284,6 +22375,12 @@ function getOperatorGeneralKey(): SessionKey | null {
   return Number.isFinite(ownerUserId) ? makeTelegramKey(ownerUserId, DM_GENERAL_THREAD_ID) : null;
 }
 
+/** Runs `run` in the language of the operator's General: what is worded at the start of the bot, and shown there later. */
+function withOperatorLocale<TResult>(run: () => TResult): TResult {
+  const generalKey = getOperatorGeneralKey();
+  return generalKey === null ? run() : withThreadLocale(generalKey, run);
+}
+
 /** How the bot is named to the operator: its `@username`, else the host it runs on. */
 function getBotLabel(): string {
   return bot.botInfo?.username === undefined ? os.hostname() : `@${bot.botInfo.username}`;
@@ -22375,7 +22472,7 @@ async function sendStartupStatus(isHotReload: boolean): Promise<void> {
     groupId !== null &&
     getTelegramConversations(state.listBindings()).some(({ key }) => getTelegramChatId(key) === groupId);
   const availableAgents = (['claude', 'opencode'] as const).filter((name) =>
-    checkIsInstalled(name),
+    name === 'opencode' ? checkIsOpenCodeAvailable() : checkIsInstalled(name),
   );
 
   // When the owner is unset we fall back to General up front; a SET-but-unopened
@@ -22830,7 +22927,7 @@ export async function startBot(): Promise<void> {
   registerClaudeTurnCostSink(onClaudeTurnCost);
   if (ENV.testTimings.openCodeServerUpBudgetMs !== undefined) registerOpenCodeServerUpBudgetMs(ENV.testTimings.openCodeServerUpBudgetMs);
   // Ahead of every reader of the topics' OpenCode conversations: they may still be the other version's. OpenCode serves Telegram topics only.
-  if (ENV.isTelegramServed) await openCodeSwitch.carryOver();
+  if (ENV.isTelegramServed) await withOperatorLocale(() => openCodeSwitch.carryOver());
   // The usage cache: a first poll now (off the boot path), then the timer.
   claudeUsageRefresher.start();
   void claudeUsageRefresher.refreshAll();
@@ -23669,7 +23766,7 @@ export async function startBot(): Promise<void> {
   }
   topicIndicator.start();
   // Not waited for: a server that does not come up is tried for a minute.
-  void openCodeSwitch.finish();
+  void withOperatorLocale(() => openCodeSwitch.finish());
   startTellingLostInputs({
     teller: lostInputTeller,
     checkIsReady: () => firstUpdateBatch.checkIsBacklogHandled(0),

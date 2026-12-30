@@ -7,6 +7,7 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { t } from '../i18n';
 import { openCodeV2CompactionDeadlineMs } from '../openCodeV2/compaction';
+import { createOpenCodeV2Server } from '../openCodeV2/openCodeV2Server';
 import type { CompactionResult } from '../types';
 import {
   adapter,
@@ -223,6 +224,32 @@ describe('OpenCode 2 compaction in the backend', () => {
 
     fake.plugin.isLoaded = true;
     assert.equal(await adapter.checkHasCompactionResumeHook(key), true);
+  });
+
+  test('`/doctor` is told whether the plugin works, in the folder the agent works in', async () => {
+    createAdapter({ pluginRetry });
+    await start();
+    fake.plugin.isLoaded = false;
+    assert.equal(await adapter.getPluginState(), 'notLoaded');
+    fake.plugin.isLoaded = true;
+    assert.equal(await adapter.getPluginState(), 'loaded');
+  });
+
+  test('`/doctor` starts no server to find out: one that is not running, one that runs and does not answer', async () => {
+    const createWith = (isRunning: boolean) => createAdapter({
+      createServer: (given) => ({
+        ...createOpenCodeV2Server(given),
+        checkIsRunning: () => isRunning,
+        ensure: () => Promise.reject(new Error(isRunning ? 'silent' : 'nothing may start it')),
+      }),
+    });
+    assert.equal(await createWith(false).getPluginState(), 'serverDown');
+    assert.equal(await createWith(true).getPluginState(), 'serverSilent');
+  });
+
+  test('`/doctor` with no folder to ask in says nothing of the plugin', async () => {
+    createAdapter({ pluginRetry });
+    assert.equal(await adapter.getPluginState(), 'unknown');
   });
 
   test('stopping the session gives the compaction up and takes it off the server', async () => {

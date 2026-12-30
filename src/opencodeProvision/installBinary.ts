@@ -15,6 +15,7 @@ import * as path from 'node:path';
 import type { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { dataDirFs } from '../dataDirFs';
+import { buildOpenCodeV2VersionEnvironment } from '../openCodeV2/binaryVersion';
 import { getOpenCodeV2BinaryPath } from '../openCodeV2/openCodeV2Server';
 import { parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { runCommand } from '../selfUpdate/commandRunner';
@@ -47,6 +48,8 @@ export interface InstallOpenCodeBinaryInput {
   asset: OpenCodeAsset;
   /** Cancels the download; a step already running ends first. */
   signal?: AbortSignal;
+  /** The pin is not here yet: its download begins. */
+  onDownload?: () => void;
   /** Test seams: the limits (120 s to the first answer, 15 min for the whole download) and the archive's file. */
   connectTimeoutMs?: number;
   totalTimeoutMs?: number;
@@ -66,6 +69,7 @@ export async function installOpenCodeBinary(input: InstallOpenCodeBinaryInput): 
     dataDirFs.mkdirSync(path.join(staging, 'tmp'), { mode: 0o700 });
     if (fs.existsSync(binary) && (await readBinaryVersion(binary, staging)) === pinnedOpenCodeV2Version) return binary;
 
+    input.onDownload?.();
     const archive = path.join(staging, asset.fileName);
     await downloadArchive(input, archive);
     assertNotCancelled(signal);
@@ -191,23 +195,11 @@ async function unpackArchive(archive: string, staging: string): Promise<void> {
   throw new OpenCodeInstallError('unpack', 'the download cannot be unpacked');
 }
 
-/**
- * The version a binary prints, `''` when it does not run. Asked with folders of its own and no `OPENCODE_*` variable: it must not
- * open the data of the OpenCode 1 in use.
- */
+/** The version a binary prints, `''` when it does not run. */
 async function readBinaryVersion(binary: string, staging: string): Promise<string> {
-  const home = path.join(staging, 'home');
   const result = await runCommand(binary, ['--version'], {
-    cwd: home,
-    env: {
-      PATH: process.env.PATH,
-      HOME: home,
-      XDG_DATA_HOME: path.join(home, 'data'),
-      XDG_CONFIG_HOME: path.join(home, 'config'),
-      XDG_CACHE_HOME: path.join(home, 'cache'),
-      XDG_STATE_HOME: path.join(home, 'state'),
-      TMPDIR: path.join(staging, 'tmp'),
-    },
+    cwd: path.join(staging, 'home'),
+    env: buildOpenCodeV2VersionEnvironment(staging),
     timeoutMs: versionTimeoutMs,
   });
   return result.ok ? parseOpenCodeVersionOutput(result.stdout) : '';

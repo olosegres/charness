@@ -146,6 +146,11 @@ export const kaDict: Record<string, string> = {
     'დაყენებულია, მაგრამ ვერსია არ გასცა ({reason}); შეამოწმეთ, მუშაობს თუ არა `{binary} --version`',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.openCodePluginLoaded': 'Charness-ის პლაგინი ჩატვირთულია',
+  'doctor.openCodePluginNotLoaded': 'Charness-ის პლაგინი არ არის ჩატვირთული',
+  'doctor.openCodeServerNotRunning': 'სერვერი არ მუშაობს',
+  'doctor.openCodeServerSilent': 'სერვერი არ პასუხობს',
+  'doctor.openCodeBinaryMissing': 'ვერ მოიძებნა: `{binary}`',
   'doctor.about.windowsNative': '{windows}, ბილდი {release} (პირდაპირ, WSL-ის გარეშე)',
   'doctor.about.wsl': 'Windows WSL {version}-ით',
   'doctor.about.wslUnknownVersion': 'Windows WSL-ით',
@@ -311,21 +316,145 @@ export const kaDict: Record<string, string> = {
   'openCodeSwitch.noSpaceReason':
     'დისკზე ადგილი აღარ არის',
   'openCodeSwitch.serverDownReason':
-    'მისი სერვერი არ ირთვება',
+    'სერვერი არ ირთვება',
   'openCodeSwitch.accountsUnreadableReason':
-    'OpenCode 1-ის შესვლების წაკითხვა ვერ ხერხდება',
+    'OpenCode 1-ის ანგარიშების წაკითხვა ვერ ხერხდება',
   'openCodeSwitch.notWritableReason':
     'ბოტს თავის საქაღალდეში ჩაწერის უფლება არ აქვს',
   'openCodeSwitch.activationUnreadableReason':
     'ფაილის ACTIVE.json წაკითხვა ვერ ხერხდება',
   'openCodeSwitch.restartNeededReason':
-    'ბოტს გადატვირთვა სჭირდება',
+    'გადატვირთეთ ბოტი ხელით',
   'openCodeSwitch.setupFailedReason':
     'რაღაც შეცდომა მოხდა, დეტალები ბოტის ლოგშია',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode იცვლება — სცადეთ ერთ წუთში',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} მზად არ არის: {reason}. როგორ გააგრძელოთ — /opencode2 General-ში.',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ მხოლოდ General-ში.',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2: გამორთულია',
+  'openCodeSwitch.screen.topicsLine':
+    'გადასვლის შემდეგ OpenCode-ის ყოველი თემა ახალ საუბარში გაგრძელდება, მისი აგენტი კი წინა საუბრის შეჯამებას მიიღებს. Claude-ის თემები უცვლელი დარჩება.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'გადასვლის შემდეგ OpenCode-ის დანარჩენი თემები ახალ საუბარში გაგრძელდება, მათი აგენტები კი წინა საუბრის შეჯამებას მიიღებენ. Claude-ის თემები უცვლელი დარჩება.',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'გადასვლის შემდეგ ხელახლა უნდა შეხვიდეთ ანგარიშებში:',
+  'openCodeSwitch.screen.durationLine':
+    'ბოტი დაახლოებით 135 MB-ს ჩამოტვირთავს, დაელოდება, სანამ აგენტები დაასრულებენ, და გადაიტვირთება.',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    'ბოტი დაელოდება, სანამ აგენტები დაასრულებენ, და გადაიტვირთება.',
+  'openCodeSwitch.screen.noWayBackLine':
+    'ეს სამუდამოა: OpenCode 1-ზე დაბრუნება შეუძლებელი იქნება.',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'OpenCode 2-ზე გადასვლა',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'მაინც გადასვლა',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'ხელახლა ცდა',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'გაუქმება',
+  'openCodeSwitch.screen.notPossible':
+    'ახლა შეუძლებელია: {reason}.',
+  'openCodeSwitch.screen.nodeReason':
+    'საჭიროა Node {required} ან უფრო ახალი, ბოტი {version}-ზე მუშაობს',
+  'openCodeSwitch.screen.noRestartReason':
+    'ბოტს აქ საკუთარი თავის გადატვირთვა არ შეუძლია',
+  'openCodeSwitch.screen.noBuildReason':
+    'ამ მანქანისთვის OpenCode 2 არ არსებობს',
+  'openCodeSwitch.screen.spaceReason':
+    'დისკზე {size} GB თავისუფალი ადგილია საჭირო',
+  'openCodeSwitch.screen.remoteServerReason':
+    'ბოტი სხვა მანქანაზე მყოფ OpenCode-ის სერვერს იყენებს (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'ბოტი ახლდება, დაბრუნდით, როცა დაასრულებს',
+  'openCodeSwitch.screen.switching':
+    'მიმდინარეობს OpenCode 2-ზე გადასვლა…',
+  'openCodeSwitch.screen.cancelling':
+    'OpenCode 2-ზე გადასვლა უქმდება…',
+  'openCodeSwitch.screen.checksStep':
+    'მოწმდება, იმუშავებს თუ არა აქ',
+  'openCodeSwitch.screen.binaryStep':
+    'იტვირთება დაახლოებით 135 MB',
+  'openCodeSwitch.screen.binaryDone':
+    'OpenCode 2 ჩამოტვირთულია',
+  'openCodeSwitch.screen.trialStep':
+    'OpenCode 2 საცდელად ირთვება',
+  'openCodeSwitch.screen.trialDone':
+    'OpenCode 2 ამ მანქანაზე ირთვება',
+  'openCodeSwitch.screen.idleStep':
+    'ველოდებით, სანამ აგენტები დაასრულებენ',
+  'openCodeSwitch.screen.idleDone':
+    'აგენტებმა დაასრულეს',
+  'openCodeSwitch.screen.collectStep':
+    'იკითხება საუბრები',
+  'openCodeSwitch.screen.collectDone':
+    'საუბრები წაკითხულია',
+  'openCodeSwitch.screen.restartStep':
+    'ბოტი გადაიტვირთება',
+  'openCodeSwitch.screen.failed':
+    'OpenCode 2-ზე გადასვლა ვერ მოხერხდა: {reason}. არაფერი შეცვლილა.',
+  'openCodeSwitch.screen.cancelled':
+    'OpenCode 2-ზე გადასვლა გაუქმდა. არაფერი შეცვლილა.',
+  'openCodeSwitch.screen.downloadReason':
+    'ჩამოტვირთვა შეწყდა',
+  'openCodeSwitch.screen.checksumReason':
+    'ჩამოტვირთული ფაილი სწორი არ არის',
+  'openCodeSwitch.screen.unpackReason':
+    'ჩამოტვირთული ფაილის გახსნა ვერ მოხერხდა',
+  'openCodeSwitch.screen.binaryReason':
+    'ჩამოტვირთული OpenCode 2 ამ მანქანაზე არ მუშაობს',
+  'openCodeSwitch.screen.saveReason':
+    'ჩამოტვირთულის დისკზე შენახვა ვერ მოხერხდა',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 ამ მანქანაზე არ ირთვება, მიზეზი ბოტის ლოგშია',
+  'openCodeSwitch.screen.busyReason':
+    'აგენტებმა 2 საათში ვერ დაასრულეს',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'აგენტებმა 2 საათში ვერ დაასრულეს: {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'ბოტი არ გადაიტვირთა',
+  'openCodeSwitch.screen.interruptedReason':
+    'ბოტი შუა გზაში გააჩერეს',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 არ ირთვება იმ თემებისთვის, რომლებსაც ცალკე ანგარიში არ აქვს, მიზეზი ბოტის ლოგშია. ისინი წინა საუბრის შეჯამების გარეშე დაიწყება. ჯერ არაფერი შეცვლილა.',
+  'openCodeSwitch.screen.formerServersDown':
+    'OpenCode 1 არ ირთვება {accounts}-ისთვის და იმ თემებისთვის, რომლებსაც ცალკე ანგარიში არ აქვს, მიზეზი ბოტის ლოგშია. ყველა ეს თემა წინა საუბრის შეჯამების გარეშე დაიწყება. ჯერ არაფერი შეცვლილა.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 არ ირთვება {account}-ისთვის, მიზეზი ბოტის ლოგშია. ამ ანგარიშის თემები წინა საუბრის შეჯამების გარეშე დაიწყება. ჯერ არაფერი შეცვლილა.',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 არ ირთვება {accounts}-ისთვის, მიზეზი ბოტის ლოგშია. ამ ანგარიშების თემები წინა საუბრის შეჯამების გარეშე დაიწყება. ჯერ არაფერი შეცვლილა.',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2: ჩართულია',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2: ჩართულია {time}-დან',
+  'openCodeSwitch.screen.version':
+    'ვერსია {version}',
+  'openCodeSwitch.screen.settingUp':
+    'მზადდება ანგარიშები და თემები…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 ჩართულია, მაგრამ მზად არ არის: {reason}. OpenCode-ის თემები იცდიან, თქვენი შეტყობინებები მათში ინახება. Claude მუშაობს.',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode მზად არ არის: {reason}. OpenCode-ის თემები იცდიან, თქვენი შეტყობინებები მათში ინახება. Claude მუშაობს.',
+  'openCodeSwitch.screen.deleteActivation':
+    'წაშალეთ opencode2/ACTIVE.json ბოტის მონაცემების საქაღალდეში და გადატვირთეთ ბოტი.',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} მზად არ არის: {reason}. მისი თემები იცდიან.',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'თემები, რომლებსაც ცალკე ანგარიში არ აქვს, იცდიან: {reason}.',
+  'openCodeSwitch.screen.notSignedIn':
+    'შესვლა საჭიროა: {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'API გასაღების გადმოტანა ვერ მოხერხდა: {accounts}. დააჭირეთ «{button}».',
+  'openCodeSwitch.screen.unprovenServer':
+    'მისამართზე {url} მუშაობს OpenCode-ის სერვერი, რომელიც ბოტს არ ჩაურთავს. ბოტი მას არ ეხება.',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1-ის გაჩერება ვერ მოხერხდა (პროცესი {pids}). ბოტი შემდეგ ჩართვაზე კვლავ სცდის.',
+  'openCodeSwitch.screen.unreadRecords':
+    'შესაძლოა OpenCode 1-ის სერვერი ჯერ კიდევ მუშაობს: ბოტმა ვერ წაიკითხა ფაილი {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'OpenCode 2-ზე გადასვლა ახლა სხვა შეტყობინებაში ჩანს.',
   'agent.no_session': 'აგენტი არ არის გაშვებული. /claude ან /opencode გასაშვებად.',
   'agent.prompt_not_delivered': '⚠️ აგენტმა თქვენი ბოლო შეტყობინება ვერ მიიღო: მისი აგენტის შესასვლელში ჩაწერა ვერ მოხერხდა ({error}). გაგზავნეთ ხელახლა.',
   'agent.session_ended': '{label}: სესია დასრულდა',
@@ -1262,7 +1391,7 @@ export const kaDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude გამოსულია — გასაგრძელებლად გაუშვით /login.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: არასწორი ავტორიზაციის მონაცემები — გადატვირთეთ opencode სერვერი.',
+    '⚠️ OpenCode-ში შესვლა შესრულებული არ არის — /accounts',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account}-ში თავიდან შესვლაა საჭირო.',
   'apiRetry.goesOnAfterSignIn': 'ამის შემდეგ ეს თემა თავად გააგრძელებს.',
