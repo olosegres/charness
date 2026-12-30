@@ -951,11 +951,11 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     fakeTelegram.pushOperatorMessage(keptQuestionSwitch.threadId, 'KEEP-1 [fake:ask] ask me something');
     const question = await keptQuestionTopic.waitForMessage('the question', (message) => message.text.includes(fakeAskQuestion.question) && keptQuestionTopic.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')));
     const topicKey = getTopicKey(keptQuestionSwitch.threadId);
-    await getCharness().waitFor('the question to be saved as an open one', replyTimeoutMs, () => readPersistedState(getLayout()).setAsideQuestions?.[topicKey]?.length === 1);
-    const [record] = readPersistedState(getLayout()).setAsideQuestions?.[topicKey] ?? [];
-    assert.ok(record, 'the record is saved');
     await getCharness().waitFor('the question to be pinned', replyTimeoutMs, () => fakeTelegram.listPinnedMessageIds().includes(question.message_id));
     await keptQuestionTopic.waitForMessage('the agent going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskWentOnTurnText));
+    // The agent goes on only once the pin is noted, so this is the record as it stays.
+    const [record] = readPersistedState(getLayout()).setAsideQuestions?.[topicKey] ?? [];
+    assert.ok(record?.messageId === question.message_id && record.pinDue === undefined, 'the record is saved');
 
     // The agent then hits a usage limit: the chain moves the topic to OpenCode by itself.
     fakeTelegram.pushOperatorMessage(keptQuestionSwitch.threadId, `LIM-K [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);

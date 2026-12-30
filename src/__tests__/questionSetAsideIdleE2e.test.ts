@@ -206,6 +206,7 @@ describe('The idle mark compacts and stops a conversation whose question is open
 
   it('a tap on the question\'s button while Claude does not start says why, not that a message was lost: the question stays open with its buttons', async () => {
     breakFakeClaude(getLayout());
+    const tappedAt = Date.now();
     try {
       assert.equal(await topic.tapAndAwaitAnswer(question, `qs_${record.id}_0`), fakeAskQuestion.shortOptionLabel);
       await getCharness().waitFor('the failed start to be told', agentStartTimeoutMs, () => topic.listMessages().some((message) => message.text.includes(claudeNotStartedText)));
@@ -215,7 +216,10 @@ describe('The idle mark compacts and stops a conversation whose question is open
       writeFakeClaudeLauncher(getLayout(), null);
     }
     assert.deepEqual(topic.listMessages().filter((message) => message.text.includes(messageLostLine)).map((message) => message.text), [], 'nothing was lost, so nothing asks to send it again');
-    assert.deepEqual(getOpenQuestions(), [record], 'the question is still open');
+    const [{ countedFrom, ...stillOpen }, ...others] = getOpenQuestions();
+    const { countedFrom: _before, ...asked } = record;
+    assert.deepEqual([stillOpen, ...others], [asked], 'the question is still open');
+    assert.ok(countedFrom !== undefined && countedFrom >= tappedAt, 'somebody is there: its time until the withdrawal starts anew');
     assertShownAsOpen(fakeTelegram, topic, question, record, firstAskedQuestion);
   });
 
