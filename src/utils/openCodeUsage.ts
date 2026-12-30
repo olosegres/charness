@@ -79,20 +79,22 @@ export function getUsedUpWindowReset(usage: ClaudeUsageSnapshot | undefined, now
 }
 
 /** The windows of `usage` whose reset is ahead, the soonest first. */
-function listResetsAhead(usage: ClaudeUsageSnapshot | undefined, nowMs: number): { percent: number; resetsAt: string }[] {
+function listResetsAhead(usage: ClaudeUsageSnapshot | undefined, nowMs: number): (Pick<ClaudeUsageBucket, 'kind' | 'percent'> & { resetsAt: string })[] {
   return (usage?.buckets ?? [])
-    .flatMap(({ percent, resetsAt }) => (resetsAt !== null && Date.parse(resetsAt) > nowMs ? [{ percent, resetsAt }] : []))
+    .flatMap(({ kind, percent, resetsAt }) => (resetsAt !== null && Date.parse(resetsAt) > nowMs ? [{ kind, percent, resetsAt }] : []))
     .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
 }
 
 /**
  * @description Until when a login refused at `nowMs` counts as used up: the reset the refusal named, else that of its used-up window,
- * else the soonest reset it was last read with, else `fallbackMs` from now.
+ * else that of its 5-hour window, else `fallbackMs` from now. A weekly window with room says nothing of the refusal: with old figures its
+ * reset would keep an account out for days that is free again within hours.
  */
 export function resolveOpenCodeRefusedUntil(input: { resetAtMs: number | undefined; usage: ClaudeUsageSnapshot | undefined; nowMs: number; fallbackMs: number }): string {
   const { resetAtMs, usage, nowMs } = input;
   if (resetAtMs !== undefined && resetAtMs > nowMs) return new Date(resetAtMs).toISOString();
-  return getUsedUpWindowReset(usage, nowMs) ?? listResetsAhead(usage, nowMs)[0]?.resetsAt ?? new Date(nowMs + input.fallbackMs).toISOString();
+  const shortWindowReset = listResetsAhead(usage, nowMs).find((bucket) => bucket.kind === 'session')?.resetsAt;
+  return getUsedUpWindowReset(usage, nowMs) ?? shortWindowReset ?? new Date(nowMs + input.fallbackMs).toISOString();
 }
 
 const usedUpPercent = 100;

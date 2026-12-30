@@ -63,6 +63,16 @@ export interface ApiRetryTimerEntry {
   resumeOn?: FallbackChainEntry;
   /** The short probe retry of an UNCONFIRMED usage limit: the same error right after it confirms the limit. */
   isLimitProbe?: boolean;
+  /**
+   * The wait this one took the place of: an account picked for all topics is where the work goes on now, and with no agent there that wait
+   * stands again (TGC-149). In memory only: a restart in the moment between keeps the new place alone.
+   */
+  replaced?: ReplacedLimitWait;
+}
+
+/** A usage-limit wait another one took the place of ({@link ApiRetryTimerEntry.replaced}), and the rung whose limit stopped the work. */
+export interface ReplacedLimitWait extends Pick<ApiRetryTimerEntry, 'fireAt' | 'limitWait' | 'resumeOn'> {
+  from: FallbackChainEntry;
 }
 
 /** What the kick needs to know of {@link ensureAgentSession}'s answer. */
@@ -81,7 +91,7 @@ export type ApiRetryTopicNotice =
   | { kind: 'resuming'; retryKind: AgentApiErrorClass['kind'] };
 
 /** The resume as the topic's other moves know it (`utils/topicMoves.ts` `TopicMove`): a person's pick made meanwhile outranks it. */
-export type ApiRetryKickMove = Pick<TopicMove<object>, 'checkIsLeading' | 'takeOver' | 'end' | 'isPlacePicked' | 'conversationEnd'>;
+export type ApiRetryKickMove = Pick<TopicMove<object>, 'checkIsAlone' | 'checkIsLeading' | 'takeOver' | 'takeBack' | 'end' | 'isPlacePicked' | 'conversationEnd'>;
 
 /**
  * @name ApiRetryKickDeps
@@ -185,7 +195,8 @@ function holdRetryOfUnservedTopic(deps: Pick<ApiRetryKickDeps, 'unservedTopicHol
  * with the rung's model, a plain one has the move recorded before its ensure. An OpenCode rung needs no slot.
  *
  * A person may pick another account, backend or model from the moment the wait stops being armed ({@link ApiRetryKickDeps.beginMove}):
- * the resume waits for that pick, sends nothing when the pick carries the work on, and goes on from where it left the topic otherwise.
+ * the resume waits for that pick, sends nothing when the pick carries the work on, and goes on from where it left the topic otherwise —
+ * also when the agent of the pick did not start (TGC-149).
  *
  * It goes only if `entries` still holds THIS entry: a recurrence armed meanwhile (a
  * newer entry and its own saved record) or a cancel / give-up (entry gone, record
@@ -246,9 +257,14 @@ export async function runApiRetryKick<TMove extends ApiRetryKickMove = ApiRetryK
   entry.firedAt = deps.now();
   const move = deps.beginMove?.(key, entry.kind);
   const checkIsGivingWay = async (): Promise<boolean> => {
-    if (move === undefined || await move.checkIsLeading()) return false;
-    console.log(`[apiRetry] ${k}: ${move.conversationEnd === null ? "a person's pick carries the work on" : 'a command ended the conversation meanwhile'} — nothing is resumed here`);
-    return true;
+    if (move === undefined) return false;
+    while (!await move.checkIsLeading()) {
+      // The agent of that pick did not start: the work is the resume's again.
+      if (move.takeBack()) continue;
+      console.log(`[apiRetry] ${k}: ${move.conversationEnd === null ? "a person's pick carries the work on" : 'a command ended the conversation meanwhile'} — nothing is resumed here`);
+      return true;
+    }
+    return false;
   };
   // The same error on the probe's resume confirms the limit — across a restart too (`restoreFiredLimitProbes`).
   if (entry.isLimitProbe) deps.saveFiredLimitProbe(key, entry.firedAt);
@@ -276,17 +292,22 @@ export async function runApiRetryKick<TMove extends ApiRetryKickMove = ApiRetryK
     if (admittedAccount !== null && move?.isPlacePicked !== true) await deps.recordAdmittedAccount?.(key, admittedAccount);
     // R26: the conversation the limit interrupted is the one resumed — the ensure brings a sleeping
     // session back by its id, for a topic as for a tracker issue (a fresh session would not know the work).
-    const ensured = await deps.ensureSession(key);
-    if (!ensured.ok) {
-      // No session to nudge (unbound, no adapter, a start that failed): a forward would hit a dead adapter, and
-      // watching a turn that never started would only mislead the wake-ups. The open request, if any, stays
-      // open for the wake-up engine (its backstop / retries); what was held stays held for the next session.
-      console.warn(`[apiRetry] not resuming ${k}: no session (${ensured.reason}); an open request is left to the wake-up engine`);
-      // A topic is told why nothing resumed — it waits for the operator's next message now (R6: not a tracker issue).
-      if (isTelegram) deps.postTopicNotice(key, { kind: 'noSession', message: ensured.message });
-      return;
-    }
-    if (await checkIsGivingWay()) return;
+    let isPickMadeMeanwhile: boolean;
+    do {
+      const ensured = await deps.ensureSession(key);
+      if (!ensured.ok) {
+        // No session to nudge (unbound, no adapter, a start that failed): a forward would hit a dead adapter, and
+        // watching a turn that never started would only mislead the wake-ups. The open request, if any, stays
+        // open for the wake-up engine (its backstop / retries); what was held stays held for the next session.
+        console.warn(`[apiRetry] not resuming ${k}: no session (${ensured.reason}); an open request is left to the wake-up engine`);
+        // A topic is told why nothing resumed — it waits for the operator's next message now (R6: not a tracker issue).
+        if (isTelegram) deps.postTopicNotice(key, { kind: 'noSession', message: ensured.message });
+        return;
+      }
+      // A pick that carries nothing on may still have stopped the agent: it is brought up again then, which does nothing to one that is up.
+      isPickMadeMeanwhile = move !== undefined && !move.checkIsAlone();
+      if (await checkIsGivingWay()) return;
+    } while (isPickMadeMeanwhile);
     move?.takeOver();
     // The nudge is NOT a request: the open request (if any) continues under it. A
     // request whose prompt never reached the agent — the wait held it (R23) — gets

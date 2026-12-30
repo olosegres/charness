@@ -11,7 +11,10 @@ import { checkIsSameFallbackAccount, type FallbackChainEntry } from './fallbackC
 
 /** Where a person's pick was to take the work, and why it did not get there. */
 export interface FailedPick {
-  to: FallbackChainEntry;
+  /** `null`: the program alone was picked, on a model nobody named; `name` says which. */
+  to: FallbackChainEntry | null;
+  /** The place as the topic is told it, when it is not to be read from `to`. */
+  name?: string;
   /** In the words the topic is told. */
   error: string;
   /** The topic heard of the failure already: the answer to the pick itself, or the agent's own start error. */
@@ -36,7 +39,8 @@ export type ChoiceAfterFailedPick =
 /** @description What the bot does after `failed`; `ownChoices` is `null` while the automatic switch is off. */
 export function chooseAfterFailedPick(ownChoices: readonly OwnChoice[] | null, failed: FailedPick): ChoiceAfterFailedPick {
   if (ownChoices === null) return { kind: 'switchOff' };
-  const others = ownChoices.filter(({ to }) => !checkIsSameFallbackAccount(to, failed.to));
+  const failedPlace = failed.to;
+  const others = failedPlace === null ? ownChoices : ownChoices.filter(({ to }) => !checkIsSameFallbackAccount(to, failedPlace));
   const free = others.find(({ isPaidPerRequest }) => !isPaidPerRequest);
   if (free !== undefined) return { kind: 'own', to: free.to };
   return others.length === 0 ? { kind: 'nothingFree' } : { kind: 'onlyPaid', paid: others[0].to };

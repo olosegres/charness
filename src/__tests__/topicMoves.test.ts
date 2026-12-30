@@ -191,6 +191,61 @@ describe('TopicMoves: one of several overlapping moves of a topic carries the wo
     assert.equal(await isBotLeading, false);
   });
 
+  it('a pick whose agent does not start hands the work back: the move of the bot it overtook goes on with it', async () => {
+    const moves = createMoves();
+    const bot = moves.begin(topic, byBot);
+    const pick = moves.begin(topic, byPerson);
+    assert.equal(bot.takeBack(), false, 'nothing was taken from it');
+    pick.takeOver();
+    assert.equal(bot.takeBack(), false, 'nor handed back');
+    const isBotLeading = bot.checkIsLeading();
+    assert.equal(pick.handBack(), true, 'the bot goes on');
+    assert.equal(await peek(isBotLeading), 'waiting', 'not before the pick is over');
+    pick.end();
+    assert.equal(await isBotLeading, false, 'what it was doing is out of date');
+    assert.equal(bot.takeBack(), true);
+    assert.equal(await bot.checkIsLeading(), true);
+    assert.equal(bot.takeBack(), false, 'once');
+  });
+
+  it('a pick that fails before it took anything over leaves the work to the bot too, and with no move of the bot there is nobody to go on', () => {
+    const moves = createMoves();
+    const alone = moves.begin(topic, byPerson);
+    assert.equal(alone.handBack(), false);
+    moves.begin(topic, byBot);
+    assert.equal(alone.handBack(), true);
+  });
+
+  it('the work goes back only from the pick that has it: not past a newer pick, to an older pick, or into a conversation a command ended', async () => {
+    const moves = createMoves();
+    const bot = moves.begin(topic, byBot);
+    const older = moves.begin(topic, byPerson);
+    const newer = moves.begin(topic, byPerson);
+    older.takeOver();
+    newer.takeOver();
+    older.handBack();
+    assert.equal(bot.takeBack(), false, 'the newer pick has it');
+    newer.handBack();
+    assert.equal(older.takeBack(), false, 'the newer pick replaced the older one for good');
+    moves.endConversation(topic, 'quit');
+    assert.equal(bot.takeBack(), false, 'nothing goes on after a `/quit`');
+    assert.equal(newer.handBack(), false);
+  });
+
+  it('a pick that takes the work over after one that handed it back has it', async () => {
+    const moves = createMoves();
+    const bot = moves.begin(topic, byBot);
+    const failed = moves.begin(topic, byPerson);
+    failed.takeOver();
+    failed.handBack();
+    failed.end();
+    const next = moves.begin(topic, byPerson);
+    next.takeOver();
+    next.end();
+    assert.equal(bot.takeBack(), false);
+    assert.equal(await bot.checkIsLeading(), false);
+  });
+
   it("the bot's move takes nothing over from a person's pick", async () => {
     const moves = createMoves();
     const pick = moves.begin(topic, byPerson);
