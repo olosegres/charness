@@ -28,6 +28,8 @@
 
 **A round of small wording faults is gone.** When Claude does not start again on a model or effort you picked, the topic says so in plain words, with what Claude itself said, and no longer with an internal error; a short pop-up answer ends on a whole word. The pinned line, `/c` and a few more answers are in the language of the chat. A sign-in link that comes too late is told as that and names `/accounts`, one lost task is called a task, and in `/status` the long note about the machine's own sign-in stands below the account's figures. In Russian and Ukrainian the bot now says «ты» / «ти» everywhere: about a hundred messages in each still used the formal form, so one screen could mix both.
 
+**The button of an OpenCode account with a long name fits a phone.** «🔑 OpenCode · Marketing department · openrou…» was cut at its end. When there is no room for both, the button now shows the account's name alone, and the list above it names the provider as before.
+
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 
 **A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.

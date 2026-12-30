@@ -171,6 +171,23 @@ test('the removal question of the account chosen for all topics says so, and wha
   );
 });
 
+test('an OpenCode account\'s button fits a phone: a provider there is no room for is left to the message above, and only a name too long by itself is cut', () => {
+  const accounts = [
+    { label: 'Команда маркетинга', provider: 'openrouter', button: 'Команда маркетинга' },
+    { label: 'Команда', provider: 'openrouter', button: 'Команда · openrouter' },
+    { label: '市场团队的账号', provider: 'openrouter', button: '市场团队的账号' },
+    { label: 'The marketing team of the north', provider: 'openai', button: 'The marketing team of t…' },
+  ];
+  const openCode = accounts.flatMap(({ label, provider }, index) => [false, true].map((isSignedIn) =>
+    buildOpenCode(buildAccount({ id: `login${index}`, label, provider, providerName: 'Provider', source: 'named', isSignedIn }), { isActive: isSignedIn })));
+  const view = buildAccountsMainView({
+    isGeneral: true, current: 'Main', claude: [], openCode, openCodeRevision: 7, removedDefaultNote: null, followDefaultName: null, followOpenCodeName: null, generalOpenCodeName: null,
+  });
+  // The same words with the key and with the ✓: signing in changes the mark only.
+  assert.deepEqual(getLabels(view).slice(0, 8).flat(), accounts.flatMap(({ button }) => [`🔑 OpenCode · ${button}`, `✓ OpenCode · ${button}`]));
+  assert.ok(view.text.includes('• Команда маркетинга — Provider · 🔑 not signed in'), view.text);
+});
+
 test('the ways back to General\'s accounts: one per program, each named; a long name stands in the message, whole', () => {
   const view = buildAccountsMainView({
     isGeneral: false, current: 'OpenCode «Second» · openai/gpt-5.5', claude: [], openCode: [], openCodeRevision: 7, removedDefaultNote: null,

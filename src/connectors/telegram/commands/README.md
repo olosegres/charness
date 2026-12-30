@@ -616,7 +616,8 @@ featured providers and every page of «More providers…» as `acct_addp_<i>` / 
 `acct_renmenu`, `acct_login_menu`, `acct_rm_menu`) are registered FIRST under one pattern (`accountRetiredCallbackRe`) and answer «out of date» with a
 re-render. The question before a Claude account's removal also names the OpenCode accounts that run on it
 (`openCodeV2/README.md`), and the removal takes them off it (`takeOpenCodeAccountsOff`; ➕ does so for its new id). **Names** (`utils/claudeProfileLabels.ts`): every text and button names an account by its DISPLAY NAME (`formatLabel`:
-the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`); a name is unique
+the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`, and an OpenCode
+account's button drops the provider first when a phone has no room for both, `utils/phoneButtonWidth.ts`); a name is unique
 across Claude and OpenCode accounts (`readAllNameEntries`: an OpenCode account answers as `getOpenCodeAccountKey`, never a Claude id). The Claude id
 (`<name>` above) stays the record's key and the button data. «➕» captures a display name (free text, `checkClaudeProfileLabel`: ≤ 40 characters,
 no other account's name or id, case ignored) and derives the id (`pickNewProfileId` → `deriveClaudeProfileId`; a number on a clash with an id,
