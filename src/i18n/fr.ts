@@ -1260,6 +1260,7 @@ export const frDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Il faut se reconnecter à {account}.',
   'apiRetry.goesOnAfterSignIn': 'Ensuite, ce sujet reprend tout seul.',
+  'apiRetry.compactAgainAfterSignIn': 'Ensuite, envoyez de nouveau /compact.',
   'apiRetry.signInButtonOutdated': 'Ce bouton n\'est plus à jour — envoyez /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Votre modèle {model} n\'est plus disponible — choisissez de nouveau un modèle : /model',

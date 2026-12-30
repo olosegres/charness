@@ -1260,6 +1260,7 @@ export const deDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Bei {account} ist eine neue Anmeldung nötig.',
   'apiRetry.goesOnAfterSignIn': 'Danach macht dieses Thema von selbst weiter.',
+  'apiRetry.compactAgainAfterSignIn': 'Sende danach noch einmal /compact.',
   'apiRetry.signInButtonOutdated': 'Diese Schaltfläche ist veraltet — sende /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Dein Modell {model} ist nicht mehr verfügbar — wähle wieder ein Modell: /model',

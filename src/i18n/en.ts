@@ -1302,6 +1302,7 @@ export const enDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} needs signing in again.',
   'apiRetry.goesOnAfterSignIn': 'After that this topic goes on by itself.',
+  'apiRetry.compactAgainAfterSignIn': 'Then run /compact again.',
   'apiRetry.signInButtonOutdated': 'This button is out of date — run /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Your model {model} is not available any more — pick a model again: /model',

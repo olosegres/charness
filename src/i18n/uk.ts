@@ -1265,6 +1265,7 @@ export const ukDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ У {account} треба увійти знову.',
   'apiRetry.goesOnAfterSignIn': 'Після входу цей топік продовжить сам.',
+  'apiRetry.compactAgainAfterSignIn': 'Після цього запусти /compact ще раз.',
   'apiRetry.signInButtonOutdated': 'Кнопка застаріла — запусти /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Твоя модель {model} більше недоступна — обери модель знову: /model',

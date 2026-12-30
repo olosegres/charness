@@ -213,6 +213,7 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     assert.equal(countModelSwitches(), switchesBefore);
     // Asked for by the person, so it is answered although the notice is up: the same sentence, not pinned.
     const compactAnswer = await onWork.sendAndAwaitReply('/compact', 'needs signing in again');
+    assert.ok(!compactAnswer.text.includes(promiseLine), 'the compaction itself does not go on');
     lastSignInLineId = compactAnswer.message_id;
     assert.deepEqual([listNotices(onWork).length, listNotices(onWork).filter((message) => listPinnedIds('pinChatMessage').includes(message.message_id)).length], [2, 1]);
   });
@@ -392,6 +393,33 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     await flow.waitFor('the agent to be told to continue', () => countPrompts(continueNudge) === nudgesBefore + 1);
     assert.equal(countPrompts('CLAUDE-3'), 1, 'the kept message goes with it');
     await answerTurn(onWork, sessionId, ['CLAUDE-3', continueNudge], 'msg_c2', 'Back.');
+  });
+
+  it('the Claude account is signed in while the bot is down: a start without it changes nothing, the start after it goes on once', async () => {
+    const sessionId = await flow.beginTurn(workThreadId, 'CLAUDE-4 and the rest');
+    const notice = await waitForNewMessage(onWork, 'needs signing in again', () => void flow.endTurn(sessionId, 'failed', {
+      type: 'provider.unknown', message: 'Claude Code is not logged in. Run `CLAUDE_CONFIG_DIR="/srv/claude/work" claude auth login` in a terminal.',
+    }));
+    await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
+    const nudgesBefore = countPrompts(continueNudge);
+    const restart = async (whileDown: Parameters<typeof restartCharnessWithState>[3]) => {
+      flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), whileDown));
+      // Not a screen of the accounts: opening one asks whether they are signed in.
+      await onWork.sendAndAwaitReply('/version', 'Charness');
+    };
+    await restart(() => {});
+    assert.equal(countPrompts(continueNudge), nudgesBefore, 'nobody signed in');
+    assert.equal(flow.fakeTelegram.getMessage(notice.message_id)?.reply_markup?.inline_keyboard?.length, 1, 'the button is still there');
+    await restart(({ claudeProfiles }) => {
+      signInClaudeAccount('fake-refresh-token-of-a-sign-in-while-away');
+      // The scan of the accounts at the start is often ahead of the restored topics: by then nothing is left that says the account was refused.
+      const record = claudeProfiles?.[claudeAccount];
+      assert.ok(record?.authRefusal, 'precondition');
+      delete record.authRefusal;
+    });
+    await flow.waitFor('the agent to be told to continue', () => countPrompts(continueNudge) === nudgesBefore + 1);
+    await assertNoticeRetired(notice.message_id);
+    await answerTurn(onWork, sessionId, [continueNudge], 'msg_c4', 'Back once more.');
   });
 
   it('the subscription is used up through OpenCode: the Claude account itself is limited, and the OpenCode account shows it for every model', async () => {

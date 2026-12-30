@@ -11,10 +11,12 @@
  *     nothing is asked of a model; after the sign-in a model of the account answers, also where the wanted one is not offered
  *   → General on «Idle», signed out since: a topic that follows goes there with its next message, and gets the notice
  *   → on the signed-out account a model of a provider that needs no sign-in, picked with `/model`, answers without a notice, over a
- *     restart too; a model of a third provider, signed out: its notice, `/login` opens its ways, the message goes after that sign-in
+ *     restart too; a model of a third provider, signed out: its notice, whose button opens its ways, the message goes after that sign-in
  *   → two topics on one conversation: both on General's account; one with its own choice, each wake brings it there; both written to
  *     at the same moment, every turn is in the one live copy; one works while the other names another account and the bot
  *     restarts: the turn ends where it is
+ *   → General changes while topics wait for a sign-in: those that follow it go on there; `/new` while the bot tells such a topic of the
+ *     move: nothing it was stopped at is sent any more
  *
  * Nothing leaves the machine.
  */
@@ -26,7 +28,7 @@ import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { enDict } from '../i18n/en';
 import { assertOnceSaved } from './e2e/fallbackFlowKit';
-import { getRung, getTopicKey, keylessModel, mainModel, miniModel, OpenCodeV2MoveFlow, otherModel, type MoveTopic, type StoreName } from './openCodeE2e/openCodeV2MoveKit';
+import { getRung, getTopicKey, keylessModel, mainModel, miniModel, OpenCodeV2MoveFlow, otherModel, signInWords, type MoveTopic, type StoreName } from './openCodeE2e/openCodeV2MoveKit';
 import { generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import type { TopicDriver } from './telegramE2e/topicDriver';
 
@@ -43,11 +45,12 @@ const secondTopic: MoveTopic = { threadId: 329, folder: 'ocv2-follow-shared' };
 const refusedTopic: MoveTopic = { threadId: 330, folder: 'ocv2-follow-refused' };
 const heldTopic: MoveTopic = { threadId: 331, folder: 'ocv2-follow-held' };
 const choosingTopic: MoveTopic = { threadId: 332, folder: 'ocv2-follow-choosing' };
+const renewedRefusedTopic: MoveTopic = { threadId: 333, folder: 'ocv2-follow-renewed-refused' };
+const renewedHeldTopic: MoveTopic = { threadId: 334, folder: 'ocv2-follow-renewed-held' };
 const continueNudge = enDict['apiRetry.continueNudge'];
-const fakeKey = 'sk-fake-key-of-the-flow-0123456789';
+const commandTakenMs = 1500;
 const goneModel = { providerID: 'openai', id: 'gpt-4-old', name: 'GPT-4 old' };
-const signInWords = 'needs signing in again';
-const flow = new OpenCodeV2MoveFlow('charness-ocv2follow-', [asleepTopic, idleTopic, busyTopic, waitTopic, ownTopic, awayTopic, oldModelTopic, firstTopic, refusedTopic, heldTopic, choosingTopic]);
+const flow = new OpenCodeV2MoveFlow('charness-ocv2follow-', [asleepTopic, idleTopic, busyTopic, waitTopic, ownTopic, awayTopic, oldModelTopic, firstTopic, refusedTopic, heldTopic, choosingTopic, renewedRefusedTopic, renewedHeldTopic]);
 let general: TopicDriver;
 const sessionIds = new Map<MoveTopic, string>();
 
@@ -68,22 +71,10 @@ async function pickForAllTopics(row: string, account: string | undefined): Promi
 
 /** The operator writes a message the topic cannot send: the notice about `account` comes. */
 async function writeUnsent(topic: MoveTopic, text: string, account: string): Promise<FakeTelegramMessage> {
-  const sentId = flow.fakeTelegram.pushOperatorMessage(topic.threadId, text);
-  const notice = await flow.createDriver(topic.threadId).waitForMessage('the sign-in notice', (message) => message.message_id > sentId && message.text.includes(signInWords));
+  const notice = await flow.awaitSignInNotice(topic, () => flow.fakeTelegram.pushOperatorMessage(topic.threadId, text));
   assert.ok(notice.text.includes(account), notice.text);
   assert.equal(flow.checkIsTaken(text), false, 'no server is asked to run it');
   return notice;
-}
-
-/** `/login` with an API key, whose menu has to offer `method` too. */
-async function signInByKey(topic: MoveTopic, method: string): Promise<void> {
-  const driver = flow.createDriver(topic.threadId);
-  const sentId = flow.fakeTelegram.pushOperatorMessage(topic.threadId, '/login');
-  const menu = await driver.waitForMessage('the ways to sign in', (message) => message.message_id > sentId && driver.getKeyboardLabels(message).flat().includes(enDict['connect.method_apiKey']));
-  assert.ok(driver.getKeyboardLabels(menu).flat().includes(method), driver.getKeyboardLabels(menu).flat().join(' | '));
-  await driver.tapAndAwaitAnswer(menu, driver.getButtonData(menu, enDict['connect.method_apiKey']));
-  await driver.waitForMessage('the key prompt', (message) => message.message_id > menu.message_id && message.text.includes('API key'));
-  await driver.sendAndAwaitReply(fakeKey, '· API key');
 }
 
 describe('OpenCode 2 conversations follow General, wait for a sign-in and are shared: built charness, fake Bot API, a stand-in server per store', () => {
@@ -189,7 +180,7 @@ describe('OpenCode 2 conversations follow General, wait for a sign-in and are sh
     await writeUnsent(oldModelTopic, 'OLD-2 go on', '«Idle» (OpenAI)');
     assert.deepEqual([listNotices(awayTopic).length, listNotices(oldModelTopic).length], [1, 1]);
 
-    await signInByKey(awayTopic, enDict['connect.method_chatGptDevice']);
+    assert.ok((await flow.signInByKey(awayTopic)).includes(enDict['connect.method_chatGptDevice']));
     for (const [topic, id, words, model] of [[awayTopic, sessionId, 'AWAY', mainModel], [oldModelTopic, oldSessionId, 'OLD', miniModel]] as const) {
       assert.equal(await flow.sendPrompt(topic.threadId, `${words}-3 again`), id);
       assert.deepEqual([flow.listArrivals(`${words}-2`), flow.listArrivals(`${words}-3`)], [[{ store: 'idle', sessionId: id }], [{ store: 'idle', sessionId: id }]]);
@@ -228,7 +219,8 @@ describe('OpenCode 2 conversations follow General, wait for a sign-in and are sh
     flow.fake.signIns.removeLogins(flow.getDataHome('idle'), otherModel.providerID);
     const notice = await writeUnsent(awayTopic, 'OTHER-2 go on', '«Idle»');
     assert.ok(!notice.text.includes('OpenAI'), notice.text);
-    await signInByKey(awayTopic, '🔓 Fake account');
+    const ways = await flow.openSignInWays(awayTopic, () => driver.tapAndAwaitAnswer(notice, driver.getButtonData(notice, enDict['accounts.signInAgainButton'])));
+    assert.ok((await flow.signInByKey(awayTopic, ways)).includes('🔓 Fake account'), 'the button opens the ways of the provider the notice is about');
     assert.deepEqual(flow.fake.signIns.listLogins(flow.getDataHome('idle')).map((login) => login.provider), [otherModel.providerID], 'signed in to the provider the notice names');
     await flow.sendPrompt(awayTopic.threadId, 'OTHER-3 now');
     assert.deepEqual(['OTHER-2', 'OTHER-3'].map((text) => flow.listArrivals(text)), [[{ store: 'idle', sessionId }], [{ store: 'idle', sessionId }]]);
@@ -307,9 +299,7 @@ describe('OpenCode 2 conversations follow General, wait for a sign-in and are sh
     assert.equal(await flow.beginTurn(refusedTopic.threadId, 'REFUSED-1 go on'), refusedId);
 
     flow.fake.signIns.removeLogins(flow.getDataHome('idle'), 'openai');
-    const newest = Math.max(0, ...flow.createDriver(refusedTopic.threadId).listMessages().map((message) => message.message_id));
-    await flow.endTurn(refusedId, 'failed', { type: 'provider.auth', message: 'Request failed: 401' });
-    const refusedNotice = await flow.createDriver(refusedTopic.threadId).waitForMessage('the notice of the refused turn', (message) => message.message_id > newest && message.text.includes(signInWords));
+    const refusedNotice = await flow.awaitSignInNotice(refusedTopic, () => flow.endTurn(refusedId, 'failed', { type: 'provider.auth', message: 'Request failed: 401' }));
     const heldNotice = await writeUnsent(heldTopic, 'HELD-1 and this', '«Idle»');
     await writeUnsent(choosingTopic, 'HELD-2 mine', '«Idle»');
     await flow.waitFor('three waits', () => waitingKeys().length === 3);
@@ -326,6 +316,41 @@ describe('OpenCode 2 conversations follow General, wait for a sign-in and are sh
     assert.deepEqual(flow.listArrivals('HELD-2'), []);
     await flow.answer(refusedTopic, refusedId, [continueNudge]);
     await flow.answer(heldTopic, heldId, ['HELD-1']);
+  });
+
+  it('/new while the bot tells a waiting topic that General moved it: the bot sends neither «continue» nor the message it held back', async () => {
+    flow.fake.signIns.addLogin(flow.getDataHome('idle'), 'openai');
+    await pickForAllTopics('OpenCode · Idle', 'idle');
+    for (const topic of [renewedRefusedTopic, renewedHeldTopic]) await flow.openTopic(topic);
+    const refusedId = await flow.ask(renewedRefusedTopic, 'RENEW-1 hello', 'idle');
+    const heldId = await flow.ask(renewedHeldTopic, 'RENEW-2 hello', 'idle');
+    await flow.beginTurn(renewedRefusedTopic.threadId, 'REFUSED-2 go on');
+    flow.fake.signIns.removeLogins(flow.getDataHome('idle'), 'openai');
+    await flow.awaitSignInNotice(renewedRefusedTopic, () => flow.endTurn(refusedId, 'failed', { type: 'provider.auth', message: 'Request failed: 401' }));
+    await writeUnsent(renewedHeldTopic, 'HELD-3 and this', '«Idle»');
+
+    const renewed = [{ topic: renewedRefusedTopic, sessionId: refusedId }, { topic: renewedHeldTopic, sessionId: heldId }];
+    const countMoveNotices = (topic: MoveTopic) => flow.createDriver(topic.threadId).listMessages().filter((message) => message.text.startsWith('🔁')).length;
+    const nudgesBefore = flow.listArrivals(continueNudge).length;
+    const checkIsRenewed = ({ topic, sessionId }: { topic: MoveTopic; sessionId: string }) => flow.readState().agents?.[getTopicKey(topic)]?.opencodeSessionId !== sessionId;
+    const renewWhileTold = async (waiting: { topic: MoveTopic; sessionId: string }): Promise<void> => {
+      const { threadId } = waiting.topic;
+      let release = (): void => undefined;
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      flow.fakeTelegram.holdNextResponse('sendMessage', released, (payload) => payload.message_thread_id === threadId && String(payload.text).startsWith('🔁'));
+      await flow.waitFor('the topic to be told of the move', () => countMoveNotices(waiting.topic) === 1);
+      flow.fakeTelegram.pushOperatorMessage(threadId, '/new');
+      // The command may wait for the line being sent; it is with the bot by then.
+      await new Promise((resolve) => setTimeout(resolve, commandTakenMs));
+      release();
+      await flow.waitFor('another conversation', () => checkIsRenewed(waiting));
+    };
+    // The pick is answered once the topics have moved, one after another.
+    await Promise.all([pickForAllTopics('OpenCode · Work', 'work'), ...renewed.map(renewWhileTold)]);
+    for (const { topic } of renewed) await flow.createDriver(topic.threadId).sendAndAwaitReply('/version', 'Charness');
+    assert.deepEqual([flow.listArrivals(continueNudge).slice(nudgesBefore), flow.listArrivals('HELD-3')], [[], []]);
+    const waitingKeys = (flow.readState().openCodeSignInWaits ?? []).map((wait) => wait.key);
+    assert.deepEqual(renewed.filter(({ topic }) => waitingKeys.includes(getTopicKey(topic))), []);
   });
 });
 

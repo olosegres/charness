@@ -48,7 +48,7 @@ function createNotice(isModelLeftBehind: boolean) {
     posted,
     waits,
     ended,
-    surface: (isTurnRefused: boolean, firstLine?: string) => functions.surfaceOpenCodeSignInNeeded(key, 'openai', { isTurnRefused, firstLine }),
+    surface: (isTurnRefused: boolean, firstLine?: string, idleLine?: string) => functions.surfaceOpenCodeSignInNeeded(key, 'openai', { isTurnRefused, firstLine, idleLine }),
   };
 }
 
@@ -56,7 +56,7 @@ it('an account to sign in: the topic waits for it, and is told that it goes on b
   const notice = createNotice(false);
   const outcome = await notice.surface(true);
   const noticeLine = '⚠️ «Work» (OpenAI) needs signing in again.';
-  assert.deepEqual(notice.waits, [{ provider: 'openai', account: undefined, isTurnRefused: true, noticeLine, promiseLine }]);
+  assert.deepEqual(notice.waits, [{ provider: 'openai', account: undefined, isTurnRefused: true, noticeLine, promiseLine, idleLine: null }]);
   assert.deepEqual(outcome, { isPosted: true, text: `${noticeLine}\n${promiseLine}` });
   assert.deepEqual(notice.posted, [], 'the wait posts its own notice');
 });
@@ -64,7 +64,16 @@ it('an account to sign in: the topic waits for it, and is told that it goes on b
 it('a reason of the caller\'s own stands in the notice\'s line', async () => {
   const notice = createNotice(false);
   await notice.surface(false, '⚠️ openai is not signed in');
-  assert.deepEqual(notice.waits, [{ provider: 'openai', account: undefined, isTurnRefused: false, noticeLine: '⚠️ openai is not signed in', promiseLine }]);
+  assert.deepEqual(notice.waits, [{ provider: 'openai', account: undefined, isTurnRefused: false, noticeLine: '⚠️ openai is not signed in', promiseLine, idleLine: null }]);
+});
+
+it('a refused compaction: the notice and the answer to the person say what to do after the sign-in, not that the topic goes on', async () => {
+  const notice = createNotice(false);
+  const idleLine = 'Then run /compact again.';
+  const outcome = await notice.surface(false, undefined, idleLine);
+  const noticeLine = '⚠️ «Work» (OpenAI) needs signing in again.';
+  assert.deepEqual(notice.waits, [{ provider: 'openai', account: undefined, isTurnRefused: false, noticeLine, promiseLine, idleLine }]);
+  assert.deepEqual(outcome, { isPosted: true, text: `${noticeLine}\n${idleLine}` });
 });
 
 it('a model that is gone with its account: no wait, the way to pick another and the word that the messages are kept', async () => {

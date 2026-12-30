@@ -23,6 +23,7 @@ const switching = { ...openCodeNotSwitching, isSwitching: true };
 
 const names = [
   'checkIsArrivalRoutedAtWrite', 'checkIsMessageKeptForOpenCode', 'command', 'forwardPromptToLiveAgent', 'getHeldRefusal', 'getOpenCodeStartRefusal', 'holdPromptForLimitResume', 'keepAtWrite',
+  'readOpenCodeSignInStanding',
   'switchTopicByOperator',
 ] as const;
 
@@ -70,6 +71,12 @@ function createWorld() {
     getHeldCommandReach,
     checkIsGeneral: () => false,
     checkHasConversationForMessage: () => world.hasConversation,
+    getTopicBackendFamily: () => 'opencode',
+    state: { getAgent: () => ({ openCodeProfileId: 'work' }) },
+    isOperatorAlertOpen: true,
+    getThreadAdapter: () => adapter,
+    apiErrorsInHandling: new Set(),
+    checkIsThreadCompacting: () => false,
     holdPromptForLimitOrPause: () => false,
     startupPromptBuffer: { checkIsStarting: () => false, checkIsReplaying: () => false },
     conversationEndings: { checkIsRefusingMessages: () => false },
@@ -181,4 +188,17 @@ describe('where the bot asks', () => {
   it('`/schedule` starts no agent for words that are kept', () => {
     assert.match(getSourceSlice("t('schedule.interviewPromptTemplate'", "t('schedule.noAgent')"), /const result = checkIsMessageKeptForOpenCode\(key\)\n\s*\? \{ ok: true as const, message: '' \}\n\s*: await sessionTransitions\.run/);
   });
+});
+
+it('an account is signed in again while the version changes, or cannot run: its topic goes on when that is over', () => {
+  const { bot, world: { openCodeHold } } = createWorld();
+  const wait = { account: 'work' };
+  const readStanding = () => bot.readOpenCodeSignInStanding(openCodeTopic, wait);
+  assert.equal(readStanding(), 'free');
+  openCodeHold.setView(switching);
+  assert.equal(readStanding(), 'held');
+  openCodeHold.setView({ ...openCodeNotSwitching, failure: 'no space left on the disk' });
+  assert.equal(readStanding(), 'held');
+  openCodeHold.setView(openCodeNotSwitching);
+  assert.equal(readStanding(), 'free');
 });

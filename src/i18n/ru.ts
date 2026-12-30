@@ -1263,6 +1263,7 @@ export const ruDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ В {account} нужно войти заново.',
   'apiRetry.goesOnAfterSignIn': 'После входа этот топик продолжит сам.',
+  'apiRetry.compactAgainAfterSignIn': 'После этого запусти /compact ещё раз.',
   'apiRetry.signInButtonOutdated': 'Кнопка устарела — запусти /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Твоя модель {model} больше недоступна — выбери модель заново: /model',

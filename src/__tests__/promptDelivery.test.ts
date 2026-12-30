@@ -622,7 +622,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(move, /if \(current !== target && sessionId\) \{[^}]*await stopForOpenCodeAccountMove\(key, current\);/, 'and the move stops the session that way');
     // What it does to the window and the prompts in it: `startupPromptBuffer.test.ts`.
     assert.match(move, /return runCommandSessionTransition\(key, \(\) => startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => moveOpenCodeAccountInTransition\(key, to, options\)\)\);/, 'a move that breaks off leaves no window open: every later message would stay queued');
-    assert.match(getBody('const openCodeForAllTopics = createOpenCodeForAllTopics({', 'tellNotMoved:'), /startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => moveOpenCodeAccountInTransition\(key, to, \{\}\)\)/, 'so does the move General\'s change brings, made outside that one');
+    assert.match(getBody('const openCodeForAllTopics = createOpenCodeForAllTopics({', 'tellNotMoved:'), /startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => moveOpenCodeAccountInTransition\(key, to, \{ isGeneralFollowed: true \}\)\)/, 'so does the move General\'s change brings, made outside that one');
     const stopped = getBody('function handleAgentStopped(', 'function handleConversationLost(');
     const early = stopped.indexOf('if (openCodeAccountMoveStops.has(keyToString(key)) || topicsBeingPutToSleep.has(keyToString(key))) {');
     assert.ok(early > 0 && early < stopped.indexOf('cancelApiRetry(key);') && early < stopped.indexOf('clearThreadCompaction(key);'), 'checked before anything a real end drops');

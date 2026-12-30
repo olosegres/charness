@@ -1260,6 +1260,7 @@ export const uzDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} hisobiga qayta kirish kerak.',
   'apiRetry.goesOnAfterSignIn': 'Shundan keyin bu mavzu o‘zi davom etadi.',
+  'apiRetry.compactAgainAfterSignIn': 'Shundan keyin /compact ni yana yuboring.',
   'apiRetry.signInButtonOutdated': 'Bu tugma eskirgan — /login yuboring',
   'apiRetry.modelLeftBehind':
     '⚠️ {model} modelingiz endi mavjud emas — modelni qayta tanlang: /model',

@@ -149,10 +149,16 @@ Built, on an instance with the activation file:
 - **The topic goes on by itself after the sign-in.** It was stopped in the middle of work, or a message was written meanwhile: the
   person taps «🔑 Sign in again» on the pinned notice (or signs the account in from `/accounts`, `/login`), and every topic that
   waited for that account goes on once, with «↻ Resuming…»: after a refused turn the agent is told to continue where it stopped;
-  where nothing ran, it gets the written messages alone. The wait holds over a bot restart, and the old notice's button still works.
-  A cancelled or failed sign-in changes nothing.
+  where nothing ran, it gets the written messages alone. The wait holds over a bot restart, and the old notice's button still works; so
+  does a sign-in the bot had no time to act on before it stopped. A cancelled or failed sign-in changes nothing. The button opens the
+  ways of the provider the topic waits for, also when that is not the account's own.
   - Moved to another account or provider, to Claude or to another conversation, put to sleep, quit or started anew: the notice
-    loses its button and its promise, and nothing is sent after the sign-in. Another model of the same provider keeps waiting.
+    loses its button and its promise, and nothing is sent, also when that comes right after the sign-in, up to the moment the agent
+    gets its prompt. Another model of the same provider keeps waiting.
+  - A topic that cannot go on at once (a turn, a start, a compaction or a command runs) goes on when it can. A turn that ran
+    meanwhile and was not refused is the topic at work, on the person's newest message say: nothing is added to it.
+  - A command the agent left running in the background does not hold the topic back and is not stopped.
+  - The session does not start: the topic is told why, and the notice loses its button and its promise.
   - General's choice moves a waiting topic that follows it: it goes on there at once when that account can answer.
   - While it waits, the reminder of an open request and of the to-do list stay silent; a scheduled job still runs.
   - A tap on the button of a wait that is over answers «This button is out of date — run /login».
@@ -185,7 +191,8 @@ Built, on an instance with the activation file:
   and sets it before the turn.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
-  The sign-in after a refused compaction alone sends nothing: no turn was stopped.
+  The sign-in after a refused compaction alone sends nothing: no turn was stopped. So that notice ends «Then run /compact again.» in place
+  of the promise; a message held back, or a turn refused, while it is up gives it the promise.
 - A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
   the bot's default for that provider (`../utils/pickDefaultOpenCodeModel.ts`): `gpt-6.2-sol` for OpenAI, else the newest general one
   (not one for a field of work, as `gpt-6.2-sol-healthcare`); never another provider's, whatever another topic of the account ran last. An account whose provider offers no model gets the sign-in notice.
@@ -473,7 +480,12 @@ Built, on an instance with the activation file:
   as one call may take; a starting bot does not wait for it (`resyncAtTakeUp`), or each such topic would hold up those behind it. A message of a signed-out provider is first kept with the bot, then taken off the server: a
   deletion that fails leaves it kept, and it is read once with the next prompt after the sign-in.
 - **Going on after a sign-in** (`../openCodeSignInWaits.ts`, wired in `bot.ts`). A stopped topic's wait is a record in `state.json`
-  (`openCodeSignInWaits`: provider, account, the notice's message, whether a turn was refused), ended in one function. The adapter
+  (`openCodeSignInWaits`: provider, account, the notice's message, whether a turn was refused, whether the account is signed in by now),
+  ended in one function. A sign-in only marks the wait, and `goOn` looks at the topic every half a second (`readStanding`) until it can go on; the
+  wait ends in the tick its prompt goes out (`claim`, called by `carryOn` with the session up). So whatever ends a wait before that tick —
+  every command and pick does — is also what keeps the prompt from going: nothing is decided ahead of an `await` and acted on after it.
+  While the bot changes its OpenCode version (`../openCodeHold.ts`) no session may start, so the topic goes on once that is over.
+  A move the bot makes itself (General's choice, a limit) takes the wait along (`moveAlong`) and ends it the same way. The adapter
   tells a refused turn from a message held before anything was sent (`isNothingSent`): the first gets the «continue» nudge, the second
   only what is held (`sendHeldInputs`). A notice about a model left behind by a removed account is no wait and is kept in memory only.
 - **A sign-out** (`signOut`). A running turn makes its next calls without asking the bot, and with the login gone would take a key of the

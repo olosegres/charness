@@ -214,6 +214,18 @@ function checkIsAgentIdle(threadId: number): boolean {
   return lastResultIndex > lastPromptIndex;
 }
 
+/**
+ * Whether the BOT has read the end of that turn too: its saved place in the agent's stream is the end of it. The agent's own log
+ * ({@link checkIsAgentIdle}) is up to a poll of the bot ahead, 1.5 s, and until the bot has read it the agent is a working one to it:
+ * a tap on another account is put off to the turn's end.
+ */
+function checkIsTurnEndRead(threadId: number): boolean {
+  const key = makeTelegramKey(group.id, threadId);
+  const { stdoutFile } = getJsonStreamSessionPaths(resolveJsonStreamSessionDir(getLayout().dataDir, key));
+  const readUpTo = readPersistedState(getLayout()).agents?.[`${group.id}:${threadId}`]?.jsonStreamTail?.offsetBytes;
+  return checkIsAgentIdle(threadId) && readUpTo === fs.statSync(stdoutFile).size;
+}
+
 /** Send a labelled prompt whose first turn the fake agent ends on a usage limit that resets at {@link resetsAtIso}; its message id. */
 function askAgentToHitTheLimit(threadId: number, label: string): number {
   return fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
@@ -873,15 +885,20 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     );
   });
 
+  /**
+   * Put the topic back on the third account. The bot has read the end of the last turn first: until then the agent works to it, the pick is
+   * put off to that end, and a restart of the bot that comes earlier takes the process over on the old account. An agent at rest is on the
+   * picked account by the time the bot replies.
+   */
+  async function pickAccountOfRestingAgent(): Promise<void> {
+    await getCharness().waitFor('the bot to read the end of the topic\'s last turn', replyTimeoutMs, () => checkIsTurnEndRead(sixthTopicThreadId));
+    const reply = await sixthTopic.sendAndAwaitReply(`/accounts use ${soonestResetAccount}`, `Claude account for this topic: ${soonestResetAccount}`);
+    assert.ok(reply.text.includes('restarted under it'), reply.text);
+  }
+
   /** Put the topic back on the third account, on no model of its own and with a turn there, and make the bot's one rung bring a model. */
   async function prepareRungWithModel(label: string): Promise<string> {
-    // A working agent would be moved only when its turn ends, and the restart below may come first.
-    await getCharness().waitFor('the topic\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(sixthTopicThreadId));
-    const launchesBefore = getSessionLaunches(getLayout()).length;
-    await sixthTopic.sendAndAwaitReply(`/accounts use ${soonestResetAccount}`, `Claude account for this topic: ${soonestResetAccount}`);
-    // The reply is ahead of the new process: a restart before it takes the old one over, on the old account.
-    await getCharness().waitFor('the picked account\'s process', agentStartTimeoutMs, () =>
-      getSessionLaunches(getLayout()).slice(launchesBefore).some((launch) => launch.claudeConfigDir === getAccountConfigDir(getLayout(), soonestResetAccount)));
+    await pickAccountOfRestingAgent();
     await restartWithState((persisted) => {
       persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: 'sonnet' }];
       for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
@@ -939,9 +956,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
   });
 
   it('auto switch OFF: a tap on «🔁 Switch to …», and General removes that account while it is starting: the turn goes on once on the account for all topics, and the notice loses its button and names that account', async () => {
-    // A working agent would be moved only when its turn ends, and the restart below may come first.
-    await getCharness().waitFor('the topic\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(sixthTopicThreadId));
-    await sixthTopic.sendAndAwaitReply(`/accounts use ${soonestResetAccount}`, `Claude account for this topic: ${soonestResetAccount}`);
+    await pickAccountOfRestingAgent();
     await restartWithState((persisted) => {
       persisted.claudeAutoSwitchOnLimitEnabled = false;
       persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: null }];

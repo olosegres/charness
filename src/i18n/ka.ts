@@ -1260,6 +1260,7 @@ export const kaDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account}-ში თავიდან შესვლაა საჭირო.',
   'apiRetry.goesOnAfterSignIn': 'ამის შემდეგ ეს თემა თავად გააგრძელებს.',
+  'apiRetry.compactAgainAfterSignIn': 'ამის შემდეგ ხელახლა გაგზავნეთ /compact.',
   'apiRetry.signInButtonOutdated': 'ეს ღილაკი მოძველებულია — გაგზავნეთ /login',
   'apiRetry.modelLeftBehind':
     '⚠️ თქვენი მოდელი {model} აღარ არის ხელმისაწვდომი — ხელახლა აირჩიეთ მოდელი: /model',
