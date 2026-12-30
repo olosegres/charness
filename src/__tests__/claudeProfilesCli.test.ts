@@ -9,7 +9,6 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { writeOpenCodeV2Activation } from '../opencodeProvision/activationFile';
-import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import { handOverExitCode, openCodeRoleBestExitCode, parseClaudeProfilesCliArgs, runClaudeProfilesCli } from '../cli/claudeProfiles';
 import { resetInstanceSettingsCache } from '../instanceSettings';
 import { writeClaudeApiCreditAnchor } from '../utils/claudeApiCredit';
@@ -60,8 +59,6 @@ describe('runClaudeProfilesCli', () => {
 
   it('reads state.json once — the registry and the switched-off accounts come from the same read — for every flag combination', async () => {
     const stateFile = path.join(dataDir, 'state.json');
-    // Which OpenCode the bot runs is read there too, once per process and apart from what the report is built of.
-    getOpenCodeV2ActivationOf(dataDir);
     const readFileSync = fs.readFileSync;
     const reads: string[] = [];
     // Asked once per process, and read by itself: it is no part of the report.
