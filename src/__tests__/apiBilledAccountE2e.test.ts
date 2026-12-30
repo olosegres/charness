@@ -489,7 +489,7 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
     assert.equal(persisted.apiRetries?.[topicKey], undefined, 'no wait, no hourly retry');
     assert.ok(persisted.claudeProfiles?.[keyAccount]?.creditExhaustedAt);
     const status = await topic.sendAndAwaitReply('/status', 'Account:');
-    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*💳 API[^\\n]*\\n(?: {4}[^\\n]*\\n)* {4}🎁 API credit probably used up[^\\n]*\\n {4}Switch: /limits\\n\\n`, 'm'), status.text);
+    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*💳 API[^\\n]*\\n(?: {4}[^\\n]*\\n)* {4}🎁 API credit probably used up[^\\n]*\\n {4}Switch: /limits\\nℹ️ This account goes straight to Anthropic[^\\n]*\\n\\n`, 'm'), status.text);
   });
 
   it('with the subscription limited until a known instant, credits used up again: the topic waits for THAT reset and resumes on the subscription', async () => {

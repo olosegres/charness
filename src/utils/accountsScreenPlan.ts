@@ -231,12 +231,14 @@ export function formatOpenCodeAccountDetail(account: OpenCodeAccount): string {
 /**
  * @description An OpenCode account as a button names it, after `OpenCode · `: `Second · openai` — the provider id only when it differs from
  * the name and a phone has room for both: the name alone tells the accounts apart, and the message above says the provider. A name too long
- * by itself is cut. `/accounts`, the `/limits` board and the fallback list use it.
+ * by itself is cut. `/accounts`, the `/limits` board and the fallback list use it; `marks`: what the row shows ahead of it, where that can be
+ * more than one mark (`/limits`: an account in use that is signed out).
  */
-export function formatOpenCodeAccountButtonName(account: { label: string; provider: string }): string {
+export function formatOpenCodeAccountButtonName(account: { label: string; provider: string }, marks: string = signInMark): string {
   const nameAndProvider = `${account.label} · ${account.provider}`;
-  // The room of both marks is kept free also without them: the same account reads the same signed in, signed out and in use.
-  const isRoomForBoth = measureButtonWidth(`${activeMark}${signInMark}${t('fallback.backendOpenCode')} · ${nameAndProvider}`) <= phoneButtonWidth;
+  const words = `${t('fallback.backendOpenCode')} · ${nameAndProvider}`;
+  // The room of the wider mark is kept free also without it: the same account reads the same signed in, signed out and in use.
+  const isRoomForBoth = Math.max(measureButtonWidth(signInMark), measureButtonWidth(marks)) + measureButtonWidth(words) <= phoneButtonWidth;
   return account.label !== account.provider && isRoomForBoth ? nameAndProvider : shortenClaudeProfileLabel(account.label);
 }
 
