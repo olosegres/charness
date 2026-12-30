@@ -375,7 +375,7 @@ describe('The instance default effort end to end: built charness, fake Bot API',
   it('a pick for which Claude does not start again is answered with the reason and not kept; the next message starts the agent as it was', async () => {
     for (const [command, headline] of [
       ['/effort low', 'The effort was not changed to low: '],
-      ['/model haiku', 'The model was not changed to haiku: '],
+      ['/model haiku', 'The model was not changed to Haiku: '],
     ] as const) {
       breakFakeClaude(getLayout());
       try {

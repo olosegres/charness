@@ -151,6 +151,26 @@ export const fakeClaudeUsageWindowsFileName = 'usage-windows.json';
  */
 export const fakeClaudeContextTokensFileName = 'context-tokens';
 
+/**
+ * A file in the fake's state dir ({@link FakeClaudeModels}, JSON) that gives the fake the models of an account, read at each use. With it
+ * the `initialize` handshake names the versions of the short names and the account's provider, `system/init` the version a `--model` runs,
+ * and a turn on a refused model ends as the real CLI ends it (measured on 2.1.358): `error: "model_not_found"`, nothing done. Without it
+ * the handshake says nothing of the models.
+ */
+export const fakeClaudeModelsFileName = 'models.json';
+
+/** @name FakeClaudeModels @description What {@link fakeClaudeModelsFileName} holds. */
+export interface FakeClaudeModels {
+  /** What each short name stands for: `{ opus: 'claude-opus-5-6' }`. */
+  versions: Record<string, string>;
+  /** `account.apiProvider` of the handshake: `firstParty`, or a cloud provider's. */
+  apiProvider: string;
+  /** Models the account does not have. */
+  refused: string[];
+  /** Models the CLI starts another one for, without a word. */
+  replaced: Record<string, string>;
+}
+
 /** The first model call of every turn of {@link writeFakeContextGrowingEveryTurn}, in tokens. */
 const fakeGrowingTurnFirstCallTokens = 40_000;
 /** How far past the default growth threshold every turn of {@link writeFakeContextGrowingEveryTurn} grows the context, in tokens. */

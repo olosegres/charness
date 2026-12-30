@@ -41,12 +41,14 @@ import {
   fakeClaudeCompactionSummaryFileName,
   fakeClaudeUsageWindowsFileName,
   fakeClaudeContextTokensFileName,
+  fakeClaudeModelsFileName,
   fakeDefaultAccountName,
   fakeClaudePlatformEnvName,
   fakeClaudeQueuedWaitMaxMsEnvName,
   fakeClaudeSlowTurnMsEnvName,
   fakeCompactionCostUsd,
   fakeTurnCostUsd,
+  type FakeClaudeModels,
   type FakeClaudeUsageWindows,
   fakeCompactionModelUsage,
   fakeCompactionResultUsage,
@@ -666,10 +668,11 @@ function readMcpServers(): FakeClaudeMcpServer[] {
 
 /**
  * The inner record of the fake's reply to a control request: `mcp_status` lists the servers of {@link readMcpServers}, and an
- * `mcp_reconnect` is logged and, for a server it lists, leaves it `connected`; every other request (the `initialize` handshake) gets an empty one.
+ * `mcp_reconnect` is logged and, for a server it lists, leaves it `connected`; the `initialize` handshake names the models of {@link fakeClaudeModelsFileName}; every other request gets an empty answer.
  */
 function answerControlRequest(frame: StdinFrame): object {
   appendJsonLine(fakeClaudeLogFileNames.controlRequests, { readAt: Date.now(), pid: process.pid, subtype: frame.request?.subtype ?? null });
+  if (frame.request?.subtype === 'initialize') return buildInitializeAnswer();
   if (frame.request?.subtype === 'mcp_status') return { mcpServers: readMcpServers() };
   if (frame.request?.subtype === 'mcp_reconnect' && frame.request.serverName !== undefined) {
     const serverName = frame.request.serverName;
@@ -1690,9 +1693,39 @@ async function runCompactionTurn(argv: readonly string[], sessionId: string, ins
   writeStdout({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: sessionId, usage: fakeCompactionResultUsage, modelUsage: fakeCompactionModelUsage, total_cost_usd: addConversationCost(fakeCompactionCostUsd) });
 }
 
-/** The model a turn reports on `system/init`: the one the process was launched with (`--model`), else the fake's own. */
+function readFakeModels(): FakeClaudeModels | null {
+  const modelsPath = path.join(getStateDir(), fakeClaudeModelsFileName);
+  if (!fs.existsSync(modelsPath)) return null;
+  const models: FakeClaudeModels = JSON.parse(fs.readFileSync(modelsPath, 'utf8'));
+  return models;
+}
+
+function buildInitializeAnswer(): object {
+  const models = readFakeModels();
+  if (models === null) return {};
+  return {
+    models: Object.entries(models.versions).map(([value, resolvedModel]) => ({ value, resolvedModel })),
+    account: { apiProvider: models.apiProvider },
+    claude_code_version: getReportedClaudeCodeVersion(),
+  };
+}
+
+/** The model a turn reports on `system/init`: the version of the one the process was launched with (`--model`), else the fake's own. */
 function getReportedModel(argv: readonly string[]): string {
-  return getFlagValues(argv, '--model')[0] ?? 'fake-model';
+  const model = getFlagValues(argv, '--model')[0];
+  if (model === undefined) return 'fake-model';
+  const models = readFakeModels();
+  return models?.replaced[model] ?? models?.versions[model] ?? model;
+}
+
+/** A turn on a model the account does not have: the CLI's own words in the assistant's place, and nothing done. `false`: it has the model. */
+function endTurnOnRefusedModel(argv: readonly string[], sessionId: string): boolean {
+  const model = getFlagValues(argv, '--model')[0];
+  if (model === undefined || readFakeModels()?.refused.includes(model) !== true) return false;
+  const text = `There's an issue with the selected model (${model}). It may not exist or you may not have access to it.`;
+  writeStdout({ type: 'assistant', error: 'model_not_found', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] }, session_id: sessionId });
+  writeStdout({ type: 'result', subtype: 'success', is_error: true, result: text, session_id: sessionId, usage: { input_tokens: 0, output_tokens: 0 }, total_cost_usd: addConversationCost(0) });
+  return true;
 }
 
 /**
@@ -1784,6 +1817,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   recordTranscriptMessage(sessionId, content);
   writeTurnStart(argv, sessionId);
   writeStdout({ type: 'user', message: { role: 'user', content }, session_id: sessionId });
+  if (endTurnOnRefusedModel(argv, sessionId)) return;
   logRestoreContext(sessionId, 'turn');
   runSkillLoads(sessionId, content);
   startDetachedWorker(content);

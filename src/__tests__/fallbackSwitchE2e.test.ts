@@ -425,7 +425,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     const notice = await secondTopic.waitForMessage('the switch notice', (message) => message.text.startsWith('🔁'));
     assert.equal(
       notice.text,
-      `🔁 Account «${exhaustedAccountName}» hit its usage limit — this topic continues on «${takeoverAccount}» (sonnet). The limit resets ${getResetClock(resetsAtIso)}. Switch: /limits`,
+      `🔁 Account «${exhaustedAccountName}» hit its usage limit — this topic continues on «${takeoverAccount}» (Sonnet). The limit resets ${getResetClock(resetsAtIso)}. Switch: /limits`,
     );
 
     // The wake-up engine may remind the silent turn in the process the account switch started, before the model pin
@@ -468,8 +468,8 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await fourthTopic.tapAndAwaitAnswer(board.message, board.rowData(exhaustedAccountName));
     await fourthTopic.waitForMessageText('the model page', board.message, (text) => text === `Claude · ${exhaustedAccountName} — pick the model for this topic:`);
     const labels = fourthTopic.getKeyboardLabels(board.message).flat();
-    assert.deepEqual(labels.map((label) => label.replace(' ✓', '')), ['fable', 'opus', 'sonnet', 'haiku', '⬅️ Back']);
-    const sonnetData = fourthTopic.getKeyboardData(board.message).flat()[labels.findIndex((label) => label.startsWith('sonnet'))];
+    assert.deepEqual(labels.map((label) => label.replace(' ✓', '')), ['Fable', 'Opus', 'Sonnet', 'Haiku', '⬅️ Back']);
+    const sonnetData = fourthTopic.getKeyboardData(board.message).flat()[labels.findIndex((label) => label.startsWith('Sonnet'))];
     await fourthTopic.tapAndAwaitAnswer(board.message, sonnetData);
     await getCharness().waitFor('the session to restart on sonnet', agentStartTimeoutMs, () => {
       const latest = getSessionLaunches(getLayout()).at(-1);
@@ -480,7 +480,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     // The model is no longer on the button: the page the ✓ row opens marks the one the session runs.
     await fourthTopic.tapAndAwaitAnswer(board.message, board.rowData(exhaustedAccountName));
     await fourthTopic.waitForMessageText('the model page again', board.message, (text) => text === `Claude · ${exhaustedAccountName} — pick the model for this topic:`);
-    await getCharness().waitFor('sonnet to carry the ✓ on the page', replyTimeoutMs, () => fourthTopic.getKeyboardLabels(board.message).flat().includes('sonnet ✓'));
+    await getCharness().waitFor('sonnet to carry the ✓ on the page', replyTimeoutMs, () => fourthTopic.getKeyboardLabels(board.message).flat().includes('Sonnet ✓'));
     await fourthTopic.tapAndAwaitAnswer(board.message, fourthTopic.getKeyboardData(board.message).flat().at(-1) ?? '');
   });
 
@@ -516,7 +516,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await fourthTopic.waitForMessageText('the model page', board.message, (text) => text === `Claude · ${exhaustedAccountName} — pick the model for this topic:`);
     const launchesBeforeFable = getSessionLaunches(getLayout()).length;
     const fableToast = await fourthTopic.tapAndAwaitAnswer(board.message, fourthTopic.getKeyboardData(board.message).flat()[0]);
-    assert.equal(fableToast, `✅ This topic runs on Claude «${exhaustedAccountName}» (fable).`);
+    assert.equal(fableToast, `✅ This topic runs on Claude «${exhaustedAccountName}» (Fable).`);
     await getCharness().waitFor('the session to restart on fable', agentStartTimeoutMs, () => {
       const latest = getSessionLaunches(getLayout()).at(-1);
       return getSessionLaunches(getLayout()).length > launchesBeforeFable && latest !== undefined && getFlagValues(latest.argv, '--model').includes('fable');
@@ -530,12 +530,12 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await fourthTopic.tapAndAwaitAnswer(board.message, board.rowData(exhaustedAccountName));
     await fourthTopic.waitForMessageText('the model page', board.message, (text) => text === `Claude · ${exhaustedAccountName} — pick the model for this topic:`);
     const labels = fourthTopic.getKeyboardLabels(board.message).flat();
-    const opusToast = await fourthTopic.tapAndAwaitAnswer(board.message, fourthTopic.getKeyboardData(board.message).flat()[labels.findIndex((label) => label.startsWith('opus'))]);
-    assert.equal(opusToast, `✅ This topic runs on Claude «${exhaustedAccountName}» (opus).`);
+    const opusToast = await fourthTopic.tapAndAwaitAnswer(board.message, fourthTopic.getKeyboardData(board.message).flat()[labels.findIndex((label) => label.startsWith('Opus'))]);
+    assert.equal(opusToast, `✅ This topic runs on Claude «${exhaustedAccountName}» (Opus).`);
     await getCharness().waitFor('the limit move\'s notice', agentStartTimeoutMs, () => listSwitchNotices(fourthTopic).length === noticesBefore + 1);
     assert.match(
       listSwitchNotices(fourthTopic).at(-1)?.text ?? '',
-      new RegExp(`^🔁 Model \\S+ hit its usage limit — this topic continues on «${exhaustedAccountName}» \\(opus\\)\\. The limit resets ${getResetClock(resetsAtIso)}\\. Switch: /limits$`),
+      new RegExp(`^🔁 Model .+ hit its usage limit — this topic continues on «${exhaustedAccountName}» \\(Opus\\)\\. The limit resets ${getResetClock(resetsAtIso)}\\. Switch: /limits$`),
       'the model hit the limit, the account did not change',
     );
     await getCharness().waitFor('the interrupted turn to resume on opus', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'LIM-7').length === 2);
@@ -579,8 +579,8 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
     await fourthTopic.waitForMessageText('the model page', board.message, (text) => text === `Claude · ${exhaustedAccountName} — pick the model for this topic:`);
     const labels = fourthTopic.getKeyboardLabels(board.message).flat();
     const launchesBefore = getSessionLaunches(getLayout()).length;
-    const toast = await fourthTopic.tapAndAwaitAnswer(board.message, fourthTopic.getKeyboardData(board.message).flat()[labels.findIndex((label) => label.startsWith('fable'))]);
-    assert.equal(toast, `✅ This topic runs on Claude «${exhaustedAccountName}» (fable).`);
+    const toast = await fourthTopic.tapAndAwaitAnswer(board.message, fourthTopic.getKeyboardData(board.message).flat()[labels.findIndex((label) => label.startsWith('Fable'))]);
+    assert.equal(toast, `✅ This topic runs on Claude «${exhaustedAccountName}» (Fable).`);
     await getCharness().waitFor('the session to restart on fable', agentStartTimeoutMs, () => {
       const latest = getSessionLaunches(getLayout()).at(-1);
       return getSessionLaunches(getLayout()).length > launchesBefore && latest !== undefined && getFlagValues(latest.argv, '--model').includes('fable');
@@ -931,7 +931,7 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
   });
 
   it('an account picked while the bot is posting its notice does not get the model the list names for another account', async () => {
-    await sixthTopic.sendAndAwaitReply('/model fable', 'fable');
+    await sixthTopic.sendAndAwaitReply('/model fable', 'Fable');
     await prepareRungWithModel('PICK-7');
     const continuePromptsBefore = listContinuePrompts(getLayout()).length;
     let releaseNotice = (): void => {};

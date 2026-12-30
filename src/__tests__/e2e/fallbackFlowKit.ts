@@ -26,6 +26,7 @@ import type { LostInputRecord } from '../../utils/lostInputs';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
 import type { PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, WithdrawnQuestionRecord, ToolRequestRecord } from '../../types';
 import type { TopicChoices, TopicDefaults } from '../../topicChoices';
+import type { ClaudeModelStore } from '../../utils/claudeModelVersions';
 
 /** The line the bot prints once its long polling is up. */
 const launchLine = 'Launching Telegraf bot (long polling';
@@ -43,6 +44,8 @@ export interface PersistedState {
   claudeProfiles?: Record<string, ClaudeProfileRecord>;
   /** General's account for all topics; absent for `default`. */
   claudeProfileDefault?: string;
+  /** What each account said of its Claude models at its last start, and the versions seen (`claudeModels.ts`). */
+  claudeModels?: ClaudeModelStore;
   /** General's values for all topics, and what a person chose in each topic (`topicChoices.ts`). */
   topicDefaults?: TopicDefaults;
   topicChoices?: Record<string, TopicChoices>;

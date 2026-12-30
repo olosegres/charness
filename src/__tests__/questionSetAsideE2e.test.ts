@@ -589,7 +589,7 @@ describe('The agent never waits on its question, end to end: built charness, fak
 
     /** `/model` in the topic: its numbered page, which a bare number picks from. */
     function openModelList(): Promise<FakeTelegramMessage> {
-      return topic.sendAndAwaitReply('/model', '4 models');
+      return topic.sendAndAwaitReply('/model', 'Or send a number: 1 Fable');
     }
 
     it('a `/model` list left open before a question does not take its number: «1» answers, and the model stays', async () => {

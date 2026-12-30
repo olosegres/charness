@@ -688,15 +688,15 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   // ── /model (/effort: effortDefaultE2e.test.ts) ──────────────────────────
 
   it('/model lists the agent\'s models; with no agent running a tap and a typed number are kept for the next start', async () => {
-    const picker = await topic.sendAndAwaitReply('/model', 'Claude Code (stream) — 4 models');
-    assert.match(picker.text, /1\. fable\n2\. opus\n3\. sonnet\n4\. haiku/);
-    assert.deepEqual(topic.getKeyboardData(picker), [['mdl_0_0'], ['mdl_0_1'], ['mdl_0_2'], ['mdl_0_3'], ['mdsame']]);
+    const numbers = 'Or send a number: 1 Fable · 2 Opus · 3 Sonnet · 4 Haiku';
+    const picker = await topic.sendAndAwaitReply('/model', numbers);
+    assert.deepEqual(topic.getKeyboardData(picker), [['mdl_0_0', 'mdl_0_1'], ['mdl_0_2', 'mdl_0_3'], ['mdlvers', 'mdltype'], ['mdsame']]);
 
     const tapAnswer = await topic.tapAndAwaitAnswer(picker, 'mdl_0_1');
-    assert.match(tapAnswer, /opus/);
+    assert.match(tapAnswer, /Opus/);
     // A pick takes the numbers away with it: the list is opened again for the typed one.
-    await topic.sendAndAwaitReply('/model', 'Claude Code (stream) — 4 models');
-    await topic.sendAndAwaitReply('/model 3', 'Model saved: sonnet — applies on next agent start.');
+    await topic.sendAndAwaitReply('/model', numbers);
+    await topic.sendAndAwaitReply('/model 3', 'Model saved: Sonnet — applies on next agent start.');
     // Back to General's, so the later steps start their agents as before.
     assert.equal(await topic.tapAndAwaitAnswer(picker, 'mdsame'), 'As in General');
   });

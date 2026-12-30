@@ -271,7 +271,7 @@ describe('Topics follow General until a person chooses their own value: built ch
     const answer = await ownModel.sendAndAwaitReply('/model team-prod', 'Model set to: team-prod');
     assert.match(answer.text, /I don't know this Claude model\./);
     assert.deepEqual(getFlagValues((await ask(threadIds.ownModel)).argv, '--model'), ['team-prod']);
-    await ownModel.sendAndAwaitReply('/model haiku', 'Model set to: haiku');
+    await ownModel.sendAndAwaitReply('/model haiku', 'Model set to: Haiku');
   });
 
   it('the Claude Code mode chosen in General: a sleeping topic wakes in it, same conversation; a running one keeps its own', async () => {
@@ -325,7 +325,7 @@ describe('Topics follow General until a person chooses their own value: built ch
     await fresh.waitForMessageText('that account\'s models', board.message, (text) => text.endsWith('pick the model for this topic:'));
     const page = fakeTelegram.getMessage(board.message.message_id);
     assert.ok(page);
-    const haikuIndex = fresh.getKeyboardLabels(page).flat().indexOf('haiku');
+    const haikuIndex = fresh.getKeyboardLabels(page).flat().indexOf('Haiku');
     assert.ok(haikuIndex >= 0, fresh.getKeyboardLabels(page).flat().join(' | '));
     await fresh.tapAndAwaitAnswer(board.message, fresh.getKeyboardData(page).flat()[haikuIndex]);
 
