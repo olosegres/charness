@@ -169,6 +169,14 @@ code as written
   });
 });
 
+test('a pointer at an internal plan is left out of the page, the rest of the entry kept', () => {
+  const changelog = '## 2.1.0 — 2026-05-13\n\n**Audit fixes release.** Closed in 20 commits. See `agent/tasks/actual/audit.md` for\nthe full plan; highlights below.\n\nSee `docs/commands.md` for the commands.';
+  const page = getVersionPage(changelog, '2.1.0');
+  assert.match(page, /Closed in 20 commits\.<\/p>/);
+  assert.doesNotMatch(page, /agent\/tasks|highlights below/);
+  assert.match(page, /See <code>docs\/commands\.md<\/code> for the commands\./);
+});
+
 test('a relative link goes to the file at the version\'s tag; before the tags to main, without an anchor that is gone', () => {
   const anchors = new Set(['access']);
   const resolveTagged = createEntryLinkResolver('3.3.0', () => anchors);

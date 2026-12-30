@@ -55,6 +55,8 @@ const versionSectionPattern = /^## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})\s*$/;
 const earlierSectionPattern = /^## Earlier changes, shipped in the (\d+\.\d+\.x) packages\s*$/;
 const sectionLevel = 2;
 const sectionPrefix = '## ';
+/** «See `agent/…` for the full plan.»: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
+const internalPointerPattern = /\s*\bSee\s+`agent\/[^`\n]*`[^.!?]*[.!?]/g;
 const boldLeadPattern = /^\*\*(?=\S)([\s\S]*?\S)\*\*\s*/;
 const sentenceClosePattern = /[.!?…]["»)`]*$/;
 
@@ -118,7 +120,7 @@ export function getReleaseEntries(sectionBody: string): ReleaseEntry[] {
     // Entries come in the order of their lines, so the next boundary is never behind the one before.
     while (boundaries[boundaryIndex] <= entry.leadLineIndex) boundaryIndex += 1;
     const end = boundaries[boundaryIndex];
-    const source = getEntrySource(lines.slice(entry.leadLineIndex, end));
+    const source = getEntrySource(lines.slice(entry.leadLineIndex, end)).replace(internalPointerPattern, '');
     const bold = boldLeadPattern.exec(source);
     // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.
     const lead = bold && (bold[0].length === source.length || sentenceClosePattern.test(bold[1])) ? bold : null;
