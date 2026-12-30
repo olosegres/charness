@@ -144,6 +144,26 @@ describe('installing the binary', () => {
     assert.equal(requested.length, 1);
   });
 
+  test('a file that cannot be opened is a disk failure, and the answer does not stay open', async () => {
+    let answerClosed: Promise<boolean> | undefined;
+    const half = serveHalf(() => {});
+    const asset = getAsset((response) => {
+      answerClosed = new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(false), 2000);
+        response.once('close', () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+      half(response);
+    });
+    const createWriteStream = () => {
+      throw new Error('refused');
+    };
+    await assert.rejects(installOpenCodeBinary({ dataDirectory: createDataDirectory(), asset, createWriteStream }), { kind: 'disk' });
+    assert.equal(await answerClosed, true);
+  });
+
   test('a redirect is followed, as the release host answers', async () => {
     routes['/moved'] = serve(goodArchive);
     const asset = getAsset((response) => response.writeHead(302, { location: '/moved' }).end());

@@ -120,7 +120,14 @@ async function downloadArchive(input: InstallOpenCodeBinaryInput, archive: strin
 
   const hash = createHash('sha256');
   let size = 0;
-  const output = input.createWriteStream?.(archive) ?? dataDirFs.createWriteStream(archive, { mode: 0o600 });
+  let output: Writable;
+  try {
+    output = input.createWriteStream?.(archive) ?? dataDirFs.createWriteStream(archive, { mode: 0o600 });
+  } catch (error) {
+    // No pipeline yet to close the answer: it would hold its connection until the host closed it.
+    response.destroy();
+    throw error;
+  }
   try {
     await pipeline(
       response,
