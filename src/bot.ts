@@ -1740,7 +1740,7 @@ function getLimitNotes(): LimitNotes {
     getWindows: getLimitNoteWindows,
     // The report `claude_profiles` answers a new worker's launch with: the same pick and order, never a second ranking.
     getReport: (nowMs) => buildClaudeProfilesCreditReport(getClaudeProfileUsageViews(), null, nowMs, { chainScope: getClaudeLaunchChainScope(state.getFallbackChain()) }),
-    getOpenCodeUsage: () => state.getOpenCodeProviderUsages(),
+    getOpenCodeUsage: (nowMs) => openCodeWorkerAccounts.getStoreChatGptUsage(nowMs),
     getTimezone: getCurrentTimezone,
     getBackendName: (key) => getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name,
     getNowMs: Date.now,

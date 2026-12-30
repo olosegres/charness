@@ -33,7 +33,10 @@ import { formatReminderTime } from '../utils/reminderWizard';
 import { formatLimitNoteHeader, limitNoteChatGptPrefix, limitNoteNextAccountsPrefix, limitNoteReminderInstructionLine } from './noteText';
 import { getZonedWallClock } from '../utils/timezone';
 
-/** What the poller recorded per OpenCode provider (`state.json` `openCodeProviderUsage`); the ChatGPT subscription's figures are read from it. */
+/**
+ * What the poller recorded per OpenCode provider (`state.json` `openCodeProviderUsage`); the ChatGPT subscription's figures are read from
+ * it. A refusal in it holds now, for the sign-in there now (`utils/openCodeProfiles.ts` `getStoreChatGptUsage`).
+ */
 export type OpenCodeProviderUsages = Readonly<Record<string, OpenCodeProviderUsageRecord>>;
 
 const msPerMinute = 60 * 1000;
@@ -255,9 +258,8 @@ function getChatGptUsage(openCodeUsage: OpenCodeProviderUsages): ClaudeUsageSnap
 }
 
 /** Until when the ChatGPT login is refused for its usage limit; `null` when it is not known to be. */
-function getChatGptRefusedUntil(openCodeUsage: OpenCodeProviderUsages, nowMs: number): string | null {
-  const until = openCodeUsage[chatGptProviderId]?.refusal?.until;
-  return until !== undefined && Date.parse(until) > nowMs ? until : null;
+function getChatGptRefusedUntil(openCodeUsage: OpenCodeProviderUsages): string | null {
+  return openCodeUsage[chatGptProviderId]?.refusal?.until ?? null;
 }
 
 /** The ChatGPT weekly figure; `null` = «usage unknown» (stale, no weekly window). Call only when {@link getChatGptUsage} found a snapshot. */
@@ -294,7 +296,7 @@ export function buildLimitNoteFingerprint(report: ClaudeProfilesReport, openCode
   });
   const chatGptUsage = getChatGptUsage(openCodeUsage);
   const chatGptStep = chatGptUsage === undefined ? claudeUsageNoWindowStep : getWeeklyStep(getChatGptWeeklyFigure(chatGptUsage, nowMs));
-  const refusedMark = getChatGptRefusedUntil(openCodeUsage, nowMs) === null ? '' : 'x';
+  const refusedMark = getChatGptRefusedUntil(openCodeUsage) === null ? '' : 'x';
   return [`rec=${report.recommended ?? 'none'}`, ...accounts, `gpt=${chatGptStep}${refusedMark}`].join('|');
 }
 
@@ -363,7 +365,7 @@ function formatReminderPickLine(report: ClaudeProfilesReport, nowMs: number): st
 
 /** The reminder's ChatGPT sentence: `ChatGPT: week 40 %, resets in 3 d.`; `null` when no ChatGPT subscription usage is recorded. */
 function formatReminderChatGptSentence(openCodeUsage: OpenCodeProviderUsages, nowMs: number): string | null {
-  const refusedUntil = getChatGptRefusedUntil(openCodeUsage, nowMs);
+  const refusedUntil = getChatGptRefusedUntil(openCodeUsage);
   if (refusedUntil !== null) return `${limitNoteChatGptPrefix}${atLimitWords}, resets in ${formatClaudeUsageRelativeReset(refusedUntil, nowMs, limitNoteResetWords)}.`;
   const usage = getChatGptUsage(openCodeUsage);
   if (usage === undefined) return null;
@@ -391,7 +393,7 @@ function formatSummaryEntry(entry: ClaudeProfileReportEntry, isPick: boolean, no
 
 /** The summary's ChatGPT item, if there is one: `ChatGPT 55 % (3 d)`, `ChatGPT at its limit (3 d)`. */
 function formatSummaryChatGpt(openCodeUsage: OpenCodeProviderUsages, nowMs: number): string[] {
-  const refusedUntil = getChatGptRefusedUntil(openCodeUsage, nowMs);
+  const refusedUntil = getChatGptRefusedUntil(openCodeUsage);
   if (refusedUntil !== null) return [`ChatGPT ${atLimitWords} (${formatClaudeUsageRelativeReset(refusedUntil, nowMs, limitNoteResetWords)})`];
   const usage = getChatGptUsage(openCodeUsage);
   return usage === undefined ? [] : [`ChatGPT ${formatSummaryFigure(getChatGptWeeklyFigure(usage, nowMs), false)}`];

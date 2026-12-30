@@ -192,7 +192,6 @@ describe('StateStore: OpenCode provider usage', () => {
     const opened = new StateStore(dir, { saveDebounceMs: 5 });
     try {
       await opened.init();
-      assert.deepEqual(opened.getOpenCodeProviderUsages(), {});
       assert.equal(opened.getOpenCodeProviderUsage('openai'), undefined);
       opened.setOpenCodeProviderUsage('openai', { authKind: 'subscription', usage: snapshot });
       opened.setOpenCodeProviderUsage('openrouter', { authKind: 'apiKey' });
@@ -200,7 +199,7 @@ describe('StateStore: OpenCode provider usage', () => {
       const reloaded = new StateStore(dir);
       await reloaded.init();
       assert.deepEqual(reloaded.getOpenCodeProviderUsage('openai'), { authKind: 'subscription', usage: snapshot });
-      assert.deepEqual(Object.keys(reloaded.getOpenCodeProviderUsages()).sort(), ['openai', 'openrouter']);
+      assert.deepEqual(reloaded.getOpenCodeProviderUsage('openrouter'), { authKind: 'apiKey' });
     } finally {
       await removeStoreFolder(dir, [opened]);
     }

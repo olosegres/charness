@@ -44,7 +44,7 @@ export interface LimitNotesPorts {
   getIntervalMs: (key: SessionKey) => number | null;
   getWindows: () => LimitNoteWindows;
   getReport: (nowMs: number) => ClaudeProfilesReport;
-  getOpenCodeUsage: () => OpenCodeProviderUsages;
+  getOpenCodeUsage: (nowMs: number) => OpenCodeProviderUsages;
   getTimezone: () => string;
   /** The backend (adapter name) the conversation's agent runs; `undefined` when none is known. */
   getBackendName: (key: SessionKey) => string | undefined;
@@ -167,7 +167,7 @@ export function createLimitNotes(ports: LimitNotesPorts): LimitNotes {
     const nowMs = ports.getNowMs();
     if (checkIsNoteInFlight(key, nowMs)) return null;
     const report = ports.getReport(nowMs);
-    const openCodeUsage = ports.getOpenCodeUsage();
+    const openCodeUsage = ports.getOpenCodeUsage(nowMs);
     const hasFreshUsage = checkHasFreshLimitUsage(report);
     const fingerprint = buildLimitNoteFingerprint(report, openCodeUsage, nowMs);
     const decision = decideLimitNote({ moment, record, intervalMs, fingerprint, hasFreshUsage, quietMs, nowMs, windows: ports.getWindows() });
@@ -215,7 +215,7 @@ export function createLimitNotes(ports: LimitNotesPorts): LimitNotes {
     }),
     noteProfilesCall: (key) => runGuarded(key, 'recording a claude_profiles call', undefined, () => {
       const nowMs = ports.getNowMs();
-      const fingerprint = buildLimitNoteFingerprint(ports.getReport(nowMs), ports.getOpenCodeUsage(), nowMs);
+      const fingerprint = buildLimitNoteFingerprint(ports.getReport(nowMs), ports.getOpenCodeUsage(nowMs), nowMs);
       ports.setRecord(key, getLimitNoteRecordAfterProfilesCall(ports.getRecord(key), { atMs: nowMs, fingerprint }));
     }),
     noteWorkerWatch: (key) => runGuarded(key, 'recording a worker watch', undefined, () => {

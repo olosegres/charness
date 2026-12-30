@@ -456,14 +456,12 @@ describe('buildLimitNoteText', () => {
     assert.match(summary, /default usage unknown → next new worker; work 20 % \(5 d\); ChatGPT usage unknown\.$/);
   });
 
-  it('a refused ChatGPT login reads as used up until its reset, not as «usage unknown»; once that passed, its figures count again', () => {
+  it('a refused ChatGPT login reads as used up until its reset, not as «usage unknown» (whether the refusal holds: `openCodeProfiles.test.ts`)', () => {
     const stale = buildChatGptUsage(40, nowMs, true);
-    const refusedUntil = (until: string) => ({ openai: { ...stale.openai, refusal: { until, loginKey: 'x' } } });
-    const refused = refusedUntil(inHours(72));
+    const refused = { openai: { ...stale.openai, refusal: { until: inHours(72), loginKey: 'x' } } };
     assert.match(buildLimitNoteText('reminder', buildReport(twoAccounts()), refused, 'UTC', nowMs), /ChatGPT: at its limit, resets in 3 d\./);
     assert.match(buildLimitNoteText('summary', buildReport(twoAccounts()), refused, 'UTC', nowMs), /; ChatGPT at its limit \(3 d\)\.$/);
     assert.notEqual(buildLimitNoteFingerprint(buildReport(twoAccounts()), refused, nowMs), buildLimitNoteFingerprint(buildReport(twoAccounts()), stale, nowMs));
-    assert.match(buildLimitNoteText('reminder', buildReport(twoAccounts()), refusedUntil(inHours(-1)), 'UTC', nowMs), /ChatGPT: usage unknown\./);
   });
 
   it('no ChatGPT record (or one with no usage) leaves the ChatGPT sentence out', () => {

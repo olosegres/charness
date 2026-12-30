@@ -40,6 +40,10 @@ import {
 } from '../utils/openCodeProfiles';
 import { parseOpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { mergeClaudeUsageSnapshot } from '../utils/claudeUsage';
+import { buildLimitNoteText } from '../limitNotes/plan';
+import { buildClaudeProfilesCreditReport } from '../utils/claudeProfileUsageViews';
+import { createBotFunctions } from './botSource';
+import { checkIsRecord } from '../utils/checkIsRecord';
 import { createOpenCodeUsagePoller, fetchChatGptUsage, getOpenCodeLoginKey, type OpenCodeProviderUsageRecord, type OpenCodeUsageReader } from '../utils/openCodeUsage';
 
 function createTempDirectory(context: { after: (fn: () => void) => void }, prefix: string): string {
@@ -200,6 +204,28 @@ test('a refusal for the usage limit marks a ChatGPT login used up until its rese
   assert.equal(readUntil('team'), undefined, 'another sign-in in the folder is another account');
   assert.equal(accounts.noteRefusal({ id: 'nobody', provider: 'openai' }, {}, now), false);
   assert.equal(accounts.noteRefusal({ id: 'team', provider: 'openrouter' }, {}, now), false, 'a provider without windows has its limits per model');
+});
+
+test('the note on the accounts\' limits calls ChatGPT used up only for the sign-in that was refused, not for the one signed in since (TGC-172)', async (context) => {
+  const directory = createTempDirectory(context, 'open-code-note-');
+  const signIn = (access: string): void => writeAuth(path.join(directory, 'store'), { openai: { type: 'oauth', access } });
+  signIn('secret-signature-of-store');
+  const { accounts } = createWorkerPollers(directory, async () => ({ ok: false, error: 'http 500', isAuthError: false }));
+  accounts.noteRefusal({ id: 'default', provider: 'openai' }, {});
+  const { getLimitNotes } = createBotFunctions(['getLimitNotes'], {
+    limitNotes: undefined,
+    createLimitNotes: (ports: unknown) => ports,
+    openCodeWorkerAccounts: accounts,
+  });
+  const readNote = (atMs: number = Date.now()): string => {
+    const ports: unknown = getLimitNotes();
+    assert.ok(checkIsRecord(ports) && typeof ports.getOpenCodeUsage === 'function');
+    return buildLimitNoteText('reminder', buildClaudeProfilesCreditReport([], null, atMs, { chainScope: null }), ports.getOpenCodeUsage(atMs), 'UTC', atMs);
+  };
+  assert.match(readNote(), /ChatGPT: at its limit, resets in /);
+  assert.doesNotMatch(readNote(Date.now() + 2 * 3_600_000), /at its limit/, 'its reset has passed');
+  signIn('secret-signature-of-another');
+  assert.doesNotMatch(readNote(), /at its limit/);
 });
 
 test('a Node process without SQLite uses V1 even with an active registered worker', needsSqlite, context => {
