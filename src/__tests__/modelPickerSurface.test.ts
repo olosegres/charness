@@ -494,6 +494,10 @@ describe('Telegram command menu', () => {
     assert.equal(commands.includes('limit_reminders'), false);
   });
 
+  it('does not list /opencode2 yet: the move to OpenCode 2 is offered to nobody who has not asked for it', () => {
+    assert.equal(COMMANDS_MENU.some((entry) => entry.command === 'opencode2'), false);
+  });
+
   it('lists /interrupt next to its alias /esc, each naming the other', () => {
     const descriptionOf = (name: string): string => COMMANDS_MENU.find((entry) => entry.command === name)?.description ?? '';
     assert.ok(descriptionOf('interrupt').includes('/esc'), '/interrupt names /esc');

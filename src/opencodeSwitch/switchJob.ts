@@ -8,11 +8,14 @@
 import { OpenCodeInstallError } from '../opencodeProvision/installBinary';
 import type { OwnServer } from '../opencodeProvision/ownServers';
 import { checkIsNoSpaceError } from './setupFailure';
-import { nothingOpen } from './switchFile';
+import { nothingOpen, type OpenCodeSwitchMessage } from './switchFile';
 import type { SwitchFileKeeper } from './switchFileKeeper';
 import { createOpenCodeSwitchId } from './switchId';
 import { openCodeSwitchHotRestartLimitMs, openCodeSwitchIdleLimitMs, openCodeSwitchIdlePollMs } from './switchTiming';
 import type { OpenCodeSwitchFailure, OpenCodeSwitchPorts, OpenCodeSwitchStart, OpenCodeSwitchStatus, OpenCodeSwitchStep } from './switchTypes';
+
+/** The restart does not wait longer than this for the screen: Telegram may not answer. */
+const lastRedrawLimitMs = 5000;
 
 /** Ends the job; the bot goes on as it was. */
 class SwitchStoppedError extends Error {
@@ -54,8 +57,16 @@ interface Traces {
 export function createOpenCodeSwitchJob(
   ports: OpenCodeSwitchPorts,
   files: SwitchFileKeeper,
-  /** `waitForStart`: the start of the bot may still remove what a former try left. */
-  { waitForStart, listProblems, onChange }: { waitForStart: () => Promise<void>; listProblems: OpenCodeSwitchPorts['listProblems']; onChange: () => void },
+  /**
+   * `waitForStart`: the start of the bot may still remove what a former try left. `getMessage`: where the switch is shown now, which may
+   * be another message than the one it was begun in. `onChange` resolves once the screen shows the change.
+   */
+  { waitForStart, listProblems, getMessage, onChange }: {
+    waitForStart: () => Promise<void>;
+    listProblems: OpenCodeSwitchPorts['listProblems'];
+    getMessage: () => OpenCodeSwitchMessage | null;
+    onChange: () => Promise<void>;
+  },
 ): OpenCodeSwitchJob {
   const {
     idlePollMs = openCodeSwitchIdlePollMs,
@@ -67,11 +78,12 @@ export function createOpenCodeSwitchJob(
   let isStuck = false;
   let isStopped = false;
 
-  function enter(running: RunningJob, step: OpenCodeSwitchStep): void {
+  /** @returns Resolves once the screen shows the step. */
+  function enter(running: RunningJob, step: OpenCodeSwitchStep): Promise<void> {
     assertNotCancelled(running);
     running.step = step;
     console.log(`[OpenCode switch] ${step}`);
-    onChange();
+    return onChange();
   }
 
   function assertNotCancelled({ cancellation }: RunningJob): void {
@@ -121,41 +133,42 @@ export function createOpenCodeSwitchJob(
     while (running.busy !== null) {
       if (ports.now() >= giveUpAt) throw new SwitchStoppedError({ kind: 'busy', busy: running.busy });
       const topics = JSON.stringify(running.busy.topics);
-      if (topics !== shownTopics) onChange();
+      if (topics !== shownTopics) void onChange();
       shownTopics = topics;
       await Promise.race([ports.sleep(idlePollMs), cancelled]);
       assertNotCancelled(running);
       running.busy = ports.readBusy();
     }
-    enter(running, 'collect');
+    void enter(running, 'collect');
   }
 
   async function run(running: RunningJob, traces: Traces): Promise<void> {
-    const { message } = running.request;
     const { id } = traces;
     const signInFirst = ports.listSignInFirst();
-    files.save({ id, phase: 'preparing', signInFirst, message, trialServer: null, oldServers: [], open: nothingOpen });
+    files.save({ id, phase: 'preparing', signInFirst, message: getMessage(), trialServer: null, oldServers: [], open: nothingOpen });
 
-    enter(running, 'binary');
+    void enter(running, 'binary');
     await installBinary(running);
-    enter(running, 'trial');
+    void enter(running, 'trial');
     traces.trialServer = await startTrialServer(signInFirst);
     files.update({ trialServer: traces.trialServer });
 
-    enter(running, 'idle');
+    void enter(running, 'idle');
     await waitForIdle(running);
     await ports.collectConversations(id);
     const keys = ports.listKeysToCarry();
     // Now, while this process can still prove them its own.
     const oldServers = await ports.listFormerServers();
 
-    enter(running, 'commit');
+    void enter(running, 'commit');
     running.isPastCancel = true;
-    files.save({ id, phase: 'committed', signInFirst, message, trialServer: traces.trialServer, oldServers, open: { accounts: true, state: true, keys, servers: true } });
+    files.save({ id, phase: 'committed', signInFirst, message: getMessage(), trialServer: traces.trialServer, oldServers, open: { accounts: true, state: true, keys, servers: true } });
     ports.activate({ switchId: id, signInFirst });
     traces.isActivated = true;
 
-    enter(running, 'restart');
+    const shown = enter(running, 'restart');
+    // Until the bot is back the screen says what it says now: no step that is over, and no button that does nothing any more.
+    await Promise.race([shown, ports.sleep(lastRedrawLimitMs)]);
     await ports.restart();
     await ports.sleep(hotRestartLimitMs);
     if (!isStopped) throw new SwitchStoppedError({ kind: 'restart' });
@@ -205,7 +218,7 @@ export function createOpenCodeSwitchJob(
       lastFailure = failure;
     } finally {
       job = null;
-      onChange();
+      void onChange();
     }
   }
 
@@ -214,13 +227,13 @@ export function createOpenCodeSwitchJob(
       if (job !== null || isStuck) return null;
       lastFailure = null;
       job = { request, step: 'checks', cancellation: new AbortController(), isPastCancel: false, busy: null };
-      onChange();
+      void onChange();
       return runToEnd(job);
     },
     cancel: () => {
       if (job === null || job.isPastCancel || job.cancellation.signal.aborted) return false;
       job.cancellation.abort();
-      onChange();
+      void onChange();
       return true;
     },
     getStatus: () => ({

@@ -330,6 +330,122 @@ export const uzDict: Record<string, string> = {
     'OpenCode almashtirilmoqda — bir daqiqadan keyin urinib ko‘ring',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} tayyor emas: {reason}. Davom etish yo‘li — General’dagi /opencode2.',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ Faqat General’da.',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2: o‘chiq',
+  'openCodeSwitch.screen.topicsLine':
+    'Har bir OpenCode mavzusi yangi suhbatda davom etadi, agenti esa oldingi suhbatning qisqacha mazmunini oladi. Claude mavzulari o‘zgarmaydi.',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'Keyin qaytadan kirish kerak:',
+  'openCodeSwitch.screen.durationLine':
+    'Bot taxminan 135 MB yuklab oladi, agentlar ishini tugatishini kutadi va qayta ishga tushadi.',
+  'openCodeSwitch.screen.noWayBackLine':
+    'OpenCode 1ga qaytib bo‘lmaydi.',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'OpenCode 2ga o‘tish',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'Baribir o‘tish',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'Yana urinish',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'Bekor qilish',
+  'openCodeSwitch.screen.notPossible':
+    'Hozir mumkin emas: {reason}.',
+  'openCodeSwitch.screen.nodeReason':
+    'Node {required} yoki yangiroq kerak, bot {version} da ishlayapti',
+  'openCodeSwitch.screen.noRestartReason':
+    'bot bu yerda o‘zini qayta ishga tushira olmaydi',
+  'openCodeSwitch.screen.noBuildReason':
+    'bu kompyuter uchun OpenCode 2 yo‘q',
+  'openCodeSwitch.screen.spaceReason':
+    'diskda {size} GB bo‘sh joy kerak',
+  'openCodeSwitch.screen.remoteServerReason':
+    'bot boshqa kompyuterdagi OpenCode serveridan foydalanadi (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'bot yangilanmoqda, tugagach qaytib keling',
+  'openCodeSwitch.screen.switching':
+    'OpenCode 2ga o‘tilmoqda…',
+  'openCodeSwitch.screen.cancelling':
+    'OpenCode 2ga o‘tish bekor qilinmoqda…',
+  'openCodeSwitch.screen.checksStep':
+    'bu yerda ishlashi tekshirilmoqda',
+  'openCodeSwitch.screen.binaryStep':
+    'taxminan 135 MB yuklab olinmoqda',
+  'openCodeSwitch.screen.binaryDone':
+    'yuklab olindi',
+  'openCodeSwitch.screen.trialStep':
+    'OpenCode 2 sinov uchun ishga tushirilmoqda',
+  'openCodeSwitch.screen.trialDone':
+    'bu kompyuterda ishga tushadi',
+  'openCodeSwitch.screen.idleStep':
+    'agentlar ishini tugatishi kutilmoqda',
+  'openCodeSwitch.screen.idleDone':
+    'agentlar ishini tugatdi',
+  'openCodeSwitch.screen.collectStep':
+    'suhbatlar o‘qilmoqda',
+  'openCodeSwitch.screen.collectDone':
+    'suhbatlar o‘qildi',
+  'openCodeSwitch.screen.restartStep':
+    'bot qayta ishga tushirilmoqda',
+  'openCodeSwitch.screen.failed':
+    'OpenCode 2ga o‘tib bo‘lmadi: {reason}. Hech narsa o‘zgarmadi.',
+  'openCodeSwitch.screen.cancelled':
+    'OpenCode 2ga o‘tish bekor qilindi. Hech narsa o‘zgarmadi.',
+  'openCodeSwitch.screen.downloadReason':
+    'yuklab olish uzilib qoldi',
+  'openCodeSwitch.screen.checksumReason':
+    'yuklab olingan fayl to‘g‘ri emas',
+  'openCodeSwitch.screen.unpackReason':
+    'yuklab olingan faylni ochib bo‘lmadi',
+  'openCodeSwitch.screen.binaryReason':
+    'yuklab olingan OpenCode 2 bu kompyuterda ishlamaydi',
+  'openCodeSwitch.screen.saveReason':
+    'yuklab olinganni diskka saqlab bo‘lmadi',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 bu kompyuterda ishga tushmaydi, sababi bot logida',
+  'openCodeSwitch.screen.busyReason':
+    'agentlar 2 soatda ishini tugatmadi',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'agentlar 2 soatda ishini tugatmadi: {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'bot qayta ishga tushmadi',
+  'openCodeSwitch.screen.interruptedReason':
+    'bot yarim yo‘lda to‘xtatildi',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 bu yerda ishga tushmaydi, sababi bot logida. Uning mavzulari qisqacha mazmunsiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 bu yerda {accounts} uchun ishga tushmaydi, sababi bot logida. Bu mavzular qisqacha mazmunsiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2: yoqilgan',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2: {time} dan beri yoqilgan',
+  'openCodeSwitch.screen.version':
+    'Versiya {version}',
+  'openCodeSwitch.screen.settingUp':
+    'Hisoblar va mavzular tayyorlanmoqda…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 yoqilgan, lekin tayyor emas: {reason}. OpenCode mavzulari kutadi va xabarlarini saqlaydi; Claude ishlayapti.',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode tayyor emas: {reason}. OpenCode mavzulari kutadi va xabarlarini saqlaydi; Claude ishlayapti.',
+  'openCodeSwitch.screen.deleteActivation':
+    'Botning ma’lumotlar papkasidagi opencode2/ACTIVE.json faylini o‘chiring va botni qayta ishga tushiring.',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} tayyor emas: {reason}. Uning mavzulari kutmoqda.',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'OpenCode 2ning asosiy hisobi tayyor emas: {reason}. Uning mavzulari kutmoqda.',
+  'openCodeSwitch.screen.notSignedIn':
+    'Kirilmagan: {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'API kaliti hali ko‘chirilmagan: {accounts}',
+  'openCodeSwitch.screen.unprovenServer':
+    '{url} manzilida bot ishga tushirmagan OpenCode serveri ishlayapti. Bot unga tegmaydi.',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1ni to‘xtatib bo‘lmadi, jarayon {pids}. Bot keyingi ishga tushishda yana urinadi.',
+  'openCodeSwitch.screen.unreadRecords':
+    'OpenCode 1 serveri hali ishlayotgan bo‘lishi mumkin, uning yozuvini o‘qib bo‘lmadi: {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'OpenCode 2ga o‘tish endi boshqa xabarda ko‘rsatilmoqda.',
   'agent.no_session': 'Agent ishlamayapti. /claude yoki /opencode bilan boshlang.',
   'agent.prompt_not_delivered': '⚠️ Agent oxirgi xabaringizni olmadi: uni agent kirishiga yozib bo\'lmadi ({error}). Qaytadan yuboring.',
   'agent.session_ended': '{label}: seans tugadi',

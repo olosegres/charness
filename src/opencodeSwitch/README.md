@@ -1,7 +1,7 @@
 # Moving a bot from OpenCode 1 to OpenCode 2
 
-An instance does it once, and there is no way back. Only the bot itself is the caller (`createOpenCodeSwitch` in `bot.ts`); the screen
-that starts it is not there yet, so nothing starts it today and a bot on OpenCode 1 works as before.
+An instance does it once, and there is no way back. An admin starts it with `/opencode2` in General (`connectors/telegram/commands/openCodeSwitch.ts`);
+no menu, help or user doc names the command yet. A bot where nobody does works on OpenCode 1 as before.
 
 ## Scenarios
 
@@ -45,10 +45,15 @@ that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `
 - `getStatus()` has everything to draw; the `redraw` port is called after each change of it, one call at a time.
 - `start({ message, isWithoutSummaries })`: `null` when nothing was begun. After a failed try it is `start` again; `isWithoutSummaries` after `formerServerDown`.
 - `retry()` is for `setup.failure`, `setup.silentAccounts` and `setup.openKeys`; not with `setup.isRestartNeeded`.
-- `cancel()`, `listProblems()` (what `start` would refuse), `showIn(message)`.
+- `cancel()`, `listProblems()` (what `start` would refuse), `showIn(message)`: `switch.json` keeps the message shown last, and the start draws in it.
+- The job waits for «restarting the bot» to be shown before it restarts, 5 s at most: a message left with a «Cancel» that does nothing would stay so
+  until the bot is back.
 - The command that starts it must not count as work of the bot while the job waits for idle.
 
 ## Tests
+
+The screen: `openCodeSwitchScreenPlan.test.ts` (every state), `openCodeSwitchCommand.test.ts` (who may tap, two taps, old messages, a cancel at any
+moment), `openCodeSwitchAccounts.test.ts` (the accounts it names).
 
 `openCodeSwitch.test.ts` kills the bot before and after, and fails, every port (`openCodeSwitchWorld.ts`); `openCodeSwitchDisk.test.ts` the files and
 checks; `openCodeSwitchE2e.test.ts` and `openCodeSwitchStartE2e.test.ts` the built bot, plain and hot.

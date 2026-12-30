@@ -330,6 +330,122 @@ export const esDict: Record<string, string> = {
     'Cambiando OpenCode: inténtalo de nuevo en un minuto',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} no está listo: {reason}. Cómo seguir: /opencode2 en General.',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ Solo en General.',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2: desactivado',
+  'openCodeSwitch.screen.topicsLine':
+    'Cada tema de OpenCode sigue en una conversación nueva y su agente recibe un resumen de la última. Los temas de Claude se quedan como están.',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'Después hay que volver a iniciar sesión en:',
+  'openCodeSwitch.screen.durationLine':
+    'Descarga unos 135 MB, espera a que los agentes terminen y reinicia el bot.',
+  'openCodeSwitch.screen.noWayBackLine':
+    'No hay vuelta atrás a OpenCode 1.',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'Cambiar a OpenCode 2',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'Cambiar de todos modos',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'Intentar de nuevo',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'Cancelar',
+  'openCodeSwitch.screen.notPossible':
+    'Ahora no es posible: {reason}.',
+  'openCodeSwitch.screen.nodeReason':
+    'hace falta Node {required} o posterior, el bot usa {version}',
+  'openCodeSwitch.screen.noRestartReason':
+    'el bot no puede reiniciarse solo aquí',
+  'openCodeSwitch.screen.noBuildReason':
+    'no hay OpenCode 2 para esta máquina',
+  'openCodeSwitch.screen.spaceReason':
+    'hacen falta {size} GB libres en el disco',
+  'openCodeSwitch.screen.remoteServerReason':
+    'el bot usa un servidor de OpenCode en otra máquina (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'el bot se está actualizando, vuelve cuando termine',
+  'openCodeSwitch.screen.switching':
+    'Cambiando a OpenCode 2…',
+  'openCodeSwitch.screen.cancelling':
+    'Cancelando el cambio a OpenCode 2…',
+  'openCodeSwitch.screen.checksStep':
+    'comprobando si aquí puede funcionar',
+  'openCodeSwitch.screen.binaryStep':
+    'descargando unos 135 MB',
+  'openCodeSwitch.screen.binaryDone':
+    'descargado',
+  'openCodeSwitch.screen.trialStep':
+    'arrancando OpenCode 2 de prueba',
+  'openCodeSwitch.screen.trialDone':
+    'arranca en esta máquina',
+  'openCodeSwitch.screen.idleStep':
+    'esperando a que los agentes terminen',
+  'openCodeSwitch.screen.idleDone':
+    'los agentes han terminado',
+  'openCodeSwitch.screen.collectStep':
+    'leyendo las conversaciones',
+  'openCodeSwitch.screen.collectDone':
+    'conversaciones leídas',
+  'openCodeSwitch.screen.restartStep':
+    'reiniciando el bot',
+  'openCodeSwitch.screen.failed':
+    'No se pudo cambiar a OpenCode 2: {reason}. No ha cambiado nada.',
+  'openCodeSwitch.screen.cancelled':
+    'El cambio a OpenCode 2 está cancelado. No ha cambiado nada.',
+  'openCodeSwitch.screen.downloadReason':
+    'la descarga se cortó',
+  'openCodeSwitch.screen.checksumReason':
+    'el archivo descargado no es el correcto',
+  'openCodeSwitch.screen.unpackReason':
+    'no se pudo descomprimir el archivo descargado',
+  'openCodeSwitch.screen.binaryReason':
+    'el OpenCode 2 descargado no funciona en esta máquina',
+  'openCodeSwitch.screen.saveReason':
+    'no se pudo guardar la descarga en el disco',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 no arranca en esta máquina, el motivo está en el registro del bot',
+  'openCodeSwitch.screen.busyReason':
+    'los agentes no terminaron en 2 horas',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'los agentes no terminaron en 2 horas: {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'el bot no se reinició',
+  'openCodeSwitch.screen.interruptedReason':
+    'el bot se detuvo a mitad del cambio',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 no arranca aquí, el motivo está en el registro del bot. Sus temas empezarían sin resumen. Por ahora no ha cambiado nada.',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 no arranca aquí para {accounts}, el motivo está en el registro del bot. Esos temas empezarían sin resumen. Por ahora no ha cambiado nada.',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2: activado',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2: activado desde {time}',
+  'openCodeSwitch.screen.version':
+    'Versión {version}',
+  'openCodeSwitch.screen.settingUp':
+    'Preparando las cuentas y los temas…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 está activado, pero no está listo: {reason}. Los temas de OpenCode esperan y guardan sus mensajes; Claude funciona.',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode no está listo: {reason}. Los temas de OpenCode esperan y guardan sus mensajes; Claude funciona.',
+  'openCodeSwitch.screen.deleteActivation':
+    'Borra opencode2/ACTIVE.json en la carpeta de datos del bot y reinicia el bot.',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} no está lista: {reason}. Sus temas esperan.',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'El acceso predeterminado de OpenCode 2 no está listo: {reason}. Sus temas esperan.',
+  'openCodeSwitch.screen.notSignedIn':
+    'Sin iniciar sesión: {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'Clave API aún sin traspasar: {accounts}',
+  'openCodeSwitch.screen.unprovenServer':
+    'En {url} hay un servidor de OpenCode que el bot no arrancó. El bot no lo toca.',
+  'openCodeSwitch.screen.unstoppedServers':
+    'No se pudo detener OpenCode 1, proceso {pids}. El bot lo intentará de nuevo en el próximo arranque.',
+  'openCodeSwitch.screen.unreadRecords':
+    'Puede que siga activo un servidor de OpenCode 1, su registro no se puede leer: {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'El cambio a OpenCode 2 se muestra ahora en otro mensaje.',
   'agent.no_session': 'No hay agente en ejecución. /claude o /opencode para iniciar.',
   'agent.prompt_not_delivered': '⚠️ El agente no recibió tu último mensaje: no se pudo escribir en su entrada ({error}). Envíalo de nuevo.',
   'agent.session_ended': '{label}: sesión finalizada',

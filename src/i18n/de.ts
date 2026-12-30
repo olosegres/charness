@@ -330,6 +330,122 @@ export const deDict: Record<string, string> = {
     'OpenCode wird umgestellt – versuch es in einer Minute noch einmal',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} ist nicht bereit: {reason}. Wie es weitergeht: /opencode2 in General.',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ Nur in General.',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2: aus',
+  'openCodeSwitch.screen.topicsLine':
+    'Jedes OpenCode-Thema geht in einem neuen Gespräch weiter, und der Agent bekommt eine Zusammenfassung des letzten. Claude-Themen bleiben, wie sie sind.',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'Danach neu anmelden:',
+  'openCodeSwitch.screen.durationLine':
+    'Lädt etwa 135 MB herunter, wartet, bis die Agenten fertig sind, und startet dann den Bot neu.',
+  'openCodeSwitch.screen.noWayBackLine':
+    'Einen Weg zurück zu OpenCode 1 gibt es nicht.',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'Zu OpenCode 2 wechseln',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'Trotzdem wechseln',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'Noch einmal versuchen',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'Abbrechen',
+  'openCodeSwitch.screen.notPossible':
+    'Gerade nicht möglich: {reason}.',
+  'openCodeSwitch.screen.nodeReason':
+    'nötig ist Node {required} oder neuer, der Bot läuft mit {version}',
+  'openCodeSwitch.screen.noRestartReason':
+    'der Bot kann sich hier nicht selbst neu starten',
+  'openCodeSwitch.screen.noBuildReason':
+    'für diesen Rechner gibt es kein OpenCode 2',
+  'openCodeSwitch.screen.spaceReason':
+    'auf der Festplatte müssen {size} GB frei sein',
+  'openCodeSwitch.screen.remoteServerReason':
+    'der Bot nutzt einen OpenCode-Server auf einem anderen Rechner (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'der Bot wird gerade aktualisiert, komm danach wieder',
+  'openCodeSwitch.screen.switching':
+    'Wechsel zu OpenCode 2…',
+  'openCodeSwitch.screen.cancelling':
+    'Der Wechsel zu OpenCode 2 wird abgebrochen…',
+  'openCodeSwitch.screen.checksStep':
+    'prüft, ob es hier geht',
+  'openCodeSwitch.screen.binaryStep':
+    'lädt etwa 135 MB herunter',
+  'openCodeSwitch.screen.binaryDone':
+    'heruntergeladen',
+  'openCodeSwitch.screen.trialStep':
+    'startet OpenCode 2 zur Probe',
+  'openCodeSwitch.screen.trialDone':
+    'startet auf diesem Rechner',
+  'openCodeSwitch.screen.idleStep':
+    'wartet, bis die Agenten fertig sind',
+  'openCodeSwitch.screen.idleDone':
+    'die Agenten sind fertig',
+  'openCodeSwitch.screen.collectStep':
+    'liest die Gespräche',
+  'openCodeSwitch.screen.collectDone':
+    'die Gespräche sind gelesen',
+  'openCodeSwitch.screen.restartStep':
+    'startet den Bot neu',
+  'openCodeSwitch.screen.failed':
+    'Der Wechsel zu OpenCode 2 hat nicht geklappt: {reason}. Nichts hat sich geändert.',
+  'openCodeSwitch.screen.cancelled':
+    'Der Wechsel zu OpenCode 2 ist abgebrochen. Nichts hat sich geändert.',
+  'openCodeSwitch.screen.downloadReason':
+    'der Download ist abgebrochen',
+  'openCodeSwitch.screen.checksumReason':
+    'die heruntergeladene Datei ist nicht die richtige',
+  'openCodeSwitch.screen.unpackReason':
+    'die heruntergeladene Datei ließ sich nicht entpacken',
+  'openCodeSwitch.screen.binaryReason':
+    'das heruntergeladene OpenCode 2 läuft nicht auf diesem Rechner',
+  'openCodeSwitch.screen.saveReason':
+    'der Download ließ sich nicht auf der Festplatte speichern',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 startet nicht auf diesem Rechner, der Grund steht im Log des Bots',
+  'openCodeSwitch.screen.busyReason':
+    'die Agenten wurden in 2 Stunden nicht fertig',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'die Agenten wurden in 2 Stunden nicht fertig: {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'der Bot hat nicht neu gestartet',
+  'openCodeSwitch.screen.interruptedReason':
+    'der Bot wurde mittendrin angehalten',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 startet hier nicht, der Grund steht im Log des Bots. Die Themen würden ohne Zusammenfassung beginnen. Bisher hat sich nichts geändert.',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 startet hier für {accounts} nicht, der Grund steht im Log des Bots. Diese Themen würden ohne Zusammenfassung beginnen. Bisher hat sich nichts geändert.',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2: an',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2: an seit {time}',
+  'openCodeSwitch.screen.version':
+    'Version {version}',
+  'openCodeSwitch.screen.settingUp':
+    'Konten und Themen werden vorbereitet…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 ist an, aber nicht bereit: {reason}. OpenCode-Themen warten und heben ihre Nachrichten auf; Claude läuft.',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode ist nicht bereit: {reason}. OpenCode-Themen warten und heben ihre Nachrichten auf; Claude läuft.',
+  'openCodeSwitch.screen.deleteActivation':
+    'Lösche opencode2/ACTIVE.json im Datenordner des Bots und starte den Bot neu.',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} ist nicht bereit: {reason}. Die Themen warten.',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'Die Standardanmeldung von OpenCode 2 ist nicht bereit: {reason}. Die Themen warten.',
+  'openCodeSwitch.screen.notSignedIn':
+    'Nicht angemeldet: {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'API-Schlüssel noch nicht übernommen: {accounts}',
+  'openCodeSwitch.screen.unprovenServer':
+    'Unter {url} läuft ein OpenCode-Server, den der Bot nicht gestartet hat. Der Bot lässt ihn in Ruhe.',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1 ließ sich nicht beenden, Prozess {pids}. Beim nächsten Start versucht es der Bot erneut.',
+  'openCodeSwitch.screen.unreadRecords':
+    'Vielleicht läuft noch ein Server von OpenCode 1, sein Eintrag ist nicht lesbar: {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'Der Wechsel zu OpenCode 2 steht jetzt in einer anderen Nachricht.',
   'agent.no_session': 'Kein Agent läuft. /claude oder /opencode zum Starten.',
   'agent.prompt_not_delivered': '⚠️ Der Agent hat deine letzte Nachricht nicht erhalten: Sie ließ sich nicht in seine Eingabe schreiben ({error}). Sende sie noch einmal.',
   'agent.session_ended': '{label}: Session beendet',

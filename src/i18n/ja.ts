@@ -330,6 +330,122 @@ export const jaDict: Record<string, string> = {
     'OpenCode を切り替えています。1 分後にもう一度お試しください',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} は準備できていません：{reason}。続け方は General の /opencode2 にあります。',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ General でのみ使えます。',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2：オフ',
+  'openCodeSwitch.screen.topicsLine':
+    'OpenCode の各トピックは新しい会話で続き、エージェントは前回の会話の要約を受け取ります。Claude のトピックはそのままです。',
+  'openCodeSwitch.screen.signInAgainHeading':
+    '切り替え後に再サインインが必要：',
+  'openCodeSwitch.screen.durationLine':
+    '約 135 MB をダウンロードし、エージェントの作業が終わるのを待ってからボットを再起動します。',
+  'openCodeSwitch.screen.noWayBackLine':
+    'OpenCode 1 には戻せません。',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'OpenCode 2 に切り替える',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'それでも切り替える',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'もう一度試す',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'キャンセル',
+  'openCodeSwitch.screen.notPossible':
+    '今はできません：{reason}。',
+  'openCodeSwitch.screen.nodeReason':
+    'Node {required} 以降が必要ですが、ボットは {version} で動いています',
+  'openCodeSwitch.screen.noRestartReason':
+    'ここではボットが自分を再起動できません',
+  'openCodeSwitch.screen.noBuildReason':
+    'このマシン用の OpenCode 2 はありません',
+  'openCodeSwitch.screen.spaceReason':
+    'ディスクに {size} GB の空きが必要です',
+  'openCodeSwitch.screen.remoteServerReason':
+    'ボットは別のマシンの OpenCode サーバーを使っています（OPENCODE_URL）',
+  'openCodeSwitch.screen.updateReason':
+    'ボットを更新中です。終わってからもう一度開いてください',
+  'openCodeSwitch.screen.switching':
+    'OpenCode 2 に切り替えています…',
+  'openCodeSwitch.screen.cancelling':
+    'OpenCode 2 への切り替えをキャンセルしています…',
+  'openCodeSwitch.screen.checksStep':
+    'ここで動くか確認しています',
+  'openCodeSwitch.screen.binaryStep':
+    '約 135 MB をダウンロードしています',
+  'openCodeSwitch.screen.binaryDone':
+    'ダウンロード済み',
+  'openCodeSwitch.screen.trialStep':
+    'OpenCode 2 を試しに起動しています',
+  'openCodeSwitch.screen.trialDone':
+    'このマシンで起動します',
+  'openCodeSwitch.screen.idleStep':
+    'エージェントの作業が終わるのを待っています',
+  'openCodeSwitch.screen.idleDone':
+    'エージェントの作業が終わりました',
+  'openCodeSwitch.screen.collectStep':
+    '会話を読み取っています',
+  'openCodeSwitch.screen.collectDone':
+    '会話を読み取りました',
+  'openCodeSwitch.screen.restartStep':
+    'ボットを再起動しています',
+  'openCodeSwitch.screen.failed':
+    'OpenCode 2 に切り替えられませんでした：{reason}。何も変わっていません。',
+  'openCodeSwitch.screen.cancelled':
+    'OpenCode 2 への切り替えをキャンセルしました。何も変わっていません。',
+  'openCodeSwitch.screen.downloadReason':
+    'ダウンロードが途中で切れました',
+  'openCodeSwitch.screen.checksumReason':
+    'ダウンロードしたファイルが正しくありません',
+  'openCodeSwitch.screen.unpackReason':
+    'ダウンロードしたファイルを展開できませんでした',
+  'openCodeSwitch.screen.binaryReason':
+    'ダウンロードした OpenCode 2 はこのマシンで動きません',
+  'openCodeSwitch.screen.saveReason':
+    'ダウンロードをディスクに保存できませんでした',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 がこのマシンで起動しません。理由はボットのログにあります',
+  'openCodeSwitch.screen.busyReason':
+    'エージェントの作業が 2 時間以内に終わりませんでした',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'エージェントの作業が 2 時間以内に終わりませんでした：{topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'ボットが再起動しませんでした',
+  'openCodeSwitch.screen.interruptedReason':
+    'ボットが途中で止められました',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 がここで起動しません。理由はボットのログにあります。そのトピックは要約なしで始まります。まだ何も変わっていません。',
+  'openCodeSwitch.screen.formerAccountsDown':
+    '{accounts} の OpenCode 1 がここで起動しません。理由はボットのログにあります。これらのトピックは要約なしで始まります。まだ何も変わっていません。',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2：オン',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2：オン（{time} から）',
+  'openCodeSwitch.screen.version':
+    'バージョン {version}',
+  'openCodeSwitch.screen.settingUp':
+    'アカウントとトピックを準備しています…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 はオンですが、準備できていません：{reason}。OpenCode のトピックは待機し、メッセージを保存しています。Claude は動いています。',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode は準備できていません：{reason}。OpenCode のトピックは待機し、メッセージを保存しています。Claude は動いています。',
+  'openCodeSwitch.screen.deleteActivation':
+    'ボットのデータフォルダーの opencode2/ACTIVE.json を削除し、ボットを再起動してください。',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} は準備できていません：{reason}。そのトピックは待機しています。',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'OpenCode 2 の既定のサインインは準備できていません：{reason}。そのトピックは待機しています。',
+  'openCodeSwitch.screen.notSignedIn':
+    '未サインイン：{accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'まだ引き継げていない API キー：{accounts}',
+  'openCodeSwitch.screen.unprovenServer':
+    '{url} でボットが起動していない OpenCode サーバーが動いています。ボットはこれに触れません。',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1 を停止できませんでした（プロセス {pids}）。ボットの次回起動時にもう一度試します。',
+  'openCodeSwitch.screen.unreadRecords':
+    'OpenCode 1 のサーバーがまだ動いているかもしれません。記録を読み取れません：{files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'OpenCode 2 への切り替えは別のメッセージに表示しています。',
   'agent.no_session': 'エージェントが実行中ではありません。/claude または /opencode で起動。',
   'agent.prompt_not_delivered': '⚠️ エージェントは最後のメッセージを受け取っていません: エージェントの入力への書き込みに失敗しました（{error}）。もう一度送ってください。',
   'agent.session_ended': '{label}: セッション終了',

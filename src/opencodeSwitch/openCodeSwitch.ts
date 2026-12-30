@@ -62,7 +62,7 @@ export function createOpenCodeSwitch(ports: OpenCodeSwitchPorts): OpenCodeSwitch
   let isRedrawWaiting = false;
 
   const setup = createOpenCodeSwitchSetup(ports, files, noteChange);
-  const job = createOpenCodeSwitchJob(ports, files, { waitForStart: setup.waitUntilFinished, listProblems, onChange: () => { void noteChange(); } });
+  const job = createOpenCodeSwitchJob(ports, files, { waitForStart: setup.waitUntilFinished, listProblems, getMessage: () => message, onChange: noteChange });
 
   function getHoldView(): OpenCodeHoldView {
     return {

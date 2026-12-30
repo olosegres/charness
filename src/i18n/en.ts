@@ -334,6 +334,122 @@ export const enDict: Record<string, string> = {
     'Switching OpenCode — try again in a minute',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} is not ready: {reason}. /opencode2 in General has the way on.',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ Only in General.',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2: off',
+  'openCodeSwitch.screen.topicsLine':
+    'Every OpenCode topic goes on in a new conversation, and its agent gets a summary of the last one. Claude topics stay as they are.',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'Sign in again afterwards:',
+  'openCodeSwitch.screen.durationLine':
+    'Downloads about 135 MB, waits until the agents finish, then restarts the bot.',
+  'openCodeSwitch.screen.noWayBackLine':
+    'There is no way back to OpenCode 1.',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'Switch to OpenCode 2',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'Switch anyway',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'Try again',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'Cancel',
+  'openCodeSwitch.screen.notPossible':
+    'Not possible now: {reason}.',
+  'openCodeSwitch.screen.nodeReason':
+    'it needs Node {required} or newer, the bot runs on {version}',
+  'openCodeSwitch.screen.noRestartReason':
+    'the bot cannot restart itself here',
+  'openCodeSwitch.screen.noBuildReason':
+    'there is no OpenCode 2 for this machine',
+  'openCodeSwitch.screen.spaceReason':
+    'it needs {size} GB of free space on the disk',
+  'openCodeSwitch.screen.remoteServerReason':
+    'the bot uses an OpenCode server on another machine (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'the bot is being updated, come back when that is done',
+  'openCodeSwitch.screen.switching':
+    'Switching to OpenCode 2…',
+  'openCodeSwitch.screen.cancelling':
+    'Cancelling the switch to OpenCode 2…',
+  'openCodeSwitch.screen.checksStep':
+    'checking that it can work here',
+  'openCodeSwitch.screen.binaryStep':
+    'downloading about 135 MB',
+  'openCodeSwitch.screen.binaryDone':
+    'downloaded',
+  'openCodeSwitch.screen.trialStep':
+    'starting OpenCode 2 for a test',
+  'openCodeSwitch.screen.trialDone':
+    'starts on this machine',
+  'openCodeSwitch.screen.idleStep':
+    'waiting until the agents finish',
+  'openCodeSwitch.screen.idleDone':
+    'the agents have finished',
+  'openCodeSwitch.screen.collectStep':
+    'reading the conversations',
+  'openCodeSwitch.screen.collectDone':
+    'the conversations are read',
+  'openCodeSwitch.screen.restartStep':
+    'restarting the bot',
+  'openCodeSwitch.screen.failed':
+    'OpenCode 2 was not switched on: {reason}. Nothing changed.',
+  'openCodeSwitch.screen.cancelled':
+    'The switch to OpenCode 2 is cancelled. Nothing changed.',
+  'openCodeSwitch.screen.downloadReason':
+    'the download broke off',
+  'openCodeSwitch.screen.checksumReason':
+    'the downloaded file is not the right one',
+  'openCodeSwitch.screen.unpackReason':
+    'the downloaded file could not be unpacked',
+  'openCodeSwitch.screen.binaryReason':
+    'the downloaded OpenCode 2 does not run on this machine',
+  'openCodeSwitch.screen.saveReason':
+    'the download could not be saved to the disk',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 does not start on this machine, the bot\'s log says why',
+  'openCodeSwitch.screen.busyReason':
+    'the agents did not finish within 2 hours',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'the agents did not finish within 2 hours: {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'the bot did not restart',
+  'openCodeSwitch.screen.interruptedReason':
+    'the bot was stopped in the middle',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 does not start here, the bot\'s log says why. Its topics would begin without a summary. Nothing changed so far.',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 does not start here for {accounts}, the bot\'s log says why. Its topics would begin without a summary. Nothing changed so far.',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2: on',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2: on since {time}',
+  'openCodeSwitch.screen.version':
+    'Version {version}',
+  'openCodeSwitch.screen.settingUp':
+    'Getting the accounts and topics ready…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 is on, but not ready: {reason}. OpenCode topics wait and keep their messages; Claude works.',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode is not ready: {reason}. OpenCode topics wait and keep their messages; Claude works.',
+  'openCodeSwitch.screen.deleteActivation':
+    'Delete opencode2/ACTIVE.json in the bot\'s data folder and restart the bot.',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} is not ready: {reason}. Its topics wait.',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'The default login of OpenCode 2 is not ready: {reason}. Its topics wait.',
+  'openCodeSwitch.screen.notSignedIn':
+    'Not signed in: {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'API key not brought over yet: {accounts}',
+  'openCodeSwitch.screen.unprovenServer':
+    'An OpenCode server that the bot did not start runs at {url}. The bot leaves it alone.',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1 could not be stopped, process {pids}. The next start of the bot tries again.',
+  'openCodeSwitch.screen.unreadRecords':
+    'An OpenCode 1 server may still run, its record cannot be read: {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'The switch to OpenCode 2 is shown in another message now.',
   'agent.no_session': 'No agent running. /claude or /opencode to start.',
   'agent.prompt_not_delivered': '⚠️ The agent did not get your last message: writing it into the agent\'s input failed ({error}). Send it again.',
   'agent.session_ended': '{label}: session ended',

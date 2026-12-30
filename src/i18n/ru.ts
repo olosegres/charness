@@ -333,6 +333,122 @@ export const ruDict: Record<string, string> = {
     'OpenCode переключается — попробуй через минуту',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} не готов: {reason}. Что делать дальше — /opencode2 в General.',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ Только в General.',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2: выключен',
+  'openCodeSwitch.screen.topicsLine':
+    'Каждый топик OpenCode продолжит в новом разговоре, а его агент получит краткое содержание прошлого. Топики Claude останутся как есть.',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'После этого нужно войти заново:',
+  'openCodeSwitch.screen.durationLine':
+    'Бот скачает около 135 МБ, дождётся, пока агенты закончат, и перезапустится.',
+  'openCodeSwitch.screen.noWayBackLine':
+    'Вернуться на OpenCode 1 будет нельзя.',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'Перейти на OpenCode 2',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'Всё равно перейти',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'Попробовать ещё раз',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'Отмена',
+  'openCodeSwitch.screen.notPossible':
+    'Сейчас нельзя: {reason}.',
+  'openCodeSwitch.screen.nodeReason':
+    'нужен Node {required} или новее, бот работает на {version}',
+  'openCodeSwitch.screen.noRestartReason':
+    'бот не может здесь сам себя перезапустить',
+  'openCodeSwitch.screen.noBuildReason':
+    'для этой машины нет OpenCode 2',
+  'openCodeSwitch.screen.spaceReason':
+    'на диске нужно {size} ГБ свободного места',
+  'openCodeSwitch.screen.remoteServerReason':
+    'бот работает с сервером OpenCode на другой машине (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'бот обновляется, вернись сюда, когда он закончит',
+  'openCodeSwitch.screen.switching':
+    'Перехожу на OpenCode 2…',
+  'openCodeSwitch.screen.cancelling':
+    'Отменяю переход на OpenCode 2…',
+  'openCodeSwitch.screen.checksStep':
+    'проверяю, получится ли здесь',
+  'openCodeSwitch.screen.binaryStep':
+    'скачиваю около 135 МБ',
+  'openCodeSwitch.screen.binaryDone':
+    'скачан',
+  'openCodeSwitch.screen.trialStep':
+    'пробую запустить OpenCode 2',
+  'openCodeSwitch.screen.trialDone':
+    'запускается на этой машине',
+  'openCodeSwitch.screen.idleStep':
+    'жду, пока агенты закончат',
+  'openCodeSwitch.screen.idleDone':
+    'агенты закончили',
+  'openCodeSwitch.screen.collectStep':
+    'читаю разговоры',
+  'openCodeSwitch.screen.collectDone':
+    'разговоры прочитаны',
+  'openCodeSwitch.screen.restartStep':
+    'перезапускаю бота',
+  'openCodeSwitch.screen.failed':
+    'Перейти на OpenCode 2 не получилось: {reason}. Ничего не изменилось.',
+  'openCodeSwitch.screen.cancelled':
+    'Переход на OpenCode 2 отменён. Ничего не изменилось.',
+  'openCodeSwitch.screen.downloadReason':
+    'загрузка оборвалась',
+  'openCodeSwitch.screen.checksumReason':
+    'скачался не тот файл',
+  'openCodeSwitch.screen.unpackReason':
+    'скачанный файл не распаковался',
+  'openCodeSwitch.screen.binaryReason':
+    'скачанный OpenCode 2 не работает на этой машине',
+  'openCodeSwitch.screen.saveReason':
+    'скачанное не удалось сохранить на диск',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 не запускается на этой машине, причина в логе бота',
+  'openCodeSwitch.screen.busyReason':
+    'агенты не закончили за 2 часа',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'агенты не закончили за 2 часа: {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'бот не перезапустился',
+  'openCodeSwitch.screen.interruptedReason':
+    'бота остановили на полпути',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 здесь не запускается, причина в логе бота. Его топики начнут без краткого содержания. Пока ничего не изменилось.',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 здесь не запускается для {accounts}, причина в логе бота. Эти топики начнут без краткого содержания. Пока ничего не изменилось.',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2: включён',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2: включён с {time}',
+  'openCodeSwitch.screen.version':
+    'Версия {version}',
+  'openCodeSwitch.screen.settingUp':
+    'Готовлю аккаунты и топики…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 включён, но не готов: {reason}. Топики OpenCode ждут и хранят сообщения, Claude работает.',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode не готов: {reason}. Топики OpenCode ждут и хранят сообщения, Claude работает.',
+  'openCodeSwitch.screen.deleteActivation':
+    'Удали файл opencode2/ACTIVE.json в папке данных бота и перезапусти бота.',
+  'openCodeSwitch.screen.accountSilent':
+    'Аккаунт {account} не готов: {reason}. Его топики ждут.',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'Основной вход OpenCode 2 не готов: {reason}. Его топики ждут.',
+  'openCodeSwitch.screen.notSignedIn':
+    'Нужно войти: {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'API-ключ ещё не перенесён: {accounts}',
+  'openCodeSwitch.screen.unprovenServer':
+    'По адресу {url} работает сервер OpenCode, который запускал не бот. Бот его не трогает.',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1 не удалось остановить, процесс {pids}. Бот попробует снова при следующем запуске.',
+  'openCodeSwitch.screen.unreadRecords':
+    'Возможно, сервер OpenCode 1 ещё работает, его запись не читается: {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'Переход на OpenCode 2 теперь показан в другом сообщении.',
   'agent.no_session': 'Агент не запущен. /claude или /opencode — старт.',
   'agent.prompt_not_delivered': '⚠️ Агент не получил твоё последнее сообщение: не удалось записать его во ввод агента ({error}). Отправь его ещё раз.',
   'agent.session_ended': '{label}: сессия завершена',

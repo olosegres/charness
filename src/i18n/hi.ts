@@ -330,6 +330,122 @@ export const hiDict: Record<string, string> = {
     'OpenCode बदला जा रहा है — एक मिनट में फिर कोशिश करें',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} तैयार नहीं है: {reason}। आगे क्या करें: General में /opencode2।',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ केवल General में।',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2: बंद',
+  'openCodeSwitch.screen.topicsLine':
+    'OpenCode का हर टॉपिक नई बातचीत में आगे बढ़ेगा, और उसके एजेंट को पिछली बातचीत का सारांश मिलेगा। Claude के टॉपिक जैसे हैं वैसे ही रहेंगे।',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'इसके बाद फिर से साइन इन करना होगा:',
+  'openCodeSwitch.screen.durationLine':
+    'बॉट लगभग 135 MB डाउनलोड करेगा, एजेंटों के काम पूरा करने का इंतज़ार करेगा और फिर से शुरू होगा।',
+  'openCodeSwitch.screen.noWayBackLine':
+    'OpenCode 1 पर वापस नहीं जा सकते।',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'OpenCode 2 पर जाएँ',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'फिर भी जाएँ',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'फिर कोशिश करें',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'रद्द करें',
+  'openCodeSwitch.screen.notPossible':
+    'अभी संभव नहीं: {reason}।',
+  'openCodeSwitch.screen.nodeReason':
+    'Node {required} या नया चाहिए, बॉट {version} पर चल रहा है',
+  'openCodeSwitch.screen.noRestartReason':
+    'बॉट यहाँ खुद को फिर से शुरू नहीं कर सकता',
+  'openCodeSwitch.screen.noBuildReason':
+    'इस मशीन के लिए OpenCode 2 उपलब्ध नहीं है',
+  'openCodeSwitch.screen.spaceReason':
+    'डिस्क पर {size} GB खाली जगह चाहिए',
+  'openCodeSwitch.screen.remoteServerReason':
+    'बॉट दूसरी मशीन पर चल रहे OpenCode सर्वर का उपयोग करता है (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'बॉट अपडेट हो रहा है, पूरा होने पर वापस आएँ',
+  'openCodeSwitch.screen.switching':
+    'OpenCode 2 पर जा रहे हैं…',
+  'openCodeSwitch.screen.cancelling':
+    'OpenCode 2 पर जाना रद्द किया जा रहा है…',
+  'openCodeSwitch.screen.checksStep':
+    'जाँच हो रही है कि यह यहाँ चलेगा या नहीं',
+  'openCodeSwitch.screen.binaryStep':
+    'लगभग 135 MB डाउनलोड हो रहा है',
+  'openCodeSwitch.screen.binaryDone':
+    'डाउनलोड हो गया',
+  'openCodeSwitch.screen.trialStep':
+    'OpenCode 2 को जाँच के लिए शुरू किया जा रहा है',
+  'openCodeSwitch.screen.trialDone':
+    'इस मशीन पर शुरू होता है',
+  'openCodeSwitch.screen.idleStep':
+    'एजेंटों के काम पूरा करने का इंतज़ार',
+  'openCodeSwitch.screen.idleDone':
+    'एजेंटों का काम पूरा हुआ',
+  'openCodeSwitch.screen.collectStep':
+    'बातचीत पढ़ी जा रही हैं',
+  'openCodeSwitch.screen.collectDone':
+    'बातचीत पढ़ ली गईं',
+  'openCodeSwitch.screen.restartStep':
+    'बॉट फिर से शुरू हो रहा है',
+  'openCodeSwitch.screen.failed':
+    'OpenCode 2 चालू नहीं हुआ: {reason}। कुछ नहीं बदला।',
+  'openCodeSwitch.screen.cancelled':
+    'OpenCode 2 पर जाना रद्द हुआ। कुछ नहीं बदला।',
+  'openCodeSwitch.screen.downloadReason':
+    'डाउनलोड बीच में रुक गया',
+  'openCodeSwitch.screen.checksumReason':
+    'डाउनलोड की गई फ़ाइल सही नहीं है',
+  'openCodeSwitch.screen.unpackReason':
+    'डाउनलोड की गई फ़ाइल खोली नहीं जा सकी',
+  'openCodeSwitch.screen.binaryReason':
+    'डाउनलोड किया गया OpenCode 2 इस मशीन पर नहीं चलता',
+  'openCodeSwitch.screen.saveReason':
+    'डाउनलोड डिस्क पर सहेजा नहीं जा सका',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 इस मशीन पर शुरू नहीं होता, कारण बॉट के लॉग में है',
+  'openCodeSwitch.screen.busyReason':
+    'एजेंटों का काम 2 घंटे में पूरा नहीं हुआ',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'एजेंटों का काम 2 घंटे में पूरा नहीं हुआ: {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'बॉट फिर से शुरू नहीं हुआ',
+  'openCodeSwitch.screen.interruptedReason':
+    'बॉट को बीच में रोक दिया गया',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 यहाँ शुरू नहीं होता, कारण बॉट के लॉग में है। इसके टॉपिक बिना सारांश के शुरू होंगे। अभी तक कुछ नहीं बदला।',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 यहाँ {accounts} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। ये टॉपिक बिना सारांश के शुरू होंगे। अभी तक कुछ नहीं बदला।',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2: चालू',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2: {time} से चालू',
+  'openCodeSwitch.screen.version':
+    'संस्करण {version}',
+  'openCodeSwitch.screen.settingUp':
+    'खाते और टॉपिक तैयार हो रहे हैं…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 चालू है, पर तैयार नहीं: {reason}। OpenCode के टॉपिक इंतज़ार करते हैं और अपने संदेश सुरक्षित रखते हैं; Claude काम कर रहा है।',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode तैयार नहीं है: {reason}। OpenCode के टॉपिक इंतज़ार करते हैं और अपने संदेश सुरक्षित रखते हैं; Claude काम कर रहा है।',
+  'openCodeSwitch.screen.deleteActivation':
+    'बॉट के डेटा फ़ोल्डर में opencode2/ACTIVE.json हटाएँ और बॉट को फिर से शुरू करें।',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} तैयार नहीं है: {reason}। इसके टॉपिक इंतज़ार कर रहे हैं।',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'OpenCode 2 का डिफ़ॉल्ट साइन-इन तैयार नहीं है: {reason}। इसके टॉपिक इंतज़ार कर रहे हैं।',
+  'openCodeSwitch.screen.notSignedIn':
+    'साइन इन नहीं है: {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'API कुंजी अभी नहीं लाई गई: {accounts}',
+  'openCodeSwitch.screen.unprovenServer':
+    '{url} पर एक OpenCode सर्वर चल रहा है जिसे बॉट ने शुरू नहीं किया। बॉट उसे नहीं छूता।',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1 रोका नहीं जा सका, प्रोसेस {pids}। बॉट अगली बार शुरू होने पर फिर कोशिश करेगा।',
+  'openCodeSwitch.screen.unreadRecords':
+    'हो सकता है OpenCode 1 का सर्वर अभी चल रहा हो, उसका रिकॉर्ड पढ़ा नहीं जा सकता: {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'OpenCode 2 पर जाना अब दूसरे संदेश में दिख रहा है।',
   'agent.no_session': 'कोई एजेंट नहीं चल रहा। /claude या /opencode से शुरू करें।',
   'agent.prompt_not_delivered': '⚠️ एजेंट को आपका पिछला संदेश नहीं मिला: उसे एजेंट के इनपुट में लिखना विफल रहा ({error})। इसे फिर से भेजें।',
   'agent.session_ended': '{label}: सत्र समाप्त',

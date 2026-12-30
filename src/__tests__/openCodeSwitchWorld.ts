@@ -62,6 +62,8 @@ export interface World {
   mend: () => void;
   isWorkerReplaced: { value: boolean };
   now: { value: number };
+  /** The screen under test; {@link SavedWorld.screen} is kept either way. */
+  redraw: { value: (message: OpenCodeSwitchMessage) => Promise<void> };
 }
 
 export function createWorld(saved: Partial<SavedWorld> = {}): World {
@@ -88,6 +90,7 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
     mend: () => { fault = null; },
     isWorkerReplaced: { value: true },
     now,
+    redraw: { value: async () => {} },
     settle: async (steps = 40) => {
       for (let step = 0; step < steps; step += 1) await new Promise((resolve) => { setImmediate(resolve); });
     },
@@ -181,7 +184,11 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
           return { stopped, failed: [], unprovenEndpoint: null, unreadRecords: [] };
         }),
         setHoldView: (view, { isAtStart }) => { result.views.push({ view, isAtStart }); },
-        redraw: async (message) => { if (checkIsAlive()) world.screen = { message, status: bot.getStatus() }; },
+        redraw: async (message) => {
+          if (!checkIsAlive()) return;
+          world.screen = { message, status: bot.getStatus() };
+          await result.redraw.value(message);
+        },
         now: () => now.value,
         sleep: async (ms) => {
           await new Promise((resolve) => { setImmediate(resolve); });
