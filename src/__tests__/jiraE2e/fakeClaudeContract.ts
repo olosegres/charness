@@ -352,7 +352,7 @@ export const fakeAskToolName = 'AskUserQuestion';
 
 /**
  * How the bot's word to go on without the answer reads to the fake: a `can_use_tool` deny whose message opens with this (the bot's own
- * `[Charness] …` text, `utils/openQuestionPlan.ts`) — unlike the abandonment deny («User declined to answer the question.»),
+ * `[Charness] …` text, `utils/openQuestionPlan.ts`) — unlike the deny of an interrupted question (`questionInterruptedText` there),
  * which the bot follows with an interrupt. The turn then GOES ON: it ends with {@link fakeAskWentOnTurnText}, so a test that
  * finds that text in the topic knows the agent carried on after the deny — the fake does not end its turn for any other reason.
  */

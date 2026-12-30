@@ -355,6 +355,10 @@ export class FakeTelegram {
   private readonly topicNames = new Map<number, string>();
   /** The name each topic was CREATED with: what the root message a client attaches to a plain post in it carries, whatever it is called now. */
   private readonly topicCreationNames = new Map<number, string>();
+  /** The methods of the held calls whose bot went away before they were applied. */
+  readonly abandonedCalls: string[] = [];
+  /** The calls {@link holdNextCall} still has to hold, in the order they were asked for. */
+  private readonly callHolds: Array<{ method: string; release: Promise<unknown>; isMatch: (payload: Record<string, unknown>) => boolean }> = [];
   /** The responses {@link holdNextResponse} still has to hold, in the order they were asked for. */
   private readonly responseHolds: Array<{ method: string; release: Promise<unknown> | number; isMatch: (payload: Record<string, unknown>) => boolean }> = [];
   private readonly callFailures: Array<{ method: string; description: string; errorCode: number; isMatch: (payload: Record<string, unknown>) => boolean }> = [];
@@ -1016,6 +1020,15 @@ export class FakeTelegram {
       response.end(JSON.stringify({ ok: false, error_code: failure.errorCode, description: failure.description }));
       return;
     }
+    const callHoldIndex = this.callHolds.findIndex((hold) => hold.method === method && hold.isMatch(payload));
+    if (callHoldIndex >= 0) {
+      const [{ release }] = this.callHolds.splice(callHoldIndex, 1);
+      const callerGone = new Promise<'gone'>((resolve) => { request.socket.once('close', () => resolve('gone')); });
+      if (request.socket.destroyed || await Promise.race([release, callerGone]) === 'gone') {
+        this.abandonedCalls.push(method);
+        return;
+      }
+    }
     const answer = await this.dispatch(method, payload, request.socket, uploads);
     const holdIndex = this.responseHolds.findIndex((hold) => hold.method === method && hold.isMatch(payload));
     if (holdIndex >= 0) {
@@ -1045,6 +1058,14 @@ export class FakeTelegram {
    */
   holdNextResponse(method: string, release: Promise<unknown> | number, isMatch: (payload: Record<string, unknown>) => boolean = () => true): void {
     this.responseHolds.push({ method, release, isMatch });
+  }
+
+  /**
+   * @description Hold the NEXT `method` call whose payload `isMatch` BEFORE it is applied, until `release` settles: it is in
+   * {@link calls}, and nothing of it is in the chat yet. One whose bot is gone before that is never applied ({@link abandonedCalls}).
+   */
+  holdNextCall(method: string, release: Promise<unknown>, isMatch: (payload: Record<string, unknown>) => boolean = () => true): void {
+    this.callHolds.push({ method, release, isMatch });
   }
 
   /**

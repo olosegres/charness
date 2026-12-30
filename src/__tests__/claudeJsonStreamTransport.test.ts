@@ -22,6 +22,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { questionInterruptedText } from '../utils/openQuestionPlan';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -683,7 +684,7 @@ describe('json-stream /esc on a pending AskUserQuestion', () => {
   it('the bot rejects the question, then interrupts: the process gets the deny BEFORE the interrupt, and the question is gone', async () => {
     // `/esc` runs `adapter.rejectQuestion(key)` then `adapter.sendEscape(key)` (see the order pinned in
     // `openCodeQuestionReject.test.ts`): on this backend that is a deny control_response, then the interrupt — the tool call
-    // is answered ("declined") instead of left open under a turn that is being aborted.
+    // is answered (interrupted, nobody declined) instead of left open under a turn that is being aborted.
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jsonstream-esc-question-'));
     const adapter = new ClaudeJsonStreamAdapter();
     const session = createSessionInDir(adapter, dir);
@@ -706,9 +707,10 @@ describe('json-stream /esc on a pending AskUserQuestion', () => {
     assert.deepEqual(frames.map((frame) => frame.type), ['control_response', 'control_request']);
     assert.deepEqual(frames[0], {
       type: 'control_response',
-      response: { subtype: 'success', request_id: 'req_question', response: { behavior: 'deny', message: 'User declined to answer the question.', toolUseID: 'toolu_question' } },
+      response: { subtype: 'success', request_id: 'req_question', response: { behavior: 'deny', message: questionInterruptedText, toolUseID: 'toolu_question' } },
     });
     assert.deepEqual((frames[1].request as Record<string, unknown>).subtype, 'interrupt');
+    assert.ok(!/declined/i.test(questionInterruptedText) && questionInterruptedText.includes('stays open'), 'the agent never reads that the person declined');
   });
 
   it('with no question pending, /esc sends the interrupt alone', () => {

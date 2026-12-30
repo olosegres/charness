@@ -25,7 +25,7 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString, type SessionKey } from '../sessionKey';
 import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, SurfaceOpenQuestionOutcome } from '../types';
 import type { QuestionEnd } from '../openCodeQuestionFlow';
-import { maxOpenQuestions, questionNotShownText } from '../utils/openQuestionPlan';
+import { getQuestionOverText, maxOpenQuestions, questionNotShownText } from '../utils/openQuestionPlan';
 import { enDict } from '../i18n/en';
 import { createSerialQueue } from '../utils/serialQueue';
 import { createArrivingInputs, type ArrivingInputTicket } from '../utils/arrivingInputs';
@@ -103,6 +103,8 @@ interface HarnessOptions {
   posts?: QuestionPostOutcome[];
   /** The post never comes back: what the bot saved until then is what a restart finds. */
   isPostStuck?: boolean;
+  /** The pin never comes back, as {@link isPostStuck}. */
+  isPinStuck?: boolean;
   prepareQuestionPost?: () => Promise<void>;
   requestWorkedOn?: string;
   /** The messages that are not in the topic any more. */
@@ -193,7 +195,12 @@ function createHarness(options: HarnessOptions = {}): Harness {
     },
     closeQuestionMessage: async (_key, messageId, _question, ending) => { events.push(`close:${messageId}`); closes.push({ messageId, ending }); return true; },
     unpinMessage: async (_key, messageId) => { unpins.push(messageId); },
-    pinMessage: async (_key, messageId, { isSilent }) => { events.push(`pin:${messageId}`); pins.push({ messageId, isSilent }); return true; },
+    pinMessage: async (_key, messageId, { isSilent }) => {
+      events.push(`pin:${messageId}`);
+      if (options.isPinStuck) return new Promise<boolean>(() => {});
+      pins.push({ messageId, isSilent });
+      return true;
+    },
     sendQuestionMessage: async (_key, question, keyboard) => {
       events.push('post');
       if (options.isPostStuck) return new Promise<QuestionPostOutcome>(() => {});
@@ -284,7 +291,7 @@ describe('an ask', () => {
     assert.deepEqual(harness.events, [
       'prepare', 'landed', 'newMessage',
       'save:1@none', 'flush',
-      'post', 'save:1@901', 'flush', 'pin:901',
+      'post', 'save:1@901', 'flush', 'pin:901', 'save:1@901', 'flush',
       'tell', 'working',
     ]);
     assert.deepEqual(harness.pins, [{ messageId: 901, isSilent: false }], 'one pin, with the one notification');
@@ -486,7 +493,47 @@ describe('the bot died during an ask', () => {
     assert.equal(harness.adapterCalls.length, 1);
   });
 
-  it('between the post and the word to the agent: the record is found, the agent goes on, nothing is posted or pinned again', async () => {
+  it('between the saved message id and the pin: the start pins the question with its one notification — nobody was told of it yet', async () => {
+    const died = createHarness({ isPinStuck: true, requestWorkedOn: 'request_1' });
+    died.questions.handleQuestionAsked(key, createAsk('req_a'));
+    await waitUntil('the pin to begin', () => died.events.includes('pin:901'));
+    const harness = createHarness({ existingRecords: getSaved(died) });
+    assert.equal(getSaved(harness)[0].messageId, 901, 'precondition: its message is known');
+
+    await harness.questions.postUnpostedQuestions(key);
+    await ask(harness, createAsk('req_a'));
+
+    assert.deepEqual(harness.pins, [{ messageId: 901, isSilent: false }], 'one pin, one notification');
+    assert.deepEqual(harness.sentQuestions, []);
+    assert.deepEqual(harness.requestNotes, ['request_1'], 'its requester hears of it too');
+    assert.equal(harness.adapterCalls.length, 1);
+    await harness.restart().postUnpostedQuestions(key);
+    assert.equal(harness.pins.length, 1, 'a further start pins nothing');
+  });
+
+  it('the agent is raised ahead of the start\'s own look at a question that was not pinned: the same one pin', async () => {
+    const harness = createHarness({ existingRecords: [createRecord('1', 500, { pinDue: 'notifying' })] });
+
+    harness.questions.handleQuestionAsked(key, createAsk('req_a'));
+    await harness.questions.postUnpostedQuestions(key);
+    await harness.settle();
+
+    assert.deepEqual(harness.pins, [{ messageId: 500, isSilent: false }]);
+  });
+
+  it('between the next question of a call and its pin: the start pins it silently, as it would have been', async () => {
+    const died = createHarness({ isPinStuck: true, existingRecords: [createRecord('1', 500, { questions: [deployQuestion, docsQuestion], answers: [null, null] })] });
+    void died.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 500 }, answer: ['Push now'], isTapped: true });
+    await waitUntil('the pin to begin', () => died.events.includes('pin:901'));
+    const harness = createHarness({ existingRecords: getSaved(died) });
+
+    await harness.questions.postUnpostedQuestions(key);
+
+    assert.deepEqual(harness.pins, [{ messageId: 901, isSilent: true }]);
+    assert.deepEqual(getSaved(harness)[0].answers, [['Push now'], null], 'the answer given is kept');
+  });
+
+  it('between the pin and the word to the agent: the record is found, the agent goes on, nothing is posted or pinned again', async () => {
     const harness = createHarness({ existingRecords: [createRecord('1', 500)] });
 
     await harness.questions.postUnpostedQuestions(key);
@@ -712,6 +759,66 @@ describe('an agent whose side does not hold the question, or did not take the wo
 
     assert.deepEqual(harness.edits, []);
     assert.deepEqual(harness.replies, [enDict['agent.set_aside_reply_failed_notice']]);
+  });
+
+  it('a question answered while the word to go on waits for its next try is not asked again: the agent is told that its answer is on the way', async () => {
+    const harness = createHarness({ withSurface: true, retryDelayMs: 5 });
+    await ask(harness, createAsk('req_a'));
+    await captureWarnings(async () => {
+      harness.adapterCalls[0].onSettled?.(false);
+      const { outcome } = await harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 901 }, answer: ['Push now'], isTapped: true });
+      assert.equal(outcome, 'answered');
+      await waitUntil('the question to be handed over again', () => harness.surfaceCalls.includes(undefined));
+    });
+
+    await ask(harness, createAsk('req_a'));
+
+    assert.equal(harness.sentQuestions.length, 1, 'one message');
+    assert.equal(harness.pins.length, 1, 'one notification');
+    assert.deepEqual(getSaved(harness), []);
+    assert.equal(harness.adapterCalls[1].text, getQuestionOverText('answered'));
+    assert.deepEqual(harness.delivered.length, 1);
+  });
+
+  it('one closed meanwhile is not asked again either: the agent is told that it is closed', async () => {
+    const existingRecords = Array.from({ length: maxOpenQuestions }, (_, index) => createRecord(`old${index}`, 500 + index, { questions: [createNumberedQuestion(index)] }));
+    const harness = createHarness({ withSurface: true, retryDelayMs: 5, existingRecords });
+    await ask(harness, createAsk('req_oldest', { questions: [createNumberedQuestion(0)] }));
+    await captureWarnings(async () => { harness.adapterCalls[0].onSettled?.(false); });
+    await ask(harness, createAsk('req_a'));
+    assert.ok(!getSaved(harness).some((record) => record.id === 'old0'), 'precondition: the sixth question closed it');
+
+    await ask(harness, createAsk('req_oldest', { questions: [createNumberedQuestion(0)] }));
+
+    assert.equal(harness.sentQuestions.length, 1, 'the sixth alone');
+    assert.equal(harness.adapterCalls.at(-1)?.text, getQuestionOverText('closed'));
+  });
+
+  it('a question whose answer is being delivered at that moment is not told as unanswered', async () => {
+    let releaseDelivery: () => void = () => {};
+    const harness = createHarness({ withSurface: true, deliverLateAnswer: async () => { await new Promise<void>((resolve) => { releaseDelivery = resolve; }); return 'forwarded'; } });
+    await ask(harness, createAsk('req_a'));
+    await captureWarnings(async () => { harness.adapterCalls[0].onSettled?.(false); });
+    const answering = harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 901 }, answer: ['Push now'], isTapped: true });
+    await waitUntil('the answer to be on its way', () => harness.delivered.length === 1);
+
+    await ask(harness, createAsk('req_a'));
+    releaseDelivery();
+    await answering;
+
+    assert.equal(harness.adapterCalls[1].text, getQuestionOverText('answered'));
+  });
+
+  it('the same words asked anew, once the agent went on, are a new question', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a'));
+    harness.adapterCalls[0].onSettled?.(true);
+    await harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 901 }, answer: ['Push now'], isTapped: true });
+
+    await ask(harness, createAsk('req_b'));
+
+    assert.equal(harness.sentQuestions.length, 2);
+    assert.ok(harness.adapterCalls[1].text.includes('nobody has answered it yet'));
   });
 
   it('a server that cannot be read either is one more failure, never the end of the chain', async () => {

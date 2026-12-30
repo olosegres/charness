@@ -299,11 +299,12 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
 (`runQuestionLifecycleOp`), so an ask, an answer and a close never overlap. The pieces:
 
 - **The order of an ask** (`handleQuestionAsked` → `askQuestion`), so that the bot may die at any step: what the agent said before lands
-  (`prepareQuestionPost`) → the record is saved with `messageId: null` → the question is posted, ONCE → its message id is saved → it is pinned, with the
-  notification → the agent is told through `AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers)` → a sixth question closes the oldest
+  (`prepareQuestionPost`) → the record is saved with `messageId: null` → the question is posted, ONCE → its message id is saved with
+  `pinDue` → it is pinned, with the notification, and `pinDue` goes → the agent is told through `AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers)` → a sixth question closes the oldest
   (`maxOpenQuestions`; the agent reads that in the text of the sixth) → the server's OTHER question of the session is surfaced
   (`surfaceOpenQuestion`). After a death in between the agent still stands on its question, the adapter raises it again at boot, and it is found as
-  «asked again»; a record that never reached the topic is posted then (`postUnpostedQuestions` does it when the agent no longer stands on it).
+  «asked again»; a record that never reached the topic is posted then, and one whose pin was not made is pinned (`postUnpostedQuestions` does both when
+  the agent no longer stands on it). A death while Telegram was taking the post leaves a second copy: a button on either answers.
 - **The post** ends in one of three ways. `failed`: the agent reads that nobody saw the question, and the record goes. `unknown` (Telegram gave no answer,
   the message may be there): `isPostUnconfirmed` is saved and it is NEVER posted twice; the first tap that carries the record's id tells which message
   it is (`adoptTappedMessage`). `sent`: the usual way.
@@ -317,10 +318,12 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   told once more; a read that fails counts as one more failure, so the chain never ends silently. After `tellRetryLimit` tries the topic is told
   (`agent.set_aside_reply_failed_notice`) and the question gets a note (`agent.question_set_aside_not_taken_note`: the server did not CONFIRM the message —
   never a claim that the agent waits now, which no signal could take back reliably). A later telling that is taken removes the note.
-  `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow.
+  `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow. A question that is answered or closed before its agent could be told is
+  remembered by its request (`untoldQuestions`, in memory): raised again, it is not posted anew, the agent reads how it ended (`getQuestionOverText`).
 - **While a question is in work** (`checkIsQuestionInWork`: from the ask to the outcome of the telling) nothing needs to free the agent's turn.
 - **Buttons**: `qs_<record id>_<option>`, and `_<question index>` behind it for a later question of a call. Record ids come from a per-topic counter that
-  only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question.
+  only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question, and a button counts on whichever message it is while its
+  question is the open one. A tapped copy closes with the answer too.
 - **The pin belongs to the record** and is set directly, not through the pin of a scraped question (`pinThreadQuestion`), which would release the one before.
 - **An answer** is a tap (a topic member may tap, `utils/talkerAccess.ts`) or a REPLY to the question's message, typed or spoken: an option number in range, an
   option's own label, or — for the operator only (`canAnswerWithFreeText`) — any words. A topic member's other words, a forward and a slash command are no
@@ -331,7 +334,7 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   (`buildAnswerPrompt`) through `deliverLateAnswerPrompt` (`bot.ts`: written to the live session, buffered behind a start, or waking a sleeping one; it
   cancels an armed usage-limit wait first), and only once a session took it is the record over. With no session it stays open: a tap lost nothing, while
   the words of a reply are lost and the notice says so (`isTapped`). An answer is meant for the question it was given on (`LateAnswerTarget`: record, question
-  index, message), checked inside the queue: the second of two taps is `gone`, never given to the next question.
+  index, and the message a reply names), checked inside the queue: the second of two taps is `gone`, never given to the next question.
 - **Who answered** rides INSIDE the answer (`getAnswerWithAttribution`), never as an author mark ahead of the message, which would end at the bot's own header.
 - **A request the agent works on** (`openRequestId`): once the question is in the topic it counts as a word to the requester, and while it is open the request is
   not chased (`src/requests/README.md`).
@@ -342,7 +345,8 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
 - **Ends**: the release of a conversation's ids (`/new`, `/quit`, `/quitall`, leaving the folder), a switch to another backend or conversation, and a
   boot that finds the conversation released close every open question as «not answered» and release the pins (`closeOpenQuestions`: the list is emptied
   first, so a late tap finds nothing). Esc, the idle stop, a suspend, an unexpected exit and an AUTOMATIC usage-limit move across backends
-  (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it.
+  (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it. Esc in the moment before the agent was told to go on denies a
+  Claude agent's call with words that say so (`questionInterruptedText`): nobody answered, and nobody declined.
 
 ## `autoContinueLimits.ts`
 

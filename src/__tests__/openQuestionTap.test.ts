@@ -6,7 +6,8 @@
  *   • a second tap on a one-question record while the first answer is still on its way answers nothing in the toast alone: the topic
  *     shows the first answer and no notice beside it that would read as «your answer was not sent», and the agent hears of one answer;
  *   • a tap after the record is over answers nothing in the toast too;
- *   • a tap whose button is not on the record's message answers nothing;
+ *   • a tap on a second copy of the open question (the bot died before it knew that its post had landed) answers it, and the copy closes
+ *     too; a button of a question of the call that is over answers nothing;
  *   • a tap on a question whose message id the bot never learnt (its post had an unknown outcome) makes the tapped message the question's
  *     and answers it; a button of another question of the call does not;
  *   • a button an OLDER version of the bot put there (`qa_<question>_<option>`, `reask_<option>`) and whose swap has not landed answers
@@ -39,6 +40,10 @@ let releaseDelivery: () => void = () => {};
 let isDeliveryHeld = false;
 /** Whether no session takes an answer. */
 let isDeliveryRefused = false;
+/** The message the next question of a call lands in; `null`: it cannot be posted. */
+let nextQuestionMessageId: number | null = null;
+/** The messages closed with an answer, in order. */
+let closedMessageIds: number[] = [];
 
 function getLastToast(): string | undefined {
   return harness.fakeTelegram.callbackAnswers.at(-1);
@@ -56,10 +61,10 @@ describe('a tap on a set-aside question, through the module', () => {
       prepareQuestionPost: async () => {},
       editQuestionMessageWithNote: async () => true,
       redrawQuestionMessage: async () => 'edited',
-      closeQuestionMessage: async () => true,
+      closeQuestionMessage: async (_key, messageId) => { closedMessageIds.push(messageId); return true; },
       unpinMessage: async () => {},
       pinMessage: async () => true,
-      sendQuestionMessage: async () => ({ kind: 'failed' }),
+      sendQuestionMessage: async () => (nextQuestionMessageId === null ? { kind: 'failed' } : { kind: 'sent', messageId: nextQuestionMessageId }),
       deliverLateAnswer: async (_key, text, isTapped): Promise<LatePromptOutcome> => {
         delivered.push(text);
         deliveredAsTap.push(isTapped);
@@ -85,6 +90,8 @@ describe('a tap on a set-aside question, through the module', () => {
     deliveredAsTap = [];
     isDeliveryHeld = false;
     isDeliveryRefused = false;
+    closedMessageIds = [];
+    nextQuestionMessageId = null;
     harness.replies.length = 0;
     harness.fakeTelegram.callbackAnswers.length = 0;
     await harness.state.setOpenQuestions(harness.key, [record]);
@@ -117,8 +124,34 @@ describe('a tap on a set-aside question, through the module', () => {
     assert.deepEqual(harness.replies, []);
   });
 
-  it('a tap on a message that is not the record\'s answers nothing', async () => {
-    await harness.tapButton(recordMessageId + 1, 'qs_1_0');
+  it('a tap on a second copy of the open question answers it, and both copies close with the answer', async () => {
+    const copyMessageId = recordMessageId - 1;
+
+    await harness.tapButton(copyMessageId, 'qs_1_0');
+
+    assert.equal(getLastToast(), 'Push now');
+    assert.equal(delivered.length, 1);
+    assert.deepEqual(getOpenQuestions(), [], 'the question is over');
+    assert.deepEqual([...closedMessageIds].sort(), [copyMessageId, recordMessageId]);
+  });
+
+  it('a tap on a copy of the first question of a call takes it and goes on to the next one; a later tap on that copy answers nothing', async () => {
+    const copyMessageId = recordMessageId - 1;
+    nextQuestionMessageId = recordMessageId + 1;
+    await harness.state.setOpenQuestions(harness.key, [{ ...record, questions: [question, secondQuestion], answers: [null, null] }]);
+
+    await harness.tapButton(copyMessageId, 'qs_1_0');
+    assert.deepEqual(getOpenQuestions()[0].answers, [['Push now'], null]);
+    assert.deepEqual([...closedMessageIds].sort(), [copyMessageId, recordMessageId]);
+
+    await harness.tapButton(copyMessageId, 'qs_1_1');
+    assert.equal(getLastToast(), enDict['cb.no_pending_question'], 'never given to the next question');
+    assert.deepEqual(getOpenQuestions()[0].answers, [['Push now'], null]);
+    assert.deepEqual(delivered, []);
+  });
+
+  it('a button of another record answers nothing', async () => {
+    await harness.tapButton(recordMessageId, 'qs_2_0');
 
     assert.equal(getLastToast(), enDict['cb.no_pending_question']);
     assert.deepEqual(delivered, []);

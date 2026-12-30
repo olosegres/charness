@@ -10819,7 +10819,7 @@ const { registerBotSkillsCommands, registerBotSkillsCallbacks } = createBotSkill
 
 registerBotSkillsCommands();
 
-// ── The question wait (`/question_wait`): `connectors/telegram/commands/questionWait.ts`, `utils/openQuestionPlan.ts` ──
+// ── The question wait (`/question_wait`): `connectors/telegram/commands/questionWait.ts`, `utils/questionWaitChoices.ts` ──
 const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = createQuestionWait({
   ...botCore,
   readInstanceQuestionWait,

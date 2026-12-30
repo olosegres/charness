@@ -335,8 +335,7 @@ export interface OpenQuestionRecord {
    * Short id baked into the record's button data (`qs_<id>_<option>`), unique for the topic's whole LIFETIME and never reused:
    * a keyboard whose removal failed (the message is too old, a 429) stays live, and a later question that took its id would be
    * answered by a tap on it. Made from a per-topic counter that only goes up and that closing a record, an eviction or the end
-   * of a conversation never reset (`createOpenQuestionId`); a tap is also honoured only on a message of the record
-   * (`checkIsOpenQuestionMessage`).
+   * of a conversation never reset (`createOpenQuestionId`), so the button alone tells its question, on whichever message it is.
    */
   id: string;
   /** The Telegram message that shows the question (its buttons, its pin); `null` until its post is confirmed. */
@@ -346,6 +345,11 @@ export interface OpenQuestionRecord {
    * again, and the first tap on it tells which message it is. Without the flag nobody posted it yet (the bot died on the way).
    */
   isPostUnconfirmed?: boolean;
+  /**
+   * The message is in the topic and its pin was not made yet: `notifying` — the pin is the question's one notification (the topics are
+   * muted) —, or `silent`. Saved with the message id and gone once the pin call returned, so a start after a stop in between pins it.
+   */
+  pinDue?: 'notifying' | 'silent';
   /**
    * The message the question was FIRST asked in, when a re-post put a copy at the bottom (`PendingQuestionState.originalMessageId`):
    * the copy is `messageId`, the original stays up with «asked again below». A reply to either answers the record. Absent when the

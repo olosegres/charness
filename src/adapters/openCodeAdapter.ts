@@ -6761,14 +6761,15 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * @description Re-surface a question that was still open on the server when
    * the bot lost track of it — the reattach/resume path rebuilds the session
    * with `pendingQuestion: null`, so after ANY bot restart an unanswered
-   * question would otherwise be forgotten and the topic hangs forever (the
-   * break-out that turns a user message into the ANSWER never fires, and a
-   * fresh prompt just queues behind the still-blocked turn).
+   * question would otherwise be forgotten and the topic hangs forever (nobody
+   * tells the agent to go on, and a fresh prompt just queues behind the
+   * still-blocked turn).
    *
    * `GET /question?directory=<workDir>` returns the instance's live open
    * questions; we pick the entry of this session or of a sub-agent of it, rebuild
-   * `session.pendingQuestion`, and emit `question` so the existing bot handler
-   * re-posts the option buttons and repopulates (and persists) its pending map.
+   * `session.pendingQuestion`, and emit `question`: the bot finds the open question
+   * it became (or posts it, when it never was in the topic) and tells the agent to
+   * go on (`connectors/telegram/commands/openQuestions.ts`).
    * Reply id is the entry's top-level `id` (`que_…`), resolved by the pure
    * {@link getOpenQuestionForSession} helper.
    *

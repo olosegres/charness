@@ -500,7 +500,7 @@ export function createBotSkillsSettingsReader(getFilePath: () => string, logErro
 }
 
 /**
- * @description The reader of the instance's question wait (`utils/openQuestionPlan.ts`): `questionWait`, re-read when the file
+ * @description The reader of the instance's question wait (`utils/questionWaitChoices.ts`): `questionWait`, re-read when the file
  * changes — a hand edit applies to the next question. `null` = the file does not say (the built-in default applies). An invalid file
  * reads as `null`, and `logError` gets ONE line per distinct broken state (not one per read).
  */

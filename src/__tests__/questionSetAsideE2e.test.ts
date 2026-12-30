@@ -11,6 +11,7 @@
  *   → the bot is updated while the agent stands on a question and another was asked again by the idle compaction of the older version:
  *     both become open questions in the message they have, the standing agent goes on, an old button still answers its own question; a
  *     restart after that changes nothing
+ *   → the bot is killed while Telegram has not pinned the question yet: after the start it is pinned once, with its notification
  *   → a sixth open question closes the oldest as «not answered» and releases its pin, and the agent reads that; the others keep theirs
  *
  *   → an ANSWER: a tap on the question's button, or a reply to its message, closes the message with «✅ Answer: …», releases its pin
@@ -409,6 +410,30 @@ describe('The agent never waits on its question, end to end: built charness, fak
     assertShownAsOpen(standing, recordsBefore[1], firstAskedQuestion);
     assert.equal(topic.listMessages().filter((message) => message.text.includes(getAskedQuestionText(standing))).length, 1, 'the question is not posted again');
     assert.ok(topic.listMessages().length >= messagesBefore);
+  });
+
+  it('the bot is killed between the question\'s message and its pin: the start pins it once, with the one notification, and the agent goes on', async () => {
+    const responsesBefore = getControlResponses().length;
+    const pinCallsBefore = fakeTelegram.listCalls('pinChatMessage').length;
+    fakeTelegram.holdNextCall('pinChatMessage', new Promise<void>(() => {}));
+    const question = await askQuestion('ASK-PIN');
+    await getCharness().waitFor('the pin call to be on its way', replyTimeoutMs, () => fakeTelegram.listCalls('pinChatMessage').length > pinCallsBefore);
+    await getCharness().kill();
+    await getCharness().waitFor('the pin call to be dropped with the bot', replyTimeoutMs, () => fakeTelegram.abandonedCalls.includes('pinChatMessage'));
+    const getPinEvents = () => fakeTelegram.pinEvents.filter((event) => event.messageId === question.message_id);
+    assert.deepEqual(getPinEvents(), [], 'precondition: nobody was notified of the question');
+    assert.equal(getControlResponses().length, responsesBefore, 'precondition: the agent stands on its question');
+
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    assertToldToGoOn(await waitForVerdict('the standing agent to be told', responsesBefore), question.message_id);
+    await waitForAgentGoingOn(question);
+    assert.deepEqual(getPinEvents(), [{ kind: 'pin', messageId: question.message_id, isSilent: false }], 'one pin, the one notification');
+    assert.equal(topic.listMessages().filter((message) => message.text.includes(getAskedQuestionText(question))).length, 1, 'the question is not posted again');
+
+    const record = (await waitForOpenQuestions(3))[2];
+    assertShownAsOpen(question, record, firstAskedQuestion);
+    assert.equal(await topic.tapAndAwaitAnswer(question, `qs_${record.id}_0`), fakeAskQuestion.shortOptionLabel);
+    await waitForOpenQuestions(2);
   });
 
   it('a sixth open question closes the oldest as «not answered» and releases its pin, and the agent reads that; the others keep theirs', async () => {

@@ -33,6 +33,7 @@ import { keyToString } from '../sessionKey';
 import type { OpenCodePendingQuestion } from './openCodeAdapter';
 import { classifyAgentApiError, getAuthErrorReason } from '../apiErrorRetry';
 import { readTranscriptErrorWrittenAtMs } from '../utils/transcriptErrorTime';
+import { questionInterruptedText } from '../utils/openQuestionPlan';
 import { checkIsInstalled, installTool } from '../installManager';
 import { prepareMcpFlags, cleanupMcpTempFiles } from '../mcpConfig';
 import { buildClaudeLaunchAccount, getClaudeUserSettingsDir, readClaudeSettingsAddress, readClaudeSettingsSources } from '../utils/claudeAccountSettings';
@@ -2934,11 +2935,12 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     return result;
   }
 
+  /** The questions the CLI waits on end with the turn or the process: denied in words that say nobody answered or declined ({@link questionInterruptedText}). */
   rejectQuestion(key: SessionKey): void {
     const session = this.sessions.get(keyToString(key));
     if (!session) return;
     for (const pending of getUnansweredQuestions(session)) {
-      this.replyToQuestion(session, pending, buildCanUseToolDeny('User declined to answer the question.', pending.toolUseId));
+      this.replyToQuestion(session, pending, buildCanUseToolDeny(questionInterruptedText, pending.toolUseId));
     }
   }
 

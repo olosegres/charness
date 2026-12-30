@@ -27,8 +27,10 @@ import {
   getOpenQuestionReply,
   getOpenAnswerTarget,
   getOpenQuestionAskedAgain,
+  getQuestionOverText,
   questionNotShownText,
   type LateAnswerEntry,
+  type QuestionOver,
 } from '../../../utils/openQuestionPlan';
 import { tellRetryDelayMs } from '../../../utils/questionTiming';
 import { getAnswerWithAttribution } from '../../../utils/authorMark';
@@ -100,11 +102,21 @@ export interface OpenQuestionPorts extends Pick<BotCore, 'withThreadLocale' | 'a
   retryDelayMs?: number;
 }
 
-/** Which question an answer was meant for: its index in the record and the message it was given on (tapped, or replied to). */
+/**
+ * Which question an answer was meant for: its index in the record and the message it replies to — `null` for a tapped button, whose
+ * data names the question whatever message it is on.
+ */
 export interface LateAnswerTarget {
   recordId: string;
   questionIndex: number;
-  messageId: number;
+  messageId: number | null;
+}
+
+/** What became of a question whose agent was not told to go on yet: its record, and how it ended when it did. */
+interface UntoldQuestion {
+  conversation: string;
+  recordId: string;
+  ending?: QuestionOver;
 }
 
 /** A text message of the topic as far as the answer route reads it: what it says, what it replies to, whether it is a forward. */
@@ -141,6 +153,11 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   const replyRetryTimers = new Map<string, NodeJS.Timeout>();
   /** The records whose message says the server did not confirm the «go on» reply, by conversation and record id (in memory only: a restart leaves the note, which stays true). */
   const notTakenNotes = new Set<string>();
+  /**
+   * The questions whose agent's server has not confirmed the «go on», by conversation and request: such a request is raised again, and one
+   * whose question ended meanwhile must not be asked anew. In memory only.
+   */
+  const untoldQuestions = new Map<string, UntoldQuestion>();
   /** What {@link convertSavedQuestions} turned into records and {@link showConvertedQuestions} has not drawn yet. */
   let convertedQuestions: ConvertedQuestion[] = [];
 
@@ -176,6 +193,21 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     return questionsInWork.has(keyToString(key));
   }
 
+  /** Record `recordId` is over: its request, should it be raised again, is told so. */
+  function noteUntoldQuestionOver(key: SessionKey, recordId: string, ending: QuestionOver): void {
+    const conversation = keyToString(key);
+    for (const untold of untoldQuestions.values()) {
+      if (untold.conversation === conversation && untold.recordId === recordId) untold.ending = ending;
+    }
+  }
+
+  /** How the question of a request that is raised again ended, `null` for one that is open or was never asked. An answer on its way counts. */
+  function getQuestionOver(key: SessionKey, requestId: string): QuestionOver | null {
+    const untold = untoldQuestions.get(getAttemptKey(key, requestId));
+    if (!untold) return null;
+    return untold.ending ?? (answeringRecords.has(getAttemptKey(key, untold.recordId)) ? 'answered' : null);
+  }
+
   function endQuestionWork(key: SessionKey, requestId: string): void {
     const kStr = keyToString(key);
     const inWork = questionsInWork.get(kStr);
@@ -192,7 +224,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     const inWork = questionsInWork.get(kStr) ?? new Set<string>();
     if (inWork.has(asked.requestId)) return;
     questionsInWork.set(kStr, inWork.add(asked.requestId));
-    const isAskedAgain = getOpenQuestionAskedAgain(getOpenRecords(key), asked.questions) !== null;
+    const isAskedAgain = getQuestionOver(key, asked.requestId) !== null || getOpenQuestionAskedAgain(getOpenRecords(key), asked.questions) !== null;
     const prepared = isAskedAgain ? null : prepareForQuestion(key);
     runQuestionLifecycleOp(key, () => askQuestion(key, asked, prepared)).catch((error) => {
       console.error(`[openQuestions] ${kStr}: asking the question ${asked.requestId} failed:`, error);
@@ -216,6 +248,11 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    * agent then stands on the question still, it is raised again at the start, and the record is found.
    */
   async function askQuestion(key: SessionKey, asked: OpenCodePendingQuestion, prepared: Promise<void> | null): Promise<void> {
+    const over = getQuestionOver(key, asked.requestId);
+    if (over !== null) {
+      await tellAgent(key, asked.requestId, { text: getQuestionOverText(over), answers: asked.questions.map(() => null), recordId: null });
+      return;
+    }
     const again = getOpenQuestionAskedAgain(getOpenRecords(key), asked.questions);
     if (again) {
       await (prepared ?? Promise.resolve());
@@ -255,10 +292,12 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /**
    * Put a saved question that is not in the topic there: posted, its message id saved ahead of everything else, pinned with its one
-   * notification. A record whose question is there, or may be, is handed back as it is. `null`: it could not be posted, the record is gone.
+   * notification. One the bot died on before its pin is pinned now; any other whose question is there, or may be, is handed back as it
+   * is. `null`: it could not be posted, the record is gone.
    */
   async function postUnpostedQuestion(key: SessionKey, record: OpenQuestionRecord): Promise<OpenQuestionRecord | null> {
-    if (record.messageId !== null || record.isPostUnconfirmed === true) return record;
+    if (record.messageId !== null) return pinDueQuestion(key, record);
+    if (record.isPostUnconfirmed === true) return record;
     const target = getOpenAnswerTarget(record);
     const post: QuestionPostOutcome = target ? await sendQuestionMessage(key, target.question, buildOpenQuestionKeyboard(record, target)) : { kind: 'failed' };
     if (post.kind === 'failed') {
@@ -266,12 +305,26 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       await saveRecords(key, getOpenRecords(key).filter((candidate) => candidate.id !== record.id));
       return null;
     }
-    const posted: OpenQuestionRecord = post.kind === 'sent' ? { ...record, messageId: post.messageId } : { ...record, isPostUnconfirmed: true };
+    const posted: OpenQuestionRecord = post.kind === 'sent' ? { ...record, messageId: post.messageId, pinDue: 'notifying' } : { ...record, isPostUnconfirmed: true };
     await saveUpdatedRecord(key, posted);
-    // Not through the pin of a scraped question, which would retire the pin of the question before this one.
-    if (posted.messageId !== null) await pinMessage(key, posted.messageId, { isSilent: false });
+    if (posted.messageId !== null) return pinDueQuestion(key, posted);
     if (posted.openRequestId !== undefined) await noteAskedUnderRequest(key, posted.openRequestId);
     return posted;
+  }
+
+  /**
+   * Make the pin a record still owes its question (`pinDue`), and resolve the record without it. A stop between the pin and the save
+   * makes it a second time: two notifications of a question are better than none.
+   */
+  async function pinDueQuestion(key: SessionKey, record: OpenQuestionRecord): Promise<OpenQuestionRecord> {
+    const { pinDue, ...pinned } = record;
+    if (record.messageId === null || pinDue === undefined) return record;
+    // Not through the pin of a scraped question, which would retire the pin of the question before this one.
+    await pinMessage(key, record.messageId, { isSilent: pinDue === 'silent' });
+    await saveUpdatedRecord(key, pinned);
+    // The question is in the topic now, for its requester too.
+    if (pinDue === 'notifying' && record.openRequestId !== undefined) await noteAskedUnderRequest(key, record.openRequestId);
+    return pinned;
   }
 
   function tellAgentQuestionIsNotShown(key: SessionKey, asked: OpenCodePendingQuestion, answers: (string[] | null)[]): Promise<void> {
@@ -293,6 +346,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       isSubagent: asked.isSubagent,
       closedQuestions: evicted.flatMap((closedRecord) => getOpenAnswerTarget(closedRecord)?.question ?? []),
     });
+    untoldQuestions.set(getAttemptKey(key, asked.requestId), { conversation: keyToString(key), recordId: record.id });
     await tellAgent(key, asked.requestId, { text, answers, recordId: record.id });
     await recordQuestionMessage(key, record.messageId);
   }
@@ -313,8 +367,10 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       isTold = server === 'held' && send();
       if (!isTold) {
         endQuestionWork(key, requestId);
-        if (server === 'none') console.warn(`[openQuestions] ${keyToString(key)}: the agent holds no question ${requestId} any more, there is nobody to tell`);
-        else countReplyFailure(key, requestId, told.recordId, `did not confirm that it holds the question ${requestId} (${server})`);
+        if (server === 'none') {
+          console.warn(`[openQuestions] ${keyToString(key)}: the agent holds no question ${requestId} any more, there is nobody to tell`);
+          untoldQuestions.delete(getAttemptKey(key, requestId));
+        } else countReplyFailure(key, requestId, told.recordId, `did not confirm that it holds the question ${requestId} (${server})`);
       }
     }
     if (isTold) showAgentWorking(key);
@@ -335,6 +391,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
         return;
       }
       replyFailures.delete(getAttemptKey(key, requestId));
+      untoldQuestions.delete(getAttemptKey(key, requestId));
       if (recordId !== null && notTakenNotes.delete(getAttemptKey(key, recordId))) void rewriteQuestionNote(key, recordId, null);
     };
   }
@@ -380,7 +437,10 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   async function surfaceQuestionAgain(key: SessionKey, requestId: string, recordId: string | null): Promise<void> {
     const outcome = await getThreadAdapter(key).surfaceOpenQuestion?.(key);
     if (outcome === 'readFailed') countReplyFailure(key, requestId, recordId, `could not be read to find the question ${requestId} again`);
-    else if (outcome === 'none') replyFailures.delete(getAttemptKey(key, requestId));
+    else if (outcome === 'none') {
+      replyFailures.delete(getAttemptKey(key, requestId));
+      untoldQuestions.delete(getAttemptKey(key, requestId));
+    }
   }
 
   /**
@@ -421,6 +481,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    */
   async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd): Promise<void> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
+    noteUntoldQuestionOver(key, record.id, 'closed');
     const question = getOpenAnswerTarget(record)?.question ?? record.questions[0];
     if (record.messageId === null || !question) return;
     await closeQuestionMessage(key, record.messageId, question, ending);
@@ -434,8 +495,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       return;
     }
     const { isPostUnconfirmed: _confirmed, ...kept } = record;
-    await saveUpdatedRecord(key, { ...kept, messageId: post.messageId });
-    await pinMessage(key, post.messageId, { isSilent: true });
+    const shown: OpenQuestionRecord = { ...kept, messageId: post.messageId, pinDue: 'silent' };
+    await saveUpdatedRecord(key, shown);
+    await pinDueQuestion(key, shown);
     await recordQuestionMessage(key, post.messageId);
   }
 
@@ -568,12 +630,12 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    */
   async function giveOpenAnswer(key: SessionKey, request: { target: LateAnswerTarget; answer: string[]; answeredBy?: string; isTapped: boolean; arrival?: ArrivingInputTicket }): Promise<{ outcome: LateAnswerOutcome; isAnswerShown: boolean }> {
     const { target: meant } = request;
-    const answeringKey = `${keyToString(key)}:${meant.recordId}`;
+    const answeringKey = getAttemptKey(key, meant.recordId);
     const attributed = request.answeredBy === undefined ? request.answer : getAnswerWithAttribution(request.answer, request.answeredBy);
     const step = await runQuestionLifecycleOp(key, async () => {
       const record = getOpenRecords(key).find((candidate) => candidate.id === meant.recordId);
       const open = record ? getOpenAnswerTarget(record) : null;
-      if (!record || !open || open.index !== meant.questionIndex || !checkIsOpenQuestionMessage(record, meant.messageId) || answeringRecords.has(answeringKey)) return { kind: 'gone' as const };
+      if (!record || !open || open.index !== meant.questionIndex || (meant.messageId !== null && !checkIsOpenQuestionMessage(record, meant.messageId)) || answeringRecords.has(answeringKey)) return { kind: 'gone' as const };
       const isLastOpenQuestion = record.answers.every((answer, index) => answer !== null || index === open.index);
       if (!isLastOpenQuestion) {
         if (request.arrival?.claimHandOver() === false) return { kind: 'noSession' as const };
@@ -606,6 +668,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   /** The record's last open question was answered and delivered: the record is over. Its message carries the answer, its pin goes. */
   async function finishOpenRecord(key: SessionKey, record: OpenQuestionRecord, question: OpenCodeQuestion, answer: string[]): Promise<boolean> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
+    noteUntoldQuestionOver(key, record.id, 'answered');
     await saveRecords(key, getOpenRecords(key).filter((candidate) => candidate.id !== record.id));
     if (record.messageId === null) return false;
     const isAnswerShown = await closeQuestionMessage(key, record.messageId, question, { answer: answer.join(', ') });
@@ -645,9 +708,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /**
    * @description A tap on a button of an open question (`qs_<record id>_<option index>[_<question index>]`). A topic member may answer
-   * the agent's question (the speaker gate, not the admin one). The tap must be on the message of the question that is
-   * open NOW — a button left on a message that carries a result, or on one of another record, answers nothing — and the toast is
-   * the label (the closed question carries it whole). The answer is meant for the question it was tapped on: one that is no longer
+   * the agent's question (the speaker gate, not the admin one). The button must be of the question that is open NOW — one left on a
+   * message that carries a result, or one of another record, answers nothing —, on whichever message it is: a bot that died while the
+   * question was being posted posted it again, and both copies are the question. The toast is the label (the closed question carries it whole). The answer is meant for the question it was tapped on: one that is no longer
    * the open one by the time it is taken (a double tap) is not given to the next.
    */
   async function handleOpenQuestionTap(ctx: Context, recordId: string, optionIndex: number, questionIndex: number): Promise<void> {
@@ -661,7 +724,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     if (record?.messageId === null && tappedMessageId !== null) {
       record = await runQuestionLifecycleOp(key, () => adoptTappedMessage(key, findRecord(), tappedMessageId, questionIndex));
     }
-    await answerOpenQuestionTap(ctx, speaker, record, optionIndex);
+    // A button of an older version carries no question index: the message it is on tells which question it is.
+    const isOpenQuestion = record !== undefined && (record.messageId === tappedMessageId || getOpenAnswerTarget(record)?.index === questionIndex);
+    await answerOpenQuestionTap(ctx, speaker, isOpenQuestion ? record : undefined, optionIndex);
   }
 
   /** The tapped message carries the record's button: it is the message of the question whose post was never confirmed. */
@@ -674,8 +739,8 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   }
 
   /**
-   * @description The tap of an authorised `speaker` on option `optionIndex` of `record` (`undefined`: no such record any more),
-   * answered with the toast and the late answer — the part of a `qs_` tap that comes after the record is found.
+   * @description The tap of an authorised `speaker` on option `optionIndex` of `record` (`undefined`: its button is of no open question),
+   * answered with the toast and the late answer — the part of a tap that comes after the record is found.
    */
   async function answerOpenQuestionTap(ctx: Context, speaker: TopicSpeaker, record: OpenQuestionRecord | undefined, optionIndex: number): Promise<void> {
     const { key } = speaker;
@@ -684,20 +749,23 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     const tappedMessageId = getCallbackMessageId(ctx);
     // A second tap made while the first answer of the record's last question is still on its way answers nothing — in the toast alone:
     // the topic shows the first answer, and a notice beside it would read as «your answer was not sent».
-    const isLastAnswerOnItsWay = answeringRecords.has(`${keyToString(key)}:${recordId}`);
-    if (!record || !open || tappedMessageId === null || record.messageId !== tappedMessageId || isLastAnswerOnItsWay) { await ctx.answerCbQuery(t('cb.no_pending_question')); return; }
+    const isLastAnswerOnItsWay = answeringRecords.has(getAttemptKey(key, recordId));
+    if (!record || !open || tappedMessageId === null || isLastAnswerOnItsWay) { await ctx.answerCbQuery(t('cb.no_pending_question')); return; }
     const label = open.question.options[optionIndex]?.label;
     if (!label) { await ctx.answerCbQuery(t('cb.invalid_option')); return; }
     const isLabelCut = await answerCallbackWithFittedText(ctx, label);
     const { outcome, isAnswerShown } = await giveOpenAnswer(key, {
-      target: { recordId, questionIndex: open.index, messageId: tappedMessageId },
+      target: { recordId, questionIndex: open.index, messageId: null },
       answer: [label],
       answeredBy: getAnsweringMember(ctx.from, speaker.role),
       isTapped: true,
     });
+    const isCopyTapped = record.messageId !== tappedMessageId && (outcome === 'answered' || outcome === 'collected');
+    const isShownOnCopy = isCopyTapped && await closeQuestionMessage(key, tappedMessageId, open.question, { answer: label });
+    if (isCopyTapped) await unpinMessage(key, tappedMessageId);
     if (outcome === 'gone' || outcome === 'notPosted') await tellAnswerNotTaken(key, outcome);
     // The closed question carries the whole label; one that could not be edited does not, and a toast cut it.
-    else if (outcome === 'answered' && !isAnswerShown && isLabelCut) await replyToThread(key, label);
+    else if (outcome === 'answered' && !isAnswerShown && !isShownOnCopy && isLabelCut) await replyToThread(key, label);
   }
 
   /**
@@ -766,6 +834,8 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       if (records.length === 0) return;
       await saveRecords(key, []);
       for (const record of records) await closeOpenRecord(key, record, 'unanswered');
+      // The turns that asked them are over too.
+      for (const [attemptKey, untold] of untoldQuestions) if (untold.conversation === keyToString(key)) untoldQuestions.delete(attemptKey);
     });
   }
 
