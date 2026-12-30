@@ -22,6 +22,7 @@ import { dataDirFs } from '../dataDirFs';
 import { openCodeServerCredentialFileName } from '../installManager';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
+import { getOpenCodeV2ActivationPath } from '../openCodeV2/selectOpenCodeVersion';
 import { writeFileAtomic } from '../state';
 import { createEmptyTodoTopicFile, getTodosDir, TodoStore } from '../todos/store';
 import { removeClaudeProfileApiKey, resolveClaudeProfileApiKeyFile, resolveClaudeProfilesRoot, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
@@ -90,6 +91,10 @@ describe('the copy a killed bot left is gone after the next start', () => {
     // The two below are written while a server is started: the same save, without the server.
     { what: 'of the password of an OpenCode account\'s server', target: path.join(openCodeAccountDir, '.server'), script: saveServerPassword },
     { what: 'of the password of the OpenCode 2 server', target: getOpenCodeV2Store(dataDir).passwordFile, script: saveServerPassword },
+    // The same save, of the files a move between the OpenCode versions writes.
+    { what: 'of the name of an account in a store', target: path.join(getOpenCodeV2Store(dataDir, 'work').data, 'label'), script: saveServerPassword },
+    { what: 'of the provider of an account in a store', target: path.join(getOpenCodeV2Store(dataDir, 'work').data, 'provider'), script: saveServerPassword },
+    { what: 'of the file that says OpenCode 2 runs', target: getOpenCodeV2ActivationPath(dataDir), script: saveServerPassword },
   ]) {
     it(what, () => {
       fs.mkdirSync(path.dirname(target), { recursive: true });

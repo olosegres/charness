@@ -21,12 +21,14 @@ interface FolderToClear {
 const topicTempFileNameRe = /\.[0-9a-f]+\.tmp$/;
 
 /**
- * The folders with a file per topic: add a new one here. Not `todos/inbox`, which every start empties, nor `files/`, swept by age. In the
- * data dir itself, where a person may keep files too, only the bot's own names: its state and the OpenCode server's credential and process note.
+ * The folders with a file per topic, and `opencode2` with its activation file: add a new one here. Not `todos/inbox`, which every
+ * start empties, nor `files/`, swept by age. In the data dir itself, where a person may keep files too, only the bot's own names: its
+ * state and the OpenCode server's credential and process note.
  */
 const foldersToClear: readonly FolderToClear[] = [
   ...['shown-answers', 'todos', 'opencode2/prompts', 'opencode2/compactions', 'jira-context'].map((folder) => ({ folder, tempFileNameRe: topicTempFileNameRe })),
   { folder: '', tempFileNameRe: /^\.(?:state\.json\.tmp-\d+-\d+-[a-z0-9]*|opencode-server-(?:credential|process)\.tmp-\d+)$/ },
+  { folder: 'opencode2', tempFileNameRe: /^ACTIVE\.json\.\d+\.tmp$/ },
 ];
 
 /**
@@ -43,7 +45,13 @@ const accountFoldersToClear: readonly { parent: string; folders: readonly Folder
       { folder: 'opencode', tempFileNameRe: /^auth\.json\.\d+\.tmp$/ },
     ],
   },
-  { parent: 'opencode2/stores', folders: [{ folder: '', tempFileNameRe: /^server(?:-password|\.json)\.\d+\.tmp$/ }] },
+  {
+    parent: 'opencode2/stores',
+    folders: [
+      { folder: '', tempFileNameRe: /^server(?:-password|\.json)\.\d+\.tmp$/ },
+      { folder: 'data', tempFileNameRe: /^(?:label|provider)\.\d+\.tmp$/ },
+    ],
+  },
 ];
 
 /** @name PlacesOutsideDataDir @description Where the bot saves files of its own outside the data dir. */

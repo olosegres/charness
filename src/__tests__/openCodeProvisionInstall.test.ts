@@ -1,0 +1,268 @@
+/**
+ * @description The download of the pinned OpenCode 2 binary (`opencodeProvision/`): what it installs, and that a download that
+ * broke off, a wrong hash, a wrong `--version`, a full disk or a cancel leaves nothing at the binary's place and a new try works.
+ * A loopback HTTP server serves the archive; the binary in it is a shell script.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+
+import { after, afterEach, before, describe, test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { Writable } from 'node:stream';
+import { getProcessLibc, pickAsset, releaseSumsVersion, type OpenCodeAsset } from '../opencodeProvision/releaseAssets';
+import { installOpenCodeBinary, OpenCodeInstallError, type InstallOpenCodeBinaryInput, type OpenCodeInstallFailure } from '../opencodeProvision/installBinary';
+import { getOpenCodeV2BinaryPath } from '../openCodeV2/openCodeV2Server';
+import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-provision-'));
+const seenEnvFile = path.join(root, 'seen-env');
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+/** An archive as the release makes it: the single member `opencode`. */
+function packArchive(binary: string): Buffer {
+  const folder = fs.mkdtempSync(path.join(root, 'pack-'));
+  fs.writeFileSync(path.join(folder, 'opencode'), binary, { mode: 0o755 });
+  execFileSync('tar', ['-czf', path.join(folder, 'archive.tar.gz'), '-C', folder, 'opencode']);
+  return fs.readFileSync(path.join(folder, 'archive.tar.gz'));
+}
+
+/** A binary that prints `version` and records the environment it was asked in. */
+function getFakeBinary(version: string): string {
+  return `#!/bin/sh\nenv > '${seenEnvFile}'\necho "opencode v${version}"\n`;
+}
+
+const goodArchive = packArchive(getFakeBinary(pinnedOpenCodeV2Version));
+
+type Route = (response: http.ServerResponse) => void;
+
+const serve = (body: Buffer): Route => (response) => {
+  response.writeHead(200, { 'content-length': body.length });
+  response.end(body);
+};
+
+let server: http.Server;
+let serverUrl = '';
+let routes: Record<string, Route> = {};
+let requested: string[] = [];
+
+before(async () => {
+  server = http.createServer((request, response) => {
+    requested.push(request.url ?? '');
+    const route = routes[request.url ?? ''];
+    if (route) route(response);
+    else response.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  serverUrl = `http://127.0.0.1:${address.port}`;
+});
+
+afterEach(() => {
+  routes = {};
+  requested = [];
+  server.closeAllConnections();
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+function createDataDirectory(): string {
+  return fs.mkdtempSync(path.join(root, 'data-'));
+}
+
+function getAsset(route: Route, expected: Buffer = goodArchive): OpenCodeAsset {
+  routes['/archive'] = route;
+  return { fileName: 'opencode-linux-test.tar.gz', url: `${serverUrl}/archive`, sha256: createHash('sha256').update(expected).digest('hex') };
+}
+
+/** Fails with `kind`, leaves no binary and no staging, and the next try installs. */
+async function assertFailsAndRecovers(kind: OpenCodeInstallFailure, input: Omit<InstallOpenCodeBinaryInput, 'dataDirectory'>): Promise<void> {
+  const dataDirectory = createDataDirectory();
+  await assert.rejects(installOpenCodeBinary({ dataDirectory, ...input }), (error: unknown) => {
+    assert.ok(error instanceof OpenCodeInstallError, `${error}`);
+    assert.equal(error.kind, kind, error.message);
+    return true;
+  });
+  assert.equal(fs.existsSync(getOpenCodeV2BinaryPath(dataDirectory)), false);
+  assert.equal(fs.existsSync(path.join(dataDirectory, 'tools', '.staging')), false);
+
+  server.closeAllConnections();
+  const binary = await installOpenCodeBinary({ dataDirectory, asset: getAsset(serve(goodArchive)) });
+  assert.equal(fs.readFileSync(binary, 'utf8'), getFakeBinary(pinnedOpenCodeV2Version));
+}
+
+/** Half of the archive, then `then`. */
+function serveHalf(then: (response: http.ServerResponse) => void): Route {
+  return (response) => {
+    response.writeHead(200, { 'content-length': goodArchive.length });
+    response.write(goodArchive.subarray(0, goodArchive.length / 2), () => then(response));
+  };
+}
+
+describe('the archive of this system', () => {
+  test('Linux with glibc on x64 and arm64 has one, of the pinned release', () => {
+    assert.equal(releaseSumsVersion, pinnedOpenCodeV2Version);
+    for (const arch of ['x64', 'arm64']) {
+      const asset = pickAsset('linux', arch, 'glibc');
+      assert.equal(asset?.fileName, `opencode-linux-${arch}.tar.gz`);
+      assert.equal(asset.url, `https://github.com/anomalyco/opencode/releases/download/v${pinnedOpenCodeV2Version}/${asset.fileName}`);
+      assert.match(asset.sha256, /^[0-9a-f]{64}$/);
+    }
+  });
+
+  test('every other system has none', () => {
+    assert.equal(pickAsset('linux', 'x64', 'other'), null);
+    assert.equal(pickAsset('linux', 'arm', 'glibc'), null);
+    assert.equal(pickAsset('darwin', 'arm64', 'other'), null);
+    assert.equal(pickAsset('win32', 'x64', 'other'), null);
+  });
+
+  // Before every other question about the libc: the answer is kept once read.
+  test('the report is asked without its name lookups, and the setting is put back', (context) => {
+    const former = process.report.excludeNetwork;
+    // The real report, so that the answer kept from here on is this system's own.
+    const realReport = process.report.getReport();
+    assert.ok('header' in realReport);
+    const libc = 'glibcVersionRuntime' in Object(realReport.header) ? 'glibc' : 'other';
+    const seen: boolean[] = [];
+    context.mock.method(process.report, 'getReport', () => {
+      seen.push(process.report.excludeNetwork);
+      if (seen.length === 1) throw new Error('no report');
+      return realReport;
+    });
+    assert.throws(() => getProcessLibc(), /no report/);
+    assert.equal(process.report.excludeNetwork, former);
+    assert.equal(getProcessLibc(), libc);
+    assert.equal(getProcessLibc(), libc);
+    assert.deepEqual(seen, [true, true]);
+    assert.equal(process.report.excludeNetwork, former);
+  });
+});
+
+describe('installing the binary', () => {
+  test('it lands where the server looks for it, runnable, with nothing left in staging; a second call downloads nothing', async () => {
+    const dataDirectory = createDataDirectory();
+    const asset = getAsset(serve(goodArchive));
+    const binary = await installOpenCodeBinary({ dataDirectory, asset });
+    assert.equal(binary, getOpenCodeV2BinaryPath(dataDirectory));
+    assert.equal(execFileSync(binary, ['--version'], { encoding: 'utf8' }), `opencode v${pinnedOpenCodeV2Version}\n`);
+    assert.equal(fs.existsSync(path.join(dataDirectory, 'tools', '.staging')), false);
+    assert.equal(await installOpenCodeBinary({ dataDirectory, asset }), binary);
+    assert.equal(requested.length, 1);
+  });
+
+  test('a file that cannot be opened is a disk failure, and the answer does not stay open', async () => {
+    let answerClosed: Promise<boolean> | undefined;
+    const half = serveHalf(() => {});
+    const asset = getAsset((response) => {
+      answerClosed = new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(false), 2000);
+        response.once('close', () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+      half(response);
+    });
+    const createWriteStream = () => {
+      throw new Error('refused');
+    };
+    await assert.rejects(installOpenCodeBinary({ dataDirectory: createDataDirectory(), asset, createWriteStream }), { kind: 'disk' });
+    assert.equal(await answerClosed, true);
+  });
+
+  test('a redirect is followed, as the release host answers', async () => {
+    routes['/moved'] = serve(goodArchive);
+    const asset = getAsset((response) => response.writeHead(302, { location: '/moved' }).end());
+    await installOpenCodeBinary({ dataDirectory: createDataDirectory(), asset });
+    assert.deepEqual(requested, ['/archive', '/moved']);
+  });
+
+  test('its --version is asked in folders of its own, with no OpenCode variable of the bot', async () => {
+    const dataDirectory = createDataDirectory();
+    process.env.OPENCODE_DB = '/made/up/opencode.db';
+    try {
+      await installOpenCodeBinary({ dataDirectory, asset: getAsset(serve(goodArchive)) });
+    } finally {
+      delete process.env.OPENCODE_DB;
+    }
+    const seen = fs.readFileSync(seenEnvFile, 'utf8').split('\n');
+    const staging = path.join(dataDirectory, 'tools', '.staging');
+    for (const name of ['HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'TMPDIR']) {
+      assert.ok(seen.find((line) => line.startsWith(`${name}=`))?.startsWith(`${name}=${staging}${path.sep}`), name);
+    }
+    assert.deepEqual(seen.filter((line) => line.startsWith('OPENCODE_')), []);
+  });
+
+  test('what a killed run left in staging is thrown away', async () => {
+    const dataDirectory = createDataDirectory();
+    const staging = path.join(dataDirectory, 'tools', '.staging');
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(staging, 'opencode'), 'half a binary');
+    const binary = await installOpenCodeBinary({ dataDirectory, asset: getAsset(serve(goodArchive)) });
+    assert.equal(fs.readFileSync(binary, 'utf8'), getFakeBinary(pinnedOpenCodeV2Version));
+    assert.equal(fs.existsSync(staging), false);
+  });
+
+  test('a download that breaks off', async () => {
+    await assertFailsAndRecovers('download', { asset: getAsset(serveHalf((response) => response.destroy())) });
+  });
+
+  test('an answer that is not the file', async () => {
+    await assertFailsAndRecovers('download', { asset: getAsset((response) => response.writeHead(503).end()) });
+  });
+
+  test('a host that answers nothing within the connect limit', async () => {
+    await assertFailsAndRecovers('download', { asset: getAsset(() => {}), connectTimeoutMs: 100 });
+  });
+
+  test('a download still running at the total limit', async () => {
+    await assertFailsAndRecovers('download', { asset: getAsset(serveHalf(() => {})), totalTimeoutMs: 200 });
+  });
+
+  test('a wrong hash', async () => {
+    await assertFailsAndRecovers('checksum', { asset: getAsset(serve(goodArchive), Buffer.from('another file')) });
+  });
+
+  test('an archive that cannot be unpacked', async () => {
+    const garbage = Buffer.from('not an archive');
+    await assertFailsAndRecovers('unpack', { asset: getAsset(serve(garbage), garbage) });
+  });
+
+  test('a binary of another version', async () => {
+    const other = packArchive(getFakeBinary('2.0.0'));
+    await assertFailsAndRecovers('version', { asset: getAsset(serve(other), other) });
+  });
+
+  test('a binary that does not run here', async () => {
+    const broken = packArchive('#!/bin/sh\nexit 1\n');
+    await assertFailsAndRecovers('version', { asset: getAsset(serve(broken), broken) });
+  });
+
+  test('no space left on the disk', async () => {
+    const createWriteStream = () => new Writable({
+      write: (_chunk, _encoding, callback) => callback(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })),
+    });
+    await assertFailsAndRecovers('disk', { asset: getAsset(serve(goodArchive)), createWriteStream });
+  });
+
+  test('a cancel in the middle of the download', async () => {
+    const cancel = new AbortController();
+    const asset = getAsset(serveHalf(() => setTimeout(() => cancel.abort(), 20)));
+    await assertFailsAndRecovers('cancelled', { asset, signal: cancel.signal });
+  });
+
+  test('a cancel before the start asks for nothing', async () => {
+    const dataDirectory = createDataDirectory();
+    await assert.rejects(installOpenCodeBinary({ dataDirectory, asset: getAsset(serve(goodArchive)), signal: AbortSignal.abort() }), { kind: 'cancelled' });
+    assert.deepEqual(requested, []);
+  });
+});

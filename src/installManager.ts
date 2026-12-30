@@ -359,6 +359,7 @@ const defaultOpenCodeUsername = 'opencode';
 export const openCodeServerCredentialFileName = '.opencode-server-credential';
 /** 32 random bytes: 43 characters of base64url, which never contains the `:` Basic auth splits on. */
 const openCodeServerPasswordByteCount = 32;
+const generatedOpenCodeServerPasswordRe = /^[\w-]{43}$/;
 
 interface OpenCodeServerCredential {
   /** The origin of the server the password belongs to: a credential is never sent to another endpoint. */
@@ -879,6 +880,74 @@ function clearOwnedOpenCodeProcessOwnership(processOwnership: OpenCodeProcessOwn
   clearPersistedOpenCodeProcessOwnership(processOwnership);
 }
 
+/** How long a server may take to go after each of SIGTERM and SIGKILL, and how often it is looked for meanwhile. */
+const ownServerStopGraceMs = 10_000;
+const ownServerStopPollMs = 100;
+
+/** The OpenCode 1 server at `OPENCODE_URL`, as far as the bot may stop it. */
+export interface OpenCodeServerProof {
+  own: ExternalProcessIdentity | null;
+  /** Something holds the address and is not proven the bot's: it is never stopped. */
+  unprovenEndpoint: string | null;
+}
+
+/**
+ * @description Is the server at `OPENCODE_URL` one the bot started? Proof is this process's own handle or a saved record of a
+ * start (both lead a process group of their own; a record of an ADOPTED server does not, and proves nothing), or the bot's own
+ * random password: the server refuses a call without it and takes the saved one. With `OPENCODE_PASSWORD` set that last proof
+ * is void, since the operator's own servers would take it too. For the move between OpenCode versions, which stops the servers
+ * of the version it leaves.
+ */
+export async function findOwnOpenCodeServer(): Promise<OpenCodeServerProof> {
+  assertMayManageOpenCodeServer();
+  const address = process.env.OPENCODE_URL || defaultOpenCodeUrl;
+  // A bot on OpenCode 2 may carry any value here, nothing validates it: one that is no address names no server.
+  if (!URL.canParse(address)) return { own: null, unprovenEndpoint: null };
+  const serverUrl = new URL(address);
+  if (!loopbackHostnames.has(serverUrl.hostname)) return { own: null, unprovenEndpoint: null };
+  const started = findStartedOpenCodeServer(serverUrl.origin);
+  if (started) return { own: { pid: started.pid, startToken: started.startToken }, unprovenEndpoint: null };
+  const health = await getOpenCodeServerHealth();
+  // Only a refused connection says that nothing is there: a slow or failing server may be the bot's, and is named.
+  if (health.outcome === 'unreachable') return { own: null, unprovenEndpoint: null };
+  const listener = health.healthy ? await findListenerOfGeneratedPassword(serverUrl) : null;
+  return listener === null ? { own: null, unprovenEndpoint: serverUrl.origin } : { own: listener, unprovenEndpoint: null };
+}
+
+function findStartedOpenCodeServer(endpoint: string): ExternalProcessIdentity | null {
+  const records = [ownedOpenCodeProcess, getPersistedOpenCodeProcessOwnership(endpoint)];
+  return records.find((record) =>
+    record !== null && record.endpoint === endpoint && record.signalProcessGroup && checkIsProcessIdentityCurrent(record)) ?? null;
+}
+
+/** For a server that has answered the health check. */
+async function findListenerOfGeneratedPassword(serverUrl: URL): Promise<ExternalProcessIdentity | null> {
+  if (process.env.OPENCODE_PASSWORD) return null;
+  const saved = readOpenCodeServerCredential();
+  if (saved?.endpoint !== serverUrl.origin || saved.username !== defaultOpenCodeUsername || !generatedOpenCodeServerPasswordRe.test(saved.password)) return null;
+  if ((await readOpenCodeServerExposure({ timeoutRetries: openCodeHealthTimeoutRetries })) !== 'protected') return null;
+  const pid = getPidListeningOnEndpoint(serverUrl.hostname, getOpenCodePort(serverUrl));
+  return pid === null ? null : getProcessIdentity(pid);
+}
+
+/**
+ * @description Stop a server process that is proven the bot's ({@link findOwnOpenCodeServer}, a server record): its group, or
+ * the process alone when it leads none (a server found by its port may be a launcher's child). Throws when it outlives
+ * SIGKILL; one already gone, or whose pid another process has now, is left alone.
+ */
+export async function stopOwnOpenCodeProcess(server: ExternalProcessIdentity, stopGraceMs = ownServerStopGraceMs): Promise<void> {
+  // A group signal to pid 1 reaches every process of the user; no record of a server says that.
+  if (server.pid <= 1) return;
+  if (openCodeProcess?.pid === server.pid) intentionallyStoppedProcesses.add(openCodeProcess);
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    if (!checkIsProcessIdentityCurrent(server)) return;
+    if (!signalExternallyHostedProcess(server, signal)) signalProcessIdentity(server, signal, false);
+    const deadline = Date.now() + stopGraceMs;
+    while (Date.now() < deadline && checkIsProcessIdentityCurrent(server)) await sleep(ownServerStopPollMs);
+  }
+  if (checkIsProcessIdentityCurrent(server)) throw new Error(`OpenCode server process ${server.pid} did not stop`);
+}
+
 function runOpenCodeServerLifecycle(operation: () => Promise<void>): Promise<void> {
   const currentOperation = openCodeServerLifecycleTail.then(operation, operation);
   openCodeServerLifecycleTail = currentOperation.catch(() => undefined);
@@ -1168,16 +1237,21 @@ export async function readOpenCodeServerLaunch(): Promise<OpenCodeServerLaunchRe
  */
 export type OpenCodeServerExposure = 'none' | 'protected' | 'openStoppable' | 'openUnstoppable';
 
-/** @description {@link OpenCodeServerExposure} of the server at `OPENCODE_URL`. */
-export async function readOpenCodeServerExposure(): Promise<OpenCodeServerExposure> {
+/**
+ * @description {@link OpenCodeServerExposure} of the server at `OPENCODE_URL`. `timeoutRetries`: how often a silent server is
+ * asked again before it counts as `none`.
+ */
+export async function readOpenCodeServerExposure({ timeoutRetries = 0 }: { timeoutRetries?: number } = {}): Promise<OpenCodeServerExposure> {
   const url = process.env.OPENCODE_URL || defaultOpenCodeUrl;
-  let status: number;
-  try {
-    const response = await fetch(`${url}/global/health`, { signal: AbortSignal.timeout(openCodeHealthAttemptTimeoutMs) });
-    await response.body?.cancel();
-    status = response.status;
-  } catch {
-    return 'none';
+  let status: number | null = null;
+  for (let attempt = 0; status === null; attempt++) {
+    try {
+      const response = await fetch(`${url}/global/health`, { signal: AbortSignal.timeout(openCodeHealthAttemptTimeoutMs) });
+      await response.body?.cancel();
+      status = response.status;
+    } catch (error) {
+      if (!(error instanceof Error && error.name === 'TimeoutError') || attempt >= timeoutRetries) return 'none';
+    }
   }
   if (status === unauthorizedStatus) return 'protected';
   if (status !== okStatus) return 'none';

@@ -20,7 +20,7 @@ import {
   type SttOwnerContext,
 } from '../stt/sttSidecarOwner';
 import { migrateLegacyNamesUnderLock } from '../legacyMigration';
-import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
+import { checkIsOpenCodeV2ActivationUnreadableOf, getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import {
   claimDataDirForHotWorker,
   instanceLockFileName,
@@ -167,8 +167,7 @@ export async function runHot(): Promise<void> {
   // OpenCode serves Telegram topics only; an instance without Telegram must not
   // start — or, finding a stale server on the port, stop — any OpenCode server.
   const connectors = parseConnectors(process.env.CONNECTORS);
-  // An instance moved to OpenCode 2 starts no OpenCode 1 server.
-  if (connectors.ok && connectors.connectors.includes('telegram') && !getOpenCodeV2Activation()) await prepareHotOpenCodeServer();
+  if (connectors.ok && connectors.connectors.includes('telegram') && checkShouldPreStartOpenCode(resolveOwnDataDirectory())) await prepareHotOpenCodeServer();
 
   // The data dir the worker will use, resolved again after the migration above. No other instance holds it (checked above), so
   // the lock its worker takes there is this supervisor's own: it may still tidy up the instance's files (the speech sidecar it
@@ -416,6 +415,14 @@ export function getHotDataDirRefusal(dataDirectory: string, holder: InstanceLock
     (holder.isOnThisHost ? '' : ` If it is already gone, remove ${instanceLockFileName} and start again.`) +
     '\n'
   );
+}
+
+/**
+ * @description An instance moved to OpenCode 2 starts no OpenCode 1 server; nor does one whose `ACTIVE.json` cannot be read,
+ * where which version runs is not known.
+ */
+export function checkShouldPreStartOpenCode(dataDirectory: string): boolean {
+  return getOpenCodeV2ActivationOf(dataDirectory) === null && !checkIsOpenCodeV2ActivationUnreadableOf(dataDirectory);
 }
 
 /**

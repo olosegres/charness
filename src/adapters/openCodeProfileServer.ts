@@ -29,9 +29,11 @@ const probeIntervalMs = 250;
 const healthTimeoutMs = 1_000;
 const processCheckIntervalMs = 2_000;
 const username = 'opencode';
+/** The record of a named login's server, in its data home. */
+export const profileServerRecordFileName = '.server';
 const execFileAsync = promisify(execFile);
 
-interface ProfileServerRecord extends ExternalProcessIdentity {
+export interface ProfileServerRecord extends ExternalProcessIdentity {
   port: number;
   password: string;
   /**
@@ -58,7 +60,8 @@ function readCurrentConfigDir(env: NodeJS.ProcessEnv): string {
   return env[openCodeConfigDirEnvName] ?? '';
 }
 
-function readServerRecord(file: string): ProfileServerRecord | null {
+/** @description The server a named login's `.server` record names (only the bot writes one); `null` when there is none. */
+export function readProfileServerRecord(file: string): ProfileServerRecord | null {
   try {
     const record: Partial<ProfileServerRecord> = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!record || typeof record.pid !== 'number' || !Number.isSafeInteger(record.pid) || record.pid <= 1 ||
@@ -93,7 +96,7 @@ async function killServerProcess(record: ProfileServerRecord): Promise<void> {
  * (`replaceMislaunchedServer`). One on an older OpenCode is never adopted: it is replaced at once, as the shared server is.
  */
 export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: () => void, onStaleAdopted: () => void = () => {}) {
-  const recordFile = path.join(profile.dataHome, '.server');
+  const recordFile = path.join(profile.dataHome, profileServerRecordFileName);
   let running: ProfileServerRecord | null = null;
   let startup: Promise<void> | null = null;
   let isStopped = false;
@@ -101,7 +104,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
   let staleness: AdoptedProfileServerStaleness = null;
 
   async function start(): Promise<void> {
-    const existing = readServerRecord(recordFile);
+    const existing = readProfileServerRecord(recordFile);
     if (existing && checkIsProcessIdentityCurrent(existing)) {
       const runningVersion = await waitForHealth(existing);
       const found = getProfileServerStaleness({
@@ -197,7 +200,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
     isStopped = true;
     clearInterval(crashWatch);
     if (startup) await startup.catch(() => undefined);
-    const record = running ?? readServerRecord(recordFile);
+    const record = running ?? readProfileServerRecord(recordFile);
     running = null;
     if (record) await killServerProcess(record);
     dataDirFs.rmSync(recordFile, { force: true });
