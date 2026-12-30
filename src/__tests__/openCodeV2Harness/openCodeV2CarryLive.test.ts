@@ -89,7 +89,7 @@ describe('accounts and keys carried to OpenCode 2, on the real binary', { skip: 
     const environment = { PATH: process.env.PATH, HOME: home, OPENAI_API_KEY: environmentKey };
     const signInFirst = listOpenCodeSignInFirstProviders();
     writeOpenCodeV2Activation(dataDirectory, { switchId: 'live-switch', signInFirst });
-    carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] });
+    carryOpenCodeAccounts(dataDirectory);
     installBotServerBinary(dataDirectory, binary.binaryPath);
     for (const storeName of storeNames) {
       const withheldProviders = storeName === defaultOpenCodeV2StoreName ? signInFirst : ['openai'];

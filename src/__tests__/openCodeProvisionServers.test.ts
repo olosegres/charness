@@ -341,58 +341,38 @@ describe('stopping a server', () => {
   });
 });
 
-describe('the trial start of the other version', () => {
-  test('of OpenCode 1: the server is the bot\'s by its handle, even with OPENCODE_PASSWORD set, and can be stopped', async () => {
-    process.env.OPENCODE_BIN = fakeOpenCode;
-    process.env.OPENCODE_PASSWORD = 'chosen-by-a-person';
-    process.env.OPENCODE_URL = `http://127.0.0.1:${await reserveLoopbackPort()}`;
-    const server = await startTrialServer({ dataDirectory, version: 1, signInFirst: [] });
+describe('the trial start of OpenCode 2', () => {
+  let fake: FakeOpenCodeV2Server;
+  const binary = getOpenCodeV2BinaryPath(dataDirectory);
+  const writeBinary = (lines: readonly string[]) => {
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(binary, ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 });
+  };
+
+  after(async () => {
+    await fake?.close();
+    fs.rmSync(path.join(dataDirectory, 'tools'), { recursive: true, force: true });
+  });
+
+  test('leaves it running for the next start, which finds the same one', async () => {
+    fake = await startFakeOpenCodeV2Server({ password: 'upstream', models: [] });
+    const tsxLoader = require.resolve('tsx');
+    writeBinary([
+      `export ${fakeServeUpstreamEnvName}='${fake.url}'`,
+      `export ${fakeServeUpstreamPasswordEnvName}='upstream'`,
+      `exec '${process.execPath}' --import '${pathToFileURL(tsxLoader).href}' '${path.join(__dirname, 'openCodeE2e', 'fakeOpenCodeV2Serve.ts')}' "$@"`,
+    ]);
+    const server = await startTrialServer({ dataDirectory, signInFirst: ['openai'] });
     assert.ok(server);
     started.push(server);
     assert.equal(checkIsProcessIdentityCurrent(server), true);
-    assert.deepEqual((await stopLeftoverServers(dataDirectory, 2)).stopped, [server]);
+    assert.deepEqual(await listOwnServers(dataDirectory, 2), { own: [server], unprovenEndpoint: null, unreadRecords: [] });
+    assert.deepEqual(await startTrialServer({ dataDirectory, signInFirst: ['openai'] }), server);
   });
 
-  test('of OpenCode 1 on a port that another program holds rejects', async () => {
-    process.env.OPENCODE_BIN = fakeOpenCode;
-    const other = await startDefaultServer({ OPENCODE_SERVER_PASSWORD: 'another' });
-    await assert.rejects(startTrialServer({ dataDirectory, version: 1, signInFirst: [] }), /port/);
-    assert.equal(checkIsProcessIdentityCurrent(other), true);
-  });
-
-  describe('of OpenCode 2', () => {
-    let fake: FakeOpenCodeV2Server;
-    const binary = getOpenCodeV2BinaryPath(dataDirectory);
-    const writeBinary = (lines: readonly string[]) => {
-      fs.mkdirSync(path.dirname(binary), { recursive: true });
-      fs.writeFileSync(binary, ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 });
-    };
-
-    after(async () => {
-      await fake?.close();
-      fs.rmSync(path.join(dataDirectory, 'tools'), { recursive: true, force: true });
-    });
-
-    test('leaves it running for the next start, which finds the same one', async () => {
-      fake = await startFakeOpenCodeV2Server({ password: 'upstream', models: [] });
-      const tsxLoader = require.resolve('tsx');
-      writeBinary([
-        `export ${fakeServeUpstreamEnvName}='${fake.url}'`,
-        `export ${fakeServeUpstreamPasswordEnvName}='upstream'`,
-        `exec '${process.execPath}' --import '${pathToFileURL(tsxLoader).href}' '${path.join(__dirname, 'openCodeE2e', 'fakeOpenCodeV2Serve.ts')}' "$@"`,
-      ]);
-      const server = await startTrialServer({ dataDirectory, version: 2, signInFirst: ['openai'] });
-      assert.ok(server);
-      started.push(server);
-      assert.equal(checkIsProcessIdentityCurrent(server), true);
-      assert.deepEqual(await listOwnServers(dataDirectory, 2), { own: [server], unprovenEndpoint: null, unreadRecords: [] });
-      assert.deepEqual(await startTrialServer({ dataDirectory, version: 2, signInFirst: ['openai'] }), server);
-    });
-
-    test('that does not start rejects, with nothing left running', async () => {
-      writeBinary(['exit 1']);
-      await assert.rejects(startTrialServer({ dataDirectory, version: 2, signInFirst: [] }));
-      assert.deepEqual((await listOwnServers(dataDirectory, 2)).own, []);
-    });
+  test('that does not start rejects, with nothing left running', async () => {
+    writeBinary(['exit 1']);
+    await assert.rejects(startTrialServer({ dataDirectory, signInFirst: [] }));
+    assert.deepEqual((await listOwnServers(dataDirectory, 2)).own, []);
   });
 });

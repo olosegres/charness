@@ -1,8 +1,8 @@
 # Provisioning OpenCode 2
 
-What a bot needs before and around a move to OpenCode 2 that no adapter does: the binary, the activation file, the other
-version's servers, and what an OpenCode 1 account leaves to carry over. Only the switch calls these; `launch()` of the
-OpenCode 2 server still expects the binary to be there.
+What a bot needs before and around its move to OpenCode 2 that no adapter does: the binary, the activation file, the servers of
+OpenCode 1, and what an OpenCode 1 account leaves to carry over. The move is made once: there is no way back. Only the switch
+calls these; `launch()` of the OpenCode 2 server still expects the binary to be there.
 
 ## The binary (`releaseAssets.ts`, `installBinary.ts`)
 
@@ -19,8 +19,10 @@ OpenCode 2 server still expects the binary to be there.
 
 - `DATA_DIR/opencode2/ACTIVE.json` = `{ format: 2, openCode, switchId, signInFirst }`: the next start runs OpenCode 2,
   whatever version it names. The older `{ pin }` shape still means OpenCode 2 only for this build's pin.
-- No file: OpenCode 1. The way back moves the file to `ACTIVE.json.previous`.
-- A file that cannot be read means neither: `checkIsOpenCodeV2ActivationUnreadableOf`, and no OpenCode server may start.
+- Once `state.json` holds `openCodeSwitch`, the conversations belong to OpenCode 2 and it runs whatever became of the file: lost or
+  damaged, the bot writes it anew. The selector itself only reads.
+- Before that: no file is OpenCode 1 (`deleteOpenCodeV2Activation` undoes a switch whose restart never came), and a file that cannot
+  be read is neither version (`checkIsOpenCodeV2ActivationUnreadableOf`): no OpenCode server may start.
 
 ## The other version's servers (`ownServers.ts`, `trialServer.ts`)
 
@@ -34,18 +36,16 @@ OpenCode 2 server still expects the binary to be there.
   saved hot record of a start, else the bot's random password (refused without it, taken with it). With
   `OPENCODE_PASSWORD` set the password proves nothing, so a plain bot can only prove it BEFORE it restarts: list then and
   pass the list as `recorded`.
-- `startTrialServer`: the default server of the version the bot moves to, started while the other still works.
-- Restarting onto the other version: a plain bot in place, when `getPlainRestartProblems` is empty
+- `startTrialServer({ dataDirectory, signInFirst })`: the default server of OpenCode 2, started while OpenCode 1 still works.
+- Restarting onto OpenCode 2: a plain bot in place, when `getPlainRestartProblems` is empty
   (`../selfUpdate/restart.ts`); a hot one by a new worker (`../selfUpdate/reloadHotWorker.ts`).
 
 ## Accounts and keys (`carryAccounts.ts`, `carryKeys.ts`)
 
-- `carryOpenCodeAccounts({ dataDirectory, carriedAccounts })`: every OpenCode 1 named login becomes an OpenCode 2 account of the
-  same id, name and provider, so topics, limits and lists keep naming it. Can be run again. An id of `carriedAccounts` gone
-  from OpenCode 1 loses its name (its store stays); an account made on OpenCode 2 stays. Returns the ids to save as carried.
+- `carryOpenCodeAccounts(dataDirectory)`: every OpenCode 1 named login becomes an OpenCode 2 account of the same id, name and
+  provider, so topics, limits and lists keep naming it. Can be run again. An account made on OpenCode 2 under another id stays.
 - It throws, and nothing may then run, when an account cannot be read or written: a topic whose account is missing would run on
-  the default login. `listOpenCodeAccountConflicts` is asked before a switch: an id that is another provider's account on
-  OpenCode 2 cannot be carried.
+  the default login.
 - `listOpenCodeKeysToCarry` → `carryOpenCodeKey({ dataDirectory, client, key })`, one call per account and provider, on the
   server of the account's store: `stored`, `hasLogin` (a sign-in already there stays in use), `noKeyWay`, `noKey`. A throw
   means "not tried": try again.

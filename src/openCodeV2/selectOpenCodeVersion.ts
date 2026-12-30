@@ -1,11 +1,12 @@
 /**
- * @description Which OpenCode backend this instance runs: OpenCode 2 when `DATA_DIR/opencode2/ACTIVE.json` says so, OpenCode 1
- * otherwise. The file has two shapes: `{ format: 2, openCode, switchId, signInFirst }`, written by the switch
+ * @description Which OpenCode backend this instance runs: OpenCode 2 when `DATA_DIR/opencode2/ACTIVE.json` says so, or when `state.json`
+ * says that the topics were taken over to it (`openCodeSwitch`): OpenCode 1 does not know their conversations, so a lost or damaged file
+ * must not bring it back. OpenCode 1 otherwise. The file has two shapes: `{ format: 2, openCode, switchId, signInFirst }`, written by the switch
  * (`opencodeProvision/activationFile.ts`), means OpenCode 2 whatever version it names; the older `{ pin }` one means it only for
  * the pin of this build. Read once at start.
  *
- * A file that cannot be read says neither: {@link checkIsOpenCodeV2ActivationUnreadableOf}. Whoever starts a server asks that
- * first, since both versions' saved conversations would be lost to the other.
+ * A file that cannot be read, with nothing taken over, says neither: {@link checkIsOpenCodeV2ActivationUnreadableOf}. Whoever starts a
+ * server asks that first.
  *
  * Imports only the pin, the data dir resolver and a type check: the hot supervisor asks it too, and it records every module it
  * loaded, so an adapter reached from here would turn each change to it into a supervisor change.
@@ -36,7 +37,11 @@ export function getOpenCodeV2ActivationPath(dataDirectory: string): string {
   return path.join(dataDirectory, 'opencode2', 'ACTIVE.json');
 }
 
-/** @description What the activation file of `dataDirectory` says now. */
+function getProviderIds(saved: unknown): string[] {
+  return Array.isArray(saved) ? saved.filter((provider): provider is string => typeof provider === 'string') : [];
+}
+
+/** @description What the activation file of `dataDirectory` says now, whatever `state.json` says. */
 export function readOpenCodeV2Activation(dataDirectory: string): OpenCodeV2ActivationRead {
   const file = getOpenCodeV2ActivationPath(dataDirectory);
   let content: unknown;
@@ -58,10 +63,27 @@ export function readOpenCodeV2Activation(dataDirectory: string): OpenCodeV2Activ
   }
   const { externalUrl, switchId } = content;
   return {
-    signInFirst: Array.isArray(content.signInFirst) ? content.signInFirst.filter((provider): provider is string => typeof provider === 'string') : [],
+    signInFirst: getProviderIds(content.signInFirst),
     ...(typeof externalUrl === 'string' && externalUrl ? { externalUrl } : {}),
     ...(typeof switchId === 'string' && switchId ? { switchId } : {}),
   };
+}
+
+/** The switch whose conversations `state.json` holds; `null`: none (what cannot be read there, the state store reports). */
+function readSavedSwitch(dataDirectory: string): OpenCodeV2Activation | null {
+  try {
+    const state: unknown = JSON.parse(fs.readFileSync(path.join(dataDirectory, 'state.json'), 'utf8'));
+    const saved = checkIsRecord(state) ? state.openCodeSwitch : undefined;
+    if (!checkIsRecord(saved) || typeof saved.id !== 'string') return null;
+    return { switchId: saved.id, signInFirst: getProviderIds(saved.signInFirst) };
+  } catch {
+    return null;
+  }
+}
+
+function readActivationOrSavedSwitch(dataDirectory: string): OpenCodeV2ActivationRead {
+  const activation = readOpenCodeV2Activation(dataDirectory);
+  return activation === null || activation === unreadableOpenCodeV2Activation ? readSavedSwitch(dataDirectory) ?? activation : activation;
 }
 
 const startActivations = new Map<string, OpenCodeV2ActivationRead>();
@@ -70,7 +92,7 @@ function getStartActivation(dataDirectory: string): OpenCodeV2ActivationRead {
   const resolved = path.resolve(dataDirectory);
   let activation = startActivations.get(resolved);
   if (activation === undefined) {
-    activation = readOpenCodeV2Activation(resolved);
+    activation = readActivationOrSavedSwitch(resolved);
     startActivations.set(resolved, activation);
   }
   return activation;

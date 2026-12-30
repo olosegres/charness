@@ -11,9 +11,6 @@ import { writeJsonFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2ActivationPath } from '../openCodeV2/selectOpenCodeVersion';
-import { getErrnoCode } from '../utils/errnoCode';
-
-const setAsideSuffix = '.previous';
 
 export interface OpenCodeV2ActivationInput {
   switchId: string;
@@ -26,24 +23,7 @@ export function writeOpenCodeV2Activation(dataDirectory: string, { switchId, sig
   writeJsonFileAtomically(getOpenCodeV2ActivationPath(dataDirectory), { format: 2, openCode: pinnedOpenCodeV2Version, switchId, signInFirst }, 0o600);
 }
 
-/** @description Makes the next start run OpenCode 1, keeping the file beside its place. `false`: there was none. */
-export function setAsideOpenCodeV2Activation(dataDirectory: string): boolean {
-  const file = getOpenCodeV2ActivationPath(dataDirectory);
-  return renameIfPresent(file, `${file}${setAsideSuffix}`);
-}
-
-/** @description Puts back the file {@link setAsideOpenCodeV2Activation} moved away. `false`: there was none. */
-export function restoreOpenCodeV2Activation(dataDirectory: string): boolean {
-  const file = getOpenCodeV2ActivationPath(dataDirectory);
-  return renameIfPresent(`${file}${setAsideSuffix}`, file);
-}
-
-function renameIfPresent(from: string, to: string): boolean {
-  try {
-    dataDirFs.renameSync(from, to);
-    return true;
-  } catch (error) {
-    if (getErrnoCode(error) === 'ENOENT') return false;
-    throw error;
-  }
+/** @description The next start runs OpenCode 1 again. Only while no conversation has been taken over. */
+export function deleteOpenCodeV2Activation(dataDirectory: string): void {
+  dataDirFs.rmSync(getOpenCodeV2ActivationPath(dataDirectory), { force: true });
 }

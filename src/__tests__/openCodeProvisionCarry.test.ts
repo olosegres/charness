@@ -11,7 +11,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { carryOpenCodeAccounts, listOpenCodeAccountConflicts } from '../opencodeProvision/carryAccounts';
+import { carryOpenCodeAccounts } from '../opencodeProvision/carryAccounts';
 import { carryOpenCodeKey, listOpenCodeKeysToCarry, listOpenCodeSignInFirstProviders } from '../opencodeProvision/carryKeys';
 import { writeOpenCodeV2Activation } from '../opencodeProvision/activationFile';
 import { OpenCodeV2Client } from '../openCodeV2/client';
@@ -97,7 +97,7 @@ describe('accounts carried to OpenCode 2', () => {
     writeV1Account('router', 'openrouter', 'Router key', { openrouter: { type: 'api', key: namedKey } });
     const before = readV1Files();
 
-    assert.deepEqual(carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] }), { carriedAccounts: ['router', 'work'] });
+    carryOpenCodeAccounts(dataDirectory);
 
     assert.deepEqual(listV2Accounts(), [
       { id: 'router', provider: 'openrouter', label: 'Router key' },
@@ -115,67 +115,33 @@ describe('accounts carried to OpenCode 2', () => {
     writeFile(path.join(getV2DataHome('work'), 'provider'), 'openai');
     fs.mkdirSync(path.join(dataDirectory, 'opencode2', 'stores', 'router'), { recursive: true });
 
-    const first = carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] });
-    const second = carryOpenCodeAccounts({ dataDirectory, carriedAccounts: first.carriedAccounts });
+    carryOpenCodeAccounts(dataDirectory);
+    carryOpenCodeAccounts(dataDirectory);
 
-    assert.deepEqual(second, first);
     assert.deepEqual(listV2Accounts(), [
       { id: 'router', provider: 'openrouter', label: 'Router' },
       { id: 'work', provider: 'openai', label: 'Work' },
     ]);
   });
 
-  it('on a later switch follows OpenCode 1 for what it carried and keeps what was made on OpenCode 2', () => {
-    writeV1Account('renamed', 'openai', 'Old name');
-    writeV1Account('removed', 'openai', 'Goes away');
-    const { carriedAccounts } = carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] });
-    writeFile(path.join(getV2DataHome('removed'), 'opencode', 'kept-store-file'), 'x');
-    writeV2Account('only-new', 'anthropic', 'Made on OpenCode 2');
-    // Back on OpenCode 1: one renamed, one removed (its folder stays without a name), one added.
-    writeFile(path.join(getV1Folder('renamed'), 'label'), 'New name');
-    fs.rmSync(path.join(getV1Folder('removed'), 'label'));
-    writeV1Account('added', 'openrouter', 'Added later');
-
-    assert.deepEqual(carryOpenCodeAccounts({ dataDirectory, carriedAccounts }), { carriedAccounts: ['added', 'renamed'] });
-
-    assert.deepEqual(listV2Accounts(), [
-      { id: 'added', provider: 'openrouter', label: 'Added later' },
-      { id: 'only-new', provider: 'anthropic', label: 'Made on OpenCode 2' },
-      { id: 'renamed', provider: 'openai', label: 'New name' },
-    ]);
-    assert.ok(fs.existsSync(path.join(getV2DataHome('removed'), 'opencode', 'kept-store-file')), 'the store of the removed account stays');
-  });
-
   it('takes an account OpenCode 2 already has under the id and provider for the same one', () => {
     writeV1Account('work', 'openai', 'Name on OpenCode 1');
     writeV2Account('work', 'openai', 'Name on OpenCode 2');
 
-    assert.deepEqual(listOpenCodeAccountConflicts(dataDirectory), []);
-    carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] });
+    carryOpenCodeAccounts(dataDirectory);
 
     assert.deepEqual(listV2Accounts(), [{ id: 'work', provider: 'openai', label: 'Name on OpenCode 1' }]);
   });
 
-  it('names an id that means another provider on OpenCode 2, and changes nothing', () => {
-    writeV1Account('aaa', 'openai', 'First');
-    writeV1Account('work', 'openai', 'Work');
-    writeV2Account('work', 'anthropic', 'Claude work');
-
-    assert.deepEqual(listOpenCodeAccountConflicts(dataDirectory), [{ id: 'work', label: 'Work', provider: 'openai', openCodeV2Provider: 'anthropic' }]);
-    assert.throws(() => carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] }), /«Work».*anthropic/);
-
-    assert.deepEqual(listV2Accounts(), [{ id: 'work', provider: 'anthropic', label: 'Claude work' }]);
-  });
-
-  it('fails on a folder of OpenCode 1 that cannot be read, taking nothing for removed', () => {
+  it('fails on a folder of OpenCode 1 that cannot be read, and changes nothing', () => {
     writeV1Account('work', 'openai', 'Work');
     writeV1Account('other', 'openai', 'Other');
-    const { carriedAccounts } = carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] });
+    carryOpenCodeAccounts(dataDirectory);
     fs.rmSync(path.join(getV1Folder('work'), 'label'));
     fs.mkdirSync(path.join(getV1Folder('work'), 'label'));
     writeFile(path.join(getV1Folder('other'), 'label'), 'Renamed');
 
-    assert.throws(() => carryOpenCodeAccounts({ dataDirectory, carriedAccounts }), /work/);
+    assert.throws(() => carryOpenCodeAccounts(dataDirectory), /work/);
 
     assert.deepEqual(listV2Accounts(), [
       { id: 'other', provider: 'openai', label: 'Other' },
@@ -187,11 +153,12 @@ describe('accounts carried to OpenCode 2', () => {
     writeV1Account('work', 'openai', 'Work');
     writeFile(path.join(dataDirectory, 'opencode2', 'stores', 'work'), 'a file where the folder goes');
 
-    assert.throws(() => carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] }));
+    assert.throws(() => carryOpenCodeAccounts(dataDirectory));
   });
 
   it('has nothing to do without accounts', () => {
-    assert.deepEqual(carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] }), { carriedAccounts: [] });
+    carryOpenCodeAccounts(dataDirectory);
+    assert.deepEqual(listV2Accounts(), []);
   });
 });
 
@@ -264,7 +231,7 @@ describe('storing a key on OpenCode 2', () => {
 
   it('stores the key OpenCode 1 holds at that moment under the account name, once', async () => {
     writeV1Account('keyed', 'fakeai', 'Keyed', { fakeai: { type: 'api', key: 'sk-test-before' } });
-    carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] });
+    carryOpenCodeAccounts(dataDirectory);
     writeFile(path.join(getV1Folder('keyed'), 'opencode', 'auth.json'), JSON.stringify({ fakeai: { type: 'api', key: namedKey } }));
     const before = readV1Files();
     const key = { account: 'keyed', provider: 'fakeai' };
@@ -309,7 +276,7 @@ describe('storing a key on OpenCode 2', () => {
 
   it('keeps the key for later when its account folder cannot be read', async () => {
     writeV1Account('keyed', 'fakeai', 'Keyed', { fakeai: { type: 'api', key: namedKey } });
-    carryOpenCodeAccounts({ dataDirectory, carriedAccounts: [] });
+    carryOpenCodeAccounts(dataDirectory);
     fs.rmSync(path.join(getV1Folder('keyed'), 'label'));
     fs.mkdirSync(path.join(getV1Folder('keyed'), 'label'));
 

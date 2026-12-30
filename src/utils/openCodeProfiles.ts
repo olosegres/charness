@@ -201,7 +201,7 @@ export function readOpenCodeV2Profiles(dataDir: string): OpenCodeProfilesRead {
 
 /**
  * @description Gives the OpenCode 2 account `id` this name and provider, making what is missing of its folder, so it can be run
- * again after a try that stopped half-way. The caller has made sure that an account already there is of this provider.
+ * again after a try that stopped half-way.
  */
 export function writeOpenCodeV2Profile(dataDir: string, account: Pick<OpenCodeProfile, 'id' | 'label' | 'provider'>): void {
   const { id, label, provider } = account;
@@ -212,12 +212,6 @@ export function writeOpenCodeV2Profile(dataDir: string, account: Pick<OpenCodePr
   writeTextFileAtomically(path.join(dataHome, providerFileName), provider, privateFileMode);
   // Last: the name is what makes the folder an account.
   writeTextFileAtomically(path.join(dataHome, labelFileName), label, privateFileMode);
-}
-
-/** @description The OpenCode 2 store `id` is no account any more (every reader takes a folder without a name for removed); the store stays. */
-export function removeOpenCodeV2ProfileName(dataDir: string, id: string): void {
-  if (!checkIsValidClaudeProfileName(id)) throw new Error('Invalid OpenCode profile id');
-  dataDirFs.rmSync(path.join(getOpenCodeV2StoreDataHome(dataDir, id), labelFileName), { force: true });
 }
 
 function readProfilesUnder(root: string, getDataHome: (id: string) => string): OpenCodeProfilesRead {

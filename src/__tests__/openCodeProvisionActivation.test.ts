@@ -1,5 +1,5 @@
 /**
- * @description `ACTIVE.json` of format 2: what the switch writes, sets aside and puts back (`opencodeProvision/activationFile.ts`),
+ * @description `ACTIVE.json` of format 2: what the switch writes and takes back (`opencodeProvision/activationFile.ts`),
  * and how the selector reads it — any version means OpenCode 2, the older `{ pin }` file means what it did, and a file that
  * cannot be read has an answer of its own.
  *
@@ -19,7 +19,7 @@ import {
   unreadableOpenCodeV2Activation,
 } from '../openCodeV2/selectOpenCodeVersion';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
-import { restoreOpenCodeV2Activation, setAsideOpenCodeV2Activation, writeOpenCodeV2Activation } from '../opencodeProvision/activationFile';
+import { deleteOpenCodeV2Activation, writeOpenCodeV2Activation } from '../opencodeProvision/activationFile';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-activation-'));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -59,25 +59,12 @@ describe('the file the switch writes', () => {
     assert.deepEqual(read(JSON.stringify({ format: 2, openCode: '2.0.0', switchId: 's1', signInFirst: [] })), { switchId: 's1', signInFirst: [] });
   });
 
-  test('set aside it is OpenCode 1, and it can be put back', () => {
-    const dataDirectory = createDataDirectory();
-    writeOpenCodeV2Activation(dataDirectory, { switchId: 's1', signInFirst: [] });
-    assert.equal(setAsideOpenCodeV2Activation(dataDirectory), true);
-    assert.equal(readOpenCodeV2Activation(dataDirectory), null);
-    assert.equal(restoreOpenCodeV2Activation(dataDirectory), true);
-    assert.deepEqual(readOpenCodeV2Activation(dataDirectory), { switchId: 's1', signInFirst: [] });
-  });
-
-  test('with no file there is nothing to set aside or put back', () => {
-    const dataDirectory = createDataDirectory();
-    assert.equal(setAsideOpenCodeV2Activation(dataDirectory), false);
-    assert.equal(restoreOpenCodeV2Activation(dataDirectory), false);
-  });
-
-  test('a file that cannot be parsed can be set aside', () => {
-    const dataDirectory = createDataDirectory('not json');
-    assert.equal(setAsideOpenCodeV2Activation(dataDirectory), true);
-    assert.equal(readOpenCodeV2Activation(dataDirectory), null);
+  test('deleted it is OpenCode 1, also when it could not be parsed or was not there', () => {
+    for (const content of ['{"format":2,"openCode":"2.5.1","switchId":"s1"}', 'not json', undefined]) {
+      const dataDirectory = createDataDirectory(content);
+      deleteOpenCodeV2Activation(dataDirectory);
+      assert.equal(readOpenCodeV2Activation(dataDirectory), null, content);
+    }
   });
 });
 
@@ -118,5 +105,33 @@ describe('a file that cannot be read', () => {
     writeOpenCodeV2Activation(dataDirectory, { switchId: 's1', signInFirst: [] });
     assert.equal(checkIsOpenCodeV2ActivationUnreadableOf(dataDirectory), true);
     assert.equal(getOpenCodeV2ActivationOf(dataDirectory), null);
+  });
+});
+
+describe('topics that were taken over to OpenCode 2 (`state.json`)', () => {
+  const createSwitched = (content: string | undefined, state: unknown = { openCodeSwitch: { id: 's1', signInFirst: ['openai'] } }): string => {
+    const dataDirectory = createDataDirectory(content);
+    fs.writeFileSync(path.join(dataDirectory, 'state.json'), typeof state === 'string' ? state : JSON.stringify(state));
+    return dataDirectory;
+  };
+
+  test('stay there when the file is lost or cannot be read: OpenCode 1 does not know their conversations', () => {
+    for (const content of [undefined, 'not json', '{"pin":"2.0.0"}']) {
+      const dataDirectory = createSwitched(content);
+      assert.deepEqual(getOpenCodeV2ActivationOf(dataDirectory), { switchId: 's1', signInFirst: ['openai'] }, content);
+      assert.equal(checkIsOpenCodeV2ActivationUnreadableOf(dataDirectory), false, content);
+    }
+  });
+
+  test('do not change what a file that can be read says', () => {
+    const dataDirectory = createSwitched('{"format":2,"openCode":"2.5.1","switchId":"s2","signInFirst":[]}');
+    assert.deepEqual(getOpenCodeV2ActivationOf(dataDirectory), { switchId: 's2', signInFirst: [] });
+  });
+
+  test('a state of a bot that never switched, or one that cannot be read, leaves it to the file', () => {
+    for (const state of [{ agents: {} }, 'not json', 'null', { openCodeSwitch: 'yes' }]) {
+      assert.equal(getOpenCodeV2ActivationOf(createSwitched(undefined, state)), null);
+      assert.equal(checkIsOpenCodeV2ActivationUnreadableOf(createSwitched('not json', state)), true);
+    }
   });
 });

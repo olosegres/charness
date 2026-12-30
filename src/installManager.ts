@@ -6,6 +6,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { checkIsDataDirHeldByOtherInstance, getOtherInstanceLockHolder, resolveOwnDataDirectory } from './instanceLock';
+import { checkIsOpenCodeV2ActivationUnreadableOf } from './openCodeV2/selectOpenCodeVersion';
 import { getProcessStartToken } from './processIdentity';
 import { sleep } from './utils';
 import { getChildProcessEnvironment } from './utils/agentEnvironment';
@@ -672,6 +673,11 @@ function saveOpenCodeServerProcessOwnership(processOwnership: OpenCodeProcessOwn
 
 const loopbackHostnames = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
+/** @description Whether `url` (`OPENCODE_URL`) names this machine; one that is no address names none. */
+export function checkIsOpenCodeUrlOnThisMachine(url: string): boolean {
+  return URL.canParse(url) && loopbackHostnames.has(new URL(url).hostname);
+}
+
 function saveHealthyOpenCodeServerOwnership(endpoint: string, hostname: string, port: string): void {
   if (!readOpenCodeOwnershipFilePath() || !loopbackHostnames.has(hostname)) return;
   const processOwnership = getOwnedOpenCodeProcessOwnership(endpoint);
@@ -772,6 +778,16 @@ function clearPersistedOpenCodeProcessOwnership(processOwnership: OpenCodeProces
 function getOpenCodeServerFileDirectories(): string[] {
   const directories = [path.dirname(getOpenCodeServerCredentialFilePath()), resolveOwnDataDirectory()];
   return [...new Set(directories)];
+}
+
+/**
+ * @description Refuse to start an OpenCode 1 server while `opencode2/ACTIVE.json` cannot be read: the instance may be one of OpenCode 2,
+ * whose conversations version 1 does not know.
+ */
+export function assertOpenCodeVersionKnown(): void {
+  if (checkIsOpenCodeV2ActivationUnreadableOf(resolveOwnDataDirectory())) {
+    throw new Error('[OpenCode] opencode2/ACTIVE.json in the data folder cannot be read, so no OpenCode server is started: mend the file and restart the bot');
+  }
 }
 
 /**
@@ -1418,6 +1434,7 @@ async function stopAdoptedOpenCodeServer(serverUrl: URL): Promise<void> {
  */
 async function ensureOpenCodeServerUnlocked(): Promise<void> {
   assertMayManageOpenCodeServer();
+  assertOpenCodeVersionKnown();
   const serverUrl = new URL(process.env.OPENCODE_URL || defaultOpenCodeUrl);
   const port = getOpenCodePort(serverUrl);
   const endpoint = serverUrl.origin;

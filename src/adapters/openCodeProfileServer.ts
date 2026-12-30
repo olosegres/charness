@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { writeJsonFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import {
+  assertOpenCodeVersionKnown,
   checkIsOpenCodeServerStale,
   checkIsProcessIdentityCurrent,
   extractOpenCodeVersion,
@@ -104,6 +105,7 @@ export function createOpenCodeProfileServer(profile: OpenCodeProfile, onCrash: (
   let staleness: AdoptedProfileServerStaleness = null;
 
   async function start(): Promise<void> {
+    assertOpenCodeVersionKnown();
     const existing = readProfileServerRecord(recordFile);
     if (existing && checkIsProcessIdentityCurrent(existing)) {
       const runningVersion = await waitForHealth(existing);
