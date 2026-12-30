@@ -8315,7 +8315,13 @@ async function forwardPromptToLiveAgent(
     getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });
     // A watched message (decided at the person's write) that the backend takes into a running turn has its answer watched.
     const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true, isPersonInput: options.isPersonInput === true };
-    written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
+    const { keptPrompt } = options;
+    if (keptPrompt !== undefined && adapter.sendInputUntilAccepted) {
+      // Kept until the backend has it. One the person stopped is done with as well, whatever that stop left of the conversation.
+      written = adapter.sendInputUntilAccepted(key, promptText, sendInputOptions).then((isAccepted) => { if (!isAccepted) keptPrompt.onDelivered(); });
+    } else {
+      written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
+    }
     // A write that failed keeps the lost-work record: the note is no longer in flight, the next prompt (or the queued lost-work post) carries it.
     if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());
     if (handover !== null) void written.catch(() => handover.release());

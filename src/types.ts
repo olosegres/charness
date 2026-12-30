@@ -1332,6 +1332,13 @@ export interface AgentAdapter extends EventEmitter {
    * Optional (optional-method pattern): a backend without it takes its input at once through `sendInput`.
    */
   sendInputAndWait?(key: SessionKey, input: string, options?: SendInputOptions): Promise<void>;
+  /**
+   * {@link sendInput} for a prompt that is kept elsewhere until the agent has it (`openCodeHold.ts`): resolves with `true` once the backend
+   * took it, however long it waits before its post, and with `false` when a stop kept it from the agent, which is told as for any prompt.
+   * Rejects when the backend did not take it; the sender tells that, so no `error` is reported. Optional: only OpenCode 1, whose
+   * `sendInput` returns before the server has answered and says nothing of how it went.
+   */
+  sendInputUntilAccepted?(key: SessionKey, input: string, options?: SendInputOptions): Promise<boolean>;
   sendSignal(key: SessionKey, signal: string): void;
 
   // — Session history —
