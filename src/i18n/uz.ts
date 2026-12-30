@@ -1384,7 +1384,7 @@ export const uzDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude tizimdan chiqdi — davom etish uchun /login ni ishga tushiring.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode hisobiga kirilmagan — /connect',
+    '⚠️ OpenCode hisobiga kirilmagan — /accounts',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} hisobiga qayta kirish kerak.',
   'apiRetry.goesOnAfterSignIn': 'Shundan keyin bu mavzu o‘zi davom etadi.',

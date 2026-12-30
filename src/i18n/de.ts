@@ -1384,7 +1384,7 @@ export const deDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude ist abgemeldet — führe /login aus, um fortzufahren.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode ist nicht angemeldet — /connect',
+    '⚠️ OpenCode ist nicht angemeldet — /accounts',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Bei {account} ist eine neue Anmeldung nötig.',
   'apiRetry.goesOnAfterSignIn': 'Danach macht dieses Thema von selbst weiter.',

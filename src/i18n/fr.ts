@@ -1384,7 +1384,7 @@ export const frDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude est déconnecté — lancez /login pour continuer.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode n’est pas connecté — /connect',
+    '⚠️ OpenCode n’est pas connecté — /accounts',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Il faut se reconnecter à {account}.',
   'apiRetry.goesOnAfterSignIn': 'Ensuite, ce sujet reprend tout seul.',

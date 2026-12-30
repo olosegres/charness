@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**When OpenCode is not signed in, the topic now says what to do about it: `/connect`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
+**When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
 
 **When a topic moves from OpenCode to Claude, Claude now also gets the summary of what was compacted before.** After a usage limit, or your own switch, Claude read only the last turns of the OpenCode conversation. In a long one that had been compacted, everything older was missing, so you had to explain the task again. Now the summary OpenCode made comes along, as it already did on the way from Claude to OpenCode.
 
