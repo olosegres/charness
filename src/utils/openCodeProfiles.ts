@@ -171,20 +171,62 @@ export function deriveOpenCodeProfileId(dataDir: string, label: string, checkIsB
   return deriveClaudeProfileId(label, (id) => checkIsBeingRemoved(id) || fs.existsSync(path.join(getProfilesRoot(dataDir), id)));
 }
 
+/** What is on disk of the named logins of one version ({@link readOpenCodeProfiles}). */
+export interface OpenCodeProfilesRead {
+  profiles: OpenCodeProfile[];
+  isComplete: boolean;
+  unreadIds: string[];
+}
+
 /**
  * @description Every named login on disk. A folder that cannot be read is logged and left out — the others are listed;
  * `isComplete` says whether every folder was read (a caller that prunes by the list must not prune after a partial one), `unreadIds`
  * which were not.
  * Throws only when the folder of all logins cannot be read.
  */
-export function readOpenCodeProfiles(dataDir: string): { profiles: OpenCodeProfile[]; isComplete: boolean; unreadIds: string[] } {
-  const root = getProfilesRoot(dataDir);
+export function readOpenCodeProfiles(dataDir: string): OpenCodeProfilesRead {
+  return readProfilesUnder(getProfilesRoot(dataDir), (id) => getProfileDataHome(dataDir, id));
+}
+
+/** @description {@link readOpenCodeProfiles} of OpenCode 1's folders, whichever version runs: a move between the versions reads both. */
+export function readOpenCodeV1Profiles(dataDir: string): OpenCodeProfilesRead {
+  const root = getOpenCodeV1ProfilesRoot(dataDir);
+  return readProfilesUnder(root, (id) => path.join(root, id));
+}
+
+/** @description {@link readOpenCodeProfiles} of OpenCode 2's stores, whichever version runs. */
+export function readOpenCodeV2Profiles(dataDir: string): OpenCodeProfilesRead {
+  return readProfilesUnder(getOpenCodeV2StoresRoot(dataDir), (id) => getOpenCodeV2StoreDataHome(dataDir, id));
+}
+
+/**
+ * @description Gives the OpenCode 2 account `id` this name and provider, making what is missing of its folder, so it can be run
+ * again after a try that stopped half-way. The caller has made sure that an account already there is of this provider.
+ */
+export function writeOpenCodeV2Profile(dataDir: string, account: Pick<OpenCodeProfile, 'id' | 'label' | 'provider'>): void {
+  const { id, label, provider } = account;
+  if (!checkIsValidClaudeProfileName(id)) throw new Error('Invalid OpenCode profile id');
+  if (!checkIsValidProviderId(provider)) throw new Error('Invalid OpenCode provider id');
+  const dataHome = getOpenCodeV2StoreDataHome(dataDir, id);
+  dataDirFs.mkdirSync(dataHome, { recursive: true, mode: privateDirectoryMode });
+  writeTextFileAtomically(path.join(dataHome, providerFileName), provider, privateFileMode);
+  // Last: the name is what makes the folder an account.
+  writeTextFileAtomically(path.join(dataHome, labelFileName), label, privateFileMode);
+}
+
+/** @description The OpenCode 2 store `id` is no account any more (every reader takes a folder without a name for removed); the store stays. */
+export function removeOpenCodeV2ProfileName(dataDir: string, id: string): void {
+  if (!checkIsValidClaudeProfileName(id)) throw new Error('Invalid OpenCode profile id');
+  dataDirFs.rmSync(path.join(getOpenCodeV2StoreDataHome(dataDir, id), labelFileName), { force: true });
+}
+
+function readProfilesUnder(root: string, getDataHome: (id: string) => string): OpenCodeProfilesRead {
   if (!fs.existsSync(root)) return { profiles: [], isComplete: true, unreadIds: [] };
   const unreadIds: string[] = [];
   const profiles = fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
-    if (!entry.isDirectory()) return [];
+    if (!entry.isDirectory() || !checkIsValidClaudeProfileName(entry.name)) return [];
     try {
-      const profile = getOpenCodeProfile(dataDir, entry.name);
+      const profile = readOpenCodeProfileAt(entry.name, getDataHome(entry.name));
       return profile ? [profile] : [];
     } catch (error) {
       unreadIds.push(entry.name);

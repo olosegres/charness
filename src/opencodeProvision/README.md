@@ -33,3 +33,19 @@ OpenCode 2 server still expects the binary to be there.
 - `startTrialServer`: the default server of the version the bot moves to, started while the other still works.
 - Restarting onto the other version: a plain bot in place, when `getPlainRestartProblems` is empty
   (`../selfUpdate/restart.ts`); a hot one by a new worker (`../selfUpdate/reloadHotWorker.ts`).
+
+## Accounts and keys (`carryAccounts.ts`, `carryKeys.ts`)
+
+- `carryOpenCodeAccounts({ dataDirectory, carriedAccounts })`: every OpenCode 1 named login becomes an OpenCode 2 account of the
+  same id, name and provider, so topics, limits and lists keep naming it. Can be run again. An id of `carriedAccounts` gone
+  from OpenCode 1 loses its name (its store stays); an account made on OpenCode 2 stays. Returns the ids to save as carried.
+- It throws, and nothing may then run, when an account cannot be read or written: a topic whose account is missing would run on
+  the default login. `listOpenCodeAccountConflicts` is asked before a switch: an id that is another provider's account on
+  OpenCode 2 cannot be carried.
+- `listOpenCodeKeysToCarry` → `carryOpenCodeKey({ dataDirectory, client, key })`, one call per account and provider, on the
+  server of the account's store: `stored`, `hasLogin` (a sign-in already there stays in use), `noKeyWay`, `noKey`. A throw
+  means "not tried": try again.
+- `listOpenCodeSignInFirstProviders()` = `signInFirst` of the activation and of the trial server: every provider with any
+  sign-in of the default login, so no key of the environment or config pays before the carried one is stored.
+- OpenCode 1's files are only read. Browser sign-ins are not carried; neither is the extra data a key was saved with
+  (`metadata` in `auth.json`): a provider that requires it answers `noKeyWay`.
