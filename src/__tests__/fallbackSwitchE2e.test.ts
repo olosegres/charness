@@ -397,10 +397,10 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
   });
 
   it('a rung that pins a model the session already runs: the notice names no model and the move re-spawns the session once', async () => {
-    // The rung pins `fake`, which the fake agent's reported model (`fake-model`) already contains. The new process
-    // reports its model only with its first frame, so reading it AFTER the re-spawn would find nothing running.
+    // The rung pins the very model the fake agent reports. The new process reports its model only with its first
+    // frame, so reading it AFTER the re-spawn would find nothing running.
     await restartWithState((persisted) => {
-      persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: 'fake' }];
+      persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: 'fake-model' }];
     });
     const launchesBeforeLimit = getSessionLaunches(getLayout()).length;
     askAgentToHitTheLimit(firstTopicThreadId, 'LIM-3');
