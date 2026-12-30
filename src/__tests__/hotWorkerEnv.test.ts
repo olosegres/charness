@@ -14,12 +14,14 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import {
   buildHotWorkerEnv,
   checkIsHotModeSupported,
   checkIsTscWatchReady,
   getUnexpectedHotChildExitCode,
+  checkShouldPreStartOpenCode,
   getHotChildShutdownSignal,
   prepareHotOpenCodeServer,
   getHotDataDirRefusal,
@@ -188,6 +190,23 @@ test('does not mutate the input env object', () => {
   const base: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
   buildHotWorkerEnv(base, launchCwd);
   assert.equal(base.WORK_ROOT, undefined);
+});
+
+test('hot supervisor pre-starts OpenCode 1 only for a data dir that is surely not on OpenCode 2', (context) => {
+  const getDataDirectory = (activation: string | null): string => {
+    const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-hot-prestart-'));
+    context.after(() => fs.rmSync(dataDirectory, { recursive: true, force: true }));
+    if (activation !== null) {
+      fs.mkdirSync(path.join(dataDirectory, 'opencode2'));
+      fs.writeFileSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), activation);
+    }
+    return dataDirectory;
+  };
+
+  assert.equal(checkShouldPreStartOpenCode(getDataDirectory(null)), true);
+  assert.equal(checkShouldPreStartOpenCode(getDataDirectory('{"format":2,"openCode":"2.5.1","switchId":"a","signInFirst":[]}')), false);
+  // Which version runs is not known: a server of the wrong one must not come up.
+  assert.equal(checkShouldPreStartOpenCode(getDataDirectory('{"format":2,')), false);
 });
 
 test('hot supervisor starts OpenCode outside the nodemon worker subtree', async () => {
