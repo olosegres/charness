@@ -52,17 +52,15 @@ interface PendingTypedStep extends TypedStep {
 }
 
 export interface TypedStepsPorts extends Pick<BotCore, 'replyToThread' | 'editThreadMessage' | 'withThreadLocale'> {
-  /** End whatever typed step another feature waits in (a key, a name, an address), before this one is armed. */
-  exitOtherInputSteps: (key: SessionKey) => Promise<void>;
-  /** Whether another feature's typed step takes the topic's next text. */
-  checkIsOtherInputAwaited: (key: SessionKey) => boolean;
+  /** End whatever else waits for the topic's next text (`typedTextWaits.ts`), before this step is armed. */
+  endOtherTextWaits: (key: SessionKey) => void;
 }
 
 export type TypedSteps = ReturnType<typeof createTypedSteps>;
 
 /** @description Build the typed steps of the bot over their ports: one instance, handed to every screen that has such a step. */
 export function createTypedSteps(ports: TypedStepsPorts) {
-  const { replyToThread, editThreadMessage, withThreadLocale, exitOtherInputSteps, checkIsOtherInputAwaited } = ports;
+  const { replyToThread, editThreadMessage, withThreadLocale, endOtherTextWaits } = ports;
 
   const pendingSteps = new Map<string, PendingTypedStep>();
 
@@ -91,7 +89,7 @@ export function createTypedSteps(ports: TypedStepsPorts) {
   /** The screen's message becomes the prompt; a message that takes no edit is left and the prompt is sent. */
   async function open(key: SessionKey, step: TypedStep): Promise<void> {
     await end(key, step.messageId);
-    await exitOtherInputSteps(key);
+    endOtherTextWaits(key);
     // Armed before the prompt is out, so that whatever ends the step meanwhile draws the screen after the prompt, not before it.
     clear(key);
     const timer = setTimeout(() => endInBackground(key), typedStepTimeoutMs);
@@ -109,8 +107,6 @@ export function createTypedSteps(ports: TypedStepsPorts) {
 
   /** Whom the text is for, and what the step's screen reads in it; `stays`: not for the step, which waits on. */
   function read(key: SessionKey, pending: PendingTypedStep, message: TypedText): TypedTextReading | { kind: 'stays' } {
-    // Another typed step is the newer question, whoever writes now.
-    if (checkIsOtherInputAwaited(key)) return { kind: 'release' };
     if (message.senderId !== pending.userId || message.isForwarded) return { kind: 'stays' };
     const isReplyToPrompt = message.replyToMessageId === pending.messageId;
     // A reply to another message (a question, the agent's words) is meant for that message.

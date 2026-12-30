@@ -163,7 +163,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     settingsPath = path.join(settingsDir, 'settings.json');
     // The wiring `bot.ts` does at start-up: the instance default effort is read from `settings.json`.
     setInstanceDefaultEffortReader(createInstanceDefaultEffortReader(() => settingsPath, (line) => settingsLogLines.push(line)));
-    typedSteps = createTypedSteps({ ...harness.core, exitOtherInputSteps: async () => {}, checkIsOtherInputAwaited: () => false });
+    typedSteps = createTypedSteps(harness.core);
     modelProviders = createModelProviders({
       getTopicWorkDir: () => undefined,
       adoptInheritedOpenCode: async () => { openCodeCalls.push('adopt'); },

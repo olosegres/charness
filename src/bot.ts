@@ -8951,7 +8951,7 @@ function checkIsEscapeCommandText(messageText: string): boolean {
  *  - the pending name prompts of `/topic` (the topic's, the new folder's) and `/accounts` — but `/esc`, which cancels them with a
  *    notice of its own;
  *  - the `/runners` address step;
- *  - the typed «own time» of `/question_wait`;
+ *  - a typed setting: «My own time» of `/question_wait`, «Type a name» of `/model`;
  *  - an in-flight `/reminders` wizard, at whatever step. Unconditional rather
  *    than only during the step-4 text wait: that is what makes a repeat
  *    `/reminders` retire the previous wizard (relabelling its message) instead
@@ -8976,14 +8976,6 @@ async function exitPendingInputModes(key: SessionKey, messageText: string): Prom
   await cancelSttInput(key);
   await cancelReminderWizard(key);
   typedSteps.endInBackground(key);
-}
-
-/** Whether a typed step of another feature takes the topic's next text: a typed setting (`typedStep.ts`) gives way to it. */
-function checkIsOtherInputAwaited(key: SessionKey): boolean {
-  const keyString = keyToString(key);
-  return checkIsAuthLoginAwaitingCode(key) || checkIsOpenCodeOAuthAwaitingReply(key) || checkIsAwaitingProfileName(key)
-    || checkIsAwaitingTopicInput(key) || getAwaitedSttStep(key) !== null || pendingProviderConnects.has(keyString)
-    || awaitingFolderName.has(keyString) || checkIsRunnersAddressAwaited(key);
 }
 
 /**
@@ -10855,8 +10847,7 @@ async function handleStartCommand(
 // ── The typed step of the settings screens: `connectors/telegram/commands/typedStep.ts` ──
 const typedSteps = createTypedSteps({
   ...botCore,
-  exitOtherInputSteps: async (key) => typedTextWaits.endWaits(key, 'setting'),
-  checkIsOtherInputAwaited,
+  endOtherTextWaits: (key) => typedTextWaits.endWaits(key, 'setting'),
 });
 
 const {
@@ -16487,7 +16478,7 @@ async function handleSpeakerText(
   const { key } = speaker;
   // A typed setting («My own time» of `/question_wait`, a model's name) is words for the bot, not for the agent, so it is read before a
   // pending retry is cancelled. It is read first: a reply that answers a question is for the agent too, and ends the step. A command is
-  // no value (it ends the step below); another typed step armed meanwhile wins (`checkIsOtherInputAwaited`).
+  // no value (it ends the step below).
   const isTypedSetting = speaker.role !== 'talker' && !ctx.message.text.trim().startsWith('/') && (await typedSteps.takeText(key, {
     text: ctx.message.text,
     senderId: ctx.from?.id,

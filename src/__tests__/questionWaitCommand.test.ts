@@ -32,14 +32,12 @@ let settingsDir = '';
 let settingsPath = '';
 let typedSteps: TypedSteps;
 let exitedSteps: SessionKey[] = [];
-let isOtherStepAwaited = false;
 
 /** The module with typed steps of its own, as a bot just started has them. */
 function createModule(): ReturnType<typeof createQuestionWait> {
   typedSteps = createTypedSteps({
     ...harness.core,
-    exitOtherInputSteps: async (key) => { exitedSteps.push(key); },
-    checkIsOtherInputAwaited: () => isOtherStepAwaited,
+    endOtherTextWaits: (key) => { exitedSteps.push(key); },
   });
   const readInstance = createQuestionWithdrawSettingsReader(() => settingsPath, () => {});
   return createQuestionWait({
@@ -88,7 +86,6 @@ describe('/question_wait, through the module', () => {
   });
 
   beforeEach(async () => {
-    isOtherStepAwaited = false;
     harness.isGeneral = false;
     harness.isAuthorised = true;
     harness.failingEdits = 0;
@@ -270,14 +267,6 @@ describe('/question_wait, through the module', () => {
       assert.equal(await type('6h', { isForwarded: true }), false);
 
       assert.equal(typedSteps.checkIsAwaited(), true);
-      assert.equal(getOwnHours(), undefined);
-    });
-
-    it('another typed step armed meanwhile takes the text: this one ends', async () => {
-      isOtherStepAwaited = true;
-      assert.equal(await type('6h'), false);
-
-      assert.equal(typedSteps.checkIsAwaited(), false);
       assert.equal(getOwnHours(), undefined);
     });
 

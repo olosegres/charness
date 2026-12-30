@@ -335,7 +335,7 @@ export function createInertBotCore(): BotCore {
 /** @description The ports of `/model`, `/effort` and the provider sign-ins that are no part of the core, each doing nothing: a test names those it is about. */
 export function createInertModelProvidersPorts(): Omit<ModelProvidersPorts, keyof BotCore> {
   return {
-    typedSteps: createTypedSteps({ ...createInertBotCore(), exitOtherInputSteps: async () => {}, checkIsOtherInputAwaited: () => false }),
+    typedSteps: createTypedSteps(createInertBotCore()),
     awaitingModelSelection: new Set(),
     awaitingSessionSelection: new Set(),
     awaitingFolderName: new Set(),

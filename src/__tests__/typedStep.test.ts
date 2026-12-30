@@ -17,7 +17,6 @@ const otherScreenId = 200;
 
 let harness: CommandHarness;
 let steps: TypedSteps;
-let isOtherStepAwaited = false;
 /** What happened, in order: a redrawn screen, an applied value. */
 let events: string[] = [];
 
@@ -46,12 +45,11 @@ describe('the typed step', () => {
   after(async () => { await harness.stop(); });
 
   beforeEach(() => {
-    isOtherStepAwaited = false;
     events = [];
     harness.replies.length = 0;
     harness.edits.length = 0;
     harness.failingEdits = 0;
-    steps = createTypedSteps({ ...harness.core, exitOtherInputSteps: async () => { events.push('other steps ended'); }, checkIsOtherInputAwaited: () => isOtherStepAwaited });
+    steps = createTypedSteps({ ...harness.core, endOtherTextWaits: () => { events.push('other steps ended'); } });
   });
 
   it('a value is applied, the screen comes back, then the answer is said; the next text is the agent\'s', async () => {
@@ -94,13 +92,6 @@ describe('the typed step', () => {
     assert.equal(await type('blue', { senderId: askerId + 1 }), false);
     assert.equal(await type('blue', { isForwarded: true }), false);
     assert.equal(steps.checkIsAwaited(), true);
-  });
-
-  it('a step of another kind armed meanwhile (a key, a name) takes the text, whoever writes', async () => {
-    await steps.open(harness.key, createStep());
-    isOtherStepAwaited = true;
-    assert.equal(await type('blue', { senderId: askerId + 1 }), false);
-    assert.equal(steps.checkIsAwaited(), false);
   });
 
   it('a topic waits for one value: the step of a second screen ends the first one\'s and gives its buttons back', async () => {

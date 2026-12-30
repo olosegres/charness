@@ -6,6 +6,7 @@
  *   → 🔑 of an account: its link → ✏️: the sign-in is over and said to be; the text typed next is the name, not the sign-in's code
  *   → ✏️ → 🔑: the text typed next is the code, not the name
  *   → ✏️ → `/stt`, a server of one's own: the text typed next is the address, not the name
+ *   → ✏️ → «Type a name» of `/model`: the text typed next is the model, not the account's name; the other way round it is the name
  *   → ✏️ → a command: the text typed next is the agent's
  *
  * The rule itself: `typedTextWaits.test.ts`. Nothing leaves the machine; everything the test starts is stopped in `after`.
@@ -178,6 +179,23 @@ describe('A topic waits for one typed text at a time, end to end: built charness
     await topic.waitForMessageText('the address taken', settings, (text) => text !== enDict['stt.prompt.url']);
     assert.ok(findAfter(secondQuestion, enDict['typedText.replaced']), 'the topic says that the name is no longer awaited');
     assert.ok(!checkIsRenamedAfter(question));
+  });
+
+  it('a model\'s name asked for while an account\'s name is awaited: the text is the model; and the other way round it is the account\'s name', async () => {
+    const modelScreen = await topic.sendAndAwaitReply('/model', '');
+    const question = await askForNewName();
+    await topic.tapAndAwaitAnswer(modelScreen, 'mdltype');
+    await topic.waitForMessageText('the prompt for a model', modelScreen, (text) => text === enDict['model.inputPrompt']);
+    await topic.sendAndAwaitReply('Sonnet 5.5', 'Sonnet 5.5');
+    assert.ok(findAfter(question, enDict['typedText.replaced']), 'the topic says that the name is no longer awaited');
+    assert.ok(!checkIsRenamedAfter(question), 'the model is nobody\'s name');
+
+    await topic.tapAndAwaitAnswer(modelScreen, 'mdltype');
+    await topic.waitForMessageText('the prompt for a model again', modelScreen, (text) => text === enDict['model.inputPrompt']);
+    const secondQuestion = await askForNewName();
+    await topic.waitForMessageText('the model screen with its buttons', modelScreen, (text) => text !== enDict['model.inputPrompt']);
+    await topic.sendAndAwaitReply(longName, `is now called «${longName}»`);
+    assert.ok(checkIsRenamedAfter(secondQuestion));
   });
 
   it('a command ends the question for a name: the next text is the agent\'s', async () => {

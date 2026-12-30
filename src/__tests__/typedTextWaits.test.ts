@@ -110,7 +110,7 @@ describe('one typed text at a time: the wiring of bot.ts', () => {
   it('a sign-in, the folder of /bind, a typed setting and every command module end the others', () => {
     assert.match(botSource, /endOtherTextWaits: \(key\) => typedTextWaits\.endWaits\(key, 'signIn'\),/);
     assert.match(getFunctionBody('armFolderCreation'), /typedTextWaits\.endWaits\(key, 'folderName'\);\s*awaitingFolderName\.add\(kStr\);/);
-    assert.match(botSource, /exitOtherInputSteps: async \(key\) => typedTextWaits\.endWaits\(key, 'setting'\),/);
+    assert.match(botSource, /createTypedSteps\(\{[^}]*endOtherTextWaits: \(key\) => typedTextWaits\.endWaits\(key, 'setting'\),/);
     assert.match(botSource, /const botCore: BotCore = \{[^}]*endOtherTextWaits: \(key\) => typedTextWaits\.endWaits\(key\),\s*\};/);
   });
 

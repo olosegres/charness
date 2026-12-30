@@ -1,6 +1,6 @@
 /**
  * @description How `bot.ts` wires the typed step of the settings screens (`bot.ts` cannot be imported by a test): where the text is read,
- * what ends the step, and whom it gives way to. The behaviour itself: `typedStep.test.ts`, `questionWaitCommand.test.ts`,
+ * and what ends the step (another question for a text: `typedTextWaits.test.ts`). The behaviour itself: `typedStep.test.ts`, `questionWaitCommand.test.ts`,
  * `questionWaitTimeE2e.test.ts`, `claudeModelVersionsE2e.test.ts`.
  */
 
@@ -46,15 +46,6 @@ test('a new question of the agent, a tool server\'s request and a pinned termina
   assert.match(getFunctionBody('sendQuestionMessage'), /typedSteps\.endInBackground\(key\);[\s\S]*replyChunkDetailed/);
   assert.match(botSource, /landStreamedOutput: async \(key: SessionKey\) => \{\s*\/\/[^\n]*\n\s*typedSteps\.endInBackground\(key\);/);
   assert.match(botSource, /pinMessage: \(key, messageId\) => \{\s*typedSteps\.endInBackground\(key\);\s*return pinThreadQuestion\(key, messageId\);/);
-});
-
-test('arming the step ends every other typed step, and it gives way to any of them armed later', () => {
-  assert.match(botSource, /exitOtherInputSteps: async \(key\) => typedTextWaits\.endWaits\(key, 'setting'\),\s*checkIsOtherInputAwaited,/);
-  const body = getFunctionBody('checkIsOtherInputAwaited');
-  for (const step of [
-    'checkIsAuthLoginAwaitingCode(key)', 'checkIsOpenCodeOAuthAwaitingReply(key)', 'checkIsAwaitingProfileName(key)', 'checkIsAwaitingTopicInput(key)',
-    'getAwaitedSttStep(key) !== null', 'pendingProviderConnects.has(keyString)', 'awaitingFolderName.has(keyString)', 'checkIsRunnersAddressAwaited(key)',
-  ]) assert.ok(body.includes(step), step);
 });
 
 test('a waiting step counts as an open wizard: the bot does not update itself under it', () => {
