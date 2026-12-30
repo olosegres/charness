@@ -211,7 +211,7 @@ test('no agent: its own line and no account block; an unbound topic says to pick
   ].join('\n'));
   const ru = renderReport('ru', { agentLabel: null, isActive: false, account: null, workers: undefined, folder: null });
   assert.match(ru, /^⚪ Агента нет — запусти \/claude или \/opencode$/m);
-  assert.match(ru, /^📁 Папка: не выбрана — выберите через \/bind$/m);
+  assert.match(ru, /^📁 Папка: не выбрана — выбери через \/bind$/m);
 });
 
 test('the start time reads backwards in the instance zone; a running session with no known start says only «running»', () => {

@@ -1735,15 +1735,46 @@ test('Hindi speaks to the user formally («आप») everywhere: no text with th
   assert.deepEqual(Object.keys(enDict).filter((key) => getKeyInLang('hi', key)?.includes('तुम')), []);
 });
 
-test('Russian and Ukrainian speak to the user informally in choosing an earlier conversation, in signing in to an OpenCode account and in naming any account', () => {
-  const flowKeys = /^(session|connect)\.|^account\.(ask(Name|NameApi|Rename)|apiKeyAs(Name|Label)|label(Empty|TooLong|Taken|IsId)|createFailed|limitsListHint)$/;
-  const formalWords = {
-    ru: /(ите|йте|ьте)(сь)?(?!\p{L})|(?<!\p{L})(вы|вас|вам|ваш\p{L}*)(?!\p{L})/iu,
-    uk: /(іть|їть|йте)(ся)?(?!\p{L})|(?<!\p{L})(ви|вас|вам|ваш\p{L}*)(?!\p{L})/iu,
-  };
-  const keys = Object.keys(enDict).filter((key) => flowKeys.test(key));
+/** Words a formal address is told by: an imperative or a verb of the «вы» form, the pronouns themselves. */
+const formalWordPatterns = {
+  ru: /\p{L}*(?:ите|йте|ьте|ете|ёте)(?:сь)?(?!\p{L})|(?<!\p{L})(?:вы|вас|вам|вами|ваш\p{L}*)(?!\p{L})/giu,
+  uk: /\p{L}*(?:іть|їть|йте|ьте|ете|єте|ите|їте|дасте|[бвгґджзклмнпрфхцчшщ]те)(?:ся|сь)?(?!\p{L})|(?<!\p{L})(?:ви|вас|вам|вами|ваш\p{L}*)(?!\p{L})/giu,
+};
+
+/** Words that end like a formal verb and are none, each with what it is. A formal word never goes here: the text is reworded. */
+const wordsThatOnlyLookFormal: Record<keyof typeof formalWordPatterns, Record<string, string>> = {
+  ru: {
+    лимите: 'the noun «лимит», prepositional case',
+    приоритете: 'the noun «приоритет», prepositional case',
+  },
+  uk: {
+    навіть: 'the particle «even»',
+    збоїть: 'the verb «збоїти», «it fails»',
+    закрите: 'the participle «closed», neuter',
+  },
+};
+
+test('Russian and Ukrainian speak to the user informally («ты» / «ти») everywhere: no formal word in any text', () => {
   for (const locale of ['ru', 'uk'] as const) {
-    assert.deepEqual(keys.filter((key) => formalWords[locale].test(getKeyInLang(locale, key) ?? '')), [], locale);
+    const lookalikes = wordsThatOnlyLookFormal[locale];
+    const words = Object.keys(enDict).flatMap((key) => (getKeyInLang(locale, key)?.match(formalWordPatterns[locale]) ?? []).map((word) => ({ key, word: word.toLowerCase() })));
+    assert.deepEqual(words.filter(({ word }) => !(word in lookalikes)).map(({ key, word }) => `${key}: ${word}`), [], locale);
+    assert.deepEqual(Object.keys(lookalikes).filter((lookalike) => !words.some(({ word }) => word === lookalike)), [], `${locale}: an exception no text needs any more`);
+  }
+});
+
+test('the check of formal words knows them in each form the texts used', () => {
+  const formal = {
+    ru: ['Отправьте ещё раз', 'Нажмите кнопку', 'откройте /stt', 'если вы не против', 'в вашем списке', 'Убедитесь', 'вы можете'],
+    uk: ['Надішліть ще раз', 'натисніть кнопку', 'відкрийте /stt', 'якщо ви не проти', 'у вашому списку', 'Переконайтеся', 'увійдіть', 'ви можете', 'скасуєте'],
+  };
+  const informal = {
+    ru: ['Отправь ещё раз', 'Нажми кнопку', 'твой список', 'вывод', 'совсем'],
+    uk: ['Надішли ще раз', 'натисни кнопку', 'твій список', 'вивід', 'відповідь'],
+  };
+  for (const locale of ['ru', 'uk'] as const) {
+    assert.deepEqual(formal[locale].filter((text) => text.match(formalWordPatterns[locale]) === null), [], `${locale}: missed`);
+    assert.deepEqual(informal[locale].filter((text) => text.match(formalWordPatterns[locale]) !== null), [], `${locale}: taken for formal`);
   }
 });
 
