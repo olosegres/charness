@@ -303,7 +303,7 @@ export const ukDict: Record<string, string> = {
   'openCodeSwitch.newConversationWithSummary':
     'OpenCode {version}: нова розмова. Агент отримав стислий зміст попередньої.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: нова розмова. Попередню прочитати не вдалося — напишіть агенту, на чому ви зупинилися.',
+    'OpenCode {version}: нова розмова. Попередню прочитати не вдалося — напиши агенту, на чому ви зупинилися.',
   'openCodeSwitch.earlierConversationWithSummary':
     'Знову OpenCode 1: попередня розмова триває. Агент отримав стислий зміст того, що було сказано після.',
   'openCodeSwitch.earlierConversationUnread':
@@ -313,16 +313,16 @@ export const ukDict: Record<string, string> = {
   'openCodeSwitch.notReady':
     'OpenCode {version} ще не готовий: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
-    'OpenCode {version} ще не готовий: {reason}. Ваше повідомлення збережено.',
+    'OpenCode {version} ще не готовий: {reason}. Твоє повідомлення збережено.',
   'openCodeSwitch.notReadyMessageKeptUntilRestart':
-    'OpenCode {version} ще не готовий: {reason}. Ваше повідомлення збережено до перезапуску бота.',
-  'openCodeSwitch.messageKept': 'Ваше повідомлення збережено.',
+    'OpenCode {version} ще не готовий: {reason}. Твоє повідомлення збережено до перезапуску бота.',
+  'openCodeSwitch.messageKept': 'Твоє повідомлення збережено.',
   'openCodeSwitch.noSpaceReason':
     'на диску немає місця',
   'openCodeSwitch.serverDownReason':
     'його сервер не запускається',
   'openCodeSwitch.commandTryAgainSoon':
-    'OpenCode перемикається — спробуйте за хвилину',
+    'OpenCode перемикається — спробуй за хвилину',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} не готовий: {reason}. Що робити далі — /opencode2 у General.',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',

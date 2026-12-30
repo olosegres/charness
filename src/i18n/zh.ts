@@ -308,10 +308,10 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.notReady':
     'OpenCode {version} 尚未就绪：{reason}。',
   'openCodeSwitch.notReadyMessageKept':
-    'OpenCode {version} 尚未就绪：{reason}。您的消息已保留。',
+    'OpenCode {version} 尚未就绪：{reason}。你的消息已保留。',
   'openCodeSwitch.notReadyMessageKeptUntilRestart':
-    'OpenCode {version} 尚未就绪：{reason}。您的消息会保留到机器人重启为止。',
-  'openCodeSwitch.messageKept': '您的消息已保留。',
+    'OpenCode {version} 尚未就绪：{reason}。你的消息会保留到机器人重启为止。',
+  'openCodeSwitch.messageKept': '你的消息已保留。',
   'openCodeSwitch.noSpaceReason':
     '磁盘空间不足',
   'openCodeSwitch.serverDownReason':
