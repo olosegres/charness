@@ -20,6 +20,7 @@
  *     `global` for a tool server's own), each answered once, with the event the server sends for it; `GET …/form/:f` — how it ended;
  *   • `GET /api/websearch/provider` — the web search providers;
  *   • `GET /api/model` and `…/default` — the catalog, for the folder of `location[directory]` or the server's own;
+ *   • `GET /api/agent` — the agent a conversation without its own runs, with no model of its own;
  *   • `GET /api/config` — one document of the person's config, with the model a test gives it;
  *   • `GET /api/plugin` — the plugins of a folder, none while a test says the folder is still being loaded; while it is loaded or
  *     reloaded ({@link FakeOpenCodeV2Server.setReloading}), a new prompt gets its answer only once that is over;
@@ -754,6 +755,9 @@ export async function startFakeOpenCodeV2Server(options: FakeOpenCodeV2Options):
     if (route === 'GET /api/config') {
       const model = configModel === null ? {} : { model: { providerID: configModel.providerID, model: configModel.id } };
       return answerJson(response, 200, [{ type: 'document', path: '/fake/opencode.json', info: model }]);
+    }
+    if (route === 'GET /api/agent') {
+      return answerJson(response, 200, { location: { directory: query['location[directory]'] }, data: [{ id: 'build', mode: 'primary', hidden: false }] });
     }
     if (route === 'GET /api/plugin') return handlePlugins(response, query);
     if (route === 'GET /api/mcp') {

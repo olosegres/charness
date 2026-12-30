@@ -28,7 +28,7 @@ import { resetSchedulerMcpInjection } from '../scheduler/injection';
 import type { SessionKey } from '../sessionKey';
 import type { OutboundHints } from '../platform/outbound';
 import type { AgentApiErrorClass } from '../types';
-import { loadSavedModel } from '../utils/openCodePrefs';
+import { loadSavedModel, saveModelPref } from '../utils/openCodePrefs';
 import { createOpenCodeProfile, getOpenCodeProfile, setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
 import { startFakeStoreServer } from './openCodeE2e/fakeOpenCodeV2Serve';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server, type FakeOpenCodeV2StoreData } from './openCodeE2e/fakeOpenCodeV2Server';
@@ -573,6 +573,28 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       assert.deepEqual(await getAdapter('second').compactContext(key), { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' });
       assert.equal(countCalls(), callsBefore, 'the server is asked for no summary');
       signIn('second');
+    });
+
+    test('one picked while a message chooses the account\'s own model in place of a pick that is gone counts: that message waits for the sign-in', async (context) => {
+      const topic = createTopic();
+      const adapter = getAdapter('second');
+      context.after(() => adapter.stopSessionAndWait(topic));
+      const signInNotices: unknown[] = [];
+      adapter.on('apiError', (_topic: SessionKey, error: unknown) => signInNotices.push(error));
+      saveModelPref(topic, 'openai/gpt-gone');
+      await adapter.startSession(topic, folder);
+      const from = fake.requests.length;
+      const release = fake.holdCalls(/^GET \/api\/config$/);
+      try {
+        adapter.sendInput(topic, 'hello');
+        await waitUntil(() => fake.requests.slice(from).some((request) => request.path === '/api/config'), 'the account\'s own model is looked for');
+        assert.equal(await adapter.setModel(topic, 'fakeai/any'), null);
+      } finally {
+        release();
+      }
+      await waitUntil(() => signInNotices.length > 0 || getStore('second').inbox.some((item) => item.text === 'hello' && item.resume), 'the message is started or kept');
+      assert.deepEqual(signInNotices.map((notice) => Reflect.get(Object(notice), 'signedOutProvider')), ['fakeai']);
+      assert.equal(adapter.getCurrentModel(topic), 'fakeai/any');
     });
 
     test('a model of a provider the server knows is taken too; any other name is not', async () => {

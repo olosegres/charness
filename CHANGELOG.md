@@ -42,6 +42,8 @@
 
 **`/sessions` in Russian, and signing in to an OpenCode account and naming an account in Ukrainian, speak to you as the rest of the bot does.** Some of these messages said «вы» / «ви» in the middle of a conversation in «ты» / «ти». Now all of them use the informal form.
 
+**On OpenCode 2 a model or an effort you pick while the conversation is still starting is no longer lost.** The bot confirmed the pick, and the conversation ran the old choice. The same could happen as a sleeping conversation was taken up again, where an effort could even move it from its own model to the default one, and as a message was still on its way to the agent. Now the next message runs what the topic shows, whenever you pick.
+
 **On OpenCode 2 an effort you pick just as the first answer begins is no longer lost.** This could happen on an OpenCode server that runs without the bot's plugin. If the pick landed in the few thousandths of a second in which the server stored the conversation's model, the bot confirmed it, but `/effort` went on showing the old level and the next messages ran on that one. An effort you dropped at that moment stayed in the same way. Now the next message runs what you chose.
 
 ## 4.17.0 — 2026-12-27
