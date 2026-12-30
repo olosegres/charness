@@ -96,8 +96,10 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
   it('a folded entry opens its text with a tap', async () => {
     await page.goto(`${origin}${basePath}changelog/4.1.0/`);
     const body = page.getByText('Body of change 3.');
-    assert.equal(await body.isVisible(), false);
+    const isVisibleFolded = await body.isVisible();
+    assert.equal(isVisibleFolded, false);
     await page.getByText('Change number 3.').click();
-    assert.equal(await body.isVisible(), true);
+    const isVisibleOpened = await body.isVisible();
+    assert.equal(isVisibleOpened, true);
   });
 });

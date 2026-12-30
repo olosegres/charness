@@ -66,7 +66,10 @@ async function checkSite(slugs: readonly string[]): Promise<string[]> {
     for (const command of findUnknownCommands(guide, commandsReference)) {
       problems.push(`${guide.fileName}: the newest published version has no command ${command}`);
     }
-    const answers = await mapWithLimit(getExternalLinks(guide), requestsAtOnce, async (url) => ({ url, answer: await askForPage(url) }));
+    const answers = await mapWithLimit(getExternalLinks(guide), requestsAtOnce, async (url) => {
+      const answer = await askForPage(url);
+      return { url, answer };
+    });
     for (const { url, answer } of answers) {
       if (answer.state === 'missing') problems.push(`${guide.fileName}: ${url} ${answer.reason}`);
       if (answer.state === 'unknown') problems.push(`${guide.fileName}: ${url} could not be checked (${answer.reason}): try again`);
@@ -84,10 +87,10 @@ async function checkSite(slugs: readonly string[]): Promise<string[]> {
 async function printPending(): Promise<void> {
   const plan = planSite(readSiteSources());
   const registryVersions = await readRegistryVersions();
-  const answers = await mapWithLimit(getPublishedVersions(registryVersions), requestsAtOnce, async (version) => ({
-    version,
-    answer: await askForPage(`${siteBaseUrl}${getVersionPagePath(version)}`),
-  }));
+  const answers = await mapWithLimit(getPublishedVersions(registryVersions), requestsAtOnce, async (version) => {
+    const answer = await askForPage(`${siteBaseUrl}${getVersionPagePath(version)}`);
+    return { version, answer };
+  });
   const getVersionsInState = (state: 'missing' | 'unknown'): string =>
     answers.filter(({ answer }) => answer.state === state).map(({ version }) => version).join(', ') || 'none';
   process.stdout.write(`no live page: ${getVersionsInState('missing')}\n`);
