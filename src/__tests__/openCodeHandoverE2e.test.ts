@@ -1,5 +1,5 @@
 /**
- * @description The first messages after the bot changed its OpenCode version, at PROCESS level (`openCodeE2e/openCodeV2FlowKit.ts`).
+ * @description The first messages after the bot moved to OpenCode 2, at PROCESS level (`openCodeE2e/openCodeV2FlowKit.ts`).
  * The change itself is not run: between two runs the state is taken over as the start after it does
  * (`openCodeE2e/openCodeSwitchKit.ts`). A topic of its own per scenario, all with a conversation from before:
  *
@@ -11,9 +11,8 @@
  *     a late answer to a question set aside, `/opencode <text>` — never «No agent running»
  *   → a conversation that could not be read: its topic says so, its agent is told that it is missing
  *   → `/quit` and `/new` ahead of the first message: nothing of the old conversation comes back
- *   → a topic moved to Claude first takes it along; one that ran Claude all the time hears nothing, and gets it back on OpenCode,
+ *   → a topic moved to Claude first takes it along, and is back on the earlier model when OpenCode has it again; one that ran Claude all the time hears nothing, and gets it back on OpenCode,
  *     ahead of the usual hand-over from Claude, in one prompt
- *   → the way back: the earlier conversation goes on and is told what was said since
  *   → a move from OpenCode to Claude with no change of version: the last compaction's summary goes along
  *
  * What the unit tests cover instead: reading, saving, the rules per topic (`openCodeHandover.test.ts`), a pick in `/sessions`, a slash
@@ -71,8 +70,8 @@ const questionWaitMs = 3000;
 const voiceFileId = 'voice-1';
 const claudeTimeoutMs = 60 * 1000;
 const msPerHour = 60 * 60 * 1000;
-const summaryLine = enDict['openCodeSwitch.newConversationWithSummary'].replace('{version}', '2');
-const unreadLine = enDict['openCodeSwitch.newConversationUnread'].replace('{version}', '2');
+const summaryLine = enDict['openCodeSwitch.newConversationWithSummary'];
+const unreadLine = enDict['openCodeSwitch.newConversationUnread'];
 const noAgentLine = enDict['thread.no_agent_with_binding'].split('{subdir}')[0];
 const readyWords = 'ready in';
 const requestReminderMark = '[Reminder · request ';
@@ -137,17 +136,6 @@ async function assertToldInTopic(topic: FlowTopic, line: string, since: number):
 }
 
 const getNewestMessageId = (topic: FlowTopic): number => getDriver(topic).listMessages().at(-1)?.message_id ?? 0;
-
-let answerCount = 0;
-
-/** The agent reads what waits with `fragment`, says `words` and is done. */
-async function answer(topic: FlowTopic, sessionId: string, fragment: string, words: string): Promise<void> {
-  answerCount += 1;
-  flow.deliver(sessionId, fragment);
-  flow.endText(sessionId, `msg_answer_${answerCount}`, words, 'stop');
-  await getDriver(topic).waitForMessage(`the answer «${words}»`, (message) => message.text.includes(words));
-  await flow.endTurn(sessionId);
-}
 
 const readClaudePrompts = (fragment: string): string[] =>
   readJsonLines<FakeClaudePrompt>(path.join(flow.getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text).filter((text) => text.includes(fragment));
@@ -223,7 +211,7 @@ describe('The first messages after a change of the OpenCode version: built charn
         if (topic !== compacted) formerSessionIds.set(topic.label, sessionId);
       }
       const compactedAgent = state.agents?.[getTopicKey(compacted)];
-      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1', runs: 2, carriedAccounts: [] }, conversations);
+      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1' }, conversations);
       // This topic is not part of the change: it moves to Claude the everyday way.
       assert.ok(compactedAgent && state.agents);
       delete state.openCodeHandovers?.[getTopicKey(compacted)];
@@ -321,9 +309,7 @@ describe('The first messages after a change of the OpenCode version: built charn
       assert.ok(!listNewPrompts(words)[0].text.includes('EARLIER'), words);
       assert.ok(!listTexts(topic).includes(summaryLine));
       await assertOnceSaved(() => {
-        const state = readPersistedState(flow.getLayout());
-        assert.equal(state.openCodeHandovers?.[getTopicKey(topic)], undefined);
-        assert.equal(state.openCodeOrigins?.[getTopicKey(topic)], undefined);
+        assert.equal(readPersistedState(flow.getLayout()).openCodeHandovers?.[getTopicKey(topic)], undefined);
       });
     }
   });
@@ -332,6 +318,14 @@ describe('The first messages after a change of the OpenCode version: built charn
     await moveTo(moved, 'claude', 'MOVED-1 go on');
     const prompt = await waitForClaudePrompt('MOVED-1');
     for (const mark of [getTurnMark(moved), getSummaryMark(moved)]) assert.equal(countIn(prompt, mark), 1, prompt);
+  });
+
+  it('back on OpenCode, that topic goes on with the model of its earlier conversation, not with the default', async () => {
+    await moveTo(moved, 'opencode', 'MOVED-2 your turn');
+    await flow.waitFor('the prompt', () => listNewPrompts('MOVED-2').length > 0);
+    const [{ sessionId, text }] = listNewPrompts('MOVED-2');
+    assert.equal(flow.fake.sessions.find((session) => session.id === sessionId)?.model?.id, formerModel.id);
+    assert.equal(countIn(text, getSummaryMark(moved)), 1, 'by what Claude was told');
   });
 
   it('a Claude topic with an OpenCode conversation behind it: Claude hears nothing of it, OpenCode gets it back with the hand-over', async () => {
@@ -354,23 +348,5 @@ describe('The first messages after a change of the OpenCode version: built charn
     const prompt = await waitForClaudePrompt('COMPACTED-2');
     assert.equal(countIn(prompt, 'COMPACTED-SUMMARY: half the shop stands'), 1, prompt);
     assert.ok(prompt.includes('The shop is blue.'), prompt);
-  });
-
-  it('the way back: the earlier conversation goes on and is told what was said since', async () => {
-    const [{ sessionId }] = listNewPrompts('SECOND-1');
-    await answer(second, sessionId, 'SECOND-1', 'The till works.');
-    const formerSessionId = formerSessionIds.get(second.label);
-    await restart((state) => {
-      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-2', runs: 1, carriedAccounts: [] }, {
-        [getTopicKey(second)]: { turns: [{ role: 'user', text: 'SECOND-SINCE-TURN go on' }, { role: 'assistant', text: 'The till works.' }], compactionSummary: null, model: null },
-      });
-      assert.equal(state.agents?.[getTopicKey(second)]?.opencodeSessionId, formerSessionId);
-    });
-    const since = getNewestMessageId(second);
-    assert.equal(await flow.sendPrompt(second.threadId, 'SECOND-2 and the door'), formerSessionId);
-    const prompt = flow.listPrompts().find((candidate) => candidate.text.includes('SECOND-2'));
-    assert.equal(countIn(prompt?.text ?? '', 'SECOND-SINCE-TURN'), 1);
-    assert.ok(!prompt?.text.includes(getSummaryMark(second)), 'it knows its own conversation');
-    await assertToldInTopic(second, enDict['openCodeSwitch.earlierConversationWithSummary'], since);
   });
 });

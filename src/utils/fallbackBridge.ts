@@ -6,7 +6,7 @@
  * (user and assistant; a long one is cut, unless the agent has not answered it), and the instruction to establish
  * the state of the work from the project itself before carrying on — then to say in one short message what the task is, what is done and what remains.
  *
- * A topic whose bot changed its OpenCode version gets the same turns and summary another way ({@link buildUpgradeHandover}): the agent
+ * A topic whose bot moved to OpenCode 2 gets the same turns and summary another way ({@link buildUpgradeHandover}): the agent
  * is told of them ahead of the person's next message and answers that message, instead of reporting where the work stands.
  *
  * English on purpose (an agent-facing template, like the thread-context preamble) with a baked reply-language
@@ -88,19 +88,16 @@ export interface HandedOverConversation {
 }
 
 /**
- * @description The block told ahead of the next message once the bot has moved to the other OpenCode version: what was said in the
- * session the agent cannot see. `isConversationKept`: the agent is back in its own earlier conversation and is told only what was said
- * since elsewhere; else it starts a new one. `conversations` are chronological; `isPartMissing`: a part of it could not be read.
+ * @description The block told ahead of the next message once the bot has moved to OpenCode 2: what was said in the session the agent
+ * cannot see; `null`: it could not be read.
  */
-export function buildUpgradeHandover(input: { conversations: readonly HandedOverConversation[]; isPartMissing: boolean; isConversationKept: boolean }): string {
-  const isAnyRead = input.conversations.length > 0;
-  const lines = [input.isConversationKept
-    ? 'This conversation was continued in another session for a while, because the bot ran another version of OpenCode. You cannot see that session.'
-    : "The bot has moved to another version of OpenCode, so this topic's conversation goes on in a new session. You cannot see the earlier one."];
-  if (isAnyRead) lines.push('What follows is from it. Use it as context, do not retell it, and answer the message below it.');
-  if (input.isPartMissing) lines.push(`${isAnyRead ? 'A part of it' : 'It'} could not be read. If the message below refers to something you do not know, say so and ask.`);
-  for (const conversation of input.conversations) {
-    lines.push(...getConversationLines({ ...conversation, turns: getTurnsBesideSummary(conversation) }, { turnsOf: '', endLine: '--- End of the turns ---', isKnownPartLeftOut: input.isConversationKept }));
+export function buildUpgradeHandover(conversation: HandedOverConversation | null): string {
+  const lines = ["The bot has moved to another version of OpenCode, so this topic's conversation goes on in a new session. You cannot see the earlier one."];
+  if (conversation === null) {
+    lines.push('It could not be read. If the message below refers to something you do not know, say so and ask.');
+  } else {
+    lines.push('What follows is from it. Use it as context, do not retell it, and answer the message below it.');
+    lines.push(...getConversationLines({ ...conversation, turns: getTurnsBesideSummary(conversation) }, { turnsOf: '', endLine: '--- End of the turns ---' }));
   }
   return buildEarlierConversationBlock(lines);
 }
@@ -113,12 +110,9 @@ function getTurnsBesideSummary({ turns, compactionSummary }: HandedOverConversat
 
 /**
  * The summary and the turns under their headings, each cut to its length. What a turn's prompt itself told of a still earlier session
- * stays, cut like a summary — unless the agent told is the one it came from (`isKnownPartLeftOut`).
+ * stays, cut like a summary.
  */
-function getConversationLines(
-  { turns, compactionSummary }: HandedOverConversation,
-  { turnsOf, endLine, isKnownPartLeftOut = false }: { turnsOf: string; endLine: string; isKnownPartLeftOut?: boolean },
-): string[] {
+function getConversationLines({ turns, compactionSummary }: HandedOverConversation, { turnsOf, endLine }: { turnsOf: string; endLine: string }): string[] {
   const lines: string[] = [];
   if (compactionSummary) {
     lines.push('', '--- Summary of the earlier conversation (written by the previous agent\'s own compaction; not a message of the user) ---', truncateTurnText(compactionSummary.trim(), fallbackBridgeSummaryMaxChars), '--- End of the summary ---');
@@ -128,7 +122,7 @@ function getConversationLines(
   const lastAnswerIndex = turns.map((turn) => turn.role).lastIndexOf('assistant');
   for (const [index, turn] of turns.entries()) {
     const label = turn.role === 'user' ? 'User' : 'Assistant';
-    const earlier = turn.role === 'user' && !isKnownPartLeftOut ? splitEarlierConversationBlock(turn.text).block : null;
+    const earlier = turn.role === 'user' ? splitEarlierConversationBlock(turn.text).block : null;
     if (earlier !== null) lines.push('', 'Told to the agent ahead of the next message, about a still earlier session:', truncateTurnText(earlier, fallbackBridgeSummaryMaxChars));
     // The accounts note's figures are of the moment it was written: a new agent must not read them as today's.
     const text = (turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text).trim();

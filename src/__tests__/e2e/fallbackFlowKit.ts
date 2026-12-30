@@ -22,7 +22,7 @@ import type { ClaudeAccountAlertState } from '../../utils/claudeAccountAlert';
 import type { FallbackChainEntry } from '../../utils/fallbackChain';
 import type { ClaudeCostBaseline } from '../../utils/claudeApiSpend';
 import type { LimitNoteRecord } from '../../limitNotes/plan';
-import type { OpenCodeHandoverRecord, OpenCodeOriginRecord, OpenCodeSwitchRecord } from '../../utils/openCodeCarryOver';
+import type { OpenCodeHandoverRecord, OpenCodeSwitchRecord } from '../../utils/openCodeCarryOver';
 import type { LostInputRecord } from '../../utils/lostInputs';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
 import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord, ToolRequestRecord } from '../../types';
@@ -74,8 +74,7 @@ export interface PersistedState {
   /** The folder each topic is bound to, keyed by the topic. */
   bindings?: Record<string, BindingData>;
   parkedSessions?: Record<string, ParkedSession>;
-  /** What a change of the OpenCode version left for each topic (`utils/openCodeCarryOver.ts`), keyed by the topic. */
-  openCodeOrigins?: Record<string, OpenCodeOriginRecord>;
+  /** What the move to OpenCode 2 left for each topic (`utils/openCodeCarryOver.ts`), keyed by the topic. */
   openCodeHandovers?: Record<string, OpenCodeHandoverRecord>;
   openCodeSwitch?: OpenCodeSwitchRecord;
   /** What waits for each topic's agent: over a usage limit, a pause, or until OpenCode is ready. */

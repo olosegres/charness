@@ -10,7 +10,7 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { openCodeAdapterName } from '../adapters/adapterNames';
 import { t } from '../i18n';
-import { createOpenCodeHold, openCodeNotSwitching } from '../openCodeHold';
+import { createOpenCodeHold, openCodeNotSwitching, type OpenCodeHoldPorts } from '../openCodeHold';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getHeldCommandReach } from '../utils/openCodeHeldCommands';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
@@ -187,6 +187,90 @@ describe('where the bot asks', () => {
 
   it('`/schedule` starts no agent for words that are kept', () => {
     assert.match(getSourceSlice("t('schedule.interviewPromptTemplate'", "t('schedule.noAgent')"), /const result = checkIsMessageKeptForOpenCode\(key\)\n\s*\? \{ ok: true as const, message: '' \}\n\s*: await sessionTransitions\.run/);
+  });
+});
+
+describe('what the hold is given', () => {
+  /** `openCodeHold`’s ports as `bot.ts` builds them, over `scope`. */
+  function readPorts(scope: Record<string, unknown>): OpenCodeHoldPorts {
+    const built: OpenCodeHoldPorts[] = [];
+    createBotFunctions(['openCodeHold', 'checkIsOnOpenCode'], { keyToString, openCodeAdapterName, createOpenCodeHold: (ports: OpenCodeHoldPorts) => { built.push(ports); }, ...scope });
+    const [ports] = built;
+    assert.ok(ports);
+    return ports;
+  }
+
+  it('the sign-in a topic with nothing of its own runs on is the one it takes from General, as for its agent', () => {
+    const own = { account: undefined as string | undefined, model: null as string | null };
+    const ports = readPorts({
+      state: { getAgent: () => undefined },
+      loadRecordedModel: () => own.model,
+      openCodeForAllTopics: { getAccountId: () => own.account ?? 'general', getInheritedModel: () => 'openai/gpt' },
+    });
+    assert.deepEqual(ports.getSignInOf(openCodeTopic), { account: 'general', provider: 'openai' });
+    own.account = 'work';
+    own.model = 'xai/grok';
+    assert.deepEqual(ports.getSignInOf(openCodeTopic), { account: 'work', provider: 'xai' });
+  });
+
+  it('a sleeping Claude conversation is brought up for a post of the bot in its turn only, for a person at once', async () => {
+    const steps: string[] = [];
+    const bot = createBotFunctions<'startSessionForKeptPrompt', [SessionKey, boolean]>(['startSessionForKeptPrompt'], {
+      withThreadLocale: (_key: SessionKey, run: () => Promise<unknown>) => run(),
+      awaitColdWakeSlot: async () => { steps.push('slot'); },
+      getConversationAdapterName: () => 'claude-json-stream',
+      ensureAgentSession: async (_key: SessionKey, options: { accountChoice?: string }) => { steps.push(`ensure for ${options.accountChoice ?? 'the bot'}`); return { ok: true, message: '' }; },
+    });
+    await bot.startSessionForKeptPrompt(claudeTopic, false);
+    await bot.startSessionForKeptPrompt(claudeTopic, true);
+    assert.deepEqual(steps, ['slot', 'ensure for the bot', 'ensure for person']);
+  });
+});
+
+describe('what a topic’s end or change does with its kept messages', () => {
+  it('a command that ends the conversation drops them and tells the topic, also while the bot is still starting', async () => {
+    const { world: { openCodeHold, queue } } = createWorld();
+    openCodeHold.setView(switching);
+    await openCodeHold.keep(openCodeTopic, { kind: 'person', text: 'fix it', messageId: 7 });
+    const told: SessionKey[] = [];
+    const bot = createBotFunctions<'cancelEndingConversationRequests', [SessionKey, undefined, { isKeptForNextAgent?: boolean }?]>(['cancelEndingConversationRequests'], {
+      keyToString, openCodeHold, requestWakeUpEngine: null, readEndedConversation: () => undefined, checkIsTelegramKey: () => true, tellMessageNotRead: (key: SessionKey) => { told.push(key); },
+    });
+    bot.cancelEndingConversationRequests(openCodeTopic, undefined, { isKeptForNextAgent: true });
+    assert.equal(queue.listOpenCodePrompts(openCodeTopic).length, 1, 'a move to another agent takes them along');
+    bot.cancelEndingConversationRequests(openCodeTopic, undefined);
+    assert.deepEqual([queue.listOpenCodePrompts(openCodeTopic), told], [[], [openCodeTopic]]);
+    bot.cancelEndingConversationRequests(openCodeTopic, undefined);
+    assert.equal(told.length, 1, 'with nothing kept there is nothing to tell');
+  });
+
+  it('a topic the bot may touch again gets them, once the bot has started', () => {
+    const reviews: number[] = [];
+    const create = (isOperatorAlertOpen: boolean) => createBotFunctions<'noteTopicIsolationChanged', [object]>(['noteTopicIsolationChanged'], {
+      isOperatorAlertOpen, state: { setTopicIsolationInForce: async () => {} }, openCodeHold: { review: () => { reviews.push(1); } },
+    });
+    create(false).noteTopicIsolationChanged({});
+    assert.equal(reviews.length, 0, 'the conversations are not back yet: the start hands on what is kept');
+    create(true).noteTopicIsolationChanged({});
+    assert.equal(reviews.length, 1);
+    assert.match(botSource, /const readTopicIsolation = createTopicIsolationReader\([^\n]*, noteTopicIsolationChanged\);/);
+  });
+
+  it('the turn a kept «continue» will start is watched from the moment it is kept: nothing else lifts what a limit stopped', async () => {
+    const watched: unknown[] = [];
+    let delivery = 'held';
+    const bot = createBotFunctions<'resumeTopicOnNewSession', [SessionKey, object]>(['resumeTopicOnNewSession'], {
+      keyToString,
+      ensureAgentSession: async () => ({ ok: true, message: '' }),
+      deliverPromptOrBuffer: async () => delivery,
+      requestWakeUpEngine: { trackContinuationTurn: async (_key: SessionKey, options: unknown) => { watched.push(options); } },
+    });
+    const options = { getFirstPrompt: () => ({ text: 'continue', carriedRequestIds: ['req-1'] }) };
+    await bot.resumeTopicOnNewSession(openCodeTopic, options);
+    assert.deepEqual(watched, [{ isCountersReset: true, carriedRequestIds: ['req-1'] }]);
+    delivery = 'noSession';
+    await bot.resumeTopicOnNewSession(openCodeTopic, options);
+    assert.equal(watched.length, 1, 'one no session took starts no turn');
   });
 });
 

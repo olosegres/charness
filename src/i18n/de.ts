@@ -296,13 +296,9 @@ export const deDict: Record<string, string> = {
   'agent.ready_resumed': '{label} bereit in {subdir} — dein Gespräch geht weiter\n{infoBlock}Sende eine Nachricht:',
   'agent.ready_model': '🧠 Modell: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: ein neues Gespräch. Der Agent hat eine Zusammenfassung des letzten bekommen.',
+    'OpenCode 2: ein neues Gespräch. Der Agent hat eine Zusammenfassung des letzten bekommen.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: ein neues Gespräch. Das letzte ließ sich nicht lesen — schreib dem Agenten, wo ihr wart.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'Wieder OpenCode 1: Das frühere Gespräch geht weiter. Der Agent hat eine Zusammenfassung dessen bekommen, was seitdem gesagt wurde.',
-  'openCodeSwitch.earlierConversationUnread':
-    'Wieder OpenCode 1: Das frühere Gespräch geht weiter. Was seitdem auf OpenCode 2 gesagt wurde, fehlt.',
+    'OpenCode 2: ein neues Gespräch. Das letzte ließ sich nicht lesen — schreib dem Agenten, wo ihr wart.',
   'openCodeSwitch.signInNeeded':
     'Für OpenCode 2 ist bei {account} eine neue Anmeldung nötig.',
   'openCodeSwitch.notReady':

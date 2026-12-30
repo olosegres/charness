@@ -31,7 +31,7 @@ interface AgentRow { name: string; opencodeSessionId?: string; claudeSessionId?:
 function createWorld() {
   const events: string[] = [];
   const written: string[] = [];
-  const record = { files: ['one.json'] };
+  const record = { file: 'one.json' };
   const world = {
     events,
     written,
@@ -41,8 +41,7 @@ function createWorld() {
     writeError: null as Error | null,
     agent: { name: openCodeAdapterName } as AgentRow,
     sleepNote: undefined as object | undefined,
-    runs: 2 as 1 | 2 | null,
-    origin: { sessionId: 'ses_one' } as object | null,
+    isSwitched: true,
     notices: [] as Array<string | undefined>,
     lastForwardedPrompt: new Map<string, string>(),
     restored: [] as unknown[],
@@ -87,8 +86,7 @@ function createWorld() {
       setSleepNote: async () => {},
       restoreOpenCodeHandover: (_key: SessionKey, restored: unknown) => { world.restored.push(restored); },
       checkIsTimestampsEnabled: () => false,
-      getOpenCodeSwitch: () => (world.runs === null ? null : { runs: world.runs }),
-      getOpenCodeOrigin: () => world.origin,
+      getOpenCodeSwitch: () => (world.isSwitched ? { id: 'switch-1' } : null),
     },
     buildSleepNote: () => '[Sleep note]',
     startupPromptBuffer: { checkIsReplaying: () => false },
@@ -174,24 +172,19 @@ describe('a topic whose conversation goes on in a new session', () => {
 describe('an account that OpenCode 2 has no sign-in for', () => {
   const inNewVersion = 'needs signing in for OpenCode 2.';
 
-  it('a topic that came over is told what the sign-in is for', async () => {
+  it('a topic that has no answer there yet is told what the sign-in is for', async () => {
     const { bot, notices } = createWorld();
     await bot.surfaceOpenCodeAccountSignedOut(key, 'openai', false);
     assert.deepEqual(notices, [`«Work» (OpenAI) ${inNewVersion}`]);
   });
 
-  it('once it was answered there, on OpenCode 1 again, or in a topic that began there, the sign-in was lost: the ordinary words', async () => {
+  it('once it was answered there the sign-in was lost, and a bot that never switched has none for OpenCode 2 to ask for: the ordinary words', async () => {
     const { bot, notices, world } = createWorld();
     world.agent = { name: openCodeAdapterName, opencodeSessionId: 'ses_new', seenWatermark: { sessionId: 'ses_new' } };
     await bot.surfaceOpenCodeAccountSignedOut(key, 'openai', false);
     world.agent = { name: openCodeAdapterName };
-    world.runs = 1;
+    world.isSwitched = false;
     await bot.surfaceOpenCodeAccountSignedOut(key, 'openai', false);
-    world.runs = null;
-    await bot.surfaceOpenCodeAccountSignedOut(key, 'openai', false);
-    world.runs = 2;
-    world.origin = null;
-    await bot.surfaceOpenCodeAccountSignedOut(key, 'openai', false);
-    assert.deepEqual(notices, [undefined, undefined, undefined, undefined]);
+    assert.deepEqual(notices, [undefined, undefined]);
   });
 });

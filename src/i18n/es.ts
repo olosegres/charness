@@ -296,13 +296,9 @@ export const esDict: Record<string, string> = {
   'agent.ready_resumed': '{label} listo en {subdir} — tu conversación continúa\n{infoBlock}Envía un mensaje:',
   'agent.ready_model': '🧠 Modelo: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: una conversación nueva. El agente recibió un resumen de la última.',
+    'OpenCode 2: una conversación nueva. El agente recibió un resumen de la última.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: una conversación nueva. No se pudo leer la última: dile al agente dónde os quedasteis.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'De nuevo OpenCode 1: sigue la conversación anterior. El agente recibió un resumen de lo que se dijo después.',
-  'openCodeSwitch.earlierConversationUnread':
-    'De nuevo OpenCode 1: sigue la conversación anterior. Falta lo que se dijo después en OpenCode 2.',
+    'OpenCode 2: una conversación nueva. No se pudo leer la última: dile al agente dónde os quedasteis.',
   'openCodeSwitch.signInNeeded':
     '{account} necesita iniciar sesión para OpenCode 2.',
   'openCodeSwitch.notReady':

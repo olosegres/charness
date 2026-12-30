@@ -48,8 +48,8 @@ const namedCallers: Record<string, string> = {
   'ensureAgentSessionForWordsNow: return await ensureAgentSessionNow(key, { accountChoice: \'person\' });': 'the ensure for a person\'s words; its two callers are named here (S3)',
   "command('schedule'): : await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
   'executeBackendSwitch: const isAgentUp = await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
+  "startSessionForKeptPrompt: const ensured = await ensureAgentSession(key, { fallbackAdapterName: getConversationAdapterName(key), ...(isPerson ? { accountChoice: 'person' as const } : {}) });": 'what was kept until OpenCode was ready (`openCodeKeptPrompts.ts`): a bot\'s post after its own `awaitColdWakeSlot`, a person\'s message as if just sent',
   // No slot needed by construction:
-  "startSessionForKeptPrompt: const ensured = await ensureAgentSession(key, { fallbackAdapterName: getConversationAdapterName(key), ...(isPerson ? { accountChoice: 'person' as const } : {}) });": 'what was kept until OpenCode was ready (`openCodeKeptPrompts.ts`): a person\'s message as if just sent; a bot\'s post only on OpenCode, which the queue does not count, else by `postToSession`',
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',
   'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key);': 'the second half of a move; its callers are named here',
   'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {}).catch((e) => {': 'the prompts a stop held, right after that stop: warm',

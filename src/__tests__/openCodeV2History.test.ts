@@ -206,23 +206,17 @@ describe('coming back to a conversation on OpenCode 2', () => {
     assert.deepEqual(outputs.map((output) => [output.text, output.meta.isComplete, output.meta.isBackendNotice]), [[formatResumeContext(turns), true, true]]);
   });
 
-  test('read for the agent that goes on without it: the turns, the summary, the model; one that cannot be read is an error', async () => {
+  test('the summary its last compaction left, for the agent that goes on without the conversation; one that cannot be read is an error', async () => {
     createTopic();
     const saved = addSession();
     fake.messages.set(saved.id, [
       userMessage('msg_1', 'first'),
-      assistantMessage('msg_2', 'one'),
-      { id: 'msg_3', type: 'compaction', status: 'completed', reason: 'auto', summary: 'what was done', time: { created: 1 } },
-      userMessage('msg_4', 'second'),
+      { id: 'msg_2', type: 'compaction', status: 'completed', reason: 'auto', summary: 'what was done', time: { created: 1 } },
+      userMessage('msg_3', 'second'),
     ]);
-    assert.deepEqual(await adapter.readConversationForHandover(key, folder, saved.id, 3), {
-      turns: [{ role: 'user', text: 'first' }, { role: 'assistant', text: 'one' }, { role: 'user', text: 'second' }],
-      compactionSummary: 'what was done',
-      model: 'openai/gpt-5.4',
-    });
     assert.equal(await adapter.getSessionCompactionSummary(key, folder, saved.id), 'what was done');
     const endFailure = fake.failCalls(/^GET \/api\/session\/ses_[^/]+\/message/, 500);
-    await assert.rejects(adapter.readConversationForHandover(key, folder, saved.id, 3));
+    await assert.rejects(adapter.getSessionCompactionSummary(key, folder, saved.id));
     endFailure();
   });
 

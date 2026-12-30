@@ -112,7 +112,7 @@ describe('The server of one account does not start after a change of the OpenCod
       if (topic.isAnswers) await driver.sendAndAwaitReply('/verbosity answers', 'This topic shows:');
     }
     await restartWithBrokenServer('default', (state) => {
-      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1', runs: 2, carriedAccounts: ['work'] }, Object.fromEntries(topics.map((topic) => [getTopicKey(topic), {
+      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1' }, Object.fromEntries(topics.map((topic) => [getTopicKey(topic), {
         turns: [{ role: 'user' as const, text: `${getTurnMark(topic)} build the shop` }], compactionSummary: null, model: null,
       }])));
       const missedJob = createScheduleRecord({

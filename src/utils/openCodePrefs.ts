@@ -43,8 +43,8 @@ export function registerFormerOpenCodeModelReader(reader: (key: SessionKey) => s
 }
 
 /**
- * @description The model the topic's conversation last ran on the other OpenCode version, while the one that takes its place has not
- * begun. The new session starts on it, not on the server's default: that may be a provider the person would pay with another key.
+ * @description The model the topic's conversation last ran on OpenCode 1, while the one that takes its place has not begun. The new
+ * session starts on it, not on the server's default: that may be a provider the person would pay with another key.
  */
 export function loadFormerModel(key: SessionKey): { providerID: string; modelID: string } | null {
   return splitModelLabel(readFormerModel?.(key) ?? null);

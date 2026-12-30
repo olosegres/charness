@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { createOpenCodeHold, openCodeNotSwitching, type KeptPromptDelivery, type OpenCodeHoldPorts, type OpenCodeHoldView } from '../openCodeHold';
 import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
+import { createKeptPromptDelivery } from '../openCodeKeptPrompts';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
 import type { LimitHeldPrompt, OpenCodeHeldPrompt } from '../utils/limitHeldPrompts';
@@ -394,6 +395,31 @@ describe('the hold: handing on', () => {
     await hold.waitUntilOpen(topicB);
   });
 
+  it('tells a topic taken over by Claude why its messages wait when Claude does not start, and keeps their order', async () => {
+    const { world, hold, listTexts } = createWorld();
+    const fail = (): never => { throw new Error('nothing is written while no agent is up'); };
+    const deliver = createKeptPromptDelivery({
+      checkHasConversation: () => true,
+      startSession: async () => ({ isUp: false, isHopeless: false, text: 'Failed to start Claude: no space left.' }),
+      deliverPersonPrompt: fail,
+      settleRequest: fail,
+      tellNoSession: fail,
+      postRun: fail,
+      post: async () => ({ ok: false, reason: 'start-failed' }),
+      listOpenRequests: () => [],
+      trackTurn: fail,
+      getAgentLabel: () => 'Claude',
+    });
+    world.deliver = (key, prompt) => deliver(key, prompt, () => {});
+    hold.setView(switching);
+    await hold.keep(topicA, { kind: 'scheduler', text: 'run' });
+    await hold.keep(topicA, createMessage('one'));
+    world.onOpenCode.delete(keyToString(topicA));
+    await hold.open(topicA);
+    assert.deepEqual(world.told, ['Failed to start Claude: no space left.']);
+    assert.deepEqual(listTexts(topicA), ['run', 'one']);
+  });
+
   it('starts the server for a retry that is due', async () => {
     const { world, hold } = createWorld();
     world.answered.clear();
@@ -408,8 +434,8 @@ describe('the hold: handing on', () => {
     await hold.keep(topicA, createMessage('one', { requestId: 'req-1' }));
     await hold.keep(topicA, { kind: 'scheduler', text: 'run' });
     assert.deepEqual(hold.listKeptRequestIds(topicA), ['req-1']);
-    assert.deepEqual(hold.dropPersonPrompts(topicA), { isAnyDropped: true, requestIds: ['req-1'] });
-    assert.deepEqual(hold.dropPersonPrompts(topicA), { isAnyDropped: false, requestIds: [] });
+    assert.equal(hold.dropPersonPrompts(topicA), true);
+    assert.equal(hold.dropPersonPrompts(topicA), false);
     assert.deepEqual(listTexts(topicA), ['run']);
   });
 });

@@ -301,28 +301,24 @@ export const ukDict: Record<string, string> = {
   'agent.ready_resumed': '{label} готовий у {subdir} — розмова триває\n{infoBlock}Надішли повідомлення:',
   'agent.ready_model': '🧠 Модель: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: нова розмова. Агент отримав стислий зміст попередньої.',
+    'OpenCode 2: нова розмова. Агент отримав стислий зміст попередньої.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: нова розмова. Попередню прочитати не вдалося — напишіть агенту, на чому ви зупинилися.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'Знову OpenCode 1: попередня розмова триває. Агент отримав стислий зміст того, що було сказано після.',
-  'openCodeSwitch.earlierConversationUnread':
-    'Знову OpenCode 1: попередня розмова триває. Сказаного після на OpenCode 2 в ній немає.',
+    'OpenCode 2: нова розмова. Попередню прочитати не вдалося — напиши агенту, на чому ви зупинилися.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 у {account} потрібно увійти знову.',
   'openCodeSwitch.notReady':
     'OpenCode {version} ще не готовий: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
-    'OpenCode {version} ще не готовий: {reason}. Ваше повідомлення збережено.',
+    'OpenCode {version} ще не готовий: {reason}. Твоє повідомлення збережено.',
   'openCodeSwitch.notReadyMessageKeptUntilRestart':
-    'OpenCode {version} ще не готовий: {reason}. Ваше повідомлення збережено до перезапуску бота.',
-  'openCodeSwitch.messageKept': 'Ваше повідомлення збережено.',
+    'OpenCode {version} ще не готовий: {reason}. Твоє повідомлення збережено до перезапуску бота.',
+  'openCodeSwitch.messageKept': 'Твоє повідомлення збережено.',
   'openCodeSwitch.noSpaceReason':
     'на диску немає місця',
   'openCodeSwitch.serverDownReason':
     'його сервер не запускається',
   'openCodeSwitch.commandTryAgainSoon':
-    'OpenCode перемикається — спробуйте за хвилину',
+    'OpenCode перемикається — спробуй за хвилину',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} не готовий: {reason}. Що робити далі — /opencode2 у General.',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',

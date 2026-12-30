@@ -100,6 +100,8 @@ export interface TaskPausePorts {
   deliverContinuePrompt: (key: SessionKey, prompt: TaskPauseContinuePrompt) => Promise<boolean>;
   /** Release one held item to its own path, as if it had never been held. Never rejects. */
   releaseHeldItem: (key: SessionKey, item: LimitHeldPrompt) => Promise<void>;
+  /** The pause holds the conversation no more: what is kept for it since OpenCode was not ready (`openCodeHold.ts`) goes on. Never throws. */
+  handOnKeptPrompts: (key: SessionKey) => void;
   windDownMs?: number;
   stopRecheckMs?: number;
   now?: () => number;
@@ -243,7 +245,9 @@ export class TaskPause {
     await this.flushOrWarn(`the resume of ${conversationKey}`);
     console.log(`[tasks] ${conversationKey} resumed${isWaitArmed ? ' into its armed wait: the wait\'s own resume carries the pause note' : ''}`);
     this.notePauseLifted(key);
-    if (!isWaitArmed) void this.sendContinuePrompt(key);
+    // The continue prompt still holds the conversation; its end hands them on.
+    if (isWaitArmed) this.ports.handOnKeptPrompts(key);
+    else void this.sendContinuePrompt(key);
   }
 
   /**
@@ -259,6 +263,7 @@ export class TaskPause {
     await this.flushOrWarn(`the lift of the pause of ${keyToString(key)}`);
     console.log(`[tasks] ${keyToString(key)} resumed by a new request of its issue`);
     this.notePauseLifted(key);
+    this.ports.handOnKeptPrompts(key);
   }
 
   /**
@@ -279,6 +284,7 @@ export class TaskPause {
       }
     }
     await this.releaseHeldItems(key);
+    this.ports.handOnKeptPrompts(key);
   }
 
   /**
@@ -544,6 +550,7 @@ export class TaskPause {
       await this.clearResumePromptMark(key);
     } finally {
       this.continuePrompts.delete(conversationKey);
+      this.ports.handOnKeptPrompts(key);
     }
   }
 

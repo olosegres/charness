@@ -296,28 +296,24 @@ export const ptDict: Record<string, string> = {
   'agent.ready_resumed': '{label} pronto em {subdir} — a tua conversa continua\n{infoBlock}Envia uma mensagem:',
   'agent.ready_model': '🧠 Modelo: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: uma conversa nova. O agente recebeu um resumo da última.',
+    'OpenCode 2: uma conversa nova. O agente recebeu um resumo da última.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: uma conversa nova. Não foi possível ler a última — diga ao agente onde vocês pararam.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'OpenCode 1 de novo: a conversa anterior continua. O agente recebeu um resumo do que foi dito depois.',
-  'openCodeSwitch.earlierConversationUnread':
-    'OpenCode 1 de novo: a conversa anterior continua. Falta o que foi dito depois no OpenCode 2.',
+    'OpenCode 2: uma conversa nova. Não foi possível ler a última — diz ao agente onde vocês ficaram.',
   'openCodeSwitch.signInNeeded':
     '{account} precisa de login para o OpenCode 2.',
   'openCodeSwitch.notReady':
     'O OpenCode {version} ainda não está pronto: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
-    'O OpenCode {version} ainda não está pronto: {reason}. Sua mensagem está guardada.',
+    'O OpenCode {version} ainda não está pronto: {reason}. A tua mensagem está guardada.',
   'openCodeSwitch.notReadyMessageKeptUntilRestart':
-    'O OpenCode {version} ainda não está pronto: {reason}. Sua mensagem está guardada até o bot reiniciar.',
-  'openCodeSwitch.messageKept': 'Sua mensagem está guardada.',
+    'O OpenCode {version} ainda não está pronto: {reason}. A tua mensagem está guardada até o bot reiniciar.',
+  'openCodeSwitch.messageKept': 'A tua mensagem está guardada.',
   'openCodeSwitch.noSpaceReason':
     'não há espaço no disco',
   'openCodeSwitch.serverDownReason':
     'o servidor não inicia',
   'openCodeSwitch.commandTryAgainSoon':
-    'Trocando o OpenCode — tente de novo em um minuto',
+    'A mudar o OpenCode — tenta de novo dentro de um minuto',
   'openCodeSwitch.commandNotReady':
     'O OpenCode {version} não está pronto: {reason}. Como continuar: /opencode2 em General.',
   'agent.no_session': 'Sem agente em execução. /claude ou /opencode para iniciar.',

@@ -1539,10 +1539,10 @@ export interface AgentAdapter extends EventEmitter {
   getSessionCompactionSummary?(key: SessionKey, workDir: string, sessionId: string): Promise<string | null>;
 
   /**
-   * @description What the conversation `sessionId`, asleep or not, leaves to the session that goes on without it when the bot changes
-   * its OpenCode version (`openCodeHandover.ts`). Unlike {@link getRecentTurns} it REJECTS when the conversation cannot be read: there
+   * @description What the conversation `sessionId`, asleep or not, leaves to the session that goes on without it when the bot moves
+   * to OpenCode 2 (`openCodeHandover.ts`). Unlike {@link getRecentTurns} it REJECTS when the conversation cannot be read: there
    * «nothing was said» and «nobody knows» are different things to tell. Starts the backend's server when it is down. Optional: only
-   * the two OpenCode backends.
+   * OpenCode 1.
    */
   readConversationForHandover?(key: SessionKey, workDir: string, sessionId: string, turnLimit: number): Promise<ConversationForHandover>;
 

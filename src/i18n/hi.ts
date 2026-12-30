@@ -296,13 +296,9 @@ export const hiDict: Record<string, string> = {
   'agent.ready_resumed': '{label} «{subdir}» में तैयार — आपकी बातचीत जारी है\n{infoBlock}एक संदेश भेजें:',
   'agent.ready_model': '🧠 मॉडल: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: नई बातचीत। एजेंट को पिछली बातचीत का सारांश मिल गया है।',
+    'OpenCode 2: नई बातचीत। एजेंट को पिछली बातचीत का सारांश मिल गया है।',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: नई बातचीत। पिछली बातचीत पढ़ी नहीं जा सकी — एजेंट को बताएँ कि आप कहाँ थे।',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'फिर से OpenCode 1: पहले वाली बातचीत आगे चल रही है। एजेंट को उसके बाद कही गई बातों का सारांश मिल गया है।',
-  'openCodeSwitch.earlierConversationUnread':
-    'फिर से OpenCode 1: पहले वाली बातचीत आगे चल रही है। उसके बाद OpenCode 2 पर कही गई बातें इसमें नहीं हैं।',
+    'OpenCode 2: नई बातचीत। पिछली बातचीत पढ़ी नहीं जा सकी — एजेंट को बताएँ कि आप कहाँ थे।',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 के लिए {account} में साइन इन करना ज़रूरी है।',
   'openCodeSwitch.notReady':

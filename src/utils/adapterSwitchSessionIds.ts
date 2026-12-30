@@ -65,7 +65,7 @@ export function getAdapterSwitchSessionIds(input: {
     ids.claudeSessionId = parked.claudeSessionId;
     isRestored = true;
   } else if (parked?.adapterName === openCodeAdapterName && nextName === openCodeAdapterName && !ids.opencodeSessionId) {
-    // No id: the conversation set aside was left behind on the other OpenCode version, and goes on in a new session on its login.
+    // No id: the conversation set aside was left behind on OpenCode 1, and goes on in a new session on its login.
     if (parked.opencodeSessionId) ids.opencodeSessionId = parked.opencodeSessionId;
     if (parked.openCodeProfileId !== undefined) ids.openCodeProfileId = parked.openCodeProfileId;
     isRestored = true;

@@ -262,7 +262,7 @@ import {
 import { installTelegramCallGuard } from './connectors/telegram/telegramCallGuard';
 import { createTopicIsolationGate } from './connectors/telegram/topicIsolationGate';
 import { getUpdateLocation } from './connectors/telegram/updateLocation';
-import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId } from './utils/topicIsolation';
+import { checkIsTopicActive, describeTopicIsolation, getMessageTopicId, type TopicIsolation } from './utils/topicIsolation';
 import { getGeneralTopicName, getTopicNameOrFolder } from './utils/topicLabel';
 import { buildSessionList, formatNoSessions } from './utils/sessionListPlan';
 import { updateAnnouncementInstallCallbackRe } from './utils/updateScreenPlan';
@@ -579,8 +579,7 @@ import { formatOpenCodeMoveWait } from './utils/openCodeMoveWait';
 import { formatRunningWork } from './utils/runningWorkText';
 import { createPendingOpenCodeMoves, getRungOfAccountTarget, type OpenCodeAccountTarget, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
 import {
-  clearEffortPref as clearOpenCodeEffortPref, clearModelPref, loadRecordedModel, loadSavedEffort as loadSavedOpenCodeEffort, registerFormerOpenCodeModelReader, registerInheritedOpenCodeModelReader,
-  saveEffortPref as saveOpenCodeEffortPref, saveModelPref,
+  clearModelPref, loadRecordedModel, registerFormerOpenCodeModelReader, registerInheritedOpenCodeModelReader, saveModelPref,
 } from './utils/openCodePrefs';
 import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './openCodeAccountRemoval';
 import { createOpenCodeSignInWaits, type OpenCodeSignInStanding } from './openCodeSignInWaits';
@@ -1032,15 +1031,20 @@ installLinkPreviewSuppression(bot.telegram);
 // this instance must not touch, whichever poster made it. Outside the trace wrap, so a refused call never shows as sent; the
 // per-update clients get it in the first `bot.use` below. A changed isolation is kept in the state for the next boot
 // (`restoreTopicIsolation`); the boot reads it only once the state is loaded.
-const readTopicIsolation = createTopicIsolationReader(() => getInstanceSettingsPath(), (line) => console.error(line), (isolation) => {
-  void state?.setTopicIsolationInForce(isolation).catch((e) => console.error('[topic-isolation] could not keep the isolation for the next start:', e));
-});
+const readTopicIsolation = createTopicIsolationReader(() => getInstanceSettingsPath(), (line) => console.error(line), noteTopicIsolationChanged);
 const topicIsolationGate = createTopicIsolationGate(readTopicIsolation);
 topicIsolationGate.install(bot.telegram);
 
 // OUTERMOST: an instance that does not serve Telegram must never reach the Bot
 // API — a call slipping through fails loudly before anything is sent.
 if (!ENV.isTelegramServed) installTelegramCallGuard(bot.telegram);
+
+/** The isolation changed: kept for the next start, and a topic that is served again gets what was kept for it. */
+function noteTopicIsolationChanged(isolation: TopicIsolation): void {
+  void state?.setTopicIsolationInForce(isolation).catch((e) => console.error('[topic-isolation] could not keep the isolation for the next start:', e));
+  // Until the start has the conversations back it hands on nothing; then it looks at every topic itself.
+  if (isOperatorAlertOpen) openCodeHold.review();
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  Access control — who may talk to the agent
@@ -2240,11 +2244,6 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
   refreshIndicator: (key) => topicIndicator.requestRefresh(key),
   readStanding: readOpenCodeSignInStanding,
   checkHasHeldMessage: (key) => getThreadAdapter(key).checkHasHeldPrompt?.(key) === true,
-  checkHasPersonWritten: (key, sinceMs) => {
-    const { lastPersonActivityAt } = state.getCompactIdleTracking(key);
-    // Not known (0): taken for theirs, so that nothing is added to it.
-    return lastPersonActivityAt === 0 || lastPersonActivityAt >= sinceMs;
-  },
   carryOn: (key, claim) => withThreadLocale(key, async () => {
     const move = topicMoves.begin(keyToString(key), { isPick: false });
     try {
@@ -2270,7 +2269,7 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
   }),
   sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); }),
 });
-/** What the topics' agents are told of the conversations they cannot see once the bot runs the other OpenCode version (`openCodeHandover.ts`). */
+/** What the topics' agents are told of the conversations they cannot see once the bot runs OpenCode 2 (`openCodeHandover.ts`). */
 const openCodeHandovers = createOpenCodeHandovers({
   getState: () => state,
   getDataDirectory: () => resolveDataDir(),
@@ -2280,21 +2279,6 @@ const openCodeHandovers = createOpenCodeHandovers({
     return profile && getOpenCodeProfileAdapter(profile);
   },
   getWorkDir: (key) => getBoundWorkDir(key),
-  getPicks: (keyString) => {
-    const key = keyFromString(keyString);
-    return {
-      model: loadRecordedModel(key) ?? undefined,
-      effort: loadSavedOpenCodeEffort(key) ?? undefined,
-      choice: state.getTopicChoices(key).openCode,
-    };
-  },
-  restorePicks: (keyString, { model, effort }) => {
-    const key = keyFromString(keyString);
-    if (model === undefined) clearModelPref(key);
-    else saveModelPref(key, model);
-    if (effort === undefined) clearOpenCodeEffortPref(key);
-    else saveOpenCodeEffortPref(key, effort);
-  },
   tellTopic: (key, getText) => {
     // A tracker's issue is told nothing of the bot's own changes.
     if (checkIsTelegramKey(key)) void withThreadLocale(key, () => replyToThread(key, getText()));
@@ -2871,14 +2855,17 @@ const openCodeHold = createOpenCodeHold({
   listKeysWithOpenRequest: () => (topicRequestLedger?.listOpenRequests() ?? []).map(({ key }) => key),
   checkIsOnOpenCode,
   checkIsTerminal: checkIsTerminalTopic,
-  getSignInOf: (key) => ({ account: state.getAgent(key)?.openCodeProfileId ?? null, provider: loadRecordedModel(key)?.split('/').at(0) ?? null }),
+  // As its agent reads them: a topic with nothing of its own runs on what it takes from General.
+  getSignInOf: (key) => ({
+    account: openCodeForAllTopics.getAccountId(key) ?? null,
+    provider: (loadRecordedModel(key) ?? openCodeForAllTopics.getInheritedModel(key))?.split('/').at(0) ?? null,
+  }),
   checkIsHandoverPending: (key) => openCodeHandovers.checkIsPending(key, openCodeAdapterName),
   checkHasServerAnswered: (key) => getAdapter(openCodeAdapterName, key).checkHasServerAnswered?.() ?? true,
   bringServerUp: async (key) => { await getAdapter(openCodeAdapterName, key).bringServerUp?.(); },
   waitForConversationChange: (key) => conversationEndings.waitForMessagesAccepted(keyToString(key)),
   checkIsDeliveryBlocked: (key) => !checkIsTopicServed(key) || limitHeldPrompts.checkIsGateClosed(key) || apiRetryKicksInFlight.has(keyToString(key)),
   deliver: createKeptPromptDelivery({
-    checkIsOnOpenCode,
     checkHasConversation: checkHasConversationForMessage,
     startSession: startSessionForKeptPrompt,
     deliverPersonPrompt: (key, prompt, keptPrompt) => waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
@@ -2929,6 +2916,8 @@ function getHeldRefusal(key: SessionKey, reach: HeldCommandReach | null): string
 
 /** Have the agent up for a kept prompt. What a start that went well says goes to the topic, as ahead of any message that starts one. */
 async function startSessionForKeptPrompt(key: SessionKey, isPerson: boolean): Promise<KeptPromptStart> {
+  // The topic may be on Claude by now, asleep.
+  if (!isPerson) await awaitColdWakeSlot(key);
   return withThreadLocale(key, async () => {
     const ensured = await ensureAgentSession(key, { fallbackAdapterName: getConversationAdapterName(key), ...(isPerson ? { accountChoice: 'person' as const } : {}) });
     if (!ensured.ok) return { isUp: false, isHopeless: ensured.reason === 'unbound' || ensured.reason === 'no-adapter', text: ensured.message };
@@ -4017,12 +4006,12 @@ function getPromptAfterSignIn(key: SessionKey, wait: OpenCodeSignInWaitRecord): 
 
 /**
  * @description {@link surfaceOpenCodeSignInNeeded} for an account that refused the topic. One nobody signed in to for OpenCode 2 yet was
- * never signed out: the first line says what it is for, until the topic had its first answer there.
+ * never signed out: the first line says what it is for, until the topic's conversation had its first answer there.
  */
 async function surfaceOpenCodeAccountSignedOut(key: SessionKey, provider: string, isTurnRefused: boolean): Promise<SignInNoticeOutcome> {
   const agent = state.getAgent(key);
   const hasAnsweredThere = agent?.opencodeSessionId !== undefined && agent.seenWatermark?.sessionId === agent.opencodeSessionId;
-  if (state.getOpenCodeSwitch()?.runs !== 2 || state.getOpenCodeOrigin(key) === null || hasAnsweredThere) {
+  if (state.getOpenCodeSwitch() === null || hasAnsweredThere) {
     return surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused });
   }
   const accountId = agent?.openCodeProfileId;
@@ -7253,7 +7242,7 @@ async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () 
     await state.setAgentStartedAt(key, formatIsoLocalOffset(Date.now()));
 
     // Ahead of the replay, whose answer it explains. It stands for the ready notice.
-    const isConversationLineTold = adapter.checkIsActive(key) && openCodeHandovers.tellTopicOfNewConversation(key, adapter.name);
+    const isConversationLineTold = adapter.checkIsActive(key) && openCodeHandovers.tellTopic(key, adapter.name);
 
     // Session is active now — replay anything the user typed while it booted,
     // in arrival order, through the normal forward path. Fire-and-forget so the
@@ -7548,7 +7537,7 @@ function getResumableSessionId(key: SessionKey): string | null {
 
 /**
  * @description The "is there something to wake" probe behind the prompt handlers and the commands that need a live agent: a session to
- * resume, or a conversation that goes on in a new one because the bot runs another OpenCode version (`openCodeHandover.ts`).
+ * resume, or a conversation that goes on in a new one because the bot runs OpenCode 2 now (`openCodeHandover.ts`).
  */
 function checkHasConversationToGoOnWith(key: SessionKey): boolean {
   return getResumableSessionId(key) !== null || openCodeHandovers.checkIsPending(key, getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name);
@@ -13494,6 +13483,8 @@ async function resumeTopicOnNewSession(
     tellCarriedMessageLost();
     return false;
   }
+  // One kept until OpenCode is ready (`held`) too: the turn probe decides nothing about it until it went to the agent, and what a limit
+  // stopped is lifted nowhere else.
   if (delivery !== 'buffered') await trackContinuation(prompt);
   return true;
 }
@@ -14975,7 +14966,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     closeSetAsideQuestionsInBackground(key);
     // The conversation a sign-in was awaited in is not the topic's any more.
     if (!isSameConversation) openCodeSignInWaits.end(key);
-    if (!isSameConversation) await openCodeHandovers.forgetAtPick(key, adapter.name);
+    if (!isSameConversation) openCodeHandovers.forgetAtPick(key, adapter.name);
     // Persist the PICKED id — without this the next restart re-attaches to
     // whatever id the last fresh start wrote, silently dropping the user's
     // pick (live incident 2026-06-10).
@@ -21635,9 +21626,13 @@ function cancelEndingConversationRequests(
   { isKeptForNextAgent = false }: { isKeptForNextAgent?: boolean } = {},
 ): void {
   const engine = requestWakeUpEngine;
-  if (!engine || !reading) return;
+  const isKeptMessageLost = !isKeptForNextAgent && openCodeHold.dropPersonPrompts(key);
+  if (!engine || !reading) {
+    // The bot is still starting: no agent reads or answers anything yet, but what was kept before the start can be lost.
+    if (isKeptMessageLost) tellMessageNotRead(key);
+    return;
+  }
   const keptOpen = new Set(isKeptForNextAgent ? openCodeHold.listKeptRequestIds(key) : []);
-  const isKeptMessageLost = !isKeptForNextAgent && openCodeHold.dropPersonPrompts(key).isAnyDropped;
   // Not the cancel's to tell: what the live process took in or a window holds, and a person's prompt on its way to its write (review 27 #1)
   // — which its own route refuses, even once this command is over, since the cancel closes its request (review 28 nit 4).
   const promptsReachedOrHeld = new Set([...reading.promptsReachedOrHeld, ...personPromptsInDelivery.keys()]);
@@ -22535,6 +22530,7 @@ function createTaskPause(requestLedger: RequestLedger, slots: TaskAgentSlots, ji
       return true;
     },
     releaseHeldItem: (key, item) => releaseTaskPauseHeldItem(key, item, getAdapterName(key)),
+    handOnKeptPrompts: (key) => { void openCodeHold.open(key); },
     windDownMs: ENV.testTimings.taskPauseWindDownMs,
   });
 }
@@ -22609,6 +22605,8 @@ export async function startBot(): Promise<void> {
   }
   // Ahead of any agent: the notices of the topics that wait for a sign-in are up already.
   openCodeSignInWaits.restore();
+  // Ahead of any prompt: one of this process may still be taken back and told again.
+  openCodeHandovers.removeToldFiles();
 
   // The topic isolation, before anything acts: a broken `settings.json` keeps the one the last process had; with none known and the
   // file naming one, the start is refused — it would answer in every topic, which is what the setting is there to prevent.

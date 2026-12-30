@@ -300,13 +300,9 @@ export const enDict: Record<string, string> = {
   'agent.ready_resumed': '{label} ready in {subdir} — your conversation goes on\n{infoBlock}Send a message:',
   'agent.ready_model': '🧠 Model: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: a new conversation. The agent got a summary of the last one.',
+    'OpenCode 2: a new conversation. The agent got a summary of the last one.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: a new conversation. The last one could not be read — tell the agent where you were.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'OpenCode 1 again: the earlier conversation goes on. The agent got a summary of what was said since.',
-  'openCodeSwitch.earlierConversationUnread':
-    'OpenCode 1 again: the earlier conversation goes on. What was said since on OpenCode 2 is missing.',
+    'OpenCode 2: a new conversation. The last one could not be read — tell the agent where you were.',
   'openCodeSwitch.signInNeeded':
     '{account} needs signing in for OpenCode 2.',
   'openCodeSwitch.notReady':
