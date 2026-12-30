@@ -1,13 +1,14 @@
 /**
- * @description What a COLD start (down for longer than a hot reload) keeps of the updates that waited for the bot. It drops them
- * (`dropPendingUpdates` — a flood of replies to old messages is worse), but reads them ONCE before that:
+ * @description What a COLD start (down for longer than a hot reload) keeps of the updates that waited for the bot. It hands them to nobody
+ * (a flood of replies to old messages is worse), but reads them ONCE, for:
  *
  *   • an owner's rename of a topic: the bot would otherwise write the old name plus a mark over it;
  *   • an answer to a question of the agent, given by a reply or a tap: the question would otherwise be withdrawn as if nobody had answered;
  *   • of everything else, that a person wrote or tapped there: the agent whose question is withdrawn is not told that nobody did.
  *
  * Telegram keeps an unconfirmed update for up to 24 hours and hands out at most 100 per `getUpdates`; reading with `timeout: 0` returns at
- * once and an `offset` past a page confirms it, which is fine — the launch drops what is left. Telegram REMEMBERS `allowed_updates` between
+ * once and an `offset` past a page confirms it. The read goes on until nothing waits, so everything it read is confirmed, and what is written
+ * from then on comes in live; only after a read that did not get there does the launch drop what is left. Telegram REMEMBERS `allowed_updates` between
  * calls, so the read asks for the bot's FULL list (a partial one would unsubscribe the rest until the launch's first poll resets it, and
  * for good if the process died in between).
  */
@@ -45,16 +46,21 @@ export function getWaitingTopicRename(update: Update): WaitingTopicRename | null
   return checkIsNamedTopicEdit(update.message) ? update.message : null;
 }
 
+export interface WaitingUpdatesRead {
+  updates: Update[];
+  /** The read got to the end: Telegram has nothing left of what waited. */
+  isComplete: boolean;
+}
+
 /**
- * @description Read what waits for the bot, oldest first. `allowedUpdates` is the bot's own subscription, handed back to Telegram unchanged.
- * Resolves what was read so far when a call fails — what is missed then is dropped with the rest, not a failed boot — and reports the failure
- * through `onError`.
+ * @description Read what waits for the bot, oldest first, and confirm it. `allowedUpdates` is the bot's own subscription, handed back to
+ * Telegram unchanged. Resolves what was read so far when a call fails — not a failed boot — and reports the failure through `onError`.
  */
 export async function readWaitingUpdates(
   getUpdates: (request: WaitingUpdatesRequest) => Promise<readonly Update[]>,
   onError: (error: unknown) => void,
   allowedUpdates: readonly UpdateType[],
-): Promise<Update[]> {
+): Promise<WaitingUpdatesRead> {
   const updates: Update[] = [];
   let offset: number | undefined;
   for (let pageIndex = 0; pageIndex < waitingUpdatesMaxPages; pageIndex += 1) {
@@ -63,14 +69,14 @@ export async function readWaitingUpdates(
       page = await getUpdates({ ...(offset === undefined ? {} : { offset }), limit: waitingUpdatesPageSize, timeout: 0, allowed_updates: allowedUpdates });
     } catch (error) {
       onError(error);
-      return updates;
+      return { updates, isComplete: false };
     }
-    updates.push(...page);
     const lastUpdate = page.at(-1);
-    if (lastUpdate === undefined || page.length < waitingUpdatesPageSize) return updates;
+    if (lastUpdate === undefined) return { updates, isComplete: true };
+    updates.push(...page);
     offset = lastUpdate.update_id + 1;
   }
-  return updates;
+  return { updates, isComplete: false };
 }
 
 /** What {@link sortWaitingUpdates} asks the bot. */
@@ -79,6 +85,8 @@ export interface WaitingUpdateSorting {
   getKey: (update: Update) => SessionKey | null;
   /** Whether a message shows a question of the topic that can still be answered. */
   checkIsQuestionMessage: (key: SessionKey, messageId: number) => boolean;
+  /** Whether the data of a tapped button names such a question: the bot may never have learnt which message carries it. */
+  checkIsQuestionButton: (key: SessionKey, data: string) => boolean;
 }
 
 /** Something a person wrote or tapped that reaches nobody. Whether the bot listens to them at all is not looked at. */
@@ -113,8 +121,8 @@ function getPersonId(update: Update): number | null {
   return from === undefined || from.is_bot ? null : from.id;
 }
 
-/** @description Tell apart what a cold start still takes of the updates it is about to drop. */
-export function sortWaitingUpdates(updates: readonly Update[], { getKey, checkIsQuestionMessage }: WaitingUpdateSorting): SortedWaitingUpdates {
+/** @description Tell apart what a cold start still takes of the updates that waited. */
+export function sortWaitingUpdates(updates: readonly Update[], { getKey, checkIsQuestionMessage, checkIsQuestionButton }: WaitingUpdateSorting): SortedWaitingUpdates {
   const sorted: SortedWaitingUpdates = { renames: [], answers: [], missed: [] };
   for (const update of updates) {
     const rename = getWaitingTopicRename(update);
@@ -126,7 +134,8 @@ export function sortWaitingUpdates(updates: readonly Update[], { getKey, checkIs
     const key = senderId === null ? null : getKey(update);
     if (senderId === null || key === null) continue;
     const answeredMessageId = getAnsweredMessageId(update);
-    if (answeredMessageId !== null && checkIsQuestionMessage(key, answeredMessageId)) sorted.answers.push(update);
+    const isQuestionButton = 'callback_query' in update && 'data' in update.callback_query && checkIsQuestionButton(key, update.callback_query.data);
+    if (isQuestionButton || (answeredMessageId !== null && checkIsQuestionMessage(key, answeredMessageId))) sorted.answers.push(update);
     else sorted.missed.push({ key, senderId });
   }
   return sorted;

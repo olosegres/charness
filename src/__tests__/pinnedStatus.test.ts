@@ -3,6 +3,7 @@ import * as assert from 'node:assert';
 import { runWithLocale } from '../i18n';
 import { formatPinnedStatus, type PinnedStatusInputs } from '../pinnedStatus';
 import type { BindingData } from '../state';
+import { createBotFunctions } from './botSource';
 
 /**
  * @description Tests for the pure pinned-banner formatter. Plan §11 Этап 7
@@ -134,9 +135,25 @@ test('formatPinnedStatus: an idle agent whose watched workers run says so after 
   assert.strictEqual(formatBoundStatus({ ...inputs, binding: { ...baseBinding, closed: true }, workerCount: 2 }), '📁 overview · Claude Code · opus · 🔒 closed');
 });
 
-test('formatPinnedStatus: the worker part is English like the rest of the banner, whatever locale the refresh runs under', () => {
-  const inputs = { binding: baseBinding, agentLabel: 'Claude Code', model: null, isActive: false, workerCount: 2 };
-  const english = runWithLocale('en', () => formatBoundStatus(inputs));
-  assert.strictEqual(english, '📁 overview · Claude Code · ⚪ idle · ⏳ workers: 2');
-  assert.strictEqual(runWithLocale('ru', () => formatBoundStatus(inputs)), english);
+test('formatPinnedStatus: every part the bot words itself is in the language of the topic', () => {
+  const render = (inputs: Partial<Omit<PinnedStatusInputs, 'folderLabel'>>): string => runWithLocale('ru', () => formatBoundStatus({
+    binding: baseBinding, agentLabel: 'Claude Code', model: null, isActive: false, ...inputs,
+  }));
+  assert.strictEqual(render({ agentLabel: null }), '📁 overview · нет агента · ⚪ неактивен');
+  assert.strictEqual(render({ workerCount: 2 }), '📁 overview · Claude Code · ⚪ неактивен · ⏳ исполнители: 2');
+  assert.strictEqual(render({ isActive: true, model: 'opus', effort: 'high', effortNextStart: 'low' }), '📁 overview · Claude Code · opus · ⚙️ high (low со следующего старта) · 🟢 работает');
+  assert.strictEqual(render({ binding: { ...baseBinding, closed: true } }), '📁 overview · Claude Code · 🔒 закрыт');
+});
+
+test('the pinned line is written in the topic\'s own language, whoever caused the refresh', () => {
+  const { computePinnedStatusText } = createBotFunctions<'computePinnedStatusText', unknown[]>(['computePinnedStatusText'], {
+    state: { getBinding: () => baseBinding, getAgent: () => null },
+    withThreadLocale: (_key: unknown, build: () => unknown) => runWithLocale('ru', build),
+    runWithLocale,
+    defaultLocale: 'en',
+    getFolderLabel: (subdir: string) => subdir,
+    getTopicWorkers: () => ({ count: 0 }),
+    formatPinnedStatus,
+  });
+  assert.strictEqual(runWithLocale('en', () => computePinnedStatusText('topic')), '📁 overview · нет агента · ⚪ неактивен');
 });

@@ -19,7 +19,9 @@ import { stripLimitNote } from './limitNotes/noteText';
 import { keyToString, type SessionKey } from './sessionKey';
 import type { RecentTurn } from './types';
 import { splitEarlierConversationBlock } from './utils/earlierConversationBlock';
+import { checkIsContinueNudge } from './utils/continueNudge';
 import { stripWithdrawnNote } from './utils/questionWithdrawPlan';
+import { stripBotNotes, stripMessageTime } from './utils/stripBotNotes';
 import { stripOpenQuestionsNote } from './utils/stripOpenQuestionsNote';
 
 /** First line of every preamble — the agent-recognisable marker. */
@@ -164,15 +166,24 @@ export function stripThreadContextPreamble(text: string): string {
  * @description A stored user prompt as the person wrote it: the leading thread-context preamble and every accounts note the bot
  * glued on (`limitNotes/noteText.ts` — figures of the moment they were written, which a new agent must not read as today's) are cut,
  * and so are the earlier conversation it told ahead of the prompt (`utils/earlierConversationBlock.ts`), the note about the questions
- * that were open then (`utils/stripOpenQuestionsNote.ts`), and its note about withdrawn questions, which asks for something to be done once.
+ * that were open then (`utils/stripOpenQuestionsNote.ts`), its note about withdrawn questions, which asks for something to be done once,
+ * and whatever else the bot told the agent with it (`utils/stripBotNotes.ts`).
  * THE one rule for every reader that shows or judges a stored user turn: the resume context, the fallback hand-over, both session-title
  * builders and the OpenCode adapter's auto-rename.
  */
 export function getUserPromptWithoutGlue(text: string): string {
-  return stripWithdrawnNote(stripLimitNote(stripOpenQuestionsNote(splitEarlierConversationBlock(stripThreadContextPreamble(text)).text)));
+  const withoutNotes = stripBotNotes(stripThreadContextPreamble(stripMessageTime(text)));
+  return stripWithdrawnNote(stripLimitNote(stripOpenQuestionsNote(splitEarlierConversationBlock(withoutNotes).text)));
 }
 
 /** @description Whether somebody said this turn: not a prompt that was nothing but the bot's own ({@link getUserPromptWithoutGlue}). */
 export function checkIsSpokenTurn(turn: RecentTurn): boolean {
-  return turn.role !== 'user' || getUserPromptWithoutGlue(turn.text).trim() !== '';
+  if (turn.role !== 'user') return true;
+  const words = getUserPromptWithoutGlue(turn.text).trim();
+  return words !== '' && !checkIsContinueNudge(words);
+}
+
+/** @description Whether a stored turn is worth reading back: somebody said it, or its prompt told the agent of a still earlier session. */
+export function checkIsTellingTurn(turn: RecentTurn): boolean {
+  return checkIsSpokenTurn(turn) || splitEarlierConversationBlock(turn.text).block !== null;
 }

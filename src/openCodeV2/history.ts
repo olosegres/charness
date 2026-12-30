@@ -3,6 +3,7 @@
  * the last answer's figures. Every function takes the messages NEWEST first, as `GET …/message` returns them.
  */
 
+import { checkIsTellingTurn } from '../threadContextPreamble';
 import type { ReattachRecap, RecentTurn, SeenWatermark } from '../types';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import type { OpenCodeV2Message } from './client';
@@ -61,7 +62,7 @@ export function getOpenCodeV2Turns(messages: readonly OpenCodeV2Message[], limit
     const text = getMessageText(message);
     return text ? [{ role: message.type === 'user' ? 'user' : 'assistant', text }] : [];
   });
-  return turns.slice(0, limit).reverse();
+  return turns.filter(checkIsTellingTurn).slice(0, limit).reverse();
 }
 
 /** The recap of `sessionId` for a topic that last saw `watermark`. */

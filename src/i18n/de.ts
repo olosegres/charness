@@ -77,7 +77,7 @@ export const deDict: Record<string, string> = {
     '/stt — Spracherkennung einstellen\n' +
     '/update — Bot-Updates: automatisch, nur benachrichtigen, aus\n' +
     '/bot\\_skills — Skills des Bots für Agenten: ein / aus\n' +
-    '/question\\_wait — wie lange ein Agent auf eine Antwort auf seine Frage wartet, bevor er weitermacht: Standard jedes Themas\n' +
+    '/question\\_wait — nach welcher Zeit die unbeantwortete Frage eines Agenten zurückgezogen wird: Standard jedes Themas\n' +
     '/limits\\_reminders — wie oft Agenten, die Worker starten, über den Stand der Konto-Limits informiert werden: der Standard jedes Themas\n' +
     '/workers — Modell und Aufwand der Worker, die Agenten starten, je Rolle: für den ganzen Bot\n' +
     '/task\\_agents — wie viele Tracker-Aufgaben-Agenten gleichzeitig arbeiten dürfen\n' +
@@ -104,7 +104,7 @@ export const deDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — Selbstanalyse des Agenten bei der Komprimierung (Umschalter)\n' +
     '/bot\\_skills — Skills des Bots für Agenten (ein / aus für dieses Thema)\n' +
-    '/question\\_wait — wie lange der Agent auf deine Antwort auf seine Frage wartet, bevor er weitermacht\n' +
+    '/question\\_wait — nach welcher Zeit die unbeantwortete Frage des Agenten zurückgezogen wird\n' +
     '/topic\\_status — Zeichen am Ende der Themennamen (Frage, arbeitet, fertig, schläft)\n' +
     '/todo — die veröffentlichte Aufgabenliste des Agenten und sein Projekt\n' +
     '/limits — Verbrauch aller Konten und Provider; tippe auf eines, um dieses Thema umzustellen\n' +
@@ -246,6 +246,7 @@ export const deDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · schläft, wird mit der nächsten Nachricht fortgesetzt',
   'status.agentStopped': '⚪ {agent} · gestoppt',
   'status.noAgent': '⚪ Kein Agent — starte /claude oder /opencode',
+  'pinnedStatus.idleState': '⚪ inaktiv',
   'status.modelLine': 'Modell: {model} · Aufwand: {effort}',
   'status.modelOnlyLine': 'Modell: {model}',
   'status.effortOnlyLine': 'Aufwand: {effort}',
@@ -479,19 +480,27 @@ export const deDict: Record<string, string> = {
   'lostWork.reason.holdExpired': 'hatte {hours} h keinen Zug und wurde gestoppt',
   'lostWork.reason.switched': 'wurde auf ein anderes Backend verlegt',
   'lostWork.work.tasks': 'Hintergrundaufgaben {list}',
+  'lostWork.work.task': 'Hintergrundaufgabe {name}',
   'lostWork.work.jobs': 'geplante Aufträge: {count}',
   'lostWork.work.unreadResult': 'das ungelesene Ergebnis einer beendeten Aufgabe',
   'lostWork.work.turn': 'der Zug, den er gerade machte',
   'agent.stopped': '{label} gestoppt',
   'agent.stoppedByChangeNote': 'Der Agent ist jetzt gestoppt. Deine nächste Nachricht startet ihn mit den bisherigen Einstellungen neu.',
+  'agent.claudeNotStartedReason': 'Claude ist nicht gestartet',
+  'agent.claudeNotStartedSaidReason': 'Claude ist nicht gestartet und meldete: {words}',
   'agent.sleeping_released': 'Die schlafende Sitzung wurde freigegeben. /claude oder /opencode startet eine neue.',
   'agent.resume_failed_fresh': '⚠️ Das vorherige Gespräch konnte nicht fortgesetzt werden — eine neue Sitzung wurde gestartet.',
   'agent.exit_signal_sent': 'Doppeltes Ctrl+C gesendet — {label} wird beendet',
+  'agent.ctrlCSentText': 'Strg+C gesendet',
+  'agent.noOutputText': 'Nichts anzuzeigen: Der Agent läuft nicht oder hat noch nichts geschrieben.',
+  'agent.errorText': 'Fehler: {error}',
   'agent.already_active': '{label} läuft hier bereits. Sende eine Nachricht oder /quit.',
   'agent.starting': 'Starte {label} in {subdir}…',
   'agent.queued_starting': '⏳ {label} startet noch — deine Nachricht ist in der Warteschlange und wird gesendet, sobald der Agent bereit ist.',
   'agent.queued_prompt_dropped': '⚠️ Eine Nachricht, die du gesendet hast, während {label} startete, hat ihn nicht erreicht. Sende sie noch einmal.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Eine Nachricht, die du gesendet hast, hat den Agenten nicht erreicht: Sie wurde gestoppt, oder das Gespräch wurde beendet oder gewechselt, bevor der Agent sie gelesen hat. Sende sie noch einmal, wenn du sie noch brauchst.',
+  'agent.message_cut_off_by_switch': '⚠️ Der Wechsel hat deine letzte Nachricht abgebrochen: Es war noch nichts darauf zurückgekommen. Wenn du sie noch einmal sendest, geht sie an das, was jetzt offen ist.',
+  'agent.not_delivered_topic_changed': '⚠️ Nicht zugestellt: Dieses Topic hat nach dem Senden zwischen einem Agenten und dem Terminal gewechselt. Was du jetzt sendest, geht an das, was jetzt offen ist.',
   'agent.question_hint': 'ℹ️ Antworte mit der Optionsnummer (z.B. 1) oder y/n. Auch: /up /down zum Bewegen, /enter zum Bestätigen, /c zum Abbrechen.',
   'agent.start_failed': '{label} konnte nicht gestartet werden: {error}',
   'agent.no_response': '⚠️ Der Agent hat deine Anfrage angenommen, aber nicht begonnen zu antworten – die Sitzung hängt möglicherweise. Sende sie erneut oder /new für eine neue Sitzung.',
@@ -515,6 +524,8 @@ export const deDict: Record<string, string> = {
   'login.waiting_code': '⏳ Warte auf den Login-Code — füge den Code aus dem Anmeldelink als nächste Nachricht ein.',
   'login.cancelled': '✖ Anmeldung abgebrochen. Nachrichten gehen wieder an den Agenten.',
   'login.replaced': '✖ Die Anmeldung, die hier gewartet hat, wurde abgebrochen: Eine neue hat begonnen.',
+  'login.endedByQuestion': '✖ Die Anmeldung, die hier wartete, wurde abgebrochen: Der Bot wartet immer nur auf eine getippte Antwort.',
+  'typedText.replaced': '✖ Die Frage, die hier wartete, wurde abgebrochen: Der Bot wartet immer nur auf eine getippte Antwort.',
   'agent.workingIndicator': '{glyph} arbeite…',
   'terminal.ready': '🖥 Terminal bereit in {subdir}{argsSuffix}\nJeder Text, den du sendest, wird als Befehl ausgeführt, ebenso deine eigenen Sprachnachrichten und Dateibeschriftungen. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
   'terminal.forwardedNotRun': '↩️ Die weitergeleiteten Worte wurden nicht ausgeführt: Sie können von jemand anderem stammen. Um sie auszuführen, sende sie als Text.',
@@ -719,7 +730,7 @@ export const deDict: Record<string, string> = {
   'model.general.keepNote': 'Themen mit eigenem Modell behalten es.',
   'model.general.setConfirmation': '✅ Claude-Modell für alle Themen: {model}\nThemen mit eigenem Modell behalten es. Es gilt ab dem nächsten Start oder Aufwachen jedes Themas — laufende Sitzungen werden nicht neu gestartet.',
   'model.general.runsNow': 'Der Agent in General läuft schon damit.',
-  'model.general.notRestartedNotice': '⚠️ Der Agent in General ist nicht wieder gestartet: {error}\nDie nächste Nachricht dort startet ihn mit diesem Modell.',
+  'model.general.notRestartedNotice': '⚠️ Der Agent in General ist gestoppt: {error}\nDie nächste Nachricht dort startet ihn mit diesem Modell.',
   'model.general.notSet': '✅ {program} für alle Themen: nicht gesetzt. Neue Gespräche nutzen den eigenen Standard, begonnene behalten ihr Modell.',
   'model.general.claudeDecidesSet': '✅ Claude für alle Themen: Claude wählt das Modell selbst. Neue Gespräche nutzen das gewählte, begonnene behalten ihres.',
   'model.general.openCodeInLimits': 'OpenCode für alle Themen wird in /limits gewählt.',
@@ -978,7 +989,7 @@ export const deDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 Danach öffnet dein Browser eine localhost-Seite, die nicht lädt — das ist so gewollt. Kopiere die Adresse dieser Seite und sende sie innerhalb weniger Minuten hierher (oder nur ihren code-Wert). Ich lösche sie aus dem Chat und schließe die Anmeldung ab.',
   'connect.oauth_invalid_reply': '❌ Das sieht weder nach einer Callback-URL noch nach einem Auth-Code aus. Füge nach der Autorisierung die localhost-Callback-URL aus deinem Browser ein (oder den «code»-Wert).',
   'connect.oauth_otherCallbackAddress': '❌ Dieser Link stammt von einer anderen Anmeldung: Er zeigt auf eine andere lokale Adresse. Füge die localhost-Adresse ein, die dein Browser nach dieser Anmeldung geöffnet hat (oder nur den «code»-Wert).',
-  'connect.oauth_callback_no_flow': '⚠️ Das sieht nach einer OAuth-Callback-URL aus, aber hier läuft gerade keine Anmeldung — ich habe sie gelöscht. Starte /connect, um erneut zu beginnen.',
+  'connect.oauth_callback_no_flow': '⚠️ Das sieht nach einem Anmeldelink aus, aber hier wartet gerade keine Anmeldung darauf. Ich habe deine Nachricht gelöscht. Öffne /accounts, um dich erneut anzumelden.',
   'connect.oauth_success': '✅ OpenCode-Konto «{name}» angemeldet: {provider}.',
   'connect.oauth_failed': '❌ {account} wurde nicht angemeldet: {reason}. Melde dich über /accounts erneut an.',
   'connect.oauth_failedNewAccount': '❌ {account} wurde nicht angemeldet: {reason}. Das neue Konto wurde nicht behalten — füge es mit ➕ in /accounts erneut hinzu.',
@@ -1131,6 +1142,7 @@ export const deDict: Record<string, string> = {
   'stt.saveFailed': '❌ Die Einstellungsdatei {path} konnte nicht geschrieben werden — siehe Bot-Log.',
   'stt.stale': 'Die Einstellungen haben sich geändert — aktualisiert.',
   'voice.failed': 'Sprachnachricht konnte nicht transkribiert werden.',
+  'voice.processingFailedText': '⚠️ Mit deiner Sprachnachricht ist etwas schiefgegangen. Wenn der Agent nicht darauf antwortet, sende sie noch einmal.',
   'voice.retrying': '⚠️ Sprachnachricht konnte nicht transkribiert werden ({error}). Neuer Versuch in {seconds} s…',
   'voice.transcribing': '🎙 Sprachnachricht wird transkribiert…',
   'voice.transcribed': '🎤 {text}',
@@ -1221,7 +1233,7 @@ export const deDict: Record<string, string> = {
   'session.expired': 'Session-Liste ist veraltet. Führe /sessions erneut aus.',
   'session.load_failed': 'Sessions konnten nicht geladen werden.',
 
-  'resume.context_header': '↩️ Fortgesetzt — letzte {count} Nachrichten:',
+  'resume.context_header': '↩️ Fortgesetzt. Letzte Nachrichten ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 
@@ -1607,6 +1619,7 @@ export const deDict: Record<string, string> = {
   'account.askNameApi': '➕ Name für das neue API-Konto (abgerechnet über die API-Guthaben einer Claude-Console-Organisation) — beliebig, bis zu {max} Zeichen (z. B. Console). Sende ihn als nächste Nachricht oder führe /accounts add <name> api aus.',
   'account.createdApi': '✅ API-Konto {name} angelegt (abgerechnet über das API-Guthaben einer Claude-Console-Organisation). Anmeldung wird gestartet…',
   'account.login_url_api': '🔐 Melde dich für das API-Konto {name} bei der Claude Console an. Öffne diesen Link, melde dich bei der Console-Organisation an, deren API-Guthaben es nutzen soll (Claude Code legt dort einen API-Schlüssel an und verwendet ihn nur für dieses Konto), und füge den Code hier ein. Oder füge stattdessen einen vorhandenen API-Schlüssel (sk-ant-api…) ein — die Nachricht wird sofort gelöscht:\n{url}',
+  'account.login_url_apiMain': '🔐 Melde dich für das API-Konto {name} bei der Claude Console an. Öffne diesen Link, melde dich bei der Console-Organisation an, deren API-Guthaben es nutzen soll (Claude Code legt dort einen API-Schlüssel an und verwendet ihn nur für dieses Konto), und füge den Code hier ein:\n{url}',
   'account.login_success_api': '✅ API-Konto {name} angemeldet: {email} — Claude-Console-Organisation {org}. Jede Anfrage wird über deren API-Guthaben abgerechnet.',
   'account.apiKeyNotApiAccount': '🔐 Das sah nach einem Anthropic-Schlüssel aus, daher wurde die Nachricht gelöscht. Diese Anmeldung ist für ein Claude-Abo — für einen API-Schlüssel lege ein API-Konto an: /accounts add <name> api.',
   'account.apiKeyInvalidShape': '🔐 Gelöscht: Das ist kein Claude-API-Schlüssel (der beginnt mit sk-ant-api…). Füge den Code von der Anmeldeseite oder einen API-Schlüssel ein.',
@@ -1683,6 +1696,10 @@ export const deDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 Konto {from} ist abgemeldet oder seine Anmeldung wurde abgelehnt — dieses Thema macht mit {to} weiter.{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 Konto {from} ist abgemeldet oder seine Anmeldung wurde abgelehnt — dieses Thema wechselt zu {to}, sobald die aktuelle Antwort endet.',
   'fallback.switchFailed': '⚠️ Wechsel zu {to} fehlgeschlagen: {error}. Das Warten auf das Zurücksetzen bleibt aktiv.',
+  'fallback.pickFailed': '⚠️ Wechsel zu {to} fehlgeschlagen: {error}.',
+  'fallback.pickFailedTryingOwn': 'Stattdessen wird {to} versucht.',
+  'fallback.pickFailedNothingFree': 'Kein anderes Konto oder Modell kann die Arbeit jetzt übernehmen.',
+  'fallback.pickFailedOnlyPaid': 'Von den übrigen kann nur {paid} die Arbeit jetzt übernehmen, doch dort kostet jede Anfrage Geld, und zu einem solchen Konto wechselt der Bot nicht von selbst. Du kannst es: /limits',
   'handover.note': 'Der Gesprächskontext wird in komprimierter Form übergeben.',
   'handover.continueButton': '✅ Weiter',
   'handover.cancelButton': '✖️ Abbrechen',

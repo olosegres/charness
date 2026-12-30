@@ -181,6 +181,36 @@ describe('the short claude_profiles answer', () => {
     assert.ok(!lines.some((line) => line.startsWith('launch with:')), lines.join('\n'));
   });
 
+  it('an OpenCode account nobody can read is not told as free: a window whose reset passed since is unknown, not 0%', () => {
+    const report = createReport();
+    const [first, ...others] = report.openCodeAccounts ?? [];
+    const readLine = (isStale: boolean) => {
+      const buckets = [
+        { kind: 'session' as const, percent: 60, resetsAt: '2026-12-15T04:00:00.000Z', scopeModel: null },
+        { kind: 'weekly_all' as const, percent: 98, resetsAt: '2026-12-15T05:00:00.000Z', scopeModel: null },
+      ];
+      const usage = { fetchedAt: '2026-12-13T08:45:22.631Z', source: 'api' as const, buckets, ...(isStale ? { isStale: true, error: 'token expired' } : {}) };
+      return formatClaudeProfilesAnswer({ ...report, openCodeAccounts: [{ ...first, usage }, ...others] }, null, nowMs).split('\n').find((line) => line.includes('default/openai'));
+    };
+    assert.equal(readLine(true), '• default/openai: ChatGPT team · 5h ? · week ? (stale) · unset OPENAI_API_KEY');
+    assert.equal(readLine(false), '• default/openai: ChatGPT team · 5h 0% · week 0% · unset OPENAI_API_KEY', 'a window that was read and ended just now is empty');
+  });
+
+  it('a used-up OpenCode account is marked ✗ with its reset, the first line sends no worker to it, and with every account used up to none', () => {
+    const report = { ...createReport(), openCodeModel: 'openai/gpt-5' };
+    const until = '2026-12-15T12:20:27.000Z';
+    const withUsedUp = (ids: string[]) => ({
+      ...report, openCodeAccounts: report.openCodeAccounts?.map((account) => (ids.includes(account.id) && account.provider === 'openai' ? { ...account, limitedUntil: until } : account)),
+    });
+    const lines = formatClaudeProfilesAnswer(withUsedUp(['default']), null, nowMs).split('\n');
+    assert.match(lines[0], /^OpenCode worker: pick a signed-in account of `openai` .*never one marked ✗/);
+    assert.ok(lines.some((line) => line.startsWith(`✗ default/openai: limited until ${until} · ChatGPT team · `)), lines.join('\n'));
+    assert.ok(lines.some((line) => line.startsWith('• second/openai')));
+    const [allUsedUp] = formatClaudeProfilesAnswer(withUsedUp(['default', 'second']), null, nowMs).split('\n');
+    assert.match(allUsedUp, new RegExp(`^OpenCode worker: every signed-in account of \`openai\` is at its limit, the first until ${until} → launch it on Claude`));
+    assert.notEqual(buildClaudeProfilesAnswerFingerprint(withUsedUp(['default']), nowMs), buildClaudeProfilesAnswerFingerprint(report, nowMs), 'a list that changed so is sent again');
+  });
+
   it('a resume says so on its second line; a hand-over leads with the NEW worker\'s account, which gets the ✓', () => {
     const resumed = { ...createReport(), recommended: 'default', pickReason: 'warm' as const, resume: { verdict: 'resume' as const, profile: 'default', reason: 'warm' as const, pickReason: 'warm' as const } };
     const [first, second] = formatClaudeProfilesAnswer(resumed, 'default', nowMs).split('\n');

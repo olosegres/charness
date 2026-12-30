@@ -315,6 +315,35 @@ describe('agentLogin: the sign-in drivers', () => {
     assert.equal(recorded.profileReports[0]?.status?.billing, 'api');
   });
 
+  it('/login in a topic signs «Main» in to the Claude Console when Main is billed to API credits, and does not offer pasting a key it could not store', async () => {
+    const recorded = createRecordedPorts(JSON.stringify({
+      loggedIn: true, authMethod: 'api_key', apiKeySource: '/login managed key', email: 'ops@example.com', orgName: 'Example Org',
+    }));
+    const login = createAgentLogin({ ...recorded.ports, checkIsMainAccountApiBilled: () => true });
+
+    await login.startClaudeAuthLogin(key);
+    await waitUntil('the sign-in link', () => recorded.replies.some((reply) => reply.includes(claudeLoginUrl)));
+    assert.deepEqual(JSON.parse(readFakeFile('claude.argv')), ['auth', 'login', '--console'], 'the Console login, never the subscription');
+    assert.equal(readFakeFile('claude.configdir'), '', 'Main is the login in ~/.claude');
+    assert.match(recorded.replies[0], /Claude Console for API account Main/);
+    assert.doesNotMatch(recorded.replies[0], /sk-ant-api/, 'Main keeps no pasted key');
+
+    await login.submitClaudeAuthLoginCode(key, pastedCode, secretMessageId);
+    await waitUntil('the sign-in outcome', () => recorded.replies.some((reply) => reply.includes('ops@example.com')));
+    assert.match(recorded.replies.at(-1) ?? '', /API account Main signed in: ops@example\.com — Claude Console organization Example Org/);
+    assert.deepEqual(recorded.profileReports.map(({ profile }) => profile.name), ['default'], 'the account is recorded');
+    assert.equal(recorded.clearedAuthNoticeKeys.length, 1, 'the logged-out notice goes');
+  });
+
+  it('/login keeps the subscription sign-in while Main is not billed to API credits', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const login = createAgentLogin({ ...recorded.ports, checkIsMainAccountApiBilled: () => false });
+    await login.startClaudeAuthLogin(key);
+    await waitUntil('the sign-in link', () => recorded.replies.some((reply) => reply.includes(claudeLoginUrl)));
+    assert.deepEqual(JSON.parse(readFakeFile('claude.argv')), ['auth', 'login', '--claudeai']);
+    login.cancelClaudeAuthLogin(key);
+  });
+
   it('a key pasted into an API account\'s sign-in is deleted, never typed into the CLI, stops the Console login and goes to the bot', async () => {
     const profileDir = path.join(workDir, 'claude-profiles', 'keyed');
     fs.mkdirSync(profileDir, { recursive: true });
@@ -423,6 +452,25 @@ describe('agentLogin: the sign-in drivers', () => {
     // Give the pty's exit handler its chance to (wrongly) report.
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(recorded.replies.length, 1, 'only the link was ever posted: no success, no failure');
+  });
+
+  it('a sign-in that starts ends the other questions for a typed text; a question that takes its place ends it and says so', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    let endedWaits = 0;
+    const login = createAgentLogin({ ...recorded.ports, endOtherTextWaits: () => { endedWaits += 1; } });
+    assert.equal(login.checkIsSignInTextDue(key), false);
+
+    await login.startClaudeAuthLogin(key);
+    assert.equal(endedWaits, 1);
+    assert.equal(login.checkIsSignInTextDue(key), true, 'its link is on the way, and its code after it');
+    await waitUntil('the sign-in link', () => recorded.replies.some((reply) => reply.includes(claudeLoginUrl)));
+    const loginPid = Number(readFakeFile('claude.pid'));
+
+    const isTold = login.endSignInsForQuestion(key);
+    assert.equal(login.checkIsAuthLoginAwaitingCode(key), false, 'at once: the next text is no code');
+    await isTold;
+    assert.equal(recorded.replies.at(-1), '✖ The sign-in that was waiting here was cancelled: the bot waits for one typed answer at a time.');
+    await waitUntil('the sign-in CLI to end', () => !checkIsProcessAlive(loginPid));
   });
 
   it('a cancel with no flow in progress is a no-op', () => {

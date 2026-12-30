@@ -2,6 +2,7 @@ import { t } from './i18n';
 import { checkIsSpokenTurn, getUserPromptWithoutGlue } from './threadContextPreamble';
 import type { RecentTurn } from './types';
 import { closeCodeBlock, getCodeBlockState, openCodeBlockAgain } from './utils/codeBlocks';
+import { checkIsFallbackBridgePrompt, getUserMessageOfBridge } from './utils/fallbackBridge';
 import { getSurrogateSafeCutIndex } from './utils/surrogateSafeCut';
 
 /**
@@ -18,6 +19,17 @@ export const resumeContextTurnLimit = 3;
  * `messageSplit.ts`). It comes by itself in every topic that missed something, and all topics share one line of sends.
  */
 export const reattachRecapTurnsMaxLength = 11_000;
+
+/**
+ * What was said, for the person who reads it back: of a hand-over from another agent only what they wrote with the switch — the rest is
+ * the bot's, and the messages it quotes are in the topic already.
+ */
+function getSaidTurns(storedTurns: RecentTurn[]): RecentTurn[] {
+  return storedTurns.map((turn) => {
+    const words = turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text;
+    return turn.role === 'user' && checkIsFallbackBridgePrompt(words) ? { ...turn, text: getUserMessageOfBridge(words) } : turn;
+  }).filter(checkIsSpokenTurn);
+}
 
 /** A turn's rest shorter than this is left out whole: a few words of its end say nothing. */
 const shortestTurnEnd = 200;
@@ -93,7 +105,7 @@ function getLastTurns(turns: RecentTurn[], maxLength: number): { turns: RecentTu
  * Pure (only reads i18n, no I/O) so it is unit-testable without a live backend.
  */
 export function formatResumeContext(storedTurns: RecentTurn[]): string | null {
-  const turns = storedTurns.filter(checkIsSpokenTurn);
+  const turns = getSaidTurns(storedTurns);
   if (turns.length === 0) return null;
 
   const header = t('resume.context_header', { count: turns.length });
@@ -156,7 +168,7 @@ export function formatReattachRecap(args: {
   isWatermarkKnown: boolean;
 }): string | null {
   const { missedCount, isActive, isWatermarkKnown } = args;
-  const turns = args.turns.filter(checkIsSpokenTurn);
+  const turns = getSaidTurns(args.turns);
   if (turns.length === 0) return null;
 
   const header =

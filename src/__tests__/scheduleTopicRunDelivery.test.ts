@@ -14,7 +14,7 @@ import { createScheduleDelivery, postKeptScheduledRun, ScheduledRunTargetClosedE
 import type { CheckRunResult } from '../scheduler/checkRun';
 import type { FireContext, ScheduleRecord } from '../scheduler/types';
 import type { OpenRequestState, RequestOrigin } from '../requests/types';
-import { plainTextHiddenSentence } from '../requests/requestHeader';
+import { plainTextHiddenSentence, plainTextShownSentence } from '../requests/requestHeader';
 
 const topicThreadKey = '-1001234567890:11';
 const onTime: FireContext = { kind: 'on-time' };
@@ -150,6 +150,7 @@ test('the fire of a watch armed under the OPERATOR\'s request rides it: no reque
     text,
     '[Scheduled run "watch worker" · request req_Operator1 is open]\n' +
       'Answer it through answer_request (requestId "req_Operator1") only when you have a result the requester needs.\n' +
+      `${plainTextShownSentence}\n` +
       markedPrompt,
   );
   assert.deepEqual(getCall<{ fallbackAdapterName: string }>('ensureSession').fallbackAdapterName, 'claude-json-stream', 'a topic starts on the job\'s snapshot');

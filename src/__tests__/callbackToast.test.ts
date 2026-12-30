@@ -65,6 +65,19 @@ test('a text of several lines is cut between lines: the toast holds the whole li
   assert.equal(long.log[0], `toast:${'a'.repeat(callbackToastMaxLength - 1)}…`);
 });
 
+test('a cut text ends on a whole word; a word longer than the toast is cut inside', async () => {
+  const { ctx, log } = createRecorder();
+  const sentence = 'Агент сейчас остановлен, следующее сообщение запустит его снова. '.repeat(5).trim();
+  assert.equal(await answerCallbackWithFittedText(ctx, sentence), true);
+  const body = log[0].slice('toast:'.length, -1);
+  assert.ok(log[0].endsWith('…') && sentence.startsWith(`${body} `), log[0]);
+  assert.ok(body.length > callbackToastMaxLength - 20, 'only the word that does not fit is left out');
+
+  const link = createRecorder();
+  await answerCallbackWithFittedText(link.ctx, `See ${'x'.repeat(300)}`);
+  assert.equal(link.log[0], `toast:See ${'x'.repeat(callbackToastMaxLength - 5)}…`, 'a lone long word does not take the rest with it');
+});
+
 test('the cut never splits a character: not an emoji, and not a COMBINED one (a family, a flag, a skin tone)', async () => {
   const family = '👨‍👩‍👧‍👦'; // seven code points joined, 11 UTF-16 units
   const flag = '🇩🇪'; // two regional indicators, 4 units

@@ -77,7 +77,7 @@ export const jaDict: Record<string, string> = {
     '/stt — 音声認識の設定\n' +
     '/update — ボットの更新：自動、通知のみ、オフ\n' +
     '/bot\\_skills — エージェント向けボットのスキル：オン / オフ\n' +
-    '/question\\_wait — エージェントが質問への回答を待つ時間（すべてのトピックの既定値）\n' +
+    '/question\\_wait — エージェントの未回答の質問を取り下げるまでの時間（すべてのトピックの既定値）\n' +
     '/limits\\_reminders — worker を起動するエージェントにアカウント上限の状況を知らせる間隔：すべてのトピックの既定値\n' +
     '/workers — エージェントが起動するワーカーのモデルと推論レベル（ロールごと、ボット全体）\n' +
     '/task\\_agents — トラッカーのタスクエージェントを同時に動かせる数\n' +
@@ -104,7 +104,7 @@ export const jaDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — 圧縮時のエージェントの自己分析（切り替え）\n' +
     '/bot\\_skills — エージェント向けボットのスキル（このトピックのオン / オフ）\n' +
-    '/question\\_wait — エージェントが質問への回答を待ってから先へ進むまでの時間\n' +
+    '/question\\_wait — エージェントの未回答の質問を取り下げるまでの時間\n' +
     '/topic\\_status — トピック名の末尾のマーク（質問・作業中・完了・スリープ）\n' +
     '/todo — エージェントが公開したタスクリストとそのプロジェクト\n' +
     '/limits — 各アカウントとプロバイダーの使用状況。タップするとこのトピックを切り替えます\n' +
@@ -246,6 +246,7 @@ export const jaDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · 休止中、次のメッセージで再開',
   'status.agentStopped': '⚪ {agent} · 停止',
   'status.noAgent': '⚪ エージェントなし — /claude または /opencode で開始',
+  'pinnedStatus.idleState': '⚪ 待機中',
   'status.modelLine': 'モデル: {model} · 推論の強度: {effort}',
   'status.modelOnlyLine': 'モデル: {model}',
   'status.effortOnlyLine': '推論の強度: {effort}',
@@ -479,19 +480,27 @@ export const jaDict: Record<string, string> = {
   'lostWork.reason.holdExpired': '{hours} 時間ターンがなく停止されました',
   'lostWork.reason.switched': '別のバックエンドに移されました',
   'lostWork.work.tasks': 'バックグラウンドタスク {list}',
+  'lostWork.work.task': 'バックグラウンドタスク {name}',
   'lostWork.work.jobs': '予定されたジョブ: {count}',
   'lostWork.work.unreadResult': '終了したタスクの未読の結果',
   'lostWork.work.turn': '途中だったターン',
   'agent.stopped': '{label} 停止',
   'agent.stoppedByChangeNote': 'エージェントは現在停止しています。次のメッセージを送ると、以前の設定で再び起動します。',
+  'agent.claudeNotStartedReason': 'Claude が起動しませんでした',
+  'agent.claudeNotStartedSaidReason': 'Claude が起動せず、次のメッセージを出しました: {words}',
   'agent.sleeping_released': '休止中のセッションを解放しました。/claude または /opencode で新しいセッションを始められます。',
   'agent.resume_failed_fresh': '⚠️ 前回の会話を再開できませんでした — 新しいセッションを開始しました。',
   'agent.exit_signal_sent': 'Ctrl+C を2回送信 — {label} が終了中',
+  'agent.ctrlCSentText': 'Ctrl+C を送信しました',
+  'agent.noOutputText': '表示するものがありません: エージェントが起動していないか、まだ何も書いていません。',
+  'agent.errorText': 'エラー: {error}',
   'agent.already_active': '{label} は既にここで実行中です。メッセージを送るか /quit。',
   'agent.starting': '{subdir} で {label} を起動中…',
   'agent.queued_starting': '⏳ {label} はまだ起動中 — メッセージはキューに入り、準備完了次第送信されます。',
   'agent.queued_prompt_dropped': '⚠️ {label} の起動中に送ったメッセージは届きませんでした。もう一度送ってください。',
   'agent.queued_prompt_dropped_by_command': '⚠️ 送ったメッセージはエージェントに届きませんでした：エージェントが読む前に、メッセージが止められたか、会話が終了または切り替えられました。まだ必要ならもう一度送ってください。',
+  'agent.message_cut_off_by_switch': '⚠️ 切り替えにより、直前のメッセージが中断されました：まだ何も返ってきていませんでした。もう一度送ると、今開いているほうに届きます。',
+  'agent.not_delivered_topic_changed': '⚠️ 届きませんでした：送信後に、このトピックがエージェントとターミナルの間で切り替わりました。これから送るものは、今開いているほうに届きます。',
   'agent.question_hint': 'ℹ️ オプション番号（例: 1）または y/n で返答してください。他: /up /down で移動、/enter で確定、/c でキャンセル。',
   'agent.start_failed': '{label} の起動に失敗: {error}',
   'agent.no_response': '⚠️ エージェントはリクエストを受け付けましたが、応答を開始しませんでした。セッションが停止している可能性があります。もう一度送信するか、/new で新しいセッションを開始してください。',
@@ -515,6 +524,8 @@ export const jaDict: Record<string, string> = {
   'login.waiting_code': '⏳ ログインコードを待っています。サインインリンクで取得したコードを次のメッセージとして貼り付けてください。',
   'login.cancelled': '✖ ログインをキャンセルしました。メッセージは再びエージェントに届きます。',
   'login.replaced': '✖ ここで待機していたログインをキャンセルしました。新しいログインを開始しました。',
+  'login.endedByQuestion': '✖ ここで待っていたログインはキャンセルされました。ボットが待つ入力は一度に 1 つだけです。',
+  'typedText.replaced': '✖ ここで待っていた質問はキャンセルされました。ボットが待つ入力は一度に 1 つだけです。',
   'agent.workingIndicator': '{glyph} 作業中…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n送ったテキストはすべてコマンドとして実行されます。自分で録音した音声メッセージと、自分で付けたファイルのキャプションも同じです。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
   'terminal.forwardedNotRun': '↩️ 転送された言葉は実行していません。ほかの人のものかもしれないからです。実行するにはテキストで送ってください。',
@@ -719,7 +730,7 @@ export const jaDict: Record<string, string> = {
   'model.general.keepNote': '独自のモデルを持つトピックはそのままです。',
   'model.general.setConfirmation': '✅ 全トピックの Claude モデル: {model}\n独自のモデルを持つトピックはそのままです。各トピックの次回の起動または復帰から適用されます（実行中のセッションは再起動しません）。',
   'model.general.runsNow': 'General のエージェントはすでにこのモデルで動いています。',
-  'model.general.notRestartedNotice': '⚠️ General のエージェントが再起動しませんでした: {error}\nそこで次のメッセージを送ると、このモデルで起動します。',
+  'model.general.notRestartedNotice': '⚠️ General のエージェントは停止しています: {error}\nそこで次のメッセージを送ると、このモデルで起動します。',
   'model.general.notSet': '✅ 全トピックの {program}: 未設定。新しい会話は既定のモデルで、開始済みの会話は今のモデルのままです。',
   'model.general.claudeDecidesSet': '✅ 全トピックの Claude: モデルは Claude が自分で選びます。新しい会話は Claude が選んだモデルで、開始済みの会話は今のモデルのままです。',
   'model.general.openCodeInLimits': '全トピックの OpenCode は /limits で選びます。',
@@ -978,7 +989,7 @@ export const jaDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 その後ブラウザが読み込めない localhost ページを開きます — それで正常です。そのページのアドレスをコピーし、数分以内にここへ送ってください（または code の値だけ）。チャットから削除してサインインを完了します。',
   'connect.oauth_invalid_reply': '❌ これはコールバックURLにも認証コードにも見えません。承認後、ブラウザから localhost のコールバックURL（または «code» の値）を貼り付けてください。',
   'connect.oauth_otherCallbackAddress': '❌ このリンクは別のサインインのものです。別のローカルアドレスを指しています。今回のサインイン後にブラウザが開いた localhost のアドレス（または «code» の値だけ）を貼り付けてください。',
-  'connect.oauth_callback_no_flow': '⚠️ これは OAuth コールバックURLのようですが、ここでは現在サインインが進行していません — 削除しました。/connect を実行してもう一度始めてください。',
+  'connect.oauth_callback_no_flow': '⚠️ サインイン用のリンクのようですが、ここでは待っているサインインがないため、メッセージを削除しました。もう一度サインインするには /accounts を開いてください。',
   'connect.oauth_success': '✅ OpenCode アカウント «{name}» にサインインしました：{provider}。',
   'connect.oauth_failed': '❌ {account} はサインインされませんでした：{reason}。/accounts からもう一度サインインしてください。',
   'connect.oauth_failedNewAccount': '❌ {account} はサインインされませんでした：{reason}。新しいアカウントは保持されていません — /accounts の ➕ でもう一度追加してください。',
@@ -1131,6 +1142,7 @@ export const jaDict: Record<string, string> = {
   'stt.saveFailed': '❌ 設定ファイル {path} を書き込めませんでした — ボットのログを確認してください。',
   'stt.stale': '設定が変更されました — 更新しました。',
   'voice.failed': '音声メッセージの文字起こしに失敗しました。',
+  'voice.processingFailedText': '⚠️ 音声メッセージの処理で問題が起きました。エージェントが返答しない場合は、もう一度送信してください。',
   'voice.retrying': '⚠️ 音声メッセージの文字起こしに失敗しました（{error}）。{seconds} 秒後に再試行します…',
   'voice.transcribing': '🎙 音声メッセージを文字起こししています…',
   'voice.transcribed': '🎤 {text}',
@@ -1601,6 +1613,7 @@ export const jaDict: Record<string, string> = {
   'account.askNameApi': '➕ 新しい API アカウントの名前 (Claude Console 組織の API クレジットから課金) — {max} 文字までなら何でも可 (例: Console)。次のメッセージで送るか、/accounts add <名前> api を実行してください。',
   'account.createdApi': '✅ API アカウント {name} を作成しました（Claude Console 組織の API クレジットに課金）。ログインを開始します…',
   'account.login_url_api': '🔐 API アカウント {name} のために Claude Console にログインしてください。このリンクを開き、API クレジットを使う Console 組織にログインし（Claude Code がそこで API キーを作成し、このアカウント専用に保管します）、コードをここに貼り付けてください。代わりに既存の API キー（sk-ant-api…）を貼り付けることもできます — メッセージはすぐに削除されます:\n{url}',
+  'account.login_url_apiMain': '🔐 API アカウント {name} のために Claude Console にログインしてください。このリンクを開き、API クレジットを使う Console 組織にログインし（Claude Code がそこで API キーを作成し、このアカウント専用に保管します）、コードをここに貼り付けてください:\n{url}',
   'account.login_success_api': '✅ API アカウント {name} にログインしました: {email} — Claude Console 組織 {org}。リクエストごとにその組織の API クレジットに課金されます。',
   'account.apiKeyNotApiAccount': '🔐 Anthropic のキーのように見えたため、メッセージを削除しました。このログインは Claude サブスクリプション用です — API キーを使うには API アカウントを追加してください: /accounts add <name> api',
   'account.apiKeyInvalidShape': '🔐 削除しました: Claude の API キーではありません（API キーは sk-ant-api… で始まります）。ログインページのコードか API キーを貼り付けてください。',
@@ -1677,6 +1690,10 @@ export const jaDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 アカウント {from} はサインアウトしているか、サインインが拒否されました — このトピックは {to} で続行します。{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 アカウント {from} はサインアウトしているか、サインインが拒否されました — このトピックは現在の回答が終わると {to} に移ります。',
   'fallback.switchFailed': '⚠️ {to} への切替に失敗しました: {error}。リセット待ちは維持されます。',
+  'fallback.pickFailed': '⚠️ {to} への切替に失敗しました: {error}。',
+  'fallback.pickFailedTryingOwn': '代わりに {to} を試します。',
+  'fallback.pickFailedNothingFree': 'いま作業を引き継げる他のアカウントやモデルはありません。',
+  'fallback.pickFailedOnlyPaid': 'いま作業を引き継げるのは {paid} だけですが、リクエストごとに料金がかかるため、ボットが自動で切り替えることはありません。手動で切り替えられます: /limits',
   'handover.note': '会話のコンテキストは圧縮された形で引き継がれます。',
   'handover.continueButton': '✅ 続ける',
   'handover.cancelButton': '✖️ キャンセル',

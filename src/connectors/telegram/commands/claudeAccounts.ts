@@ -103,7 +103,7 @@ import {
   type ClaudeProfileLabelProblem,
   type ClaudeProfileNameEntry,
 } from '../../../utils/claudeProfileLabels';
-import { formatClaudeProfileUsageLines, type ClaudeProfileUsageSource } from '../../../utils/claudeProfileUsageLines';
+import { formatClaudeProfileUsageLines, formatOpenCodeAccountUsageLines, type ClaudeProfileUsageSource } from '../../../utils/claudeProfileUsageLines';
 import { recordClaudeProfileStatus, type ClaudeProfileSyncResult } from '../../../utils/claudeProfileSync';
 import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
 import type { ClaudeProfileUsageView } from '../../../utils/claudeUsage';
@@ -148,7 +148,7 @@ export type ClaudeProfileApplyOutcome = ClaudeConfigDirApplyResult | 'restartReq
 export interface ClaudeAccountsPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'deleteThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'deleteThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral' | 'endOtherTextWaits'
   > {
   getDataDir: () => string;
   /** The instance zone (`/timezone`) the reset instants are shown in. */
@@ -314,7 +314,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     getDataDir, getInstanceTimezone, refreshClaudeUsage, syncClaudeProfiles, readClaudeAuthStatus, readClaudeMachineSignIn, startClaudeProfileLogin, applyClaudeProfile,
     applyClaudeProfileEverywhere, takeOpenCodeAccountsOff, noteLimitWaitsBeforeAccountChange, switchTopicByOperator, readOpenCodeAccounts, checkIsClaudeInstalled, listOpenCodeModelsOfAccount, readOpenCodeLimits, getOpenCodeAccountUsage, removeOpenCodeLogin, checkHasOpenCodeOwnStore,
     getTopicRun, disconnectOpenCodeProvider, startOpenCodeConnect, showOpenCodeSignInMethods, pickOpenCodeProfile, checkIsOpenCodeStoreSignInRunning, checkIsOpenCodeAccountBeingRemoved, noteNewOpenCodeLogin, releaseAbandonedOpenCodeLogins, applyAutoSwitch, followGeneralOpenCode, getHomeClaudeDir,
-    verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged,
+    verifyAnthropicApiKey, getProfileUsageView, checkIsProfileMissingFromLimitsList, noteClaudeAccountsChanged, endOtherTextWaits,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -597,7 +597,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         account,
         isActive: getRunningModelOfAccount(rung, account.provider, accountId) !== null,
         topicCount: topicCounts.get(`${account.id}/${account.provider}`) ?? 0,
-        usageLines: account.isSignedIn ? readUsageLines(getOpenCodeAccountUsage(account)) : [],
+        usageLines: account.isSignedIn ? formatOpenCodeAccountUsageLines(getOpenCodeAccountUsage(account), getInstanceTimezone(), Date.now()) : [],
       };
     });
   }
@@ -912,6 +912,12 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     return awaitingProfileName.has(keyToString(key));
   }
 
+  /** Take the topic's next plain message for `capture`; whatever else waited for one, an earlier name too, is over. */
+  function awaitName(key: SessionKey, capture: ProfileNameCapture): void {
+    endOtherTextWaits(key);
+    awaitingProfileName.set(keyToString(key), capture);
+  }
+
   /** Disarm the capture (a slash command, `/esc`, a teardown). Returns what was armed — adding or renaming —, `null` for nothing. */
   function cancelProfileNameCapture(key: SessionKey): ProfileNameCaptureCancel | null {
     const capture = awaitingProfileName.get(keyToString(key));
@@ -922,7 +928,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
 
   /** An account picked in the ✏️ choice: ask for its new display name; the next plain message is it. */
   async function askRename(key: SessionKey, name: string, pickerMessageId: number | null): Promise<void> {
-    awaitingProfileName.set(keyToString(key), { kind: 'rename', name, pickerMessageId });
+    awaitName(key, { kind: 'rename', name, pickerMessageId });
     await replyToThread(key, `${t('account.askRename', { name: formatLabel(name), max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
   }
 
@@ -966,6 +972,8 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       return;
     }
     const { catalog } = await readOpenCode({ isServerStartAllowed: true });
+    // Answered: the name of the same new account is asked next, which replaces nothing.
+    awaitingProfileName.delete(keyToString(key));
     await askOpenCodeAccountName(key, providerId, getOpenCodeProviderName(catalog, providerId));
   }
 
@@ -980,7 +988,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await replyToThread(key, t('connect.claudeAccount_notInstalled'));
       return;
     }
-    awaitingProfileName.set(keyToString(key), { kind: 'openCodeName', provider, providerName });
+    awaitName(key, { kind: 'openCodeName', provider, providerName });
     const read = await readOpenCode({ isServerStartAllowed: true });
     const nameIt = buildAccountOpenCodeNameItCallback(provider);
     const isProviderIdFree = nameIt !== null && checkClaudeProfileLabel({ label: provider, selfName: null, accounts: await readAllNameEntries(read) }) === null;
@@ -1275,7 +1283,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         case 'add': {
           const request = parseAccountAddWords(rest);
           if (request.label === '' && request.explicitId === null) {
-            awaitingProfileName.set(keyToString(key), { kind: request.isApi ? 'claudeApiName' : 'claudeName' });
+            awaitName(key, { kind: request.isApi ? 'claudeApiName' : 'claudeName' });
             await replyToThread(key, `${t(request.isApi ? 'account.askNameApi' : 'account.askName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
             return;
           }
@@ -1421,7 +1429,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
       await answerCallbackQuerySafely(ctx);
       await rerenderPicker(key, messageId, isGeneral);
       const { account } = entry;
-      awaitingProfileName.set(keyToString(key), { kind: 'openCodeRename', account: { id: account.id, provider: account.provider }, pickerMessageId: messageId });
+      awaitName(key, { kind: 'openCodeRename', account: { id: account.id, provider: account.provider }, pickerMessageId: messageId });
       await replyToThread(key, `${t('account.askRename', { name: account.label, max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
     }));
 
@@ -1481,21 +1489,21 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     }));
 
     bot.action(accountAddCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      awaitingProfileName.set(keyToString(key), { kind: 'claudeName' });
+      awaitName(key, { kind: 'claudeName' });
       await answerCallbackQuerySafely(ctx);
       await rerenderPicker(key, messageId, isGeneral);
       await replyToThread(key, `${t('account.askName', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
     }));
 
     bot.action(accountAddApiCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      awaitingProfileName.set(keyToString(key), { kind: 'claudeApiName' });
+      awaitName(key, { kind: 'claudeApiName' });
       await answerCallbackQuerySafely(ctx);
       await rerenderPicker(key, messageId, isGeneral);
       await replyToThread(key, `${t('account.askNameApi', { max: claudeProfileLabelMaxLength })}\n${t('login.esc_hint')}`);
     }));
 
     bot.action(accountTypeProviderCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
-      awaitingProfileName.set(keyToString(key), { kind: 'providerId' });
+      awaitName(key, { kind: 'providerId' });
       await answerCallbackQuerySafely(ctx);
       await rerenderPicker(key, messageId, isGeneral);
       await replyToThread(key, `${t('accounts.askProvider')}\n${t('login.esc_hint')}`);

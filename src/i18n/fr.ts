@@ -77,7 +77,7 @@ export const frDict: Record<string, string> = {
     '/stt — réglages de la reconnaissance vocale\n' +
     '/update — mises à jour du bot : automatiques, notifier seulement, désactivées\n' +
     '/bot\\_skills — skills du bot pour les agents : activer / désactiver\n' +
-    '/question\\_wait — combien de temps un agent attend une réponse à sa question avant de continuer : valeur par défaut de chaque sujet\n' +
+    '/question\\_wait — au bout de combien de temps la question sans réponse d’un agent est retirée : valeur par défaut de chaque sujet\n' +
     '/limits\\_reminders — à quelle fréquence les agents qui lancent des workers sont informés de l’état des limites des comptes : la valeur par défaut de tous les sujets\n' +
     '/workers — le modèle et l’effort des workers que lancent les agents, par rôle : pour tout le bot\n' +
     '/task\\_agents — combien d’agents de tâches du tracker peuvent travailler en même temps\n' +
@@ -104,7 +104,7 @@ export const frDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — l\'auto-analyse de l\'agent au compactage (bascule)\n' +
     '/bot\\_skills — skills du bot pour les agents (activer / désactiver pour ce sujet)\n' +
-    '/question\\_wait — combien de temps l’agent attend votre réponse à sa question avant de continuer\n' +
+    '/question\\_wait — au bout de combien de temps la question sans réponse de l’agent est retirée\n' +
     '/topic\\_status — marques à la fin des noms de sujets (question, travaille, terminé, en veille)\n' +
     '/todo — la liste de tâches publiée de l\'agent et son projet\n' +
     '/limits — usage de chaque compte et fournisseur ; touchez-en un pour y basculer ce sujet\n' +
@@ -246,6 +246,7 @@ export const frDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · en veille, reprend au prochain message',
   'status.agentStopped': '⚪ {agent} · arrêté',
   'status.noAgent': '⚪ Aucun agent — lancez /claude ou /opencode',
+  'pinnedStatus.idleState': '⚪ inactif',
   'status.modelLine': 'Modèle : {model} · effort : {effort}',
   'status.modelOnlyLine': 'Modèle : {model}',
   'status.effortOnlyLine': 'Effort : {effort}',
@@ -479,19 +480,27 @@ export const frDict: Record<string, string> = {
   'lostWork.reason.holdExpired': 'n\'a eu aucun tour pendant {hours} h et a été arrêté',
   'lostWork.reason.switched': 'a été déplacé vers un autre backend',
   'lostWork.work.tasks': 'tâches en arrière-plan {list}',
+  'lostWork.work.task': 'tâche en arrière-plan {name}',
   'lostWork.work.jobs': 'tâches planifiées : {count}',
   'lostWork.work.unreadResult': 'le résultat non lu d\'une tâche terminée',
   'lostWork.work.turn': 'le tour qu\'il était en train de faire',
   'agent.stopped': '{label} arrêté',
   'agent.stoppedByChangeNote': 'L\'agent est maintenant arrêté. Votre prochain message le relancera avec les réglages précédents.',
+  'agent.claudeNotStartedReason': 'Claude n\'a pas démarré',
+  'agent.claudeNotStartedSaidReason': 'Claude n\'a pas démarré et a indiqué : {words}',
   'agent.sleeping_released': 'La session en veille a été libérée. /claude ou /opencode en démarre une nouvelle.',
   'agent.resume_failed_fresh': '⚠️ La conversation précédente n\'a pas pu être reprise — une nouvelle session a été démarrée.',
   'agent.exit_signal_sent': 'Double Ctrl+C envoyé — {label} en cours d\'arrêt',
+  'agent.ctrlCSentText': 'Ctrl+C envoyé',
+  'agent.noOutputText': 'Rien à afficher : l\'agent n\'est pas lancé ou n\'a encore rien écrit.',
+  'agent.errorText': 'Erreur : {error}',
   'agent.already_active': '{label} fonctionne déjà ici. Envoyez un message ou /quit.',
   'agent.starting': 'Démarrage de {label} dans {subdir}…',
   'agent.queued_starting': '⏳ {label} démarre encore — votre message est en file d\'attente et sera envoyé dès qu\'il sera prêt.',
   'agent.queued_prompt_dropped': '⚠️ Un message envoyé pendant le démarrage de {label} ne lui est pas parvenu. Renvoyez-le.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Un message que vous avez envoyé n\'est pas parvenu à l\'agent : il a été arrêté, ou la conversation a été terminée ou changée, avant qu\'il ne le lise. Renvoyez-le si vous en avez encore besoin.',
+  'agent.message_cut_off_by_switch': '⚠️ Le changement a interrompu votre dernier message : rien n\'était encore revenu. Si vous le renvoyez, il ira à ce qui est ouvert maintenant.',
+  'agent.not_delivered_topic_changed': '⚠️ Non remis : ce sujet est passé d\'un agent au terminal, ou l\'inverse, après votre envoi. Ce que vous envoyez maintenant va à ce qui est ouvert maintenant.',
   'agent.question_hint': 'ℹ️ Répondez avec le numéro d\'option (ex. 1) ou y/n. Aussi : /up /down pour naviguer, /enter pour confirmer, /c pour annuler.',
   'agent.start_failed': 'Échec du démarrage de {label} : {error}',
   'agent.no_response': '⚠️ L’agent a accepté votre demande mais n’a jamais commencé à répondre — la session est peut-être bloquée. Renvoyez-la, ou /new pour une nouvelle session.',
@@ -515,6 +524,8 @@ export const frDict: Record<string, string> = {
   'login.waiting_code': '⏳ En attente du code de connexion — colle le code du lien de connexion dans ton prochain message.',
   'login.cancelled': '✖ Connexion annulée. Les messages repartent vers l\'agent.',
   'login.replaced': '✖ La connexion en attente ici a été annulée : une nouvelle a commencé.',
+  'login.endedByQuestion': "✖ La connexion en attente ici a été annulée : le bot n'attend qu'une seule réponse écrite à la fois.",
+  'typedText.replaced': "✖ La question en attente ici a été annulée : le bot n'attend qu'une seule réponse écrite à la fois.",
   'agent.workingIndicator': '{glyph} travail…',
   'terminal.ready': '🖥 Terminal prêt dans {subdir}{argsSuffix}\nChaque texte que vous envoyez est exécuté comme une commande, tout comme vos propres messages vocaux et les légendes de vos fichiers. /c — Ctrl+C, /up /down — historique, /tab — complétion, /quit — fermer.',
   'terminal.forwardedNotRun': '↩️ Les mots transférés n\'ont pas été exécutés : ils peuvent venir de quelqu\'un d\'autre. Pour les exécuter, envoyez-les sous forme de texte.',
@@ -719,7 +730,7 @@ export const frDict: Record<string, string> = {
   'model.general.keepNote': 'Les sujets ayant leur propre modèle le gardent.',
   'model.general.setConfirmation': '✅ Modèle Claude pour tous les sujets : {model}\nLes sujets ayant leur propre modèle le gardent. Il s\'applique au prochain démarrage ou réveil de chaque sujet — les sessions en cours ne sont pas redémarrées.',
   'model.general.runsNow': 'L\'agent de General l\'utilise déjà.',
-  'model.general.notRestartedNotice': '⚠️ L\'agent de General n\'a pas redémarré : {error}\nLe prochain message là-bas le lancera sur ce modèle.',
+  'model.general.notRestartedNotice': '⚠️ L\'agent de General est arrêté : {error}\nLe prochain message là-bas le lancera sur ce modèle.',
   'model.general.notSet': '✅ {program} pour tous les sujets : non défini. Les nouvelles conversations prennent son réglage par défaut, celles en cours gardent le leur.',
   'model.general.claudeDecidesSet': '✅ Claude pour tous les sujets : Claude choisit lui-même le modèle. Les nouvelles conversations prennent celui qu\'il choisit, celles en cours gardent le leur.',
   'model.general.openCodeInLimits': 'OpenCode pour tous les sujets se choisit dans /limits.',
@@ -978,7 +989,7 @@ export const frDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 Ton navigateur ouvre ensuite une page localhost qui ne se charge pas — c\'est normal. Copie l\'adresse de cette page et envoie-la ici dans les minutes qui suivent (ou juste sa valeur code). Je la supprime du chat et termine la connexion.',
   'connect.oauth_invalid_reply': '❌ Cela ne ressemble ni à une URL de callback ni à un code d\'autorisation. Après autorisation, collez l\'URL de callback localhost depuis votre navigateur (ou la valeur «code»).',
   'connect.oauth_otherCallbackAddress': '❌ Ce lien vient d\'une autre connexion : il pointe vers une autre adresse locale. Collez l\'adresse localhost que votre navigateur a ouverte après cette connexion (ou seulement la valeur «code»).',
-  'connect.oauth_callback_no_flow': '⚠️ Cela ressemble à une URL de callback OAuth, mais aucune connexion n\'est en cours ici — je l\'ai supprimée. Lancez /connect pour recommencer.',
+  'connect.oauth_callback_no_flow': '⚠️ Cela ressemble à un lien de connexion, mais aucune connexion n\'en attend ici : j\'ai supprimé votre message. Pour vous reconnecter, ouvrez /accounts.',
   'connect.oauth_success': '✅ Compte OpenCode «{name}» connecté : {provider}.',
   'connect.oauth_failed': '❌ {account} n\'a pas été connecté : {reason}. Reconnecte-toi depuis /accounts.',
   'connect.oauth_failedNewAccount': '❌ {account} n’a pas été connecté : {reason}. Le nouveau compte n’a pas été gardé — ajoute-le de nouveau avec ➕ dans /accounts.',
@@ -1131,6 +1142,7 @@ export const frDict: Record<string, string> = {
   'stt.saveFailed': '❌ Impossible d’écrire le fichier de réglages {path} — voir le journal du bot.',
   'stt.stale': 'Les réglages ont changé — écran actualisé.',
   'voice.failed': 'Échec de la transcription du message vocal.',
+  'voice.processingFailedText': '⚠️ Un problème est survenu avec votre message vocal. Si l\'agent n\'y répond pas, renvoyez-le.',
   'voice.retrying': '⚠️ Échec de la transcription du message vocal ({error}). Nouvel essai dans {seconds} s…',
   'voice.transcribing': '🎙 Transcription du message vocal…',
   'voice.transcribed': '🎤 {text}',
@@ -1221,7 +1233,7 @@ export const frDict: Record<string, string> = {
   'session.expired': 'La liste des sessions est périmée. Relancez /sessions.',
   'session.load_failed': 'Échec du chargement des sessions.',
 
-  'resume.context_header': '↩️ Repris — {count} derniers messages :',
+  'resume.context_header': '↩️ Repris. Derniers messages ({count}) :',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 
@@ -1607,6 +1619,7 @@ export const frDict: Record<string, string> = {
   'account.askNameApi': '➕ Nom du nouveau compte API (facturé sur les crédits API d\'une organisation Claude Console) — n\'importe quoi jusqu\'à {max} caractères (ex. Console). Envoyez-le comme prochain message, ou lancez /accounts add <nom> api.',
   'account.createdApi': '✅ Compte API {name} créé (facturé sur les crédits API d\'une organisation Claude Console). Lancement de la connexion…',
   'account.login_url_api': '🔐 Connecte-toi à la Claude Console pour le compte API {name}. Ouvre ce lien, connecte-toi à l\'organisation Console dont il doit utiliser les crédits API (Claude Code y crée une clé d\'API et la garde pour ce seul compte), puis colle le code ici. Ou colle plutôt une clé d\'API existante (sk-ant-api…) — le message est supprimé aussitôt :\n{url}',
+  'account.login_url_apiMain': '🔐 Connecte-toi à la Claude Console pour le compte API {name}. Ouvre ce lien, connecte-toi à l\'organisation Console dont il doit utiliser les crédits API (Claude Code y crée une clé d\'API et la garde pour ce seul compte), puis colle le code ici :\n{url}',
   'account.login_success_api': '✅ Compte API {name} connecté : {email} — organisation Claude Console {org}. Chaque requête est facturée sur les crédits API de cette organisation.',
   'account.apiKeyNotApiAccount': '🔐 Cela ressemblait à une clé Anthropic, le message a donc été supprimé. Cette connexion est pour un abonnement Claude — pour utiliser une clé d\'API, ajoute un compte API : /accounts add <nom> api.',
   'account.apiKeyInvalidShape': '🔐 Supprimé : ce n\'est pas une clé d\'API Claude (elle commence par sk-ant-api…). Colle le code de la page de connexion, ou une clé d\'API.',
@@ -1683,6 +1696,10 @@ export const frDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 Le compte {from} est déconnecté ou sa connexion a été refusée — ce sujet continue sur {to}.{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 Le compte {from} est déconnecté ou sa connexion a été refusée — ce sujet passera à {to} à la fin de la réponse en cours.',
   'fallback.switchFailed': '⚠️ La bascule vers {to} a échoué : {error}. L\'attente de la réinitialisation reste armée.',
+  'fallback.pickFailed': '⚠️ La bascule vers {to} a échoué : {error}.',
+  'fallback.pickFailedTryingOwn': 'Essai avec {to} à la place.',
+  'fallback.pickFailedNothingFree': 'Aucun autre compte ni modèle ne peut reprendre le travail maintenant.',
+  'fallback.pickFailedOnlyPaid': 'Parmi les autres, seul {paid} peut reprendre le travail maintenant, mais il est payé à la requête, et le bot ne bascule pas de lui-même vers un tel compte. Vous le pouvez : /limits',
   'handover.note': 'Le contexte de la conversation sera transmis sous forme compactée.',
   'handover.continueButton': '✅ Continuer',
   'handover.cancelButton': '✖️ Annuler',

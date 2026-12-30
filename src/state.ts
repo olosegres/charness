@@ -11,7 +11,8 @@ import {
   type ReAskedQuestionRecord,
   type OpenQuestionRecord,
   type QuestionStoreChanges,
-  type UntoldQuestionRecord,
+  type UnclosedQuestionMessage,
+UntoldQuestionRecord,
   type WithdrawnQuestionRecord,
   type ToolRequestRecord,
   type WebSearchConsentRecord,
@@ -132,6 +133,12 @@ export const STATE_SCHEMA_VERSION = 1;
 
 /** Default debounce window (ms) for batched saves. Overridable via the store constructor for tests. */
 export const DEFAULT_SAVE_DEBOUNCE_MS = 500;
+
+/**
+ * The longest a change waits for its save while newer changes keep putting the save off. A busy bot changes its state more often than
+ * the debounce window, and without this limit a kill lost everything since the last pause.
+ */
+const longestSaveDelayMs = 2_000;
 
 // The locked display-preference default (`minimal` for all three prefs) lives
 // in `utils/displayVerbosity.ts` (`defaultDisplayVerbosityMode`) — one place
@@ -907,6 +914,8 @@ export interface StateV1 {
   withdrawnQuestions?: Record<string, WithdrawnQuestionRecord[]>;
   /** The questions of each conversation whose agent did not confirm yet that it goes on, oldest first (at most `maxUntoldQuestions`). */
   untoldQuestions?: Record<string, UntoldQuestionRecord[]>;
+  /** The messages of each conversation's ended questions that may still look open, oldest first (at most `maxUnclosedQuestionMessages`). */
+  unclosedQuestionMessages?: Record<string, UnclosedQuestionMessage[]>;
   /** When a person last wrote or tapped in a conversation that has open or withdrawn questions, epoch ms: the note about a withdrawal says whether anybody did. */
   questionPersonWroteAt?: Record<string, number>;
   /** When the bot learned that a person had written or tapped beside a conversation's questions and it had to drop that, epoch ms. */
@@ -1161,7 +1170,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'claudeModelsBefore' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWordsMissedAt' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'untoldQuestions' | 'wakeWaitNotices' | 'withdrawnQuestions';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'claudeModelsBefore' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWordsMissedAt' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'unclosedQuestionMessages' | 'untoldQuestions' | 'wakeWaitNotices' | 'withdrawnQuestions';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1431,6 +1440,8 @@ export class StateStore {
   private legacyMigrationPath: string | null = null;
 
   private saveTimer: NodeJS.Timeout | null = null;
+  /** Runs from the first unsaved change and is not put off by newer ones ({@link longestSaveDelayMs}). */
+  private saveLimitTimer: NodeJS.Timeout | null = null;
   /** Tail of the chained writes so two flushes don't try to rename simultaneously. */
   private writeChain: Promise<unknown> = Promise.resolve();
 
@@ -4559,6 +4570,11 @@ export class StateStore {
     return { ...(this.state.untoldQuestions ?? {}) };
   }
 
+  /** @description The messages of ended questions that may still look open, keyed by {@link SessionKey} string (a copy of the map). */
+  getUnclosedQuestionMessages(): Record<string, UnclosedQuestionMessage[]> {
+    return { ...(this.state.unclosedQuestionMessages ?? {}) };
+  }
+
   /** @description A person wrote or tapped in `key`'s conversation at `wroteAtMs`: kept while it has questions ({@link StateV1.questionPersonWroteAt}). */
   notePersonWroteBesideQuestions(key: SessionKey, wroteAtMs: number): void {
     const k = keyToString(key);
@@ -4637,6 +4653,10 @@ export class StateStore {
       if (changes.untold !== undefined) {
         if (changes.untold.length === 0) this.dropOptionalMapEntry('untoldQuestions', k);
         else (this.state.untoldQuestions ??= {})[k] = [...changes.untold];
+      }
+      if (changes.unclosed !== undefined) {
+        if (changes.unclosed.length === 0) this.dropOptionalMapEntry('unclosedQuestionMessages', k);
+        else (this.state.unclosedQuestionMessages ??= {})[k] = [...changes.unclosed];
       }
       if (!this.checkHasQuestions(k)) this.dropPersonBesideQuestions(k);
       this.scheduleSave();
@@ -5193,14 +5213,15 @@ export class StateStore {
 
   // ── persistence ──
 
-  /** Schedule a save in `saveDebounceMs`. Repeated calls reset the timer. */
+  /** Schedule a save in `saveDebounceMs`. Repeated calls put it off, but never past {@link longestSaveDelayMs} after the first unsaved change. */
   private scheduleSave(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
-      this.saveTimer = null;
-      // Errors are logged inside flush; we don't want to crash the timer chain.
+    // `flush` clears both timers. Its errors must not crash the timer chain.
+    const saveInBackground = (): void => {
       this.flush().catch(e => console.error('[state] background flush failed:', e));
-    }, this.saveDebounceMs);
+    };
+    this.saveTimer = setTimeout(saveInBackground, this.saveDebounceMs);
+    this.saveLimitTimer ??= setTimeout(saveInBackground, Math.max(longestSaveDelayMs, this.saveDebounceMs));
   }
 
   /**
@@ -5218,6 +5239,10 @@ export class StateStore {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
+    }
+    if (this.saveLimitTimer) {
+      clearTimeout(this.saveLimitTimer);
+      this.saveLimitTimer = null;
     }
     // A test or a script started from an agent's shell carries the bot's DATA_DIR: the state there is the running instance's.
     if (!checkMayWriteAt(this.statePath)) {

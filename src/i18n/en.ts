@@ -81,7 +81,7 @@ export const enDict: Record<string, string> = {
     '/stt — voice recognition settings\n' +
     '/update — bot updates: automatic, notify only, off\n' +
     '/bot\\_skills — the bot\'s own skills for agents: on / off\n' +
-    '/question\\_wait — how long an agent waits for an answer to its question before going on: the default of every topic\n' +
+    '/question\\_wait — after how long an agent\'s unanswered question is withdrawn: the default of every topic\n' +
     '/limits\\_reminders — how often agents that launch workers are told where the accounts\' limits stand: the default of every topic\n' +
     '/workers — the model and effort of the workers agents launch, per role: for the whole bot\n' +
     '/task\\_agents — how many tracker task agents may work at once\n' +
@@ -108,7 +108,7 @@ export const enDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — the agent\'s self-review on compaction (toggle)\n' +
     '/bot\\_skills — the bot\'s own skills for agents (on / off for this topic)\n' +
-    '/question\\_wait — how long the agent waits for your answer to its question before it goes on\n' +
+    '/question\\_wait — after how long the agent\'s unanswered question is withdrawn\n' +
     '/topic\\_status — marks at the end of topic names (question, working, finished, asleep)\n' +
     '/todo — the agent\'s published todo list and the project it shares a board with\n' +
     '/limits — usage of every account and provider; tap one to switch this topic\n' +
@@ -250,6 +250,7 @@ export const enDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · sleeping, resumes on the next message',
   'status.agentStopped': '⚪ {agent} · stopped',
   'status.noAgent': '⚪ No agent — start /claude or /opencode',
+  'pinnedStatus.idleState': '⚪ idle',
   'status.modelLine': 'Model: {model} · effort: {effort}',
   'status.modelOnlyLine': 'Model: {model}',
   'status.effortOnlyLine': 'Effort: {effort}',
@@ -483,19 +484,27 @@ export const enDict: Record<string, string> = {
   'lostWork.reason.holdExpired': 'had no turn for {hours} h and was stopped',
   'lostWork.reason.switched': 'moved to another backend',
   'lostWork.work.tasks': 'background tasks {list}',
+  'lostWork.work.task': 'background task {name}',
   'lostWork.work.jobs': 'scheduled jobs: {count}',
   'lostWork.work.unreadResult': 'a finished task\'s result it had not read',
   'lostWork.work.turn': 'the turn it was in the middle of',
   'agent.stopped': '{label} stopped',
   'agent.stoppedByChangeNote': 'The agent is stopped now. Your next message starts it again with the settings from before.',
+  'agent.claudeNotStartedReason': 'Claude did not start',
+  'agent.claudeNotStartedSaidReason': 'Claude did not start and said: {words}',
   'agent.sleeping_released': 'The sleeping session was released. /claude or /opencode starts a fresh one.',
   'agent.resume_failed_fresh': '⚠️ The previous conversation could not be resumed — a fresh session was started.',
   'agent.exit_signal_sent': 'Double Ctrl+C sent — {label} exiting',
+  'agent.ctrlCSentText': 'Ctrl+C sent',
+  'agent.noOutputText': 'Nothing to show: the agent is not running or has written nothing yet.',
+  'agent.errorText': 'Error: {error}',
   'agent.already_active': '{label} is already running here. Send a message or /quit.',
   'agent.starting': 'Starting {label} in {subdir}…',
   'agent.queued_starting': '⏳ {label} is still starting — your message is queued and will be sent once it is ready.',
   'agent.queued_prompt_dropped': '⚠️ A message you sent while {label} was starting did not reach it. Send it again.',
   'agent.queued_prompt_dropped_by_command': '⚠️ A message you sent did not reach the agent: it was stopped, or the conversation was ended or switched, before the agent read it. Send it again if you still need it.',
+  'agent.message_cut_off_by_switch': '⚠️ The switch cut off your last message: nothing had come back for it yet. If you send it again, it goes to what is open now.',
+  'agent.not_delivered_topic_changed': '⚠️ Not delivered: this topic changed between an agent and the terminal after you sent it. What you send now goes to what is open now.',
   'agent.question_hint': 'ℹ️ Reply with the option number (e.g. 1) or y/n. Also: /up /down to move, /enter to confirm, /c to cancel.',
   'agent.start_failed': 'Failed to start {label}: {error}',
   'agent.no_response': '⚠️ The agent accepted your request but never started responding — the session may be stuck. Send it again, or /new to start a fresh session.',
@@ -519,6 +528,8 @@ export const enDict: Record<string, string> = {
   'login.waiting_code': '⏳ Waiting for the login code — paste the code from the sign-in link as your next message.',
   'login.cancelled': '✖ Login cancelled. Messages go to the agent again.',
   'login.replaced': '✖ The sign-in that was waiting here was cancelled: a new one has started.',
+  'login.endedByQuestion': '✖ The sign-in that was waiting here was cancelled: the bot waits for one typed answer at a time.',
+  'typedText.replaced': '✖ The question that was waiting here was cancelled: the bot waits for one typed answer at a time.',
   'agent.workingIndicator': '{glyph} working…',
   'terminal.ready': '🖥 Terminal ready in {subdir}{argsSuffix}\nEvery text you send runs as a command, and so do your own voice messages and file captions. /c — Ctrl+C, /up /down — history, /tab — completion, /quit — close.',
   'terminal.forwardedNotRun': '↩️ The forwarded words were not run: they may be somebody else\'s. To run them, send them as text.',
@@ -723,7 +734,7 @@ export const enDict: Record<string, string> = {
   'model.general.keepNote': 'Topics with a model of their own keep it.',
   'model.general.setConfirmation': '✅ Claude model for all topics: {model}\nTopics with a model of their own keep it. It applies from each topic\'s next session start or wake-up — running sessions are not restarted.',
   'model.general.runsNow': 'The agent in General already runs on it.',
-  'model.general.notRestartedNotice': '⚠️ The agent in General did not start again: {error}\nThe next message there starts it on this model.',
+  'model.general.notRestartedNotice': '⚠️ The agent in General is stopped: {error}\nThe next message there starts it on this model.',
   'model.general.notSet': '✅ {program} for all topics: not set. New conversations run its own default, started ones keep what they run.',
   'model.general.claudeDecidesSet': '✅ Claude for all topics: Claude picks the model itself. New conversations run the one it picks, started ones keep theirs.',
   'model.general.openCodeInLimits': 'OpenCode for all topics is chosen in /limits.',
@@ -988,7 +999,7 @@ export const enDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 Your browser then opens a localhost page that fails to load — that\'s expected. Copy that page\'s address and send it here within a few minutes (or just its code value). I delete it from the chat and finish the sign-in.',
   'connect.oauth_invalid_reply': '❌ That does not look like a callback URL or an auth code. After authorizing, paste the localhost callback URL from your browser (or the «code» value).',
   'connect.oauth_otherCallbackAddress': '❌ That link is from another sign-in: it points to another local address. Paste the localhost address your browser opened after this sign-in (or just its «code» value).',
-  'connect.oauth_callback_no_flow': '⚠️ That looks like an OAuth callback URL, but no sign-in is in progress here — I deleted it. Run /connect to start again.',
+  'connect.oauth_callback_no_flow': '⚠️ This looks like a sign-in link, but no sign-in is waiting for one here, so I deleted your message. To sign in again, open /accounts.',
   'connect.oauth_success': '✅ OpenCode account «{name}» signed in: {provider}.',
   'connect.oauth_failed': '❌ {account} was not signed in: {reason}. Sign in again from /accounts.',
   'connect.oauth_failedNewAccount': '❌ {account} was not signed in: {reason}. The new account was not kept — add it again with ➕ in /accounts.',
@@ -1142,6 +1153,7 @@ export const enDict: Record<string, string> = {
   'stt.saveFailed': '❌ Could not write the settings file {path} — see the bot log.',
   'stt.stale': 'The settings changed — refreshed.',
   'voice.failed': 'Failed to transcribe voice message.',
+  'voice.processingFailedText': '⚠️ Something went wrong with your voice message. If the agent does not answer it, send it again.',
   'voice.retrying': '⚠️ Failed to transcribe voice message ({error}). Retrying in {seconds} s…',
   'voice.transcribing': '🎙 Transcribing the voice message…',
   'voice.transcribed': '🎤 {text}',
@@ -1232,7 +1244,7 @@ export const enDict: Record<string, string> = {
   'session.expired': 'Session list is stale. Run /sessions again.',
   'session.load_failed': 'Failed to load sessions.',
 
-  'resume.context_header': '↩️ Resumed — last {count} messages:',
+  'resume.context_header': '↩️ Resumed. Last messages ({count}):',
   'resume.context_user_label': '👤',
   'resume.context_assistant_label': '🤖',
 
@@ -1649,6 +1661,7 @@ export const enDict: Record<string, string> = {
   'account.askNameApi': '➕ Name for the new API account (billed to the API credits of a Claude Console organization) — anything up to {max} characters (e.g. Console). Send it as the next message, or run /accounts add <name> api.',
   'account.createdApi': '✅ API account {name} created (billed to a Claude Console organization\'s API credits). Starting its sign-in…',
   'account.login_url_api': '🔐 Sign in to the Claude Console for API account {name}. Open this link, sign in to the Console organization whose API credits it should use (Claude Code then creates an API key there and keeps it for this account only), and paste the code back here. Or paste an existing API key (sk-ant-api…) instead — the message is deleted at once:\n{url}',
+  'account.login_url_apiMain': '🔐 Sign in to the Claude Console for API account {name}. Open this link, sign in to the Console organization whose API credits it should use (Claude Code then creates an API key there and keeps it for this account only), and paste the code back here:\n{url}',
   'account.login_success_api': '✅ API account {name} signed in: {email} — Claude Console organization {org}. Every request is billed to that organization\'s API credits.',
   'account.apiKeyNotApiAccount': '🔐 That looked like an Anthropic key, so the message was deleted. This sign-in is for a Claude subscription — to use an API key, add an API account: /accounts add <name> api.',
   'account.apiKeyInvalidShape': '🔐 Deleted: that is not a Claude API key (one starts with sk-ant-api…). Paste the code from the sign-in page, or an API key.',
@@ -1725,6 +1738,10 @@ export const enDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 Account {from} is signed out or its sign-in was refused — this topic continues on {to}.{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 Account {from} is signed out or its sign-in was refused — this topic moves to {to} when the current answer ends.',
   'fallback.switchFailed': '⚠️ Switching to {to} failed: {error}. The wait for the reset stays armed.',
+  'fallback.pickFailed': '⚠️ Switching to {to} failed: {error}.',
+  'fallback.pickFailedTryingOwn': 'Trying {to} instead.',
+  'fallback.pickFailedNothingFree': 'No other account or model can take the work over now.',
+  'fallback.pickFailedOnlyPaid': 'Of the others only {paid} can take the work over now, but it is paid per request, and the bot does not switch to such an account by itself. You can: /limits',
   'handover.note': 'The conversation context will be handed over in compacted form.',
   'handover.continueButton': '✅ Continue',
   'handover.cancelButton': '✖️ Cancel',

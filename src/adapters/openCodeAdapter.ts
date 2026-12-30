@@ -36,7 +36,7 @@ import { getUnshownOpenCodeTexts, OpenCodeTextProgress, type UnshownText } from 
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { t, runWithLocale, defaultLocale } from '../i18n';
 import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
-import { getUserPromptWithoutGlue } from '../threadContextPreamble';
+import { checkIsTellingTurn, getUserPromptWithoutGlue } from '../threadContextPreamble';
 import { getOpenQuestionForSession, listAskingSessionIds } from '../openCodeOpenQuestion';
 import { buildOpenCodeSchedulerMcpRegistration, schedulerMcpServerName } from '../scheduler/injection';
 import {
@@ -533,6 +533,8 @@ interface OpenCodePart {
   messageID?: string;
   type?: string;
   text?: string;
+  /** A text part of a user message that OpenCode wrote itself. */
+  synthetic?: boolean;
   /** A text part: no `end` while it is written. */
   time?: { start?: number; end?: number };
   /** Tool part fields */
@@ -644,7 +646,7 @@ function findOpenCodeMessageRecord(records: unknown, messageId: string): OpenCod
  * trims, and emits a {@link RecentTurn} only when the role is user/assistant
  * AND the joined text is non-empty. Every field is guarded with `typeof` /
  * `Array.isArray` so a malformed record is skipped, never crashes — no casts.
- * Keeps only the last `limit` turns.
+ * Keeps only the last `limit` turns worth telling ({@link checkIsTellingTurn}); a compaction summary is none.
  */
 export function mapOpenCodeMessagesToTurns(records: unknown, limit: number): RecentTurn[] {
   if (!Array.isArray(records)) return [];
@@ -654,11 +656,13 @@ export function mapOpenCodeMessagesToTurns(records: unknown, limit: number): Rec
     const { info, parts } = record as OpenCodeMessageRecord;
     const role = info?.role;
     if (role !== 'user' && role !== 'assistant') continue;
-    if (!Array.isArray(parts)) continue;
-    const text = getOpenCodeMessageText(parts);
+    // A compaction summary is no answer: the hand-over names it for what it is, and the topic shows it by its own setting.
+    if (info?.summary === true || !Array.isArray(parts)) continue;
+    // What OpenCode wrote into a message for its agent, like the «continue» after a compaction, is nobody's word either.
+    const text = getOpenCodeMessageText(role === 'user' ? parts.filter((part) => part?.synthetic !== true) : parts);
     if (text) turns.push({ role, text });
   }
-  return turns.slice(-limit);
+  return turns.filter(checkIsTellingTurn).slice(-limit);
 }
 
 /**
@@ -3643,14 +3647,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * Waits as long as OpenCode works on it ({@link waitForBotCompaction}): a slow model is no failure.
    */
   async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
-    const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive) return { ok: false, error: t('compact.start_agent_first') };
-    if (session.isBotCompactionInFlight) {
-      return { ok: false, error: t('compact.failed', { reason: 'a compaction is already running' }) };
-    }
-
-    const modelRef = session.modelOverride ?? (await this.getProspectiveModelRef(key));
-    if (!modelRef) return { ok: false, error: t('compact.model_unresolved') };
+    const plan = await this.planCompaction(key);
+    if ('refusal' in plan) return { ok: false, error: plan.refusal };
+    const { session, modelRef } = plan;
+    // Another one asked for at the same time may have begun while this one was planned.
+    if (session.isBotCompactionInFlight) return { ok: false, error: this.getRunningCompactionRefusal() };
 
     // The fork's summarize endpoint appends `instruction` to its baked
     // compaction prompt (F2/S6) — only send it when non-empty so an ordinary
@@ -3666,6 +3667,24 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       modelID: modelRef.modelID,
       ...(trimmedInstruction ? { instruction: trimmedInstruction } : {}),
     }));
+  }
+
+  async getCompactionRefusal(key: SessionKey): Promise<string | null> {
+    const plan = await this.planCompaction(key);
+    return 'refusal' in plan ? plan.refusal : null;
+  }
+
+  private getRunningCompactionRefusal(): string {
+    return t('compact.failed', { reason: 'a compaction is already running' });
+  }
+
+  /** The session a compaction asked for now runs in and its model, or why it cannot start. */
+  private async planCompaction(key: SessionKey): Promise<{ session: OpenCodeSession; modelRef: OpenCodeModelOverride } | { refusal: string }> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session?.isActive) return { refusal: t('compact.start_agent_first') };
+    if (session.isBotCompactionInFlight) return { refusal: this.getRunningCompactionRefusal() };
+    const modelRef = session.modelOverride ?? (await this.getProspectiveModelRef(key));
+    return modelRef ? { session, modelRef } : { refusal: t('compact.model_unresolved') };
   }
 
   /** OpenCode sessions a compaction of the bot is followed on: a server restart takes the conversation up again under that wait. */
@@ -4041,9 +4060,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     // Only trust the watermark id when it was taken against THIS session.
     const watermarkId = watermark?.sessionId === sessionId ? watermark.opencodeMessageId : undefined;
     const { missedCount, isWatermarkKnown } = countOpenCodeAssistantMessagesSinceId(records, watermarkId);
-    // A compaction summary is shown, or kept hidden, as the topic's setting says: never here.
-    const answers = Array.isArray(records) ? records.filter((record: OpenCodeMessageRecord | null) => record?.info?.summary !== true) : records;
-    const turns = mapOpenCodeMessagesToTurns(answers, resumeContextTurnLimit);
+    const turns = mapOpenCodeMessagesToTurns(records, resumeContextTurnLimit);
     const isActive = checkIsOpenCodeTurnInFlight(records);
     // Head watermark = the latest assistant message id, scoped to THIS session.
     // Omitted when none resolvable (head unknown → no idempotent advance).

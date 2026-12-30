@@ -13,6 +13,7 @@ import type { CodeBlockState } from './utils/codeBlocks';
 import type { ClaudeBackgroundTask } from './utils/claudeStreamJson';
 import type { ScheduledJob } from './utils/claudeScheduledJobs';
 import type { LostWork } from './utils/lostWork';
+import type { QuestionEnd } from './openCodeQuestionFlow';
 import type { BackgroundWorkSignal } from './utils/workingSignals';
 
 export interface AgentSession {
@@ -384,7 +385,8 @@ export interface OpenQuestionRecord {
   openRequestId?: string;
   /**
    * An answer is moving the call on to its next question: the one it answered still looks open in the topic. Saved with the answer, ahead
-   * of the next question's post, and gone once the answered message shows the answer, so a start after a stop in between finishes it.
+   * of the next question's post, and gone once that one is in the topic, in the save that puts the answered message among those still to be
+   * closed ({@link UnclosedQuestionMessage}); so a start after a stop in between finishes it.
    */
   answeredStep?: AnsweredQuestionStep;
 }
@@ -431,8 +433,17 @@ export interface WithdrawnQuestionRecord extends OpenQuestionRecord {
    * its start is of a note the last bot never wrote.
    */
   tellingFromIndex?: number;
-  /** Its message still looks like an open question, or is still pinned: the bot stopped before that, or Telegram did not take it for now. */
-  isMessageDue?: boolean;
+}
+
+/**
+ * @description A message whose question is over and that may still look open or be pinned: the bot stopped before it closed it, or Telegram did
+ * not take that for now. Saved with the end itself, gone once Telegram took both; tried again until then, also after the conversation ended.
+ */
+export interface UnclosedQuestionMessage {
+  messageId: number;
+  question: OpenCodeQuestion;
+  /** What the message says once it is closed. */
+  ending: QuestionEnd;
 }
 
 /** @description What changes of a conversation's questions, saved in one step; a field left out stays as it is. */
@@ -440,6 +451,7 @@ export interface QuestionStoreChanges {
   open?: readonly OpenQuestionRecord[];
   withdrawn?: readonly WithdrawnQuestionRecord[];
   untold?: readonly UntoldQuestionRecord[];
+  unclosed?: readonly UnclosedQuestionMessage[];
 }
 
 /**
@@ -788,6 +800,8 @@ export interface ToolResultEvent {
   title?: string;
   /** The tool's output body, untruncated. Non-empty by adapter contract. */
   output: string;
+  /** The call failed and `output` says why (Claude over stream-json; OpenCode shows a failure in the tool's status line). */
+  isError?: true;
 }
 
 /**
@@ -1480,6 +1494,12 @@ export interface AgentAdapter extends EventEmitter {
    * the "not supported" reply.
    */
   compactContext?(key: SessionKey, instruction?: string): Promise<CompactionResult>;
+
+  /**
+   * Why {@link compactContext} called now would refuse at once, in the words for the user; `null` when it would start. The bot asks it right
+   * before it tells the topic that a compaction starts. Absent: nothing to refuse for that the backend knows ahead.
+   */
+  getCompactionRefusal?(key: SessionKey): string | null | Promise<string | null>;
 
   /**
    * Whether this backend's own compaction prompt already receives the

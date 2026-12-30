@@ -43,7 +43,7 @@ import { getClaudePlatformFlags } from './claudePlatformFlags';
 import { getClaudeAgentPluginFlags } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import { resolveDataDir } from '../state';
-import { threadContextPreambleHeader } from '../threadContextPreamble';
+import { checkIsTellingTurn, threadContextPreambleHeader } from '../threadContextPreamble';
 import { getSessionTitleCandidate } from '../utils/claudeSessionTitle';
 import { checkIsCliWrittenUserEntry, getClaudeUserEntryDisplayText } from '../utils/claudeUserEntry';
 import { readLatestCompactSummaryFromTranscript } from '../utils/claudeCompactSummary';
@@ -2366,7 +2366,7 @@ export function readClaudeReattachTranscript(
     if (!isMissedRegion && !isTurnWanted) return true;
     if (!isTurnWanted && lineBytes.indexOf(assistantKey) < 0) return false;
     const turn = parseClaudeTurnLine(lineBytes);
-    if (turn && isTurnWanted) newestFirst.push(turn);
+    if (turn && isTurnWanted && checkIsTellingTurn(turn)) newestFirst.push(turn);
     if (turn?.role === 'assistant' && isMissedRegion) missedCount += 1;
     return false;
   });

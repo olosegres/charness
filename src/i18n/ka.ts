@@ -77,7 +77,7 @@ export const kaDict: Record<string, string> = {
     '/stt — ხმის ამოცნობის პარამეტრები\n' +
     '/update — ბოტის განახლებები: ავტომატური, მხოლოდ შეტყობინება, გამორთული\n' +
     '/bot\\_skills — ბოტის skills აგენტებისთვის: ჩართვა / გამორთვა\n' +
-    '/question\\_wait — რამდენ ხანს ელოდება აგენტი პასუხს თავის კითხვაზე, სანამ გააგრძელებს: ყველა თემის ნაგულისხმევი\n' +
+    '/question\\_wait — რამდენ ხანში იხსნება აგენტის უპასუხო კითხვა: ყველა თემის ნაგულისხმევი\n' +
     '/limits\\_reminders — რამდენად ხშირად ეცნობება workers-ის გამშვებ აგენტებს ანგარიშების ლიმიტების მდგომარეობა: ყველა თემის ნაგულისხმევი\n' +
     '/workers — აგენტების მიერ გაშვებული worker-ების მოდელი და ძალისხმევა, როლების მიხედვით: მთელი ბოტისთვის\n' +
     '/task\\_agents — რამდენ ტრეკერის ამოცანის აგენტს შეუძლია ერთდროულად მუშაობა\n' +
@@ -104,7 +104,7 @@ export const kaDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — აგენტის თვითანალიზი შეკუმშვისას (გადამრთველი)\n' +
     '/bot\\_skills — ბოტის skills აგენტებისთვის (ჩართვა / გამორთვა ამ თემისთვის)\n' +
-    '/question\\_wait — რამდენ ხანს ელოდება აგენტი პასუხს თავის კითხვაზე, სანამ გააგრძელებს\n' +
+    '/question\\_wait — რამდენ ხანში იხსნება აგენტის უპასუხო კითხვა\n' +
     '/topic\\_status — ნიშნები თემების სახელების ბოლოს (კითხვა, მუშაობს, დაასრულა, სძინავს)\n' +
     '/todo — აგენტის გამოქვეყნებული ამოცანების სია და მისი პროექტი\n' +
     '/limits — ყველა ანგარიშისა და პროვაიდერის გამოყენება; ამ თემის გადასართავად დააჭირეთ ერთ-ერთს\n' +
@@ -246,6 +246,7 @@ export const kaDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · სძინავს, შემდეგი შეტყობინებით განახლდება',
   'status.agentStopped': '⚪ {agent} · გაჩერებულია',
   'status.noAgent': '⚪ აგენტი არ არის — გაუშვით /claude ან /opencode',
+  'pinnedStatus.idleState': '⚪ უმოქმედო',
   'status.modelLine': 'მოდელი: {model} · ძალისხმევა: {effort}',
   'status.modelOnlyLine': 'მოდელი: {model}',
   'status.effortOnlyLine': 'ძალისხმევა: {effort}',
@@ -479,19 +480,27 @@ export const kaDict: Record<string, string> = {
   'lostWork.reason.holdExpired': '{hours} სთ სვლის გარეშე იყო და შეჩერდა',
   'lostWork.reason.switched': 'სხვა ბექენდზე გადავიდა',
   'lostWork.work.tasks': 'ფონური ამოცანები {list}',
+  'lostWork.work.task': 'ფონური ამოცანა {name}',
   'lostWork.work.jobs': 'დაგეგმილი დავალებები: {count}',
   'lostWork.work.unreadResult': 'დასრულებული ამოცანის წაუკითხავი შედეგი',
   'lostWork.work.turn': 'სვლა, რომელსაც ასრულებდა',
   'agent.stopped': '{label} გაჩერდა',
   'agent.stoppedByChangeNote': 'აგენტი ახლა გაჩერებულია. თქვენი შემდეგი შეტყობინება მას წინა პარამეტრებით ხელახლა გაუშვებს.',
+  'agent.claudeNotStartedReason': 'Claude არ გაეშვა',
+  'agent.claudeNotStartedSaidReason': 'Claude არ გაეშვა და შეგვატყობინა: {words}',
   'agent.sleeping_released': 'მძინარე სესია გათავისუფლდა. /claude ან /opencode ახალს დაიწყებს.',
   'agent.resume_failed_fresh': '⚠️ წინა საუბრის გაგრძელება ვერ მოხერხდა — ახალი სესია დაიწყო.',
   'agent.exit_signal_sent': 'ორმაგი Ctrl+C გაგზავნილია — {label} იხურება',
+  'agent.ctrlCSentText': 'Ctrl+C გაიგზავნა',
+  'agent.noOutputText': 'საჩვენებელი არაფერია: აგენტი არ არის გაშვებული ან ჯერ არაფერი დაუწერია.',
+  'agent.errorText': 'შეცდომა: {error}',
   'agent.already_active': '{label} უკვე მუშაობს აქ. გამოგვიგზავნეთ შეტყობინება ან /quit.',
   'agent.starting': 'გაშვება {label} «{subdir}»-ში…',
   'agent.queued_starting': '⏳ {label} ჯერ იწყება — თქვენი შეტყობინება რიგშია და გაგზავნილი იქნება როგორც კი მზად იქნება.',
   'agent.queued_prompt_dropped': '⚠️ შეტყობინება, რომელიც {label}-ის გაშვებისას გაგზავნეთ, მას არ მიუვიდა. გაგზავნეთ ხელახლა.',
   'agent.queued_prompt_dropped_by_command': '⚠️ თქვენ მიერ გაგზავნილი შეტყობინება აგენტს არ მიუვიდა: ის შეჩერდა, ან საუბარი დასრულდა ან გადაირთო, სანამ აგენტი მას წაიკითხავდა. თუ ჯერ კიდევ გჭირდებათ, გაგზავნეთ ხელახლა.',
+  'agent.message_cut_off_by_switch': '⚠️ გადართვამ თქვენი ბოლო შეტყობინება შეწყვიტა: მასზე პასუხი ჯერ არ იყო მოსული. თუ ხელახლა გაგზავნით, ის იმასთან მივა, რაც ახლა არის გახსნილი.',
+  'agent.not_delivered_topic_changed': '⚠️ არ მიუვიდა: თქვენი გაგზავნის შემდეგ ეს თემა აგენტსა და ტერმინალს შორის გადაირთო. რასაც ახლა გაგზავნით, იმასთან მივა, რაც ახლა არის გახსნილი.',
   'agent.question_hint': 'ℹ️ უპასუხეთ ვარიანტის ნომრით (მაგ. 1) ან y/n. ასევე: /up /down გადასაადგილებლად, /enter დასადასტურებლად, /c გასაუქმებლად.',
   'agent.start_failed': '{label}-ის გაშვება ვერ მოხერხდა: {error}',
   'agent.no_response': '⚠️ აგენტმა მიიღო თქვენი მოთხოვნა, მაგრამ პასუხის გაცემა ვერ დაიწყო — სესია შესაძლოა გაიჭედა. ხელახლა გააგზავნეთ ან /new ახალი სესიისთვის.',
@@ -515,6 +524,8 @@ export const kaDict: Record<string, string> = {
   'login.waiting_code': '⏳ ველოდები შესვლის კოდს — ჩასვით კოდი შესვლის ბმულიდან შემდეგ შეტყობინებად.',
   'login.cancelled': '✖ შესვლა გაუქმდა. შეტყობინებები ისევ აგენტს მიუვა.',
   'login.replaced': '✖ შესვლა, რომელიც აქ ელოდა, გაუქმდა: დაიწყო ახალი.',
+  'login.endedByQuestion': '✖ აქ მომლოდინე შესვლა გაუქმდა: ბოტი ერთდროულად მხოლოდ ერთ აკრეფილ პასუხს ელოდება.',
+  'typedText.replaced': '✖ აქ მომლოდინე კითხვა გაუქმდა: ბოტი ერთდროულად მხოლოდ ერთ აკრეფილ პასუხს ელოდება.',
   'agent.workingIndicator': '{glyph} ვმუშაობ…',
   'terminal.ready': '🖥 ტერმინალი მზადაა {subdir}{argsSuffix}-ში\nყოველი ტექსტი, რომელსაც გამოგზავნით, შესრულდება როგორც ბრძანება, ასევე თქვენი საკუთარი ხმოვანი შეტყობინებები და ფაილების წარწერები. /c — Ctrl+C, /up /down — ისტორია, /tab — შევსება, /quit — დახურვა.',
   'terminal.forwardedNotRun': '↩️ გადმოგზავნილი სიტყვები არ შესრულდა: ისინი შეიძლება სხვისი იყოს. შესასრულებლად გაგზავნეთ ისინი ტექსტად.',
@@ -719,7 +730,7 @@ export const kaDict: Record<string, string> = {
   'model.general.keepNote': 'საკუთარი მოდელის მქონე თემები მას ინარჩუნებენ.',
   'model.general.setConfirmation': '✅ Claude-ის მოდელი ყველა თემისთვის: {model}\nსაკუთარი მოდელის მქონე თემები მას ინარჩუნებენ. ძალაში შედის თითოეული თემის შემდეგი გაშვებიდან ან გაღვიძებიდან — გაშვებული სესიები არ გადაიტვირთება.',
   'model.general.runsNow': 'General-ის აგენტი უკვე მასზე მუშაობს.',
-  'model.general.notRestartedNotice': '⚠️ General-ის აგენტი ხელახლა არ გაეშვა: {error}\nიქ გაგზავნილი შემდეგი შეტყობინება მას ამ მოდელზე გაუშვებს.',
+  'model.general.notRestartedNotice': '⚠️ General-ის აგენტი გაჩერებულია: {error}\nიქ გაგზავნილი შემდეგი შეტყობინება მას ამ მოდელზე გაუშვებს.',
   'model.general.notSet': '✅ {program} ყველა თემისთვის: არ არის მითითებული. ახალი საუბრები მის საკუთარ ნაგულისხმევზე წავა, დაწყებული თავისაზე დარჩება.',
   'model.general.claudeDecidesSet': '✅ Claude ყველა თემისთვის: მოდელს თავად Claude ირჩევს. ახალი საუბრები მის არჩეულზე წავა, დაწყებული თავისაზე დარჩება.',
   'model.general.openCodeInLimits': 'OpenCode ყველა თემისთვის /limits-ში ირჩევა.',
@@ -978,7 +989,7 @@ export const kaDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 შემდეგ ბრაუზერი გახსნის localhost გვერდს, რომელიც ვერ ჩაიტვირთება — ასეც უნდა იყოს. დააკოპირეთ ამ გვერდის მისამართი და რამდენიმე წუთში გამოგზავნეთ აქ (ან მხოლოდ მისი code მნიშვნელობა). წავშლი ჩატიდან და დავასრულებ შესვლას.',
   'connect.oauth_invalid_reply': '❌ ეს არც callback URL-ს ჰგავს და არც ავტორიზაციის კოდს. ავტორიზაციის შემდეგ ჩასვით localhost callback URL თქვენი ბრაუზერიდან (ან «code» მნიშვნელობა).',
   'connect.oauth_otherCallbackAddress': '❌ ეს ბმული სხვა შესვლისაა: ის სხვა ლოკალურ მისამართზე მიუთითებს. ჩასვით localhost მისამართი, რომელიც ბრაუზერმა ამ შესვლის შემდეგ გახსნა (ან მხოლოდ «code» მნიშვნელობა).',
-  'connect.oauth_callback_no_flow': '⚠️ ეს OAuth callback URL-ს ჰგავს, მაგრამ აქ ამჟამად შესვლა არ მიმდინარეობს — მე წავშალე იგი. თავიდან დასაწყებად გაუშვით /connect.',
+  'connect.oauth_callback_no_flow': '⚠️ ეს შესვლის ბმულს ჰგავს, მაგრამ აქ მას არცერთი შესვლა არ ელოდება, ამიტომ თქვენი შეტყობინება წავშალე. ხელახლა შესასვლელად გახსენით /accounts.',
   'connect.oauth_success': '✅ OpenCode-ის ანგარიში «{name}» დაკავშირდა: {provider}.',
   'connect.oauth_failed': '❌ {account} არ დაკავშირდა: {reason}. ხელახლა შედით /accounts-იდან.',
   'connect.oauth_failedNewAccount': '❌ {account} არ დაკავშირდა: {reason}. ახალი ანგარიში არ შენახულა — ხელახლა დაამატეთ ➕-ით /accounts-ში.',
@@ -1131,6 +1142,7 @@ export const kaDict: Record<string, string> = {
   'stt.saveFailed': '❌ პარამეტრების ფაილის {path} ჩაწერა ვერ მოხერხდა — იხილეთ ბოტის ლოგი.',
   'stt.stale': 'პარამეტრები შეიცვალა — ეკრანი განახლდა.',
   'voice.failed': 'ხმოვანი შეტყობინების ტრანსკრიფცია ვერ მოხერხდა.',
+  'voice.processingFailedText': '⚠️ თქვენს ხმოვან შეტყობინებასთან რაღაც შეფერხდა. თუ აგენტი მას არ უპასუხებს, გაგზავნეთ ხელახლა.',
   'voice.retrying': '⚠️ ხმოვანი შეტყობინების ტრანსკრიფცია ვერ მოხერხდა ({error}). ხელახლა ვცდი {seconds} წამში…',
   'voice.transcribing': '🎙 ხმოვანი შეტყობინების ტრანსკრიფცია მიმდინარეობს…',
   'voice.transcribed': '🎤 {text}',
@@ -1607,6 +1619,7 @@ export const kaDict: Record<string, string> = {
   'account.askNameApi': '➕ ახალი API ანგარიშის სახელი (იხდის Claude Console-ის ორგანიზაციის API კრედიტებიდან) — ნებისმიერი, {max} სიმბოლომდე (მაგ. Console). გამოგზავნეთ შემდეგ შეტყობინებად ან გაუშვით /accounts add <სახელი> api.',
   'account.createdApi': '✅ API ანგარიში {name} შეიქმნა (იხდის Claude Console-ის ორგანიზაციის API კრედიტიდან). იწყება შესვლა…',
   'account.login_url_api': '🔐 შედი Claude Console-ში API ანგარიშისთვის {name}. გახსენი ეს ბმული, შედი იმ Console ორგანიზაციაში, რომლის API კრედიტიც უნდა გამოიყენოს (Claude Code იქ შექმნის API გასაღებს და მხოლოდ ამ ანგარიშისთვის შეინახავს) და ჩასვი კოდი აქ. ან ნაცვლად ამისა ჩასვი არსებული API გასაღები (sk-ant-api…) — შეტყობინება მაშინვე წაიშლება:\n{url}',
+  'account.login_url_apiMain': '🔐 შედი Claude Console-ში API ანგარიშისთვის {name}. გახსენი ეს ბმული, შედი იმ Console ორგანიზაციაში, რომლის API კრედიტიც უნდა გამოიყენოს (Claude Code იქ შექმნის API გასაღებს და მხოლოდ ამ ანგარიშისთვის შეინახავს) და ჩასვი კოდი აქ:\n{url}',
   'account.login_success_api': '✅ API ანგარიში {name} შესულია: {email} — Claude Console-ის ორგანიზაცია {org}. ყოველი მოთხოვნა იხდის ამ ორგანიზაციის API კრედიტიდან.',
   'account.apiKeyNotApiAccount': '🔐 ეს Anthropic-ის გასაღებს ჰგავდა, ამიტომ შეტყობინება წაიშალა. ეს შესვლა Claude-ის გამოწერისთვისაა — API გასაღებისთვის დაამატე API ანგარიში: /accounts add <name> api.',
   'account.apiKeyInvalidShape': '🔐 წაიშალა: ეს Claude-ის API გასაღები არ არის (ის იწყება sk-ant-api…-ით). ჩასვი შესვლის გვერდის კოდი ან API გასაღები.',
@@ -1683,6 +1696,10 @@ export const kaDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 ანგარიში {from} გამოსულია ან მისი შესვლა უარყოფილია — ეს თემა {to}-ზე აგრძელებს მუშაობას.{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 ანგარიში {from} გამოსულია ან მისი შესვლა უარყოფილია — მიმდინარე პასუხის დასრულებისას ეს თემა {to}-ზე გადავა.',
   'fallback.switchFailed': '⚠️ {to}-ზე გადართვა ვერ მოხერხდა: {error}. განულების ლოდინი რჩება.',
+  'fallback.pickFailed': '⚠️ {to}-ზე გადართვა ვერ მოხერხდა: {error}.',
+  'fallback.pickFailedTryingOwn': 'სანაცვლოდ იცდება {to}.',
+  'fallback.pickFailedNothingFree': 'ახლა სხვა ანგარიში ან მოდელი სამუშაოს ვერ გააგრძელებს.',
+  'fallback.pickFailedOnlyPaid': 'დანარჩენებიდან ახლა სამუშაოს მხოლოდ {paid} გააგრძელებს, მაგრამ იქ თითოეული მოთხოვნა ფასიანია და ბოტი ასეთ ანგარიშზე თავად არ გადადის. შენ შეგიძლია: /limits',
   'handover.note': 'საუბრის კონტექსტი გადაეცემა შეკუმშული სახით.',
   'handover.continueButton': '✅ გაგრძელება',
   'handover.cancelButton': '✖️ გაუქმება',

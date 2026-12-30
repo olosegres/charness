@@ -55,7 +55,7 @@ import { readStateFileObject } from '../stateFile';
 import { checkIsRecord } from '../utils/checkIsRecord';
 import { setClaudeAccountRecordReader } from '../utils/claudeAgentAccounts';
 import { createOpenCodeWorkerAccounts, getOpenCodeDefaultDataHome, type OpenCodeAccountUsageRecord, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
-import type { OpenCodeProviderUsageRecord } from '../utils/openCodeUsage';
+import { readOpenCodeLoginRefusal, type OpenCodeProviderUsageRecord } from '../utils/openCodeUsage';
 import { getClaudeLaunchChainScope, normaliseFallbackChain } from '../utils/fallbackChain';
 import { countOccupancy } from '../accountLoad/occupancy';
 import { readAccountLoadSnapshot } from '../accountLoad/snapshot';
@@ -65,7 +65,7 @@ import { formatUsd } from '../utils/claudeApiSpend';
 import { readClaudeApiCreditAnchors } from '../utils/claudeApiCredit';
 import { claudeAuthRefusalWords } from '../utils/claudeAuthRefusal';
 import { buildClaudeProfilesCreditReport, buildClaudeProfileUsageViews, getClaudeViewsForAsker } from '../utils/claudeProfileUsageViews';
-import { buildClaudeProfilesVerdict, describeOpenCodeSubscription, formatClaudeLaunchLines, formatClaudeUsageWindows, getRecommendedClaudeConfigDir, openCodeV2AccountsHeader } from '../utils/claudeProfilesAnswer';
+import { buildClaudeProfilesVerdict, describeOpenCodeSubscription, formatClaudeLaunchLines, formatClaudeUsageWindows, formatOpenCodeUsageWindows, getRecommendedClaudeConfigDir, openCodeV2AccountsHeader } from '../utils/claudeProfilesAnswer';
 import { buildClaudeWorkerLaunch } from '../utils/claudeAccountSettings';
 import { createWorkerRolesSettingsReader, getInstanceSettingsPath, readOpenCodeWorkerRoot } from '../instanceSettings';
 import {
@@ -176,16 +176,17 @@ function formatApiCreditParts(entry: ClaudeProfileReportEntry): string {
 /**
  * @description One human line per OpenCode account: `• default/openrouter «Team»  XDG_DATA_HOME=/…  API key  unset OPENROUTER_API_KEY OPENCODE_AUTH_CONTENT OPENCODE_DB`
  * — `(id, provider)`, the name when it differs from the id, the environment a worker on it runs with, how it is signed in (a ChatGPT
- * login's plan, email and usage); `✗` for a named login that is not signed in.
+ * login's plan, email and usage); `✗` for a named login that is not signed in and an account that is used up.
  */
 export function formatOpenCodeAccountCliLine(account: OpenCodeWorkerAccount, nowMs: number): string {
   const label = account.label === account.id ? '' : ` «${account.label}»`;
   const signIn = !account.loggedIn
     ? 'not signed in'
     : account.authKind === 'subscription'
-      ? [describeOpenCodeSubscription(account), account.email, formatClaudeUsageWindows(account.usage?.buckets ?? [], account.usage?.isStale === true, nowMs)].filter(Boolean).join('  ')
+      ? [describeOpenCodeSubscription(account), account.email, formatOpenCodeUsageWindows(account.usage, nowMs)].filter(Boolean).join('  ')
       : account.authKind === 'apiKey' ? 'API key (pay per use)' : 'enabled by OpenCode';
-  const name = `${account.loggedIn ? '•' : '✗'} ${account.id}/${account.provider}${label}`;
+  const limited = account.limitedUntil === undefined ? '' : `  LIMITED until ${account.limitedUntil}`;
+  const name = `${account.loggedIn && limited === '' ? '•' : '✗'} ${account.id}/${account.provider}${label}${limited}`;
   // OpenCode 2 gives no launch environment, so there is nothing to unset either.
   return account.env === undefined ? `${name}  ${signIn}` : `${name}  XDG_DATA_HOME=${account.env.XDG_DATA_HOME}  ${signIn}  unset ${account.unsetEnv.join(' ')}`;
 }
@@ -199,7 +200,8 @@ function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<
     if (!checkIsRecord(record) || (record.authKind !== 'subscription' && record.authKind !== 'apiKey' && record.authKind !== 'unknown')) return undefined;
     const usage = readStoredClaudeUsageSnapshot(record.usage);
     const rejectedWorkerTokenHash = typeof record.rejectedWorkerTokenHash === 'string' ? record.rejectedWorkerTokenHash : undefined;
-    return { authKind: record.authKind, ...(usage === undefined ? {} : { usage }), rejectedWorkerTokenHash };
+    const refusal = readOpenCodeLoginRefusal(record.refusal);
+    return { authKind: record.authKind, ...(usage === undefined ? {} : { usage }), ...(refusal === undefined ? {} : { refusal }), rejectedWorkerTokenHash };
   };
   const storeUsage = new Map<string, OpenCodeProviderUsageRecord>();
   for (const [provider, record] of Object.entries(readMap(stateFile.openCodeProviderUsage))) {
@@ -218,6 +220,7 @@ function readOpenCodeWorkerAccounts(dataDir: string, stateFile: Readonly<Record<
     getDataDir: () => dataDir,
     getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeDefaultDataHome(dataDir) }),
     getStoreUsage: (provider) => storeUsage.get(provider),
+    saveStoreUsage: () => undefined,
     getStoreLabels: () => storeLabels,
     getEnv: () => process.env,
     // Read only: this command never polls, so nothing is saved or dropped.

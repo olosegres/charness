@@ -21,6 +21,7 @@
 import { t } from '../i18n';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { getClaudeProfileLabel, shortenClaudeProfileLabel } from './claudeProfileLabels';
+import { measureButtonWidth, phoneButtonWidth } from './phoneButtonWidth';
 import { getClaudeAccountKind } from './claudeProfiles';
 import type { ClaudeMachineSignIn } from './claudeAccountSettings';
 import { describeHomePath } from './describeHomePath';
@@ -57,6 +58,8 @@ export interface ScreenView {
 
 /** Before the label of an account's sign-in row, and before the words of an account a sign-in mends: in `/accounts`, and on the `/limits` board, where the row's tap signs it in again. */
 export const signInMark = '🔑 ';
+/** Before the button of the account in use, on both screens too. */
+export const activeMark = '✓ ';
 
 // ── callbacks ──
 
@@ -189,7 +192,7 @@ function listAddressBypassNotes(accounts: readonly ClaudeScreenAccount[]): strin
 }
 
 /** {@link formatClaudeMachineSignIn} as a line under the account, indented as its usage is; none when its own sign-in is used. */
-export function formatClaudeMachineSignInLines(machineSignIn: ClaudeMachineSignIn | null | undefined): string[] {
+function formatClaudeMachineSignInLines(machineSignIn: ClaudeMachineSignIn | null | undefined): string[] {
   return machineSignIn == null ? [] : [`${underAccountIndent}${formatClaudeMachineSignIn(machineSignIn)}`];
 }
 
@@ -226,11 +229,15 @@ export function formatOpenCodeAccountDetail(account: OpenCodeAccount): string {
 }
 
 /**
- * @description An OpenCode account as a button names it, after `OpenCode · `: `Second · openai` — its name cut to fit a phone, the provider
- * id only when it differs from the name. `/accounts` and the `/limits` board both use it.
+ * @description An OpenCode account as a button names it, after `OpenCode · `: `Second · openai` — the provider id only when it differs from
+ * the name and a phone has room for both: the name alone tells the accounts apart, and the message above says the provider. A name too long
+ * by itself is cut. `/accounts`, the `/limits` board and the fallback list use it.
  */
 export function formatOpenCodeAccountButtonName(account: { label: string; provider: string }): string {
-  return `${shortenClaudeProfileLabel(account.label)}${account.label === account.provider ? '' : ` · ${account.provider}`}`;
+  const nameAndProvider = `${account.label} · ${account.provider}`;
+  // The room of both marks is kept free also without them: the same account reads the same signed in, signed out and in use.
+  const isRoomForBoth = measureButtonWidth(`${activeMark}${signInMark}${t('fallback.backendOpenCode')} · ${nameAndProvider}`) <= phoneButtonWidth;
+  return account.label !== account.provider && isRoomForBoth ? nameAndProvider : shortenClaudeProfileLabel(account.label);
 }
 
 /** An OpenCode account's button: `OpenCode · Second · openai`. */
@@ -298,10 +305,10 @@ export function buildAccountsMainView(input: AccountsMainInput): ScreenView {
   const text = [header, claudeSection, openCodeSection, hints, t('accounts.chooseActive')].join('\n\n');
 
   const rows: ScreenButton[][] = input.claude.map(({ row }) => [checkIsClaudeRowSignedOut(row)
-    ? { text: formatClaudeButton(row, '🔑 '), data: buildAccountLoginCallback(row.name) }
-    : { text: formatClaudeButton(row, row.isActive ? '✓ ' : ''), data: buildAccountUseCallback(row.name) }]);
+    ? { text: formatClaudeButton(row, signInMark), data: buildAccountLoginCallback(row.name) }
+    : { text: formatClaudeButton(row, row.isActive ? activeMark : ''), data: buildAccountUseCallback(row.name) }]);
   input.openCode.forEach(({ account, isActive }, index) => {
-    rows.push([{ text: formatOpenCodeButton(account, account.isSignedIn ? (isActive ? '✓ ' : '') : '🔑 '), data: buildAccountOpenCodeCallback('oc', { revision: input.openCodeRevision, index }) }]);
+    rows.push([{ text: formatOpenCodeButton(account, account.isSignedIn ? (isActive ? activeMark : '') : signInMark), data: buildAccountOpenCodeCallback('oc', { revision: input.openCodeRevision, index }) }]);
   });
   rows.push([
     { text: t('accounts.manageButton'), data: accountManageCallback },

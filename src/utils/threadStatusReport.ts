@@ -4,8 +4,8 @@ import type { AgentRuntimeInfo } from '../types';
 import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/checkStatus';
 import type { TopicWorkers } from '../scheduler/workerWatch';
 import { formatPastInstantAt, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './claudeUsage';
-import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
-import { checkIsClaudeAccountNeverProbed, formatClaudeAccountDetail, formatClaudeMachineSignInLines } from './accountsScreenPlan';
+import { formatClaudeProfileUsageLines, formatOpenCodeAccountUsageLines } from './claudeProfileUsageLines';
+import { checkIsClaudeAccountNeverProbed, formatClaudeAccountDetail, formatClaudeMachineSignIn } from './accountsScreenPlan';
 import type { ClaudeMachineSignIn } from './claudeAccountSettings';
 import { formatUnusableMark } from './limitsBoardPlan';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability } from './claudeAuthRefusal';
@@ -174,7 +174,7 @@ function getFiguresOrNoneYet(usageLines: string[]): string[] {
 
 /**
  * The Claude account's lines: `👤 Account: <name> — <detail>` (its name alone while its sign-in was never read), its usage lines,
- * the machine's setting that wins over its sign-in ahead of them, a pending switch, and the way out of a problem. One that cannot work says why, as `/limits` does, instead of its figures.
+ * the machine's setting that wins over its sign-in (a long line, so with no indent it would lose where it wraps), a pending switch, and the way out of a problem. One that cannot work says why, as `/limits` does, instead of its figures.
  */
 function formatClaudeAccountLines({ view, machineSignIn, pendingName }: ThreadStatusClaudeAccount, timezone: string, nowMs: number): string[] {
   const name = view.label ?? view.name;
@@ -189,12 +189,13 @@ function formatClaudeAccountLines({ view, machineSignIn, pendingName }: ThreadSt
   // An account billed to API credits has no windows: its lines are what it spent (none before its first counted turn).
   const figures = view.billing === 'api' ? usageLines : getFiguresOrNoneYet(usageLines);
   const isProblem = checkIsLimitMarkHolding(view.limitedUntil, nowMs) || view.creditExhaustedAt !== null;
-  return [head, ...formatClaudeMachineSignInLines(machineSignIn), ...figures, ...pending, ...(isProblem ? [t('status.switchHint')] : [])];
+  const machineNote = machineSignIn == null ? [] : [formatClaudeMachineSignIn(machineSignIn)];
+  return [head, ...figures, ...machineNote, ...pending, ...(isProblem ? [t('status.switchHint')] : [])];
 }
 
 /** An OpenCode account's usage lines by how the bot knows its limits; the limit mark with them while it holds. */
 function formatOpenCodeUsageLines({ usageReader, usage, limitedUntil }: ThreadStatusOpenCodeAccount, timezone: string, nowMs: number): string[] {
-  if (usageReader === 'polled') return getFiguresOrNoneYet(formatClaudeProfileUsageLines({ usage, limitedUntil }, timezone, nowMs));
+  if (usageReader === 'polled') return getFiguresOrNoneYet(formatOpenCodeAccountUsageLines({ usage, limitedUntil }, timezone, nowMs));
   const limitLines = formatClaudeProfileUsageLines({ limitedUntil }, timezone, nowMs);
   return usageReader === 'notRead' ? [t('status.usageNotRead'), ...limitLines] : limitLines;
 }

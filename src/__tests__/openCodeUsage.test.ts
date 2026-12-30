@@ -26,6 +26,7 @@ import {
   readOpenCodeCredentials,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
+  resolveOpenCodeRefusedUntil,
 } from '../utils/openCodeUsage';
 import type { ClaudeUsageBucket, ClaudeUsageFetchResult, UsageFetchLike } from '../utils/claudeUsage';
 
@@ -108,6 +109,21 @@ describe('parseChatGptUsageResponse', () => {
     assert.deepEqual(parseChatGptUsageResponse(body, nowMs).map((bucket) => [bucket.kind, bucket.percent]), [['weekly_all', 33]]);
   });
 
+  it('a refused account (`limit_reached`, or not `allowed`) never reads as free: with no window at 100 % the fullest one counts as used up', () => {
+    // A Team seat whose workspace ran out answers like this: its windows look empty while every request is refused.
+    const readRefused = (sessionPercent: number, weeklyPercent: number, flags: object) => parseChatGptUsageResponse({
+      rate_limit: {
+        ...flags,
+        primary_window: { ...bothWindows.rate_limit.primary_window, used_percent: sessionPercent },
+        secondary_window: { ...bothWindows.rate_limit.secondary_window, used_percent: weeklyPercent },
+      },
+    }, nowMs).map((bucket) => bucket.percent);
+    assert.deepEqual(readRefused(0, 0, { allowed: false, limit_reached: true }), [100, 0]);
+    assert.deepEqual(readRefused(3, 98, { allowed: true, limit_reached: true }), [3, 100]);
+    assert.deepEqual(readRefused(20, 10, { allowed: false }), [100, 10]);
+    assert.deepEqual(readRefused(40, 100, { allowed: false, limit_reached: true }), [40, 100], 'the used-up window is known: the other keeps its figure');
+  });
+
   it('a percent past the ends is clamped; an unknown shape yields no windows', () => {
     const clamped = parseChatGptUsageResponse({ rate_limit: { primary_window: { used_percent: 140 } } }, nowMs);
     assert.equal(clamped[0].percent, 100);
@@ -147,6 +163,21 @@ describe('fetchChatGptUsage', () => {
     const without = recordingFetch({ status: 200, body: bothWindows });
     await fetchChatGptUsage({ ...credential, accountId: null }, { fetchImpl: without.fetchImpl, nowMs });
     assert.equal('ChatGPT-Account-Id' in without.requests[0].headers, false);
+  });
+
+  it('a login refused with no reset named is used up until its 5-hour window resets, or for an hour — never until the reset of a week that has room (TGC-172)', () => {
+    const nowMs = Date.parse('2026-11-10T12:00:00.000Z');
+    const inHours = (hours: number): string => new Date(nowMs + hours * 3_600_000).toISOString();
+    const getUntil = (session: [number, number] | null, week: [number, number] | null, resetAtMs?: number): string => {
+      const buckets = ([['session', session], ['weekly_all', week]] as const).flatMap(([kind, window]) => (window === null ? [] : [{ kind, percent: window[0], resetsAt: inHours(window[1]), scopeModel: null }]));
+      return resolveOpenCodeRefusedUntil({ resetAtMs, usage: { fetchedAt: inHours(-8), source: 'api', isStale: true, buckets }, nowMs, fallbackMs: 3_600_000 });
+    };
+    assert.equal(getUntil([100, -3], [30, 144]), inHours(1), 'old figures, their 5-hour window over: not for the six days of the week');
+    assert.equal(getUntil([40, 2], [30, 144]), inHours(2), 'the 5-hour window still runs');
+    assert.equal(getUntil([40, 2], [100, 144]), inHours(144), 'the week is known to be used up');
+    assert.equal(getUntil([100, 2], [99, 144]), inHours(2));
+    assert.equal(getUntil(null, [30, 144]), inHours(1), 'an account with a weekly window alone');
+    assert.equal(getUntil([100, -3], [30, 144], nowMs + 7_200_000), inHours(2), 'the reset the refusal names comes first');
   });
 
   it('a refused token is an auth error, another status a failure, a changed shape a failure — none carries the token', async () => {

@@ -85,11 +85,14 @@ export class CommandHarness {
   readonly settingsPath = path.join(this.flagRoot, 'settings.json');
   /** The compaction module's settings ports over {@link settingsPath}, the user-idle window and its settle as a test sets them. */
   readonly compactionSettingsPorts: {
+    /** Nothing the agent wrote is on its way. */
+    landStreamedOutput: (key: SessionKey) => Promise<void>;
     readCompactionSettings: () => CompactionSettings;
     getSettingsPath: () => string;
     userIdleWindowOverrideMs: number | null;
     userIdleSettleMs: number;
   } = {
+    landStreamedOutput: async () => {},
     readCompactionSettings: createCompactionSettingsReader(() => this.settingsPath, (line) => { throw new Error(`the harness settings are invalid: ${line}`); }),
     getSettingsPath: () => this.settingsPath,
     userIdleWindowOverrideMs: null,
@@ -110,6 +113,8 @@ export class CommandHarness {
   private lastSendFailure: Exclude<ThreadSendOutcome, { kind: 'sent' }> = { kind: 'failed', isRetryable: false };
   readonly cancelledRequestKeys: SessionKey[] = [];
   readonly pinnedStatusUpdateKeys: SessionKey[] = [];
+  /** The conversations whose other waits for a typed text the module ended, one entry per call. */
+  readonly endedTextWaitKeys: SessionKey[] = [];
   readonly registeredCommandNames: string[] = [];
   /** Every `bot.action` trigger, in registration order, as telegraf was given it (a regex as its source text). */
   readonly registeredActionPatterns: string[] = [];
@@ -203,6 +208,9 @@ export class CommandHarness {
       },
       // The harness has no sleeping session to wake; a command's wake is a no-op here.
       wakeSleepingSession: async () => null,
+      endOtherTextWaits: (key) => {
+        this.endedTextWaitKeys.push(key);
+      },
     };
   }
 
@@ -320,6 +328,7 @@ export function createInertBotCore(): BotCore {
     updatePinnedStatus: async () => {},
     cancelConversationRequest: () => {},
     wakeSleepingSession: async () => null,
+    endOtherTextWaits: () => {},
   };
 }
 

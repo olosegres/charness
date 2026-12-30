@@ -293,7 +293,7 @@ function buildReminderWizardScreen(
  * its topic is gone), and the scheduler engine, which exists only after the boot built it.
  */
 export interface RemindersPorts
-  extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext'> {
+  extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'endOtherTextWaits'> {
   reminderWizards: Map<string, ReminderWizardSession>;
   getSchedulerEngine: () => SchedulerEngine | null;
 }
@@ -303,7 +303,7 @@ export interface RemindersPorts
  * the flow — the text-capture hooks of the wizard's last step and its cancel — and the two `register…()` calls.
  */
 export function createReminders(ports: RemindersPorts) {
-  const { reminderWizards, getSchedulerEngine, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext } = ports;
+  const { reminderWizards, getSchedulerEngine, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, endOtherTextWaits } = ports;
 
   /** The thread's reminders — its agent-prompt schedules filtered out. */
   function getThreadReminders(key: SessionKey): ScheduleRecord[] {
@@ -412,6 +412,12 @@ export function createReminders(ports: RemindersPorts) {
     if (!session) return;
     reminderWizards.delete(kStr);
     await retireReminderScreen(key, session.messageId, t('reminders.expiredNotice'));
+  }
+
+  /** Whether the topic's next text is the reminder's: a wait that ran out, or was claimed by a message on its way, takes none. */
+  function checkIsReminderTextAwaited(key: SessionKey): boolean {
+    const textWait = reminderWizards.get(keyToString(key))?.textWait;
+    return textWait != null && getReminderTextCaptureRoute({ armedAtMs: textWait.armedAtMs, isClaimed: textWait.isClaimed, nowMs: Date.now() }) === 'capture';
   }
 
   /**
@@ -736,6 +742,9 @@ export function createReminders(ports: RemindersPorts) {
             return;
           }
           session.state = transition.state;
+          // Before this wizard's own wait is set, so that only what else waits is over.
+          session.textWait = null;
+          endOtherTextWaits(key);
           session.textWait = { picks, armedAtMs: nowMs, isClaimed: false };
           await ctx.answerCbQuery();
           await renderReminderScreen(key, session.messageId, buildReminderWizardScreen(session.state, null));
@@ -761,6 +770,7 @@ export function createReminders(ports: RemindersPorts) {
 
   return {
     cancelReminderWizard,
+    checkIsReminderTextAwaited,
     claimReminderTextCapture,
     expireReminderWizard,
     finishReminderWizard,

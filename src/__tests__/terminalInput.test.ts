@@ -42,6 +42,7 @@ const botFunctionNames = [
   'forwardPromptToLiveAgent', 'handleSingleFile', 'noTopicRequest', 'openTopicRequest', 'personPromptsEndedInDelivery', 'personPromptsInDelivery',
   'processVoiceJob', 'promptDeliveryDeps', 'replayBufferedPrompts', 'reportDroppedPersonPrompt', 'personDropsBeingTold', 'typeIntoShell',
   'checkHasTopicSwitched', 'checkIsTerminalTopic', 'handleAlbumFile', 'refuseIfTopicSwitched', 'trackArriving',
+  'getDropLine', 'getDropReason', 'getIsForShell', 'messagesToldOfSwitch',
 ] as const;
 
 /** What the bot's functions are run with: the ports to Telegram and the agents, and the state of the topic. */
@@ -50,6 +51,7 @@ function createWorld() {
   const told: string[] = [];
   const openedRequests: string[] = [];
   const startupPromptBuffer = new StartupPromptBuffer();
+  const topicsAwaitingAnswer = new Set<string>();
   const adapter = {
     name: terminalAdapterName,
     isActive: true,
@@ -75,6 +77,7 @@ function createWorld() {
     keyToString,
     terminalAdapterName,
     startupPromptBuffer,
+    topicsAwaitingAnswer,
     console: { log: () => {}, warn: () => {}, error: (...parts: unknown[]) => { told.push(`error: ${parts.join(' ')}`); } },
     // The topic: its shell, or an agent.
     getThreadAdapter: () => adapter,
@@ -165,7 +168,7 @@ function createWorld() {
     for (const messageId of [1, 2]) await bot.handleAlbumFile({ message: { message_id: messageId }, from: operator }, key, { kind: 'photo', fileSize: 1024, caption: messageId === 2 ? caption : undefined }, 'album', false);
     await new Promise((resolve) => setTimeout(resolve, 100));
   };
-  return { adapter, arrival, bot, held, openedRequests, sayByVoice, scope, sendAlbum, sendFile, startupPromptBuffer, told, typed };
+  return { adapter, arrival, bot, held, openedRequests, sayByVoice, scope, sendAlbum, sendFile, startupPromptBuffer, told, topicsAwaitingAnswer, typed };
 }
 
 describe('a terminal is typed what the person said, and nothing of the bot\'s own (TGC-167)', () => {
@@ -291,6 +294,29 @@ describe('a terminal is typed what the person said, and nothing of the bot\'s ow
   });
 });
 
+describe('a message handed over is noted until something comes back: a switch right behind it cuts it off (TGC-170)', () => {
+  let world: ReturnType<typeof createWorld>;
+  beforeEach(() => { world = createWorld(); });
+  const checkIsNoted = (): boolean => world.topicsAwaitingAnswer.has(keyToString(key));
+
+  it('words typed into a shell are, a file saved with no caption is not', async () => {
+    await world.sendFile();
+    assert.equal(checkIsNoted(), false, 'nothing runs that could be cut off');
+    await world.sendFile('ls -l');
+    assert.equal(checkIsNoted(), true);
+  });
+
+  it('a person\'s message to an agent is, a prompt of the bot is not', async () => {
+    world.adapter.name = agentName;
+    world.arrival.isForShell = false;
+    await world.bot.forwardPromptToAgent(key, world.adapter, 'Run the nightly report.', undefined, {});
+    assert.equal(world.typed.length, 1);
+    assert.equal(checkIsNoted(), false, 'nobody waits for it');
+    await world.sendFile('what is this?');
+    assert.equal(checkIsNoted(), true);
+  });
+});
+
 /** The ways a person's words take that last long enough for the topic to change hands meanwhile, and where in each it does. */
 const slowWays: Array<{ name: string; run: (world: ReturnType<typeof createWorld>, switchTopic: () => void) => Promise<void> }> = [
   {
@@ -332,6 +358,17 @@ const slowWays: Array<{ name: string; run: (world: ReturnType<typeof createWorld
     },
   },
   {
+    name: 'a text that waits for a start, while it is written to what has started',
+    run: async (world, switchTopic) => {
+      world.startupPromptBuffer.markStarting(keyToString(key));
+      await world.bot.deliverPromptDuringStartup(key, 'hunter2', { source: 'text', requesterId: '1' }, 0, undefined, world.arrival);
+      Object.assign(world.adapter, { interruptAndWaitIdle: async () => switchTopic() });
+      // A shell is written to with nothing to wait for: its topic changes just before.
+      if (world.arrival.isForShell) switchTopic();
+      await world.bot.replayBufferedPrompts(key);
+    },
+  },
+  {
     name: 'a text, while the sleeping conversation is woken for it',
     run: async (world, switchTopic) => {
       world.adapter.isActive = false;
@@ -354,8 +391,8 @@ describe('a message goes where the topic pointed when it came: to the shell or t
         await run(world, () => { world.adapter.name = to as typeof terminalAdapterName; });
         await new Promise((resolve) => setImmediate(resolve));
         assert.deepEqual(world.typed, []);
-        assert.equal(world.told.filter((text) => text.startsWith('agent.queued_prompt_dropped_by_command')).length, 1, world.told.join(' | '));
-        assert.equal(world.told.filter((text) => /no_session|savedForTerminal|queued_prompt_dropped /.test(text)).length, 0, world.told.join(' | '));
+        assert.equal(world.told.filter((text) => text.startsWith('agent.not_delivered_topic_changed')).length, 1, world.told.join(' | '));
+        assert.equal(world.told.filter((text) => /no_session|savedForTerminal|queued_prompt_dropped/.test(text)).length, 0, world.told.join(' | '));
         if (isForShell) assert.deepEqual(world.openedRequests, [], 'what was said to the shell may be a password: no request keeps it');
       });
     }
@@ -368,7 +405,7 @@ describe('a message goes where the topic pointed when it came: to the shell or t
     world.scope.topicRequestLedger = { createRequest: async () => { world.adapter.name = terminalAdapterName; return { id: 'r-1', supersededRequestIds: [] }; } };
     await world.bot.deliverPromptByState(key, 'hunter2', { source: 'text', requesterId: '1' }, undefined, undefined, false, world.arrival);
     assert.deepEqual(world.typed, []);
-    assert.deepEqual(world.told, ['agent.queued_prompt_dropped_by_command']);
+    assert.deepEqual(world.told, ['agent.not_delivered_topic_changed']);
   });
 
   it('what was said to the shell answers no request of the agent that took the topic over, and ends no turn of it', async () => {
@@ -379,7 +416,7 @@ describe('a message goes where the topic pointed when it came: to the shell or t
     world.scope.toolRequests = { handleRequestText: async () => { acted.push('handled'); return 'consumed'; } };
     await world.bot.deliverActivePrompt(key, world.adapter, '1', { source: 'voice', requesterId: '1' }, 0, undefined, { arrival: world.arrival });
     assert.deepEqual(acted, []);
-    assert.deepEqual(world.told, ['agent.queued_prompt_dropped_by_command']);
+    assert.deepEqual(world.told, ['agent.not_delivered_topic_changed']);
   });
 
   it('what is heard of a voice message sent to a terminal stays a secret for the trace, though an agent has the topic by then', async () => {
@@ -398,14 +435,36 @@ describe('a message goes where the topic pointed when it came: to the shell or t
     Object.assign(world.adapter, { interruptAndWaitIdle: async () => { world.adapter.name = terminalAdapterName; } });
     await world.bot.deliverPromptByState(key, 'hunter2', { source: 'text', requesterId: '1' }, undefined, undefined, false, world.arrival);
     assert.deepEqual(world.typed, []);
-    assert.deepEqual(world.told, ['agent.queued_prompt_dropped_by_command']);
+    assert.deepEqual(world.told, ['agent.not_delivered_topic_changed']);
+  });
+
+  it('a terminal closed before the message came was nobody\'s: the agent opened while a voice message is recognised gets it (TGC-171)', async () => {
+    const world = createWorld();
+    world.adapter.isActive = false;
+    let ticket: ArrivingInputTicket | undefined;
+    await world.bot.trackArriving({ update: {} }, { key, kind: 'voice', messageId: 7 }, async (given: ArrivingInputTicket) => { ticket = given; });
+    Object.assign(world.arrival, { isForShell: ticket?.isForShell });
+    world.scope.transcribeVoiceFile = async () => { Object.assign(world.adapter, { name: agentName, isActive: true }); return { ok: true, text: 'what is this?' }; };
+    await world.sayByVoice();
+    assert.equal(world.typed.length, 1);
+    assert.ok(world.typed[0].includes('what is this?'));
+    assert.deepEqual(world.told.filter((text) => text.startsWith('agent.')), []);
+  });
+
+  it('a terminal that is still starting is open: what is said to it is for no agent', async () => {
+    const world = createWorld();
+    world.adapter.isActive = false;
+    world.startupPromptBuffer.markStarting(keyToString(key));
+    let isForShell: boolean | null | undefined;
+    await world.bot.trackArriving({ update: {} }, { key, kind: 'voice', messageId: 7 }, async (given: ArrivingInputTicket) => { isForShell = given.isForShell; });
+    assert.equal(isForShell, true);
   });
 
   it('what the topic was is read as the message comes, and kept with it', async () => {
     const world = createWorld();
     const context = { update: {} };
-    const readTicket = async (input: Record<string, unknown>): Promise<boolean | undefined> => {
-      let seen: boolean | undefined;
+    const readTicket = async (input: Record<string, unknown>): Promise<boolean | null | undefined> => {
+      let seen: boolean | null | undefined;
       await world.bot.trackArriving(context, { key, kind: 'text', messageId: 7, ...input }, async (ticket: ArrivingInputTicket) => {
         world.adapter.name = agentName;
         seen = ticket.isForShell;

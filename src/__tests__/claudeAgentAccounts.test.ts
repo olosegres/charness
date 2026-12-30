@@ -65,6 +65,7 @@ function createWorkerAccounts(directory: string) {
     getDataDir: () => directory,
     getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeDefaultDataHome(directory) }),
     getStoreUsage: () => undefined,
+    saveStoreUsage: () => undefined,
     getStoreLabels: () => ({}),
     getEnv: () => ({}),
     usageStore: { getAll: () => ({}), save: () => assert.fail('the usage of a Claude account is not polled twice'), remove: () => undefined },

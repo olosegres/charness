@@ -113,4 +113,9 @@ export interface BotCore {
    * nothing slept.
    */
   wakeSleepingSession: (key: SessionKey) => Promise<string | null>;
+  /**
+   * Call right before the module asks for a typed text (a name, a key, an address): whatever else waited for one in the topic is over,
+   * and the topic is told (`typedTextWaits.ts`). A module that asks its own question again drops its own wait first.
+   */
+  endOtherTextWaits: (key: SessionKey) => void;
 }

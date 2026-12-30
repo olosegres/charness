@@ -27,6 +27,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
 import { clearEffortPref, saveEffortPref } from '../adapters/claudeCliAdapter';
+import { ClaudeStartError } from '../adapters/claudeStartError';
 import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
 import { getAdapter, getThreadAdapter, setThreadAdapter } from '../adapters/createAdapter';
 import { createOpenCodeProfile, removeOpenCodeProfile } from '../utils/openCodeProfiles';
@@ -973,13 +974,13 @@ describe('modelProviders: the model, effort and provider flows over their ports'
   });
 
   describe('a change Claude has to start again for, and it does not start', () => {
-    const startError = 'Failed to start Claude stream session: claude never wrote its pid file';
+    const startError = new ClaudeStartError('Failed to start Claude stream session: claude never wrote its pid file', null);
     const stoppedNote = 'The agent is stopped now. Your next message starts it again with the settings from before.';
-    const modelNotice = (model: string) => `⚠️ The model was not changed to ${model}: ${startError}\n${stoppedNote}`;
-    const effortNotice = (level: string) => `⚠️ The effort was not changed to ${level}: ${startError}\n${stoppedNote}`;
+    const modelNotice = (model: string) => `⚠️ The model was not changed to ${model}: Claude did not start\n${stoppedNote}`;
+    const effortNotice = (level: string) => `⚠️ The effort was not changed to ${level}: Claude did not start\n${stoppedNote}`;
 
     /** Run `act` with a live agent in the topic whose process does not come up again, as `replaceSessionProcess` leaves it. */
-    async function withFailingRestart(key: SessionKey, act: () => Promise<void>): Promise<void> {
+    async function withFailingRestart(key: SessionKey, act: () => Promise<void>, error: Error = startError): Promise<void> {
       const adapter = getThreadAdapter(key);
       assert.ok(adapter instanceof ClaudeJsonStreamAdapter);
       const originalReplace = adapter['replaceSessionProcess'];
@@ -987,7 +988,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       adapter['checkIsLiveForRespawn'] = (session) => session.isActive;
       adapter['replaceSessionProcess'] = async (session) => {
         session.isActive = false;
-        throw new Error(startError);
+        throw error;
       };
       try {
         await act();
@@ -1020,6 +1021,12 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       }
     });
 
+    it('what Claude itself said is told, the step of the start that failed is not', async () => {
+      const refusal = new ClaudeStartError('Failed to start Claude stream session: the CLI exited at start: error: unknown option', 'error: unknown option');
+      await withFailingRestart(harness.key, () => harness.runCommand('model', 'opus'), refusal);
+      assert.equal(harness.replies.at(-1)?.text, `⚠️ The model was not changed to Opus: Claude did not start and said: error: unknown option\n${stoppedNote}`);
+    });
+
     it('a tap on a model is answered, and the topic is told: on the picker\'s button and on the older one', async () => {
       const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'model picker');
       for (const callbackData of ['mdl_0_1', 'model_opus']) {
@@ -1050,7 +1057,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         await withFailingRestart(harness.generalKey, () => harness.asGeneral(() => harness.runCommand('model', 'opus')));
         const answer = harness.replies.at(-1)?.text ?? '';
         assert.match(answer, /^✅ Claude model for all topics: Opus\n/);
-        assert.ok(answer.endsWith(`\n⚠️ The agent in General did not start again: ${startError}\nThe next message there starts it on this model.`), answer);
+        assert.ok(answer.endsWith('\n⚠️ The agent in General is stopped: Claude did not start\nThe next message there starts it on this model.'), answer);
         assert.equal(harness.state.getTopicDefaults().claudeModel, 'opus');
       } finally {
         await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);

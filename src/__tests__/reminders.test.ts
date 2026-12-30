@@ -150,6 +150,25 @@ describe('reminders: the /reminders flow over its ports', () => {
     assert.equal(disarmedJobIds.length, 1, 'nothing else was disarmed');
   });
 
+  it('asking for the text ends whatever else waits for one; the same tap again goes on waiting', async () => {
+    harness.endedTextWaitKeys.length = 0;
+    const screen = 506;
+    const wizardId = await openWizard(screen);
+    assert.equal(reminders.checkIsReminderTextAwaited(harness.key), false, 'a wizard of buttons waits for no text');
+    await harness.tapButton(screen, `rw_${wizardId}_r_0`);
+    await harness.tapButton(screen, harness.getKeyboardData(getLastEdit())[0][1]);
+    const timeTap = harness.getKeyboardData(getLastEdit())[0][0];
+    assert.deepEqual(harness.endedTextWaitKeys, []);
+    await harness.tapButton(screen, timeTap);
+    assert.deepEqual(harness.endedTextWaitKeys, [harness.key]);
+    assert.equal(reminders.checkIsReminderTextAwaited(harness.key), true);
+    await harness.tapButton(screen, timeTap);
+    assert.equal(reminders.checkIsReminderTextAwaited(harness.key), true);
+    assert.equal(reminders.claimReminderTextCapture(harness.key), 'capture');
+    assert.equal(reminders.checkIsReminderTextAwaited(harness.key), false, 'the text has come');
+    await reminders.cancelReminderWizard(harness.key);
+  });
+
   it('an over-long text is refused: the wizard stays on step 4 and the wait is released for the retry', async () => {
     await walkWizardToTextStep(504);
     assert.equal(reminders.claimReminderTextCapture(harness.key), 'capture');

@@ -154,7 +154,7 @@ const textWaitByTransitionKind: Record<ReminderWizardTransition['kind'], boolean
   cancelled: false,
   backToHub: false,
   error: false,
-  expired: false,
+  expired: true,
 };
 
 const transitionKinds: ReminderWizardTransition['kind'][] = [
@@ -167,7 +167,7 @@ const transitionKinds: ReminderWizardTransition['kind'][] = [
   'expired',
 ];
 
-test('only the two transitions that END on the text step keep the wait armed', () => {
+test('only the transitions that end on the text step, or move nowhere, keep the wait armed', () => {
   assert.equal(
     transitionKinds.length,
     Object.keys(textWaitByTransitionKind).length,

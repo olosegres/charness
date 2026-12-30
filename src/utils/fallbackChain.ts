@@ -106,7 +106,7 @@ export function buildOpenCodeLimitKey(entry: { providerId: string; modelId: stri
   return entry.account === undefined ? label : `${entry.account}:${label}`;
 }
 
-/** In place of the model in a key of {@link buildOpenCodeLimitKey}: a limit of every model of the login. Never kept in `state.json`. */
+/** In place of the model in a key of {@link buildOpenCodeLimitKey}: a limit of every model of the login. Never kept in `state.json`: added on reading. */
 const anyModelId = '*';
 
 /** An OpenCode login that runs Claude Code, and the Claude account of the bot's behind it. */
@@ -137,6 +137,23 @@ export function addClaudeAccountLimits(limits: Readonly<Record<string, string>>,
   return added;
 }
 
+/** A login refused for its usage limit, whatever model was asked. `account` absent: the provider's store login. */
+export interface OpenCodeLoginLimit {
+  provider: string;
+  account?: string;
+  until: string;
+}
+
+/** @description `limits` with those of the refused logins: a ChatGPT subscription is one allowance for all its models. */
+export function addOpenCodeLoginRefusals(limits: Readonly<Record<string, string>>, refusals: readonly OpenCodeLoginLimit[]): Record<string, string> {
+  const added = { ...limits };
+  for (const { provider, account, until } of refusals) {
+    const key = buildOpenCodeLimitKey({ providerId: provider, modelId: anyModelId, account });
+    added[key] = getLaterInstant(added[key], until);
+  }
+  return added;
+}
+
 function getLaterInstant(first: string | undefined, second: string): string {
   return first !== undefined && Date.parse(first) > Date.parse(second) ? first : second;
 }
@@ -148,7 +165,7 @@ export function getOpenCodeLimitedUntil(limits: Readonly<Record<string, string>>
   return ofLogin === undefined ? ofModel : getLaterInstant(ofModel, ofLogin);
 }
 
-/** @description Until when an OpenCode account is limited as a whole, not for one of its models: only one that runs on a Claude account can be ({@link addClaudeAccountLimits}). */
+/** @description Until when an OpenCode account is limited as a whole, not for one of its models ({@link addClaudeAccountLimits}, {@link addOpenCodeLoginRefusals}). */
 export function getOpenCodeAccountLimitedUntil(limits: Readonly<Record<string, string>>, account: { provider: string; account?: string }): string | undefined {
   return limits[buildOpenCodeLimitKey({ providerId: account.provider, modelId: anyModelId, account: account.account })];
 }
@@ -536,9 +553,10 @@ export function proposeFallbackChain(detection: FallbackDetection, previous: rea
       push({ backend: 'opencode', providerId: account.provider, modelId, account: account.id });
     }
   }
-  const apiProfiles = new Set(signedIn.filter((profile) => profile.billing === 'api').map((profile) => profile.name));
-  for (const name of apiProfiles) push({ backend: 'claude', profile: name, model: null });
-  const isMeteredRung = (entry: FallbackChainEntry): boolean => checkIsMeteredDraftRung(entry, detection, apiProfiles);
+  for (const profile of signedIn) {
+    if (profile.billing === 'api') push({ backend: 'claude', profile: profile.name, model: null });
+  }
+  const isMeteredRung = (entry: FallbackChainEntry): boolean => checkIsMeteredRung(entry, detection);
   // The paid rungs (API-billed Claude accounts and OpenCode accounts billed per use) go last, in the order drafted above.
   const ordered = [...chain.filter((entry) => !isMeteredRung(entry)), ...chain.filter(isMeteredRung)];
   return ordered.map((entry) => {
@@ -549,11 +567,11 @@ export function proposeFallbackChain(detection: FallbackDetection, previous: rea
 }
 
 /**
- * Whether a draft rung spends money on every request: a Claude account billed to API credits, an OpenCode store login of a provider
+ * @description Whether a rung spends money on every request: a Claude account billed to API credits, an OpenCode store login of a provider
  * billed per use, a named OpenCode login signed in with an API key. A subscription (ChatGPT, a Claude plan) is not.
  */
-function checkIsMeteredDraftRung(entry: FallbackChainEntry, detection: FallbackDetection, apiProfiles: ReadonlySet<string>): boolean {
-  if (entry.backend === 'claude') return apiProfiles.has(entry.profile);
+export function checkIsMeteredRung(entry: FallbackChainEntry, detection: FallbackDetection): boolean {
+  if (entry.backend === 'claude') return detection.claudeProfiles.find((profile) => profile.name === entry.profile)?.billing === 'api';
   if (entry.account === undefined) return detection.meteredOpenCodeProviders?.includes(entry.providerId) ?? false;
   return detection.openCodeAccounts?.find((account) => account.id === entry.account)?.isMetered ?? false;
 }

@@ -62,7 +62,7 @@ const initialInstallProgress: SttInstallProgress = { phase: 'creatingEnvironment
 export interface SttPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'deleteThreadMessage' | 'authoriseContext' | 'withThreadLocale'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'deleteThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'endOtherTextWaits'
   > {
   getConfigPath: () => string;
   getDataDir: () => string;
@@ -97,7 +97,7 @@ interface PendingSttInput {
 export function createStt(ports: SttPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, withThreadLocale,
-    getConfigPath, getDataDir, getResolvedSettings, getOwnerContext, owner, installJobs, getGeneralKey,
+    getConfigPath, getDataDir, getResolvedSettings, getOwnerContext, owner, installJobs, getGeneralKey, endOtherTextWaits,
   } = ports;
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
 
@@ -180,6 +180,9 @@ export function createStt(ports: SttPorts) {
 
   /** Edit the screen message into a prompt with a cancel button and arm the step. */
   async function armPrompt(key: SessionKey, messageId: number | null, spec: Omit<PendingSttInput, 'timer' | 'promptMessageId'>, promptText: string): Promise<void> {
+    // A second tap on the same button asks the same question again: it replaces nothing.
+    if (pendingInputs.get(keyToString(key))?.promptMessageId === messageId) clearPending(keyToString(key));
+    endOtherTextWaits(key);
     const revision = computeSttRevision(getResolvedSettings().settings);
     const markup = toMarkup(buildSttCancelRow(t, revision));
     let promptMessageId = messageId;

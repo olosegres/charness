@@ -27,8 +27,8 @@
 import { t } from '../i18n';
 import { checkIsClaudeUsabilityMendedBySignIn, getClaudeProfileUsability, type ClaudeProfileUsability } from './claudeAuthRefusal';
 import { shortenClaudeProfileLabel } from './claudeProfileLabels';
-import { formatClaudeProfileUsageLines, type ClaudeProfileUsageSource } from './claudeProfileUsageLines';
-import { formatOpenCodeAccountButtonName, signInMark } from './accountsScreenPlan';
+import { formatClaudeProfileUsageLines, formatOpenCodeAccountUsageLines, type ClaudeProfileUsageSource } from './claudeProfileUsageLines';
+import { activeMark, formatOpenCodeAccountButtonName, signInMark } from './accountsScreenPlan';
 import {
   getRunningModelOfAccount,
   listOpenCodeProviders,
@@ -38,7 +38,6 @@ import {
 import { compareOpenCodeAccounts, getOpenCodeAccountKey, openCodeStoreAccountId } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
 
-const activeMark = '✓ ';
 /** Before the words of an account no sign-in mends (its organization turned Claude subscription use off). */
 const blockedMark = '🚫 ';
 /** The words after an unusable account's name in the usage block, by why it cannot work (`account.row.loggedOut` is `/accounts`' own «not signed in»). */
@@ -245,7 +244,7 @@ export function formatLimitsUsageBlock(input: LimitsUsageBlockInput): string {
       entries.push(`${account.label} — ${formatUnusableMark('notSignedIn')}`);
       continue;
     }
-    const entry = formatUsageEntry(formatUsageAccountName(account, input.detection.openCodePlans), formatClaudeProfileUsageLines(input.getOpenCodeAccountUsage(account), input.timezone, input.nowMs));
+    const entry = formatUsageEntry(formatUsageAccountName(account, input.detection.openCodePlans), formatOpenCodeAccountUsageLines(input.getOpenCodeAccountUsage(account), input.timezone, input.nowMs));
     if (entry !== null) entries.push(entry);
   }
   return entries.length === 0 ? '' : [t('limits.usageHeading'), ...entries].join('\n\n');

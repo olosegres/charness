@@ -10,6 +10,8 @@
  *   - General's Claude account and General's OpenCode model, each with «wait for reset» on and off, and «As in General»;
  *   - an account picked during the turn that then ends in the limit;
  *   - an account picked around a refused sign-in: during the turn the CLI refuses, and while the account the bot chose is starting;
+ *   - an account or an OpenCode model picked that does not start: the bot goes to its own choice once and says so, but never to one paid per
+ *     request; with nothing else free the wait for the reset stands, and resumes the work on the account that hit the limit (TGC-149);
  *   - `/claude <text>` and `/opencode <text>` once the topic is on OpenCode and its first prompt is still to come: the text arrives, once;
  *     the bot stops meanwhile: its sender is told to send it again, once (TGC-145).
  *
@@ -37,11 +39,13 @@ import {
   listTmuxSessions,
   readJsonLines,
   removeIsolatedInstanceSync,
+  setBrokenFakeClaudeAccount,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import {
+  assertOnceSaved,
   computeResetsAtIso,
   getAccountConfigDir,
   getResetClock,
@@ -93,6 +97,15 @@ const topics = {
   generalOpenCodeWaitOn: { threadId: 142, folder: 'pick-general-opencode-wait-on' },
   refusedTurn: { threadId: 143, folder: 'pick-refused-turn' },
   refusedStart: { threadId: 144, folder: 'pick-refused-start' },
+  broken: { threadId: 146, folder: 'pick-broken' },
+  brokenPaid: { threadId: 147, folder: 'pick-broken-paid' },
+  brokenAsleep: { threadId: 148, folder: 'pick-broken-asleep' },
+  brokenAsleepWaitOn: { threadId: 149, folder: 'pick-broken-asleep-wait-on' },
+  brokenAsleepNoneFree: { threadId: 150, folder: 'pick-broken-asleep-none-free' },
+  brokenOpenCode: { threadId: 151, folder: 'pick-broken-opencode' },
+  brokenOpenCodeNoneFree: { threadId: 152, folder: 'pick-broken-opencode-none-free' },
+  brokenGeneral: { threadId: 153, folder: 'pick-broken-general' },
+  brokenGeneralAsleep: { threadId: 154, folder: 'pick-broken-general-asleep' },
 } as const;
 type PickTopic = (typeof topics)[keyof typeof topics];
 
@@ -102,11 +115,14 @@ const mainName = 'Main';
 const listAccount = 'work';
 /** The account the person picks: in no list. */
 const pickedAccount = 'spare';
+/** How the topic hears of a picked account whose agent does not start. */
+const failedPickPrefix = `⚠️ Switching to Claude «${pickedAccount}» failed: `;
 const fakeOpenCodeVersion = '1.17.11';
 const defaultOpenCodeModel = 'anthropic/claude-sonnet-4-6';
 const listOpenCodeModel = 'openai/gpt-5';
 const pickedOpenCodeModel = 'openai/gpt-5-mini';
 const openCodeModels = [defaultOpenCodeModel, listOpenCodeModel, pickedOpenCodeModel, 'google/gemini-2.5-pro'] as const;
+const waitKeptMessage = 'The wait for the reset stays armed';
 const limitOverMessage = 'The limit window has reset';
 const notReadMessage = 'did not reach';
 /** The CLI's words for a login it refuses. */
@@ -271,6 +287,76 @@ async function assertGoesOnOnPickedAccount(driver: TopicDriver, promptsBefore: n
   ]);
 }
 
+/** Until the returned function runs, no agent starts on what the person picks: the Claude account, or a new OpenCode conversation. */
+function breakPick(pick: 'claude' | 'openCode'): () => void {
+  if (pick === 'openCode') {
+    fakeOpenCode.holdNextRequest('POST', /^\/session$/, Promise.resolve(500));
+    return () => {};
+  }
+  setBrokenFakeClaudeAccount(getLayout(), getAccountConfigDir(getLayout(), pickedAccount));
+  return () => { setBrokenFakeClaudeAccount(getLayout(), null); };
+}
+
+/** The topic starts on «Main», its agent stopped after every answer when `isPerTurn`. */
+async function openClaudeTopic(topic: PickTopic, { isPerTurn }: { isPerTurn: boolean }): Promise<TopicDriver> {
+  const driver = await openTopic(topic, '/claude');
+  if (!isPerTurn) return driver;
+  const switchedId = fakeTelegram.pushOperatorMessage(topic.threadId, '/claude_mode per-turn');
+  await driver.waitForMessage('the answer that the topic runs per turn', (message) => message.message_id > switchedId);
+  return driver;
+}
+
+/** The topic hits its limit, and while the bot decides, the person picks a place whose agent does not start. */
+async function pickWhatDoesNotStart(topic: PickTopic, driver: TopicDriver, pick: 'claude' | 'openCode', label: string, { isPerTurn }: { isPerTurn: boolean }): Promise<void> {
+  if (pick === 'openCode') {
+    const page = await openModelPage(driver, topic);
+    const pickData = driver.getButtonData(page, 'gpt-5-mini');
+    await letModelListAge();
+    await pickDuringDecision(() => { hitClaudeLimit(topic, label); }, () => driver.tapAndAwaitAnswer(page, pickData), { isListRead: true });
+    return;
+  }
+  const stopsBefore = countAgentStops(topic);
+  await pickDuringDecision(
+    () => { hitClaudeLimit(topic, label); },
+    async () => {
+      if (isPerTurn) await getCharness().waitFor('the agent to be stopped', agentStartTimeoutMs, () => countAgentStops(topic) > stopsBefore);
+      const pickedId = fakeTelegram.pushOperatorMessage(topic.threadId, `/accounts use ${pickedAccount}`);
+      await driver.waitForMessage('the answer to the pick', (message) => message.message_id > pickedId);
+    },
+  );
+}
+
+/** The limits leave nothing to go on with but what the person picks: the account and the model of the bot's list hit theirs, for longer. */
+function limitEveryRungOfList(persisted: PersistedState): void {
+  const listed = persisted.claudeProfiles?.[listAccount];
+  assert.ok(listed);
+  const laterIso = new Date(Date.parse(resetsAtIso) + 24 * 60 * 60 * 1000).toISOString();
+  listed.limitedUntil = laterIso;
+  persisted.openCodeModelLimits = { [listOpenCodeModel]: laterIso };
+}
+
+/** The waits saved for the topics come due: the bot starts again after the reset. */
+async function letWaitComeDue(waiting: readonly PickTopic[]): Promise<void> {
+  await restartWithState((persisted) => {
+    for (const topic of waiting) {
+      const wait = persisted.apiRetries?.[getTopicKey(topic.threadId)];
+      assert.ok(wait, 'the wait for the reset is saved');
+      wait.fireAt = Date.now() - 1000;
+    }
+    delete persisted.claudeProfiles?.default?.limitedUntil;
+  });
+}
+
+/** How often the topic's agent was put to sleep. */
+function countAgentStops(topic: PickTopic): number {
+  return getCharness().output.split(`${topic.threadId} suspended (code=`).length - 1;
+}
+
+/** What the topic was told of a picked account that did not start: the answer to the pick first, then what the bot does about the work. */
+function listFailedPickNotices(driver: TopicDriver): string[] {
+  return driver.listMessages().map((message) => message.text).filter((text) => text.startsWith(failedPickPrefix));
+}
+
 /** Every prompt the topic's folder got in OpenCode. */
 function listOpenCodePrompts(topic: PickTopic): string[] {
   return fakeOpenCode.prompts.filter((prompt) => prompt.directory === getFolderPath(topic)).map((prompt) => prompt.text);
@@ -427,7 +513,181 @@ describe('A pick made while the bot decides where a limited topic goes on: built
     await assertGoesOnOnPickedAccount(driver, promptsBefore);
   });
 
+  it('a picked account that does not start: the topic is told, and goes on once on the account from the list (TGC-149)', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    const driver = await openTopic(topics.broken, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    setBrokenFakeClaudeAccount(getLayout(), getAccountConfigDir(getLayout(), pickedAccount));
+    try {
+      await pickDuringDecision(
+        () => { hitClaudeLimit(topics.broken, 'LIM-21'); },
+        () => driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, failedPickPrefix),
+      );
+      await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+    } finally {
+      setBrokenFakeClaudeAccount(getLayout(), null);
+    }
+    assert.deepEqual(listContinueAccounts(promptsBefore), [getAccountConfigDir(getLayout(), listAccount)], "told to go on once, on the bot's own choice");
+    const told = listFailedPickNotices(driver);
+    assert.equal(told.length, 2, told.join('\n---\n'));
+    assert.match(told[1], new RegExp(`\\nTrying Claude «${listAccount}» instead\\.$`));
+    const conversations = getSessionLaunches(getLayout()).slice(launchesBefore).map((launch) => getLaunchSessionId(launch.argv));
+    assert.equal(conversations.length, 2, 'started, and brought to the account from the list');
+    assert.equal(conversations[1], conversations[0], 'the same conversation goes on');
+    assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), [
+      `🔁 Account «${mainName}» hit its usage limit — this topic continues on «${listAccount}». The limit resets ${resetClock}. Switch: /limits`,
+    ]);
+  });
+
+  it('the same in a topic whose agent is stopped after every answer: the pick starts nothing, so the failure shows only as the work goes on (TGC-149)', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const launchesBefore = getSessionLaunches(getLayout()).length;
+    const driver = await openTopic(topics.brokenAsleep, '/claude');
+    const switchedId = fakeTelegram.pushOperatorMessage(topics.brokenAsleep.threadId, '/claude_mode per-turn');
+    await driver.waitForMessage('the answer that the topic runs per turn', (message) => message.message_id > switchedId);
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    const stopsBefore = countAgentStops(topics.brokenAsleep);
+    setBrokenFakeClaudeAccount(getLayout(), getAccountConfigDir(getLayout(), pickedAccount));
+    try {
+      await pickDuringDecision(
+        () => { hitClaudeLimit(topics.brokenAsleep, 'LIM-23'); },
+        async () => {
+          await getCharness().waitFor('the agent to be stopped', agentStartTimeoutMs, () => countAgentStops(topics.brokenAsleep) > stopsBefore);
+          await driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`);
+        },
+      );
+      await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+    } finally {
+      setBrokenFakeClaudeAccount(getLayout(), null);
+    }
+    assert.deepEqual(listContinueAccounts(promptsBefore), [getAccountConfigDir(getLayout(), listAccount)], "told to go on once, on the bot's own choice");
+    assert.match(listFailedPickNotices(driver).at(-1) ?? '', new RegExp(`\\nTrying Claude «${listAccount}» instead\\.$`));
+    const conversations = new Set(getSessionLaunches(getLayout()).slice(launchesBefore).map((launch) => getLaunchSessionId(launch.argv)));
+    assert.equal(conversations.size, 1, 'the same conversation goes on');
+  });
+
+  it('a picked account that does not start, with only an account paid per request left: nothing goes on, and the topic hears why (TGC-149)', async () => {
+    await restartWithState((persisted) => {
+      resetLimits(persisted, { isWaitOn: true });
+      const paid = persisted.claudeProfiles?.[listAccount];
+      assert.ok(paid);
+      paid.billing = 'api';
+      persisted.fallbackChain = [{ backend: 'claude', profile: listAccount, model: null }, { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];
+      persisted.openCodeModelLimits = { [listOpenCodeModel]: resetsAtIso };
+      persisted.autoContinueOnLimitEnabled = false;
+    });
+    const driver = await openTopic(topics.brokenPaid, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    setBrokenFakeClaudeAccount(getLayout(), getAccountConfigDir(getLayout(), pickedAccount));
+    try {
+      await pickDuringDecision(
+        () => { hitClaudeLimit(topics.brokenPaid, 'LIM-22'); },
+        () => driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, failedPickPrefix),
+      );
+      await getCharness().waitFor('the topic to hear why nothing goes on', agentStartTimeoutMs, () => listFailedPickNotices(driver).length > 1);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+    } finally {
+      setBrokenFakeClaudeAccount(getLayout(), null);
+      await restartWithState((persisted) => {
+        delete persisted.claudeProfiles?.[listAccount]?.billing;
+        resetLimits(persisted, { isWaitOn: false });
+      });
+    }
+    assert.match(listFailedPickNotices(driver)[1], new RegExp(`\\nOf the others only Claude «${listAccount}» .* paid per request`));
+    assert.deepEqual(listContinueAccounts(promptsBefore), [], 'no work went on');
+    assert.deepEqual(listSwitchNotices(driver), []);
+  });
+
+  for (const { pick, isPerTurn, own, noneFree, label } of [
+    { pick: 'claude', isPerTurn: true, own: topics.brokenAsleepWaitOn, noneFree: topics.brokenAsleepNoneFree, label: 'an account picked while the agent sleeps' },
+    { pick: 'openCode', isPerTurn: false, own: topics.brokenOpenCode, noneFree: topics.brokenOpenCodeNoneFree, label: 'an OpenCode model picked while the Claude agent is up' },
+  ] as const) {
+    it(`${label} that does not start, «wait for reset» on: the topic is told, and goes on once on the account from the list (TGC-149)`, async () => {
+      await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: true }); });
+      const launchesBefore = getSessionLaunches(getLayout()).length;
+      const driver = await openClaudeTopic(own, { isPerTurn });
+      const promptsBefore = listContinuePrompts(getLayout()).length;
+      const mend = breakPick(pick);
+      try {
+        await pickWhatDoesNotStart(own, driver, pick, 'LIM-31', { isPerTurn });
+        await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
+        await new Promise((resolve) => setTimeout(resolve, settleMs));
+      } finally {
+        mend();
+      }
+      assert.deepEqual(listContinueAccounts(promptsBefore), [getAccountConfigDir(getLayout(), listAccount)], "told to go on once, on the bot's own choice");
+      const told = driver.listMessages().map((message) => message.text);
+      assert.equal(told.filter((text) => text.endsWith(`\nTrying Claude «${listAccount}» instead.`)).length, 1, told.join('\n---\n'));
+      assert.deepEqual(told.filter((text) => text.includes(waitKeptMessage)), [], 'nothing is said of a wait the bot does not leave the topic with');
+      const conversations = new Set(getSessionLaunches(getLayout()).slice(launchesBefore).map((launch) => getLaunchSessionId(launch.argv)));
+      assert.equal(conversations.size, 1, 'the same conversation goes on');
+      assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(own.threadId)], undefined, 'the wait is over');
+    });
+
+    it(`${label} that does not start, with nothing else free: the wait stands, and at the reset the work goes on on the account that hit the limit (TGC-149)`, async () => {
+      await restartWithState((persisted) => {
+        resetLimits(persisted, { isWaitOn: true });
+        limitEveryRungOfList(persisted);
+      });
+      const launchesBefore = getSessionLaunches(getLayout()).length;
+      const driver = await openClaudeTopic(noneFree, { isPerTurn });
+      const promptsBefore = listContinuePrompts(getLayout()).length;
+      const mend = breakPick(pick);
+      try {
+        await pickWhatDoesNotStart(noneFree, driver, pick, 'LIM-32', { isPerTurn });
+        await driver.waitForMessage('the topic to hear that nothing else is free', (message) => message.text.endsWith(enDict['fallback.pickFailedNothingFree']));
+        await new Promise((resolve) => setTimeout(resolve, settleMs));
+      } finally {
+        mend();
+      }
+      assert.deepEqual(listContinueAccounts(promptsBefore), [], 'nothing goes on before the reset');
+      await letWaitComeDue([noneFree]);
+      await getCharness().waitFor('the work to go on at the reset', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+      assert.deepEqual(listContinueAccounts(promptsBefore), [null], 'told to go on once, on the account that hit the limit');
+      const conversations = new Set(getSessionLaunches(getLayout()).slice(launchesBefore).map((launch) => getLaunchSessionId(launch.argv)));
+      assert.equal(conversations.size, 1, 'the same conversation goes on');
+    });
+  }
+
+  it("General's account for all topics does not start, with nothing else free: a topic that waits hears it, waits on, and goes on at the reset on the account that hit the limit (TGC-149)", async () => {
+    await restartWithState((persisted) => {
+      resetLimits(persisted, { isWaitOn: true });
+      limitEveryRungOfList(persisted);
+    });
+    const waiting: Array<{ topic: PickTopic; driver: TopicDriver; fireAt: number }> = [];
+    for (const [topic, isPerTurn] of [[topics.brokenGeneral, false], [topics.brokenGeneralAsleep, true]] as const) {
+      const driver = await openClaudeTopic(topic, { isPerTurn });
+      hitClaudeLimit(topic, 'LIM-33');
+      const readWait = (): number | undefined => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topic.threadId)]?.fireAt;
+      await getCharness().waitFor('the wait for the reset to be saved', agentStartTimeoutMs, () => readWait() !== undefined);
+      waiting.push({ topic, driver, fireAt: readWait() ?? 0 });
+    }
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    const mend = breakPick('claude');
+    try {
+      await general.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for all topics: ${pickedAccount}`);
+      for (const { driver } of waiting) await getCharness().waitFor('the topic to hear that the account did not start', agentStartTimeoutMs, () => listFailedPickNotices(driver).length > 0);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+    } finally {
+      mend();
+    }
+    assert.deepEqual(listContinueAccounts(promptsBefore), [], 'nothing goes on before the reset');
+    await assertOnceSaved(() => {
+      for (const { topic, fireAt } of waiting) assert.equal(readPersistedState(getLayout()).apiRetries?.[getTopicKey(topic.threadId)]?.fireAt, fireAt, 'the same wait stands');
+    });
+    for (const { driver } of waiting) assert.equal(listFailedPickNotices(driver).length, 1, listFailedPickNotices(driver).join('\n---\n'));
+    await letWaitComeDue(waiting.map(({ topic }) => topic));
+    await getCharness().waitFor('both topics to go on at the reset', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore + 1);
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    assert.deepEqual(listContinueAccounts(promptsBefore), [null, null], 'each told to go on once, on the account that hit the limit');
+  });
+
   it("General's account for all topics, «wait for reset» off: a topic that follows General goes on there", async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
     const driver = await openTopic(topics.general, '/claude');
     const promptsBefore = listContinuePrompts(getLayout()).length;
     await pickDuringDecision(

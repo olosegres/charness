@@ -77,7 +77,7 @@ export const uzDict: Record<string, string> = {
     '/stt — ovozni aniqlash sozlamalari\n' +
     '/update — bot yangilanishlari: avtomatik, faqat xabar, o‘chiq\n' +
     '/bot\\_skills — botning agentlar uchun skills’lari: yoqish / o‘chirish\n' +
-    '/question\\_wait — agent savoliga javobni qancha kutib, so‘ng davom etadi: barcha mavzular uchun standart\n' +
+    '/question\\_wait — agentning javobsiz savoli qancha vaqtdan keyin olib tashlanadi: barcha mavzular uchun standart\n' +
     '/limits\\_reminders — workers ishga tushiradigan agentlarga akkauntlar limitlari holati qanchalik tez-tez aytilishi: barcha mavzularning standarti\n' +
     '/workers — agentlar ishga tushiradigan workerlarning modeli va harakat darajasi, rollar bo‘yicha: butun bot uchun\n' +
     '/task\\_agents — tracker vazifalari bo‘yicha nechta agent bir vaqtda ishlashi mumkin\n' +
@@ -104,7 +104,7 @@ export const uzDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — siqish paytida agentning o‘z ishini tahlil qilishini yoqish yoki o‘chirish\n' +
     '/bot\\_skills — botning agentlar uchun skills’lari (bu mavzu uchun yoqish / o‘chirish)\n' +
-    '/question\\_wait — agent savoliga javobingizni qancha kutib, so‘ng davom etadi\n' +
+    '/question\\_wait — agentning javobsiz savoli qancha vaqtdan keyin olib tashlanadi\n' +
     '/topic\\_status — mavzu nomlari oxiridagi belgilar (savol, ishlamoqda, tugadi, uxlayapti)\n' +
     '/todo — agentning e\'lon qilingan vazifalar ro\'yxati va uning loyihasi\n' +
     '/limits — har bir hisob va provayderning sarfi; bu mavzuni almashtirish uchun birini bosing\n' +
@@ -246,6 +246,7 @@ export const uzDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · uxlamoqda, keyingi xabar bilan davom etadi',
   'status.agentStopped': '⚪ {agent} · to‘xtatilgan',
   'status.noAgent': '⚪ Agent yo‘q — /claude yoki /opencode ni ishga tushiring',
+  'pinnedStatus.idleState': '⚪ faol emas',
   'status.modelLine': 'Model: {model} · kuch: {effort}',
   'status.modelOnlyLine': 'Model: {model}',
   'status.effortOnlyLine': 'Kuch: {effort}',
@@ -479,19 +480,27 @@ export const uzDict: Record<string, string> = {
   'lostWork.reason.holdExpired': '{hours} soat yurishsiz qoldi va to\'xtatildi',
   'lostWork.reason.switched': 'boshqa backendga ko\'chirildi',
   'lostWork.work.tasks': 'fon vazifalari {list}',
+  'lostWork.work.task': 'fon vazifasi {name}',
   'lostWork.work.jobs': 'rejalashtirilgan topshiriqlar: {count}',
   'lostWork.work.unreadResult': 'tugagan vazifaning o\'qilmagan natijasi',
   'lostWork.work.turn': 'u bajarayotgan yurish',
   'agent.stopped': '{label} to‘xtatildi',
   'agent.stoppedByChangeNote': 'Agent hozir to‘xtatilgan. Keyingi xabaringiz uni avvalgi sozlamalar bilan qayta ishga tushiradi.',
+  'agent.claudeNotStartedReason': 'Claude ishga tushmadi',
+  'agent.claudeNotStartedSaidReason': 'Claude ishga tushmadi va shunday dedi: {words}',
   'agent.sleeping_released': 'Uxlayotgan seans boʻshatildi. /claude yoki /opencode yangisini boshlaydi.',
   'agent.resume_failed_fresh': '⚠️ Oldingi suhbatni davom ettirib boʻlmadi — yangi seans boshlandi.',
   'agent.exit_signal_sent': 'Ikki marta Ctrl+C yuborildi — {label} chiqmoqda',
+  'agent.ctrlCSentText': 'Ctrl+C yuborildi',
+  'agent.noOutputText': 'Ko‘rsatadigan narsa yo‘q: agent ishlamayapti yoki hali hech narsa yozmagan.',
+  'agent.errorText': 'Xato: {error}',
   'agent.already_active': '{label} bu yerda allaqachon ishlamoqda. Xabar yuboring yoki /quit.',
   'agent.starting': '{subdir} da {label} boshlanmoqda…',
   'agent.queued_starting': '⏳ {label} hali boshlanmoqda — xabarizingiz navbatda va tayyor bo‘lgach yuboriladi.',
   'agent.queued_prompt_dropped': '⚠️ {label} ishga tushayotganda yuborgan xabaringiz unga yetib bormadi. Uni qayta yuboring.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Yuborgan xabaringiz agentga yetib bormadi: agent uni oʻqishidan oldin u toʻxtatildi yoki suhbat yakunlandi yoxud almashtirildi. Hali kerak bo‘lsa, uni qayta yuboring.',
+  'agent.message_cut_off_by_switch': '⚠️ Almashtirish oxirgi xabaringizni uzib qo‘ydi: unga hali javob kelmagan edi. Uni qayta yuborsangiz, u hozir ochiq turganiga boradi.',
+  'agent.not_delivered_topic_changed': '⚠️ Yetkazilmadi: siz yuborganingizdan keyin bu mavzu agent va terminal orasida almashdi. Endi yuborganingiz hozir ochiq turganiga boradi.',
   'agent.question_hint': 'ℹ️ variant raqami bilan javob bering (masalan 1) yoki y/n. Shuningdek: /up /down harakat, /enter tasdiqlash, /c bekor qilish.',
   'agent.start_failed': '{label} ni boshlab bo‘lmadi: {error}',
   'agent.no_response': '⚠️ Agent so‘rovingizni qabul qildi, lekin javob berishni boshlamadi — sessiya qotib qolgan bo‘lishi mumkin. Qayta yuboring yoki yangi sessiya uchun /new.',
@@ -515,6 +524,8 @@ export const uzDict: Record<string, string> = {
   'login.waiting_code': '⏳ Kirish kodini kutyapman — kirish havolasidagi kodni keyingi xabar sifatida yuboring.',
   'login.cancelled': '✖ Kirish bekor qilindi. Xabarlar yana agentga boradi.',
   'login.replaced': '✖ Shu yerda kutib turgan kirish bekor qilindi: yangisi boshlandi.',
+  'login.endedByQuestion': '✖ Bu yerda kutib turgan kirish bekor qilindi: bot bir vaqtda faqat bitta yozma javobni kutadi.',
+  'typedText.replaced': '✖ Bu yerda kutib turgan savol bekor qilindi: bot bir vaqtda faqat bitta yozma javobni kutadi.',
   'agent.workingIndicator': '{glyph} ishlamoqda…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nSiz yuborgan har bir matn buyruq sifatida bajariladi, o‘zingizning ovozli xabarlaringiz va fayl izohlaringiz ham. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
   'terminal.forwardedNotRun': '↩️ Uzatilgan so‘zlar bajarilmadi: ular boshqa odamniki bo‘lishi mumkin. Bajarish uchun ularni matn qilib yuboring.',
@@ -719,7 +730,7 @@ export const uzDict: Record<string, string> = {
   'model.general.keepNote': 'O‘z modeli bor mavzular uni saqlab qoladi.',
   'model.general.setConfirmation': '✅ Barcha mavzular uchun Claude modeli: {model}\nO‘z modeli bor mavzular uni saqlab qoladi. Har bir mavzuning keyingi ishga tushishi yoki uyg‘onishidan boshlab kuchga kiradi — ishlayotgan seanslar qayta ishga tushirilmaydi.',
   'model.general.runsNow': 'General agenti allaqachon shu modelda ishlayapti.',
-  'model.general.notRestartedNotice': '⚠️ General agenti qayta ishga tushmadi: {error}\nU yerdagi keyingi xabar uni shu modelda ishga tushiradi.',
+  'model.general.notRestartedNotice': '⚠️ General agenti to‘xtatilgan: {error}\nU yerdagi keyingi xabar uni shu modelda ishga tushiradi.',
   'model.general.notSet': '✅ Barcha mavzular uchun {program}: belgilanmagan. Yangi suhbatlar uning o‘z sozlamasida, boshlanganlari o‘zinikida qoladi.',
   'model.general.claudeDecidesSet': '✅ Barcha mavzular uchun Claude: modelni Claude o‘zi tanlaydi. Yangi suhbatlar u tanlagan modelda ishlaydi, boshlanganlari o‘zinikida qoladi.',
   'model.general.openCodeInLimits': 'Barcha mavzular uchun OpenCode /limits da tanlanadi.',
@@ -978,7 +989,7 @@ export const uzDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 Keyin brauzer yuklanmaydigan localhost sahifasini ochadi — shunday bo‘lishi kerak. O‘sha sahifa manzilini nusxalab, bir necha daqiqa ichida shu yerga yuboring (yoki faqat code qiymatini). Uni chatdan o‘chirib, kirishni yakunlayman.',
   'connect.oauth_invalid_reply': '❌ Bu na callback URL ga, na avtorizatsiya kodiga o‘xshaydi. Tasdiqlagandan so‘ng brauzeringizdan localhost callback URL manzilini joylang (yoki «code» qiymatini).',
   'connect.oauth_otherCallbackAddress': '❌ Bu havola boshqa kirishga tegishli: u boshqa mahalliy manzilga olib boradi. Shu kirishdan keyin brauzer ochgan localhost manzilini joylang (yoki faqat «code» qiymatini).',
-  'connect.oauth_callback_no_flow': '⚠️ Bu OAuth callback URL ga o‘xshaydi, lekin hozir bu yerda kirish jarayoni yo‘q — men uni o‘chirdim. Qaytadan boshlash uchun /connect ni ishga tushiring.',
+  'connect.oauth_callback_no_flow': '⚠️ Bu kirish havolasiga o‘xshaydi, lekin bu yerda uni kutayotgan kirish yo‘q, shuning uchun xabaringizni o‘chirdim. Qaytadan kirish uchun /accounts ni oching.',
   'connect.oauth_success': '✅ OpenCode hisobi «{name}» ulandi: {provider}.',
   'connect.oauth_failed': '❌ {account} ulanmadi: {reason}. /accounts orqali qayta kiring.',
   'connect.oauth_failedNewAccount': '❌ {account} ulanmadi: {reason}. Yangi akkaunt saqlanmadi — uni /accounts dagi ➕ bilan qayta qo‘shing.',
@@ -1131,6 +1142,7 @@ export const uzDict: Record<string, string> = {
   'stt.saveFailed': '❌ Sozlamalar faylini ({path}) yozib bo‘lmadi — bot logiga qarang.',
   'stt.stale': 'Sozlamalar o‘zgardi — ekran yangilandi.',
   'voice.failed': 'Ovoz xabarini transkripsiya qilib bo‘lmadi.',
+  'voice.processingFailedText': '⚠️ Ovozli xabaringiz bilan nimadir noto‘g‘ri ketdi. Agar agent unga javob bermasa, uni qayta yuboring.',
   'voice.retrying': '⚠️ Ovoz xabarini transkripsiya qilib bo‘lmadi ({error}). {seconds} soniyadan keyin qayta urinaman…',
   'voice.transcribing': '🎙 Ovoz xabari transkripsiya qilinmoqda…',
   'voice.transcribed': '🎤 {text}',
@@ -1607,6 +1619,7 @@ export const uzDict: Record<string, string> = {
   'account.askNameApi': '➕ Yangi API hisobi nomi (Claude Console tashkilotining API kreditlaridan to‘lanadi) — {max} ta belgigacha istalgan narsa (masalan, Console). Uni keyingi xabar bilan yuboring yoki /accounts add <nom> api ni bajaring.',
   'account.createdApi': '✅ {name} API hisobi yaratildi (Claude Console tashkilotining API kreditidan to\'lanadi). Kirish boshlanmoqda…',
   'account.login_url_api': '🔐 {name} API hisobi uchun Claude Console\'ga kir. Havolani och, API krediti ishlatilishi kerak bo\'lgan Console tashkilotiga kir (Claude Code u yerda API kaliti yaratadi va uni faqat shu hisob uchun saqlaydi) va kodni shu yerga yubor. Yoki o\'rniga mavjud API kalitini (sk-ant-api…) yubor — xabar darhol o\'chiriladi:\n{url}',
+  'account.login_url_apiMain': '🔐 {name} API hisobi uchun Claude Console\'ga kir. Havolani och, API krediti ishlatilishi kerak bo\'lgan Console tashkilotiga kir (Claude Code u yerda API kaliti yaratadi va uni faqat shu hisob uchun saqlaydi) va kodni shu yerga yubor:\n{url}',
   'account.login_success_api': '✅ {name} API hisobi kirdi: {email} — Claude Console tashkiloti {org}. Har bir so\'rov shu tashkilotning API kreditidan to\'lanadi.',
   'account.apiKeyNotApiAccount': '🔐 Bu Anthropic kalitiga o\'xshadi, shuning uchun xabar o\'chirildi. Bu kirish Claude obunasi uchun — API kalitidan foydalanish uchun API hisobini qo\'sh: /accounts add <nom> api.',
   'account.apiKeyInvalidShape': '🔐 O\'chirildi: bu Claude API kaliti emas (u sk-ant-api… bilan boshlanadi). Kirish sahifasidagi kodni yoki API kalitini yubor.',
@@ -1683,6 +1696,10 @@ export const uzDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 {from} hisobidan chiqilgan yoki unga kirish rad etildi — bu mavzu {to} da davom etmoqda.{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 {from} hisobidan chiqilgan yoki unga kirish rad etildi — joriy javob tugagach, bu mavzu {to} ga o\'tadi.',
   'fallback.switchFailed': '⚠️ {to} ga o\'tish muvaffaqiyatsiz: {error}. Tiklanishni kutish saqlanadi.',
+  'fallback.pickFailed': '⚠️ {to} ga o\'tish muvaffaqiyatsiz: {error}.',
+  'fallback.pickFailedTryingOwn': 'O\'rniga {to} sinab ko\'rilmoqda.',
+  'fallback.pickFailedNothingFree': 'Hozir ishni davom ettira oladigan boshqa hisob yoki model yo\'q.',
+  'fallback.pickFailedOnlyPaid': 'Qolganlaridan hozir ishni faqat {paid} davom ettira oladi, lekin u yerda har bir so\'rov pullik, va bot bunday hisobga o\'zi o\'tmaydi. Siz o\'ta olasiz: /limits',
   'handover.note': 'Suhbat konteksti siqilgan shaklda uzatiladi.',
   'handover.continueButton': '✅ Davom etish',
   'handover.cancelButton': '✖️ Bekor qilish',

@@ -44,20 +44,18 @@ test('an `auth` error of a json-stream conversation is the move; every other bac
   const decision = getFunctionBody('handleClaudeAuthRefusal');
   assert.match(decision, /planClaudeAuthRefusalMove\(/);
   const move = getFunctionBody('moveOffRefusedClaudeAccount');
-  assert.match(decision, /await moveOffRefusedClaudeAccount\(key, \{ from, reason, refusal, planned: plan\.to, move \}\);/);
-  assertOrder(move, 'markClaudeAccountRefused(from.profile, refusal)', 'switchTopicToFallbackEntry(', 'the account is marked before the move reads the accounts');
-  // A person's pick made while the accounts were written says where the work goes on, before the plan does.
-  assertOrder(move, 'markClaudeAccountRefused(from.profile, refusal)', 'const picked = await findPickedPlace(key, move);', 'the pick is looked for after the write it may have come during');
-  assert.match(move, /const instead = picked\?\.to\.backend === 'claude' \? picked\.to\.profile : planned;/);
+  assert.match(decision, /await moveOffRefusedClaudeAccount\(key, \{ from, reason, refusal, ownChoices: plan\.ownChoices, move \}\);/);
+  assertOrder(move, 'markClaudeAccountRefused(from.profile, refusal)', 'await moveInterruptedWork(key, plan, move, {', 'the account is marked before the move reads the accounts, and a pick made during the write is looked for after it');
   assert.equal(decision.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 2, 'no Claude account, nothing to mark');
   assert.equal(move.match(/surfaceLoggedOutNotice\(key\)/g)?.length, 1, 'a move that failed');
-  assert.match(move, /if \(instead === null\) \{[^]*?await waitForClaudeAccount\(key\);\s*return;/, 'nowhere to go: the conversation waits for an account');
+  assert.match(move, /if \(outcome === 'noTarget'\) \{[^]*?await waitForClaudeAccount\(key\);/, 'nowhere to go: the conversation waits for an account');
 });
 
 test('a tracker issue hears the move in plain words before it happens; a topic hears the move\'s own notice', () => {
   const move = getFunctionBody('moveOffRefusedClaudeAccount');
   const notice = move.indexOf("t('requests.account.movedAnswer'");
-  assert.ok(notice > 0 && notice < move.indexOf('switchTopicToFallbackEntry('));
+  assert.ok(notice > move.indexOf('beforeMove: async (to) => {') && notice < move.indexOf('move.end();'));
+  assertOrder(getFunctionBody('moveInterruptedWork'), 'await beforeMove?.(to);', 'switchTopicToFallbackEntry(', 'said before the move');
   assert.match(move, /if \(!checkIsTelegramKey\(key\) && requestLimitWaitAnswerDeps\) \{\s*await answerOpenRequestsWithBotNotice\(/);
 });
 

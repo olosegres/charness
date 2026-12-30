@@ -323,13 +323,13 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     setWithdrawHours(neverWithdrawHours);
   });
 
-  it('the bot is off for hours, so its start drops what waited: a reply and a tap that answer are taken, any other word is not, and the note says so', async () => {
+  it('the bot is off for hours: a reply and a tap that answer are taken, any other word is not, and the note says so; what is written while it starts reaches the agent', async () => {
     const { message: replied, record: repliedRecord } = await askAndSleep('LONG-1', 'ask', 5);
     const { message: tapped, record: tappedRecord } = await askAndSleep('LONG-2', 'ask', 6);
     const { message: ignored, record: ignoredRecord } = await askAndSleep('LONG-3', 'ask', 7);
     const [notesBefore, answersBefore] = [getNotes().length, getAnswers().length];
     await getCharness().stop();
-    // The heartbeat is two hours old: a cold start, which drops what waited, as Telegram does in this fake.
+    // The heartbeat is two hours old: a cold start, which leaves out what waited; the fake forgets what is confirmed or dropped, as Telegram does.
     const persisted = readPersistedState(getLayout());
     persisted.lastHeartbeatAt = Date.now() - coldStartDowntimeMs;
     fs.writeFileSync(getStatePath(getLayout()), JSON.stringify(persisted));
@@ -340,11 +340,18 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
       fakeTelegram.pushCallback(tapped.message_id, `qs_${tappedRecord.id}_0`);
       fakeTelegram.pushOperatorMessage(topicThreadId, 'LONG-4 I will look at it tomorrow');
       await sleep(withdrawPeriodMs);
+      // One read fails on the way, and the call that ends the start is held: a message comes between the two.
+      fakeTelegram.failNextCall('getUpdates', 'Bad Gateway', (payload) => payload.timeout === 0, 502);
+      let releaseLaunch = (): void => {};
+      fakeTelegram.holdNextCall('deleteWebhook', new Promise<void>((resolve) => { releaseLaunch = resolve; }));
       charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
-      assert.match(getCharness().output, /dropPendingUpdates=true/);
+      await getCharness().waitFor('what waited to be read', agentTurnTimeoutMs, () => getCharness().output.includes('Cold start: '));
+      fakeTelegram.pushOperatorMessage(topicThreadId, 'LONG-5 [fake:answer] are you back');
+      releaseLaunch();
 
       await getCharness().waitFor('both answers to reach the agent', agentTurnTimeoutMs, () => getAnswers().length === answersBefore + 2);
       for (const message of [replied, tapped]) await waitForEnding(message, buildAnsweredNote(fakeAskQuestion.shortOptionLabel));
+      await getCharness().waitFor('the message written while the bot started', agentTurnTimeoutMs, () => getAgentPrompts('LONG-5').length === 1);
       await waitForWithdrawal(ignored);
       await getCharness().waitFor('the note about the third', agentTurnTimeoutMs, () => getNotes().length > notesBefore);
     } finally {
@@ -357,7 +364,7 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     assert.ok(!note.text.includes(nobodyWrote), note.text);
     const withdrawnIds = getWithdrawnQuestions().map(({ id }) => id);
     assert.deepEqual([repliedRecord.id, tappedRecord.id, ignoredRecord.id].map((id) => withdrawnIds.includes(id)), [false, false, true]);
-    assert.deepEqual(getAgentPrompts('LONG-4'), [], 'the other message was dropped, as a cold start always did');
+    assert.deepEqual(getAgentPrompts('LONG-4'), [], 'the other message is left out, as a cold start always did');
     setWithdrawHours(neverWithdrawHours);
   });
 

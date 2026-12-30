@@ -1324,6 +1324,71 @@ describe("a person's pick while the bot resumes the work after a wait", () => {
     assert.deepEqual(world.nudges, []);
   });
 
+  it('one that took the work over and whose agent did not start hands it back: the work goes on once (TGC-149)', async () => {
+    arm();
+    const pick = moves.begin(topic, { isPick: true });
+    const kick = startKick();
+    await letPendingWorkRun();
+    pick.takeOver();
+    assert.equal(pick.handBack(), true);
+    pick.end();
+    await kick;
+    assert.deepEqual(world.nudges, [{ key: topic, text: continueNudge }]);
+  });
+
+  it('one handed back after the session had come up finds its agent gone: the session is brought up again before the prompt (TGC-149)', async () => {
+    arm();
+    const deps = createKickDeps();
+    const steps: string[] = [];
+    await runApiRetryKick<TopicMove<object>>({
+      ...deps,
+      beginMove: (key) => moves.begin(keyToString(key), { isPick: false }),
+      ensureSession: async () => {
+        steps.push('ensure');
+        if (steps.length > 1) return { ok: true };
+        const pick = moves.begin(topic, { isPick: true });
+        pick.takeOver();
+        pick.handBack();
+        pick.end();
+        return { ok: true };
+      },
+      deliverNudge: async (...args) => { steps.push('prompt'); return deps.deliverNudge(...args); },
+    }, topicKey);
+    assert.deepEqual(steps, ['ensure', 'ensure', 'prompt']);
+  });
+
+  it('left while the session comes up: a `/quit` or `/new` meanwhile keeps the agent from being told to continue, and nothing says that the work resumed (TGC-178)', async () => {
+    arm();
+    let endStart = (): void => {};
+    const deps = createKickDeps();
+    const kick = runApiRetryKick<TopicMove<object>>({
+      ...deps,
+      beginMove: (key) => moves.begin(keyToString(key), { isPick: false }),
+      ensureSession: async () => {
+        await new Promise<void>((resolve) => { endStart = resolve; });
+        return { ok: true };
+      },
+    }, topicKey);
+    await letPendingWorkRun();
+    moves.endConversation(topic, 'quit');
+    endStart();
+    await kick;
+    assert.deepEqual([world.nudges, world.notices], [[], []]);
+  });
+
+  it('left while the work moves to the rung the wait was aimed at: nothing says that it resumed (TGC-178)', async () => {
+    arm({ resumeOn: { backend: 'claude', profile: 'work', model: null } });
+    await runApiRetryKick<TopicMove<object>>({
+      ...createKickDeps(),
+      beginMove: (key) => moves.begin(keyToString(key), { isPick: false }),
+      resumeOnRung: async () => {
+        moves.endConversation(topic, 'replaced');
+        return 'moved';
+      },
+    }, topicKey);
+    assert.deepEqual([world.nudges, world.notices], [[], []]);
+  });
+
   it('the move onto the rung the wait was aimed at is the resume the picks know of', async () => {
     arm({ resumeOn: { backend: 'claude', profile: 'work', model: null } });
     await startKick();

@@ -77,7 +77,7 @@ export const hiDict: Record<string, string> = {
     '/stt — वॉइस रिकग्निशन सेटिंग्स\n' +
     '/update — बॉट अपडेट: ऑटोमैटिक, सिर्फ़ सूचना, बंद\n' +
     '/bot\\_skills — एजेंटों के लिए बॉट के skills: चालू / बंद\n' +
-    '/question\\_wait — एजेंट अपने प्रश्न के उत्तर का कितना इंतज़ार करता है, फिर आगे बढ़ता है: हर विषय का डिफ़ॉल्ट\n' +
+    '/question\\_wait — एजेंट का अनुत्तरित प्रश्न कितने समय बाद वापस लिया जाता है: हर विषय का डिफ़ॉल्ट\n' +
     '/limits\\_reminders — workers चलाने वाले एजेंटों को अकाउंट लिमिट की स्थिति कितनी बार बताई जाए: हर टॉपिक का डिफ़ॉल्ट\n' +
     '/workers — एजेंटों द्वारा शुरू किए गए वर्कर का मॉडल और एफ़र्ट, भूमिका के अनुसार: पूरे बॉट के लिए\n' +
     '/task\\_agents — ट्रैकर के कितने टास्क एजेंट एक साथ काम कर सकते हैं\n' +
@@ -104,7 +104,7 @@ export const hiDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — संक्षेपण पर एजेंट का आत्म-विश्लेषण (टॉगल)\n' +
     '/bot\\_skills — एजेंटों के लिए बॉट के skills (इस विषय के लिए चालू / बंद)\n' +
-    '/question\\_wait — एजेंट अपने प्रश्न पर आपके उत्तर का कितना इंतज़ार करता है, फिर आगे बढ़ता है\n' +
+    '/question\\_wait — एजेंट का अनुत्तरित प्रश्न कितने समय बाद वापस लिया जाता है\n' +
     '/topic\\_status — टॉपिक नामों के अंत में निशान (प्रश्न, काम कर रहा है, पूरा हुआ, सो रहा है)\n' +
     '/todo — एजेंट की प्रकाशित कार्य सूची और उसका प्रोजेक्ट\n' +
     '/limits — हर खाते और प्रदाता का उपयोग; इस टॉपिक को बदलने के लिए किसी पर टैप करें\n' +
@@ -246,6 +246,7 @@ export const hiDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · सो रहा है, अगले संदेश पर फिर से शुरू होगा',
   'status.agentStopped': '⚪ {agent} · रुका हुआ',
   'status.noAgent': '⚪ कोई एजेंट नहीं — /claude या /opencode शुरू करें',
+  'pinnedStatus.idleState': '⚪ निष्क्रिय',
   'status.modelLine': 'मॉडल: {model} · प्रयास: {effort}',
   'status.modelOnlyLine': 'मॉडल: {model}',
   'status.effortOnlyLine': 'प्रयास: {effort}',
@@ -479,19 +480,27 @@ export const hiDict: Record<string, string> = {
   'lostWork.reason.holdExpired': '{hours} घंटे तक बिना किसी टर्न के रही और रोक दी गई',
   'lostWork.reason.switched': 'दूसरे बैकएंड पर ले जाई गई',
   'lostWork.work.tasks': 'बैकग्राउंड कार्य {list}',
+  'lostWork.work.task': 'बैकग्राउंड कार्य {name}',
   'lostWork.work.jobs': 'निर्धारित काम: {count}',
   'lostWork.work.unreadResult': 'पूरे हुए कार्य का बिना पढ़ा परिणाम',
   'lostWork.work.turn': 'वह टर्न जो वह कर रहा था',
   'agent.stopped': '{label} रुक गया',
   'agent.stoppedByChangeNote': 'एजेंट अभी रुका हुआ है। आपका अगला संदेश उसे पहले की सेटिंग के साथ फिर शुरू करेगा।',
+  'agent.claudeNotStartedReason': 'Claude शुरू नहीं हुआ',
+  'agent.claudeNotStartedSaidReason': 'Claude शुरू नहीं हुआ और उसने बताया: {words}',
   'agent.sleeping_released': 'सोया हुआ सत्र छोड़ दिया गया। /claude या /opencode एक नया सत्र शुरू करता है।',
   'agent.resume_failed_fresh': '⚠️ पिछली बातचीत फिर से शुरू नहीं हो सकी — एक नया सत्र शुरू किया गया।',
   'agent.exit_signal_sent': 'दोहरा Ctrl+C भेजा गया — {label} बंद हो रहा है',
+  'agent.ctrlCSentText': 'Ctrl+C भेजा गया',
+  'agent.noOutputText': 'दिखाने को कुछ नहीं: एजेंट चल नहीं रहा या उसने अभी कुछ नहीं लिखा।',
+  'agent.errorText': 'त्रुटि: {error}',
   'agent.already_active': '{label} पहले से यहाँ चल रहा है। संदेश भेजें या /quit।',
   'agent.starting': '{subdir} में {label} शुरू हो रहा है…',
   'agent.queued_starting': '⏳ {label} अभी शुरू हो रहा है — आपका संदेश कतार में है, तैयार होने पर भेजा जाएगा।',
   'agent.queued_prompt_dropped': '⚠️ {label} के शुरू होते समय भेजा गया एक संदेश उस तक नहीं पहुँचा। उसे फिर से भेजें।',
   'agent.queued_prompt_dropped_by_command': '⚠️ आपका भेजा एक संदेश एजेंट तक नहीं पहुँचा: एजेंट के पढ़ने से पहले उसे रोक दिया गया, या बातचीत समाप्त या बदल दी गई। अगर अब भी ज़रूरत हो तो उसे फिर से भेजें।',
+  'agent.message_cut_off_by_switch': '⚠️ बदलाव ने आपका पिछला संदेश बीच में रोक दिया: उसका अभी तक कोई जवाब नहीं आया था। अगर आप उसे फिर से भेजते हैं, तो वह उसी को जाएगा जो अभी खुला है।',
+  'agent.not_delivered_topic_changed': '⚠️ नहीं पहुँचा: आपके भेजने के बाद यह टॉपिक एजेंट और टर्मिनल के बीच बदल गया। अब आप जो भेजेंगे, वह उसी को जाएगा जो अभी खुला है।',
   'agent.question_hint': 'ℹ️ विकल्प नंबर (जैसे 1) या y/n से उत्तर दें। और भी: /up /down चलाने के लिए, /enter पुष्टि करने, /c रद्द करने।',
   'agent.start_failed': '{label} शुरू करने में विफल: {error}',
   'agent.no_response': '⚠️ एजेंट ने आपका अनुरोध स्वीकार किया पर जवाब देना शुरू नहीं किया — सत्र अटका हो सकता है। इसे फिर भेजें, या नए सत्र के लिए /new करें।',
@@ -515,6 +524,8 @@ export const hiDict: Record<string, string> = {
   'login.waiting_code': '⏳ लॉगिन कोड का इंतज़ार है — साइन-इन लिंक से कोड अगले संदेश में पेस्ट करें।',
   'login.cancelled': '✖ लॉगिन रद्द किया गया। संदेश फिर से एजेंट को जाएँगे।',
   'login.replaced': '✖ यहाँ प्रतीक्षा कर रहा लॉगिन रद्द किया गया: नया लॉगिन शुरू हो गया है।',
+  'login.endedByQuestion': '✖ यहाँ रुका हुआ लॉगिन रद्द कर दिया गया: बॉट एक बार में एक ही लिखित जवाब का इंतज़ार करता है।',
+  'typedText.replaced': '✖ यहाँ रुका हुआ सवाल रद्द कर दिया गया: बॉट एक बार में एक ही लिखित जवाब का इंतज़ार करता है।',
   'agent.workingIndicator': '{glyph} काम कर रहा है…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} में टर्मिनल तैयार\nआपका भेजा हर टेक्स्ट कमांड के रूप में चलता है, और आपके अपने वॉइस संदेश और फ़ाइलों के कैप्शन भी। /c — Ctrl+C, /up /down — इतिहास, /tab — पूर्णता, /quit — बंद।',
   'terminal.forwardedNotRun': '↩️ फ़ॉरवर्ड किए गए शब्द नहीं चलाए गए: वे किसी और के हो सकते हैं। उन्हें चलाने के लिए टेक्स्ट के रूप में भेजें।',
@@ -719,7 +730,7 @@ export const hiDict: Record<string, string> = {
   'model.general.keepNote': 'जिन टॉपिक का अपना मॉडल है, वे उसे रखते हैं।',
   'model.general.setConfirmation': '✅ सभी टॉपिक के लिए Claude मॉडल: {model}\nजिन टॉपिक का अपना मॉडल है, वे उसे रखते हैं। यह हर टॉपिक के अगले स्टार्ट या जागने से लागू होगा — चल रहे सेशन रीस्टार्ट नहीं होते।',
   'model.general.runsNow': 'General का एजेंट अभी से इसी पर चल रहा है।',
-  'model.general.notRestartedNotice': '⚠️ General का एजेंट फिर से शुरू नहीं हुआ: {error}\nवहाँ का अगला संदेश उसे इसी मॉडल पर शुरू करेगा।',
+  'model.general.notRestartedNotice': '⚠️ General का एजेंट रुका हुआ है: {error}\nवहाँ का अगला संदेश उसे इसी मॉडल पर शुरू करेगा।',
   'model.general.notSet': '✅ सभी टॉपिक के लिए {program}: तय नहीं। नई बातचीत उसके अपने डिफ़ॉल्ट पर चलेगी, शुरू हो चुकी अपने मॉडल पर रहेगी।',
   'model.general.claudeDecidesSet': '✅ सभी टॉपिक के लिए Claude: मॉडल Claude खुद चुनता है। नई बातचीत उसके चुने मॉडल पर चलेगी, शुरू हो चुकी अपने मॉडल पर रहेगी।',
   'model.general.openCodeInLimits': 'सभी टॉपिक के लिए OpenCode /limits में चुना जाता है।',
@@ -978,7 +989,7 @@ export const hiDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 फिर आपका ब्राउज़र एक localhost पेज खोलेगा जो लोड नहीं होगा — यह अपेक्षित है। उस पेज का पता कॉपी करके कुछ मिनटों के भीतर यहाँ भेजें (या केवल उसका code मान)। मैं इसे चैट से हटाकर साइन-इन पूरा करूँगा।',
   'connect.oauth_invalid_reply': '❌ यह न तो callback URL जैसा लगता है और न ही auth code जैसा। अधिकृत करने के बाद, अपने ब्राउज़र से localhost callback URL (या «code» मान) पेस्ट करें।',
   'connect.oauth_otherCallbackAddress': '❌ यह लिंक किसी दूसरे साइन-इन का है: यह किसी दूसरे लोकल पते की ओर ले जाता है। इस साइन-इन के बाद ब्राउज़र ने जो localhost पता खोला, उसे पेस्ट करें (या केवल «code» मान)।',
-  'connect.oauth_callback_no_flow': '⚠️ यह OAuth callback URL जैसा लगता है, लेकिन यहाँ कोई साइन-इन प्रगति में नहीं है — मैंने इसे हटा दिया। फिर से शुरू करने के लिए /connect चलाएँ।',
+  'connect.oauth_callback_no_flow': '⚠️ यह साइन-इन लिंक जैसा लगता है, लेकिन यहाँ कोई साइन-इन इसका इंतज़ार नहीं कर रहा, इसलिए मैंने आपका संदेश हटा दिया। फिर से साइन इन करने के लिए /accounts खोलें।',
   'connect.oauth_success': '✅ OpenCode खाता «{name}» साइन इन हुआ: {provider}।',
   'connect.oauth_failed': '❌ {account} साइन इन नहीं हुआ: {reason}। /accounts से फिर साइन इन करें।',
   'connect.oauth_failedNewAccount': '❌ {account} साइन इन नहीं हुआ: {reason}। नया खाता नहीं रखा गया — /accounts में ➕ से इसे फिर जोड़ें।',
@@ -1131,6 +1142,7 @@ export const hiDict: Record<string, string> = {
   'stt.saveFailed': '❌ सेटिंग्स फ़ाइल {path} नहीं लिखी जा सकी — बॉट लॉग देखें।',
   'stt.stale': 'सेटिंग्स बदल गईं — स्क्रीन ताज़ा की गई।',
   'voice.failed': 'वॉइस संदेश ट्रांसक्राइब करने में विफल।',
+  'voice.processingFailedText': '⚠️ आपके वॉइस संदेश में कुछ गड़बड़ हुई। अगर एजेंट उसका जवाब न दे, तो उसे फिर से भेजें।',
   'voice.retrying': '⚠️ वॉइस संदेश ट्रांसक्राइब करने में विफल ({error})। {seconds} सेकंड में फिर से कोशिश की जाएगी…',
   'voice.transcribing': '🎙 वॉइस संदेश ट्रांसक्राइब किया जा रहा है…',
   'voice.transcribed': '🎤 {text}',
@@ -1606,6 +1618,7 @@ export const hiDict: Record<string, string> = {
   'account.askNameApi': '➕ नए API खाते का नाम (Claude Console संगठन के API क्रेडिट से बिल) — {max} वर्ण तक कुछ भी (जैसे Console)। इसे अगले संदेश में भेजें, या /accounts add <नाम> api चलाएँ।',
   'account.createdApi': '✅ API खाता {name} बनाया गया (Claude Console संगठन के API क्रेडिट से बिल होता है)। साइन इन शुरू हो रहा है…',
   'account.login_url_api': '🔐 API खाते {name} के लिए Claude Console में साइन इन करें। यह लिंक खोलें, उस Console संगठन में साइन इन करें जिसके API क्रेडिट इस्तेमाल होने चाहिए (Claude Code वहाँ एक API कुंजी बनाता है और उसे सिर्फ़ इस खाते के लिए रखता है), और कोड यहाँ पेस्ट करें। या इसकी जगह मौजूदा API कुंजी (sk-ant-api…) पेस्ट करें — संदेश तुरंत हटा दिया जाता है:\n{url}',
+  'account.login_url_apiMain': '🔐 API खाते {name} के लिए Claude Console में साइन इन करें। यह लिंक खोलें, उस Console संगठन में साइन इन करें जिसके API क्रेडिट इस्तेमाल होने चाहिए (Claude Code वहाँ एक API कुंजी बनाता है और उसे सिर्फ़ इस खाते के लिए रखता है), और कोड यहाँ पेस्ट करें:\n{url}',
   'account.login_success_api': '✅ API खाता {name} साइन इन हुआ: {email} — Claude Console संगठन {org}। हर अनुरोध उस संगठन के API क्रेडिट से बिल होता है।',
   'account.apiKeyNotApiAccount': '🔐 यह Anthropic कुंजी जैसा दिखा, इसलिए संदेश हटा दिया गया। यह साइन इन Claude सदस्यता के लिए है — API कुंजी के लिए API खाता जोड़ें: /accounts add <name> api।',
   'account.apiKeyInvalidShape': '🔐 हटा दिया गया: यह Claude API कुंजी नहीं है (वह sk-ant-api… से शुरू होती है)। साइन इन पेज का कोड या API कुंजी पेस्ट करें।',
@@ -1682,6 +1695,10 @@ export const hiDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 खाता {from} साइन आउट है या उसका साइन-इन अस्वीकार हुआ — यह टॉपिक {to} पर जारी है।{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 खाता {from} साइन आउट है या उसका साइन-इन अस्वीकार हुआ — मौजूदा उत्तर खत्म होने पर यह टॉपिक {to} पर चला जाएगा।',
   'fallback.switchFailed': '⚠️ {to} पर स्विच विफल: {error}। रीसेट की प्रतीक्षा सक्रिय रहती है।',
+  'fallback.pickFailed': '⚠️ {to} पर स्विच विफल: {error}।',
+  'fallback.pickFailedTryingOwn': 'इसके बजाय {to} को आज़माया जा रहा है।',
+  'fallback.pickFailedNothingFree': 'अभी कोई दूसरा खाता या मॉडल काम नहीं संभाल सकता।',
+  'fallback.pickFailedOnlyPaid': 'बाकी में से अभी केवल {paid} काम संभाल सकता है, लेकिन वहाँ हर अनुरोध के पैसे लगते हैं, और बॉट ऐसे खाते पर अपने आप स्विच नहीं करता। आप कर सकते हैं: /limits',
   'handover.note': 'बातचीत का संदर्भ संक्षिप्त रूप में सौंपा जाएगा।',
   'handover.continueButton': '✅ जारी रखें',
   'handover.cancelButton': '✖️ रद्द करें',

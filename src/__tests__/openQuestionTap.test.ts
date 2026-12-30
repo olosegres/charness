@@ -46,6 +46,8 @@ let isDeliveryRefused = false;
 let nextQuestionMessageId: number | null = null;
 /** The messages closed with an answer, in order. */
 let closedMessageIds: number[] = [];
+/** The messages Telegram takes no edit of for now. */
+let refusedMessageIds: number[] = [];
 
 function getLastToast(): string | undefined {
   return harness.fakeTelegram.callbackAnswers.at(-1);
@@ -63,7 +65,7 @@ describe('a tap on a set-aside question, through the module', () => {
       prepareQuestionPost: async () => {},
       editQuestionMessageWithNote: async () => 'edited',
       redrawQuestionMessage: async () => 'edited',
-      closeQuestionMessage: async (_key, messageId) => { closedMessageIds.push(messageId); return 'edited'; },
+      closeQuestionMessage: async (_key, messageId) => { closedMessageIds.push(messageId); return refusedMessageIds.includes(messageId) ? 'failedForNow' : 'edited'; },
       unpinMessage: async () => true,
       pinMessage: async () => true,
       sendQuestionMessage: async () => (nextQuestionMessageId === null ? { kind: 'failed' } : { kind: 'sent', messageId: nextQuestionMessageId }),
@@ -96,6 +98,7 @@ describe('a tap on a set-aside question, through the module', () => {
     isDeliveryHeld = false;
     isDeliveryRefused = false;
     closedMessageIds = [];
+    refusedMessageIds = [];
     nextQuestionMessageId = null;
     harness.replies.length = 0;
     harness.fakeTelegram.callbackAnswers.length = 0;
@@ -127,6 +130,14 @@ describe('a tap on a set-aside question, through the module', () => {
     assert.equal(getLastToast(), enDict['cb.no_pending_question']);
     assert.equal(delivered.length, 1);
     assert.deepEqual(harness.replies, []);
+  });
+
+  it('a second copy that does not take the answer for now is kept to be closed', async () => {
+    const copyMessageId = recordMessageId - 1;
+    refusedMessageIds = [copyMessageId];
+    await harness.tapButton(copyMessageId, 'qs_1_0');
+    assert.deepEqual(harness.state.getUnclosedQuestionMessages()[keyToString(harness.key)], [{ messageId: copyMessageId, question, ending: { answer: question.options[0].label } }]);
+    await harness.state.updateQuestions(harness.key, { unclosed: [] });
   });
 
   it('a tap on a second copy of the open question answers it, and both copies close with the answer', async () => {

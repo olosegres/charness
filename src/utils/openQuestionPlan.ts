@@ -21,6 +21,9 @@ export const maxOpenQuestions = 5;
 /** How many questions whose agent did not confirm that it goes on a conversation keeps: the newest, a bound for agents that never do. */
 export const maxUntoldQuestions = 10;
 
+/** How many messages of ended questions a conversation keeps to close: the newest, a bound for a topic Telegram takes nothing in. */
+export const maxUnclosedQuestionMessages = 20;
+
 /** What a question is called to the agent: its full text, else its header. */
 function getQuestionText(question: OpenCodeQuestion): string {
   return question.question || question.header || 'Question';

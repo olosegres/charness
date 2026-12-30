@@ -1216,6 +1216,23 @@ describe('claudeAccounts: /accounts over its ports', () => {
     }
   });
 
+  it('every question for a name ends whatever else waits for a typed text; the name after a typed provider id belongs to the same question', async () => {
+    openCodeAccounts = [];
+    await harness.runCommand('accounts');
+    const screen = harness.replies.at(-1)!;
+    for (const tap of ['acct_ren_default', 'acct_add', 'acct_addapi', 'acct_octype']) {
+      harness.endedTextWaitKeys.length = 0;
+      await harness.tapButton(screen.messageId!, tap);
+      assert.deepEqual(harness.endedTextWaitKeys, [harness.key], tap);
+      assert.equal(accounts.checkIsAwaitingProfileName(harness.key), true, tap);
+    }
+    harness.endedTextWaitKeys.length = 0;
+    await accounts.submitProfileName(harness.key, 'myproxy');
+    assert.match(harness.replies.at(-1)?.text ?? '', /^➕ Name for the new myproxy account/);
+    assert.equal(accounts.checkIsAwaitingProfileName(harness.key), true);
+    accounts.cancelProfileNameCapture(harness.key);
+  });
+
   it('«✍️ Type a provider id» arms a provider-id capture: a bad id keeps it armed, a good one leads to the name step; /esc-style cancel disarms', async () => {
     openCodeAccounts = [];
     await harness.runCommand('accounts');

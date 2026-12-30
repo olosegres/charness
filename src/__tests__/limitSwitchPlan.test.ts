@@ -148,9 +148,9 @@ describe('decideLimitSwitch: a Jira conversation (no Telegram)', () => {
 
   it('with auto-switch OFF, waits for its own reset: no offer — its buttons are a topic\'s — and no wait aimed at an account that frees first', () => {
     const free = decideLimitSwitch({ ...jira, isAutoSwitchEnabled: false, detection: buildDetection([limitedDefault, buildProfile('second')]) });
-    assert.deepEqual(free, { plan: { action: 'none' }, waitTarget: null });
+    assert.deepEqual(free, { plan: { action: 'none' }, waitTarget: null, ownChoices: null });
     const earlier = decideLimitSwitch({ ...jira, isAutoSwitchEnabled: false, detection: buildDetection([limitedDefault, secondLimitedEarlier]) });
-    assert.deepEqual(earlier, { plan: { action: 'none' }, waitTarget: null });
+    assert.deepEqual(earlier, { plan: { action: 'none' }, waitTarget: null, ownChoices: null });
   });
 
   it('never waits for an OpenCode rung, however early it comes back', () => {
@@ -273,7 +273,7 @@ describe('decideLimitSwitch: the OpenCode login move the operator picked while t
   const topic = { isTelegram: true, from: onStore, detection, nowMs };
 
   it('is where the limit moves the topic when it can take the work over — ahead of the chain, with auto switch OFF too', () => {
-    assert.deepEqual(decideLimitSwitch({ ...topic, chain: [onDefault], isAutoSwitchEnabled: false, waitingPick: onNamed }), { plan: { action: 'auto', to: onNamed }, waitTarget: null });
+    assert.deepEqual(decideLimitSwitch({ ...topic, chain: [onDefault], isAutoSwitchEnabled: false, waitingPick: onNamed }), { plan: { action: 'auto', to: onNamed }, waitTarget: null, ownChoices: null });
   });
 
   it('is passed over when it cannot (signed out) or is the login that hit the limit: the chain decides as without it', () => {
@@ -282,5 +282,37 @@ describe('decideLimitSwitch: the OpenCode login move the operator picked while t
     // Read before its own limit mark lands: the pick is the very login that hit the limit, so it is no way out.
     const unmarked: FallbackDetection = { ...detection, openCodeLimits: {} };
     assert.deepEqual(decideLimitSwitch({ ...topic, detection: unmarked, chain: [onDefault], isAutoSwitchEnabled: true, waitingPick: onStore }).plan, { action: 'auto', to: onDefault });
+  });
+});
+
+describe('decideLimitSwitch: where the bot goes when a picked account fails (TGC-149)', () => {
+  const chain: FallbackChainEntry[] = [
+    { backend: 'claude', profile: 'console', model: null },
+    onSecond,
+    { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' },
+    { backend: 'opencode', providerId: 'openrouter', modelId: 'glm', account: 'router' },
+  ];
+  const detection: FallbackDetection = {
+    ...buildDetection([limitedDefault, buildProfile('console', { billing: 'api' }), buildProfile('second')], ['openai/gpt-5']),
+    openCodeAccounts: [{ id: 'router', provider: 'openrouter', isSignedIn: true, models: ['openrouter/glm'], isMetered: true }],
+  };
+
+  it('lists its own choices in the order of the list, each with whether it is paid per request', () => {
+    const { ownChoices } = decideLimitSwitch({ ...base, isTelegram: true, chain, detection });
+    assert.deepEqual(ownChoices?.map(({ to, isPaidPerRequest }) => [to.backend === 'claude' ? to.profile : to.providerId, isPaidPerRequest]), [
+      ['console', true], ['second', false], ['openai', false], ['openrouter', true],
+    ]);
+    const store = decideLimitSwitch({ ...base, isTelegram: true, chain, detection: { ...detection, meteredOpenCodeProviders: ['openai'] } });
+    assert.equal(store.ownChoices?.[2].isPaidPerRequest, true, "a key in OpenCode's own store");
+  });
+
+  it('has them also when the plan is an account a person picked during the turn', () => {
+    const { plan, ownChoices } = decideLimitSwitch({ ...base, isTelegram: true, chain: [onSecond], detection, waitingPick: openAiRung });
+    assert.deepEqual(plan, { action: 'auto', to: openAiRung });
+    assert.deepEqual(ownChoices, [{ to: onSecond, isPaidPerRequest: false }]);
+  });
+
+  it('has none with the automatic switch off: then the bot chooses nothing by itself', () => {
+    assert.equal(decideLimitSwitch({ ...base, isTelegram: true, chain, detection, isAutoSwitchEnabled: false }).ownChoices, null);
   });
 });

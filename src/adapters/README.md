@@ -737,6 +737,12 @@ it to the next agent (`AgentAdapter.getSessionCompactionSummary`, on both Claude
 text the CLI injects goes into that one module; what makes a poor TITLE (a bare «yes», the wrapper-less
 `Set model to …` echo) stays in `utils/claudeSessionTitle.ts`.
 
+What the BOT wrote for the agent is cut off a stored prompt on every backend by `getUserPromptWithoutGlue` (`threadContextPreamble.ts`):
+the preamble, the notes ahead of a message and behind it, the head of a request (`utils/stripBotNotes.ts`). A prompt with nothing else in
+it is no turn and takes no slot either (`checkIsTellingTurn`), nor does the bot's own «go on». A new note to the agent goes into
+`stripBotNotes.test.ts`, or the recap shows it as the person's words. On OpenCode 1 a compaction summary and the parts it marks `synthetic`
+are no turns.
+
 ## OpenCode (`openCodeAdapter.ts`)
 
 An instance moved to OpenCode 2 runs `../openCodeV2/openCodeV2Adapter.ts` under the same name instead
@@ -760,6 +766,10 @@ answer, and one begun before a sign-in changed is not remembered. Removing an ac
 and keeps the rest of its folder (workers' transcripts); its id is never given out again. An OpenCode 2 account goes with its whole store, once its
 conversations are elsewhere (`../openCodeAccountRemoval.ts`). The default server's
 lifecycle is unchanged.
+
+A ChatGPT login's refusal for its usage limit is kept on its usage record (`refusal`, `utils/openCodeUsage.ts`) with the sign-in it
+belongs to; the next figures that can be read end it. One an agent reports (`claude_profiles` with `isStoppedByLimit` and an OpenCode `model`)
+keeps agents off the account and never moves a topic.
 
 Detached `opencode run` workers do not use those servers. The bot's `claude_profiles` tool lists, in its OpenCode lines (`openCodeAccounts` with `verbose`; only the signed-in ones in the short answer), OpenCode's own login of every provider (`id: "default"`, OpenAI's first, signed in or not; a provider OpenCode enables from the environment keeps that variable) and the named logins of any provider, with the environment to set and the overrides to unset (the bot's own OpenCode variables and the provider's key variables — the live catalog's `env` list, else OpenCode's own models cache `<XDG_CACHE_HOME>/opencode/models.json`, else the featured providers' known names, always plus `<PROVIDER>_API_KEY` — so a named login never runs on a key from the agent's environment; a named login's own server drops them too). `charness claude-profiles` prints the list it can read without a connection: the stored sign-ins and the named logins — a store login OpenCode enables only through an environment variable, `opencode.json` or OpenCode Zen needs the live catalog, so only `claude_profiles` lists it. A worker's session stays in its own `XDG_DATA_HOME`; reuse that environment for `--session`. The usage reader polls each named login separately and keeps its record in `state.json` (`openCodeAccountUsage`, with a hash of the sign-in it was read for, so a new sign-in in the folder never shows the old figures), separate from the default provider's figures.
 

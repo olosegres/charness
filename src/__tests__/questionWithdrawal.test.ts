@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createOpenQuestions, type OpenQuestionPorts } from '../connectors/telegram/commands/openQuestions';
+import { createOpenQuestions, type OpenQuestionPorts, type QuestionMessageEdit } from '../connectors/telegram/commands/openQuestions';
 import { createQuestionWithdrawal, type WithdrawnNotePost } from '../connectors/telegram/commands/questionWithdrawal';
 import { installFirstUpdateBatchNote, type FirstUpdateBatchNote } from '../connectors/telegram/firstUpdateBatchNote';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -30,7 +30,7 @@ import type { PostToSessionResult } from '../postToSession';
 import { keyFromString, keyToString, type SessionKey } from '../sessionKey';
 import { StateStore } from '../state';
 import type { OpenCodeQuestion, OpenQuestionRecord } from '../types';
-import { getQuestionOverText } from '../utils/openQuestionPlan';
+import { getQuestionOverText, maxUnclosedQuestionMessages } from '../utils/openQuestionPlan';
 import type { LatePromptOutcome } from '../utils/promptDelivery';
 import { createSerialQueue, type SerialQueue } from '../utils/serialQueue';
 import { removeStoreFolder } from './stateStoreTestKit';
@@ -66,7 +66,7 @@ interface World {
   postNote: (notePost: WithdrawnNotePost) => Promise<PostToSessionResult>;
   deliverAnswer: (text: string) => Promise<LatePromptOutcome>;
   /** What an edit of a question's message comes to. */
-  editOutcome: 'edited' | 'gone' | 'failed' | 'failedForNow';
+  editOutcome: QuestionMessageEdit;
   /** Telegram does not take the unpin for now. */
   isUnpinFailing: boolean;
   /** The topic's messages were deleted. */
@@ -406,7 +406,160 @@ describe('a question nobody answered in time', () => {
   }
 });
 
+describe('the message of a question that ended while Telegram did not take the edit or the unpin', () => {
+  const askWithdrawn = async (questions: OpenCodeQuestion[]): Promise<OpenQuestionRecord> => {
+    const asked = await ask(questions);
+    await pass(24 * hourMs);
+    return asked;
+  };
+  /** Every way a question ends: what comes before Telegram stops taking it, the end itself, and what the message says in the end. */
+  const ends: Array<{ name: string; prepare: () => Promise<OpenQuestionRecord>; end: (record: OpenQuestionRecord) => Promise<unknown>; ending: QuestionEnd }> = [
+    { name: 'its time was up', prepare: () => ask([database]), end: () => pass(24 * hourMs), ending: { withdrawnAfterHours: 24 } },
+    { name: 'its answer came', prepare: () => ask([database]), end: (record) => reply(record.messageId ?? 0, '1'), ending: { answer: 'Postgres' } },
+    { name: 'its answer moved the call on', prepare: () => ask([database, region]), end: (record) => reply(record.messageId ?? 0, '1'), ending: { answer: 'Postgres' } },
+    { name: 'its answer came late', prepare: () => askWithdrawn([database]), end: (record) => reply(record.messageId ?? 0, '1'), ending: { answer: 'Postgres' } },
+    { name: 'its agent closed it', prepare: () => ask([database]), end: () => world.questions.closeQuestionByAgent(topic, { reason: 'not_needed' }), ending: 'notNeeded' },
+    { name: 'its agent closed it after the withdrawal', prepare: () => askWithdrawn([database]), end: (record) => world.questions.closeQuestionByAgent(topic, { messageId: record.messageId ?? 0, reason: 'answered' }), ending: 'answeredInWords' },
+    { name: 'the conversation ended', prepare: () => ask([database]), end: () => world.questions.closeOpenQuestions(topic), ending: 'unanswered' },
+    { name: 'it was asked again after the withdrawal', prepare: () => askWithdrawn([database]), end: () => ask([database]), ending: 'askedAgain' },
+    {
+      name: 'a sixth question closed it',
+      prepare: () => ask([database]),
+      end: async () => { for (const name of ['a', 'b', 'c', 'd', 'e']) await ask([{ ...region, question: name }]); },
+      ending: 'unanswered',
+    },
+  ];
+  const troubles: Array<{ name: string; outcome: QuestionMessageEdit; isUnpinFailing: boolean }> = [
+    { name: 'the edit was refused for now', outcome: 'failedForNow', isUnpinFailing: false },
+    { name: 'the edit was never answered', outcome: 'unknown', isUnpinFailing: false },
+    { name: 'the pin did not come off', outcome: 'edited', isUnpinFailing: true },
+  ];
+  for (const { name, prepare, end, ending } of ends) {
+    for (const trouble of troubles) {
+      it(`${name}, ${trouble.name}: both are made again, by the next bot too, until Telegram took them`, async () => {
+        const asked = await prepare();
+        world.editOutcome = trouble.outcome;
+        world.isUnpinFailing = trouble.isUnpinFailing;
+        await end(asked);
+        await settle();
+        world.withdrawal.stop();
+        await restart();
+        world.editOutcome = trouble.outcome;
+        world.isUnpinFailing = trouble.isUnpinFailing;
+        world.withdrawal.start();
+        await settle();
+        assert.deepEqual(world.closes.filter(({ messageId }) => messageId === asked.messageId), [{ messageId: asked.messageId, ending }], 'the next bot tries');
+
+        world.editOutcome = 'edited';
+        world.isUnpinFailing = false;
+        await world.withdrawal.sweep();
+        await tick();
+        assert.deepEqual(getEnding(asked.messageId), ending);
+        const tries = world.closes.length;
+        assert.equal(tries, 2);
+        assert.equal(world.unpins.filter((messageId) => messageId === asked.messageId).length, 2);
+        await tick();
+        assert.equal(world.closes.length, tries, 'it says so now: not again');
+      });
+    }
+  }
+
+  it('the conversation ended before the message of a withdrawal was closed: it is closed all the same', async () => {
+    world.editOutcome = 'failedForNow';
+    const asked = await askWithdrawn([database]);
+    await world.questions.closeOpenQuestions(topic);
+    world.editOutcome = 'edited';
+    world.closes.length = 0;
+    await tick();
+    assert.deepEqual(world.closes, [{ messageId: asked.messageId, ending: { withdrawnAfterHours: 24 } }]);
+  });
+
+  it('a late answer came before that: the message says the answer, never the withdrawal', async () => {
+    world.editOutcome = 'failedForNow';
+    const asked = await askWithdrawn([database]);
+    await reply(asked.messageId ?? 0, '1');
+    world.editOutcome = 'edited';
+    world.closes.length = 0;
+    await tick();
+    assert.deepEqual(world.closes, [{ messageId: asked.messageId, ending: { answer: 'Postgres' } }]);
+  });
+
+  it('a bot that stopped between the next question of a call and the close of the answered one: the end of the call closes both, each with its own words', async () => {
+    const asked = await ask([database, region]);
+    const next: OpenQuestionRecord = { ...asked, messageId: 777, answers: [['Postgres'], null], answeredStep: { before: asked, answer: ['Postgres'] } };
+    await store.updateQuestions(topic, { open: [next] });
+    await pass(24 * hourMs);
+    assert.deepEqual(world.closes, [{ messageId: asked.messageId, ending: { answer: 'Postgres' } }, { messageId: 777, ending: { withdrawnAfterHours: 24 } }]);
+
+    world.closes.length = 0;
+    await store.updateQuestions(topic, { open: [next], withdrawn: [] });
+    await reply(777, '1');
+    assert.deepEqual(world.closes, [{ messageId: asked.messageId, ending: { answer: 'Postgres' } }, { messageId: 777, ending: { answer: 'eu' } }]);
+  });
+
+  it('an answer whose edit was never answered counts as shown, one Telegram refused does not: only then is a cut label repeated in the topic', async () => {
+    for (const [outcome, isShown] of [['unknown', true], ['failedForNow', false]] as const) {
+      const asked = await ask([database]);
+      world.editOutcome = outcome;
+      const given = await world.questions.giveOpenAnswer(topic, { target: { recordId: asked.id, questionIndex: 0, messageId: null }, answer: ['Postgres'], isTapped: true });
+      assert.deepEqual(given, { outcome: 'answered', isAnswerShown: isShown }, outcome);
+    }
+  });
+
+  it('a topic keeps a bounded number of them, the newest', async () => {
+    world.editOutcome = 'failedForNow';
+    const messageIds: (number | null)[] = [];
+    for (let index = 0; index < maxUnclosedQuestionMessages + 2; index += 1) {
+      const asked = await ask([{ ...region, question: `q${index}` }]);
+      messageIds.push(asked.messageId);
+      await world.questions.closeQuestionByAgent(topic, { reason: 'not_needed' });
+    }
+    world.closes.length = 0;
+    await tick();
+    assert.deepEqual(world.closes.map(({ messageId }) => messageId), messageIds.slice(2));
+  });
+});
+
+describe('a button that names its question by its data', () => {
+  it('of an open and of a withdrawn question, whose message the bot never learnt; not of one that is over, of another topic or of another kind', async () => {
+    const asked = await ask([database]);
+    const { messageId: _unlearnt, ...unconfirmed } = asked;
+    await store.updateQuestions(topic, { open: [{ ...unconfirmed, messageId: null, isPostUnconfirmed: true }] });
+    const { checkIsQuestionButton } = world.questions;
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0`), true);
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0_1`), true);
+    assert.equal(checkIsQuestionButton(otherTopic, `qs_${asked.id}_0`), false);
+    for (const data of [`qs_${asked.id}x_0`, `qs_${asked.id}`, `mdl_${asked.id}_0`]) assert.equal(checkIsQuestionButton(topic, data), false, data);
+    await pass(24 * hourMs);
+    assert.equal(getWithdrawn().length, 1);
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0`), true);
+    await world.questions.closeOpenQuestions(topic);
+    assert.equal(checkIsQuestionButton(topic, `qs_${asked.id}_0`), false);
+  });
+});
+
 describe('a sweep that must not count', () => {
+  it('one by a clock that was set back since: the time runs on, by the right clock', async () => {
+    const host: CallApiHost = { callApi: async () => [] };
+    world.withdrawal.stop();
+    await restart();
+    world.updates = installFirstUpdateBatchNote(host);
+    /** A look a minute later, with a poll sent and answered ahead of it. */
+    const pollAndTick = async (): Promise<void> => {
+      await host.callApi('getUpdates', {});
+      await tick();
+    };
+    // The clock stands two days ahead when the bot starts, and is set right half a minute later.
+    mock.timers.setTime(startAt + 48 * hourMs);
+    world.withdrawal.start();
+    await pollAndTick();
+    mock.timers.setTime(startAt + sweepMs / 2);
+    await ask([database]);
+    world.hours = 1;
+    for (let minute = 0; minute < 63; minute += 1) await pollAndTick();
+    assert.equal(getOpen().length, 0);
+  });
+
   it('one that comes while the last is still at work: one topic a look, whatever its pace', async () => {
     await ask([database]);
     await ask([region], otherTopic);
@@ -967,7 +1120,8 @@ describe('a bot that stopped halfway', () => {
     const asked = await ask([database]);
     await store.updateQuestions(topic, {
       open: [],
-      withdrawn: [{ ...asked, withdrawnAt: asked.askedAt + 24 * hourMs, isAgentTold: false, isMessageDue: true }],
+      withdrawn: [{ ...asked, withdrawnAt: asked.askedAt + 24 * hourMs, isAgentTold: false }],
+      unclosed: [{ messageId: asked.messageId ?? 0, question: database, ending: { withdrawnAfterHours: 24 } }],
     });
     world.withdrawal.stop();
     await restart();

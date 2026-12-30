@@ -23,11 +23,11 @@ No clock, no state, no I/O: the caller hands in the report, the record, the sett
   - both due → the reminder alone.
 - **`buildLimitNoteFingerprint`**: the recommended account; per account the `/limits` list offers its weekly use in 10-point
   steps, usable now, five-hour window past the 90 % launch ceiling; the ChatGPT weekly use in 10-point steps. A stale figure is
-  its own state (`?`).
+  its own state (`?`), a ChatGPT login refused for its limit another (`x`).
 - **`buildLimitNoteText`**: from the report `claude_profiles` answers with (`buildClaudeProfilesCreditReport`) — the same pick,
   and the accounts after it are the report's `launchOrder` — the one list `getClaudeLaunchOrder` builds and the pick is the head
   of; never a second ranking. The pick's reason is `describeClaudeLaunchOutcome`'s wording. A stale figure reads
-  «usage unknown», a window whose reset has passed 0 % with no countdown, an API account its credit estimate.
+  «usage unknown», a ChatGPT login refused for its limit «at its limit» until its reset, a window whose reset has passed 0 % with no countdown, an API account its credit estimate.
 - The three windows (quiet, summary floor, orchestration) travel as `LimitNoteWindows`, so a flow can shorten them.
 
 ## The setting and what is kept

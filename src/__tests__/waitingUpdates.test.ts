@@ -1,7 +1,7 @@
 /**
  * @description What a COLD start reads before the launch drops every waiting update (`connectors/telegram/waitingUpdates.ts`): the read
- * never holds a poll open, goes on by `offset` while a page is full, stops at the page cap, and — when a call fails — hands back what it
- * has and reports the failure instead of throwing. Of what it read the bot keeps the topic renames that carry a new name and the answers to
+ * never holds a poll open, goes on by `offset` until nothing waits — which confirms all it read —, stops at the page cap, and — when a call
+ * fails — hands back what it has and reports the failure instead of throwing; only a read that got to the end lets the launch keep the rest. Of what it read the bot keeps the topic renames that carry a new name and the answers to
  * the agent's questions (a reply or a tap); of the rest, whose topic a person wrote or tapped in.
  */
 
@@ -56,33 +56,36 @@ describe('readWaitingUpdates', () => {
     assert.deepEqual(requests, [{ limit: waitingUpdatesPageSize, timeout: 0, allowed_updates: allowedUpdates }]);
   });
 
-  it('reads the next page past the last update while a page is full, and stops at the first that is not', async () => {
+  it('reads the next page past the last update until nothing waits: the last call confirms the page before it', async () => {
     const fullPage = Array.from({ length: waitingUpdatesPageSize }, (_, index) => textUpdate(index + 1));
     const requests: WaitingUpdatesRequest[] = [];
     const pages: Update[][] = [fullPage, [...fullPage.map((update) => ({ ...update, update_id: update.update_id + waitingUpdatesPageSize })).slice(0, 5), renameUpdate(9_999, 11, 'Late')]];
-    const updates = await readWaitingUpdates(async (request) => { requests.push(request); return pages[requests.length - 1] ?? []; }, () => undefined, allowedUpdates);
-    assert.deepEqual(requests.map((request) => request.offset), [undefined, waitingUpdatesPageSize + 1], 'the second page starts after the first one\'s last update');
+    const { updates, isComplete } = await readWaitingUpdates(async (request) => { requests.push(request); return pages[requests.length - 1] ?? []; }, () => undefined, allowedUpdates);
+    assert.deepEqual(requests.map((request) => request.offset), [undefined, waitingUpdatesPageSize + 1, 10_000], 'each call starts after the last update of the one before');
+    assert.equal(isComplete, true);
     assert.deepEqual(updates.map((update) => update.update_id), pages.flat().map((update) => update.update_id));
   });
 
   it('stops at the page cap even when every page is full', async () => {
     let calls = 0;
-    await readWaitingUpdates(async () => {
+    const { isComplete } = await readWaitingUpdates(async () => {
       calls += 1;
       return Array.from({ length: waitingUpdatesPageSize }, (_, index) => textUpdate(calls * 1000 + index));
     }, () => undefined, allowedUpdates);
     assert.equal(calls, waitingUpdatesMaxPages);
+    assert.equal(isComplete, false);
   });
 
   it('hands back what it read and reports the failure when a call fails', async () => {
     const errors: unknown[] = [];
     let calls = 0;
-    const updates = await readWaitingUpdates(async () => {
+    const { updates, isComplete } = await readWaitingUpdates(async () => {
       calls += 1;
       if (calls === 2) throw new Error('Conflict: terminated by other getUpdates request');
       return Array.from({ length: waitingUpdatesPageSize - 1 }, (_, index) => textUpdate(index + 1)).concat([renameUpdate(500, 11, 'Before the failure')]);
     }, (error) => errors.push(error), allowedUpdates);
     assert.deepEqual([updates.length, updates.at(-1)?.update_id], [waitingUpdatesPageSize, 500]);
+    assert.equal(isComplete, false);
     assert.equal(errors.length, 1);
     assert.match(String(errors[0]), /Conflict/);
   });
@@ -98,13 +101,14 @@ describe('sortWaitingUpdates', () => {
   const sort = (updates: Update[]) => sortWaitingUpdates(updates, {
     getKey: topicOfUpdate,
     checkIsQuestionMessage: (key, messageId) => getTelegramThreadId(key) === 11 && messageId === questionMessageId,
+    checkIsQuestionButton: (key, data) => getTelegramThreadId(key) === 11 && data === 'qs_unconfirmed_0',
   });
   const inTopic = { chat, from: operator, date: 7, message_thread_id: 11, is_topic_message: true as const };
   const question = { ...inTopic, message_id: questionMessageId, text: 'Which database?' };
   const replyUpdate = (updateId: number, fields: object, replied: object = question): Update =>
     ({ update_id: updateId, message: { ...inTopic, message_id: updateId, reply_to_message: replied, ...fields } }) as Update;
-  const tapUpdate = (updateId: number, messageId: number): Update =>
-    ({ update_id: updateId, callback_query: { id: 'c', from: operator, chat_instance: 'i', data: 'qs_1_0', message: { ...inTopic, message_id: messageId, text: 'x' } } }) as Update;
+  const tapUpdate = (updateId: number, messageId: number, data = 'qs_1_0'): Update =>
+    ({ update_id: updateId, callback_query: { id: 'c', from: operator, chat_instance: 'i', data, message: { ...inTopic, message_id: messageId, text: 'x' } } }) as Update;
   const ids = (updates: readonly Update[]): number[] => updates.map((update) => update.update_id);
 
   it('the renames of every topic, in order', () => {
@@ -115,6 +119,10 @@ describe('sortWaitingUpdates', () => {
   it('an answer: a text or a voice note that replies to a question\'s message, a tap on one', () => {
     const voice = { voice: { file_id: 'f', file_unique_id: 'u', duration: 1 } };
     assert.deepEqual(ids(sort([replyUpdate(1, { text: '2' }), replyUpdate(2, voice), tapUpdate(3, questionMessageId)]).answers), [1, 2, 3]);
+  });
+
+  it('an answer: a tap on a question\'s button, whatever message it is on — the bot never learnt it when the post was not confirmed', () => {
+    assert.deepEqual(ids(sort([tapUpdate(1, 950, 'qs_unconfirmed_0')]).answers), [1]);
   });
 
   it('no answer: a command, a picture, a forward, a reply to another message, a tap on one, the same id in another topic, a plain text', () => {

@@ -77,7 +77,7 @@ export const zhDict: Record<string, string> = {
     '/stt — 语音识别设置\n' +
     '/update — 机器人更新：自动、仅通知、关闭\n' +
     '/bot\\_skills — 机器人提供给智能体的技能：开启 / 关闭\n' +
-    '/question\\_wait — 智能体等待其提问的回答多久后继续工作：所有话题的默认值\n' +
+    '/question\\_wait — 智能体无人回答的问题多久后撤回：所有话题的默认值\n' +
     '/limits\\_reminders — 启动 worker 的智能体多久被告知一次账号用量上限的情况：所有话题的默认值\n' +
     '/workers — 智能体启动的 worker 的模型和推理强度，按角色：适用于整个机器人\n' +
     '/task\\_agents — 可同时工作的跟踪器任务智能体数量\n' +
@@ -104,7 +104,7 @@ export const zhDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — 压缩时的智能体自我复盘（开关）\n' +
     '/bot\\_skills — 机器人提供给智能体的技能（本话题开启 / 关闭）\n' +
-    '/question\\_wait — 智能体等待你回答其提问多久后继续工作\n' +
+    '/question\\_wait — 智能体无人回答的问题多久后撤回\n' +
     '/topic\\_status — 主题名称末尾的标记（提问、工作中、已完成、休眠）\n' +
     '/todo — 智能体发布的任务列表及其所在项目\n' +
     '/limits — 各账号和提供方的用量；点按其中一个即可切换此话题\n' +
@@ -246,6 +246,7 @@ export const zhDict: Record<string, string> = {
   'status.agentSleeping': '💤 {agent} · 休眠中，下一条消息时恢复',
   'status.agentStopped': '⚪ {agent} · 已停止',
   'status.noAgent': '⚪ 无代理 — 启动 /claude 或 /opencode',
+  'pinnedStatus.idleState': '⚪ 空闲',
   'status.modelLine': '模型：{model} · 推理强度：{effort}',
   'status.modelOnlyLine': '模型：{model}',
   'status.effortOnlyLine': '推理强度：{effort}',
@@ -479,19 +480,27 @@ export const zhDict: Record<string, string> = {
   'lostWork.reason.holdExpired': '{hours} 小时没有回合，已被停止',
   'lostWork.reason.switched': '被移到了另一个后端',
   'lostWork.work.tasks': '后台任务 {list}',
+  'lostWork.work.task': '后台任务 {name}',
   'lostWork.work.jobs': '计划任务：{count}',
   'lostWork.work.unreadResult': '一个已结束任务的未读结果',
   'lostWork.work.turn': '它正在进行的回合',
   'agent.stopped': '{label} 已停止',
   'agent.stoppedByChangeNote': '代理现在已停止。你的下一条消息会以之前的设置重新启动它。',
+  'agent.claudeNotStartedReason': 'Claude 未能启动',
+  'agent.claudeNotStartedSaidReason': 'Claude 未能启动，并提示：{words}',
   'agent.sleeping_released': '休眠会话已释放。/claude 或 /opencode 可开始新的会话。',
   'agent.resume_failed_fresh': '⚠️ 无法恢复之前的对话——已启动新的会话。',
   'agent.exit_signal_sent': '已发送两次 Ctrl+C — {label} 正在退出',
+  'agent.ctrlCSentText': '已发送 Ctrl+C',
+  'agent.noOutputText': '没有可显示的内容：代理未运行，或尚未输出任何内容。',
+  'agent.errorText': '错误：{error}',
   'agent.already_active': '{label} 已在此运行。发送消息或 /quit。',
   'agent.starting': '正在 {subdir} 中启动 {label}…',
   'agent.queued_starting': '⏳ {label} 仍在启动中 — 你的消息已排队，就绪后发送。',
   'agent.queued_prompt_dropped': '⚠️ 你在 {label} 启动期间发送的一条消息没有送达。请重新发送。',
   'agent.queued_prompt_dropped_by_command': '⚠️ 你发送的一条消息没有送达代理：在代理读取之前，它已被停止，或会话已结束或切换。如仍需要，请重新发送。',
+  'agent.message_cut_off_by_switch': '⚠️ 切换中断了你的上一条消息：它还没有得到任何回应。如果重新发送，它会发给当前打开的一方。',
+  'agent.not_delivered_topic_changed': '⚠️ 未送达：你发送之后，此话题在代理和终端之间切换了。你现在发送的内容会发给当前打开的一方。',
   'agent.question_hint': 'ℹ️ 回复选项编号（如 1）或 y/n。还有：/up /down 移动，/enter 确认，/c 取消。',
   'agent.start_failed': '启动 {label} 失败：{error}',
   'agent.no_response': '⚠️ 智能体已接收你的请求但一直没有开始回复——会话可能已卡住。请重新发送，或用 /new 开启新会话。',
@@ -515,6 +524,8 @@ export const zhDict: Record<string, string> = {
   'login.waiting_code': '⏳ 正在等待登录代码——请把登录链接中的代码作为下一条消息粘贴过来。',
   'login.cancelled': '✖ 登录已取消。消息重新发送给代理。',
   'login.replaced': '✖ 此处等待中的登录已取消：新的登录已开始。',
+  'login.endedByQuestion': '✖ 在此等待的登录已取消：机器人一次只等待一条输入的回答。',
+  'typedText.replaced': '✖ 在此等待的问题已取消：机器人一次只等待一条输入的回答。',
   'agent.workingIndicator': '{glyph} 工作中…',
   'terminal.ready': '🖥 终端已就绪，在 {subdir}{argsSuffix}\n你发送的每条文字都会作为命令执行，你自己的语音消息和文件说明也一样。/c — Ctrl+C，/up /down — 历史，/tab — 补全，/quit — 关闭。',
   'terminal.forwardedNotRun': '↩️ 转发的内容没有执行：它可能是别人的。要执行，请以文字形式发送。',
@@ -719,7 +730,7 @@ export const zhDict: Record<string, string> = {
   'model.general.keepNote': '有自己模型的话题保持不变。',
   'model.general.setConfirmation': '✅ 所有话题的 Claude 模型：{model}\n有自己模型的话题保持不变。从每个话题下次启动或唤醒时生效——正在运行的会话不会重启。',
   'model.general.runsNow': 'General 中的代理已经在使用它。',
-  'model.general.notRestartedNotice': '⚠️ General 中的代理未能重新启动：{error}\n在那里发送的下一条消息会以此模型启动它。',
+  'model.general.notRestartedNotice': '⚠️ General 中的代理已停止：{error}\n在那里发送的下一条消息会以此模型启动它。',
   'model.general.notSet': '✅ 所有话题的 {program}：未设置。新对话使用它自己的默认值，已开始的对话保持原样。',
   'model.general.claudeDecidesSet': '✅ 所有话题的 Claude：由 Claude 自行选择模型。新对话使用它选择的模型，已开始的对话保持原来的模型。',
   'model.general.openCodeInLimits': '所有话题的 OpenCode 在 /limits 中选择。',
@@ -978,7 +989,7 @@ export const zhDict: Record<string, string> = {
   'connect.oauth_loopback': '🔑 随后浏览器会打开一个无法加载的 localhost 页面——这是正常的。请复制该页面的地址，并在几分钟内发到这里（或只发它的 code 值）。我会把它从聊天中删除并完成登录。',
   'connect.oauth_invalid_reply': '❌ 这看起来既不像回调 URL，也不像授权码。授权后，请从浏览器粘贴 localhost 回调 URL（或 «code» 值）。',
   'connect.oauth_otherCallbackAddress': '❌ 这个链接来自另一次登录：它指向另一个本地地址。请粘贴本次登录后浏览器打开的 localhost 地址（或只粘贴 «code» 的值）。',
-  'connect.oauth_callback_no_flow': '⚠️ 这看起来像是一个 OAuth 回调 URL，但这里当前没有正在进行的登录——我已将其删除。请运行 /connect 重新开始。',
+  'connect.oauth_callback_no_flow': '⚠️ 这看起来像登录链接，但这里没有正在等待它的登录，所以我删除了你的消息。要重新登录，请打开 /accounts。',
   'connect.oauth_success': '✅ OpenCode 账号 «{name}» 已登录：{provider}。',
   'connect.oauth_failed': '❌ {account} 未能登录：{reason}。请通过 /accounts 重新登录。',
   'connect.oauth_failedNewAccount': '❌ {account} 未能登录：{reason}。新账户没有保留 — 请在 /accounts 中用 ➕ 重新添加。',
@@ -1131,6 +1142,7 @@ export const zhDict: Record<string, string> = {
   'stt.saveFailed': '❌ 无法写入设置文件 {path}——请查看机器人日志。',
   'stt.stale': '设置已更改——已刷新。',
   'voice.failed': '语音转录失败。',
+  'voice.processingFailedText': '⚠️ 处理你的语音消息时出了问题。如果代理没有回复，请重新发送。',
   'voice.retrying': '⚠️ 语音转录失败（{error}）。{seconds} 秒后重试…',
   'voice.transcribing': '🎙 正在转录语音…',
   'voice.transcribed': '🎤 {text}',
@@ -1601,6 +1613,7 @@ export const zhDict: Record<string, string> = {
   'account.askNameApi': '➕ 新 API 账号的名称（从 Claude Console 组织的 API 额度计费）——任意内容，最多 {max} 个字符（例如 Console）。作为下一条消息发送，或运行 /accounts add <名称> api。',
   'account.createdApi': '✅ API 账号 {name} 已创建（费用记在 Claude Console 组织的 API 额度上）。正在开始登录…',
   'account.login_url_api': '🔐 为 API 账号 {name} 登录 Claude Console。打开此链接，登录要使用其 API 额度的 Console 组织（Claude Code 会在那里创建一个 API 密钥，只给这个账号使用），然后把代码粘贴回这里。也可以直接粘贴一个现有的 API 密钥（sk-ant-api…）— 消息会立即删除:\n{url}',
+  'account.login_url_apiMain': '🔐 为 API 账号 {name} 登录 Claude Console。打开此链接，登录要使用其 API 额度的 Console 组织（Claude Code 会在那里创建一个 API 密钥，只给这个账号使用），然后把代码粘贴回这里:\n{url}',
   'account.login_success_api': '✅ API 账号 {name} 已登录：{email} — Claude Console 组织 {org}。每个请求都从该组织的 API 额度中扣费。',
   'account.apiKeyNotApiAccount': '🔐 这看起来像 Anthropic 密钥，所以消息已删除。此登录用于 Claude 订阅 — 要使用 API 密钥，请添加 API 账号：/accounts add <name> api。',
   'account.apiKeyInvalidShape': '🔐 已删除：这不是 Claude API 密钥（API 密钥以 sk-ant-api… 开头）。请粘贴登录页面上的代码，或一个 API 密钥。',
@@ -1677,6 +1690,10 @@ export const zhDict: Record<string, string> = {
   'fallback.switchedSignedOut': '🔁 账号 {from} 未登录或登录被拒绝 — 此话题已切换到 {to} 并继续。{tail}',
   'fallback.switchedSignedOutDeferred': '🔁 账号 {from} 未登录或登录被拒绝 — 此话题将在当前回答结束后切换到 {to}。',
   'fallback.switchFailed': '⚠️ 切换到 {to} 失败：{error}。重置等待保持生效。',
+  'fallback.pickFailed': '⚠️ 切换到 {to} 失败：{error}。',
+  'fallback.pickFailedTryingOwn': '改为尝试 {to}。',
+  'fallback.pickFailedNothingFree': '目前没有其他账号或模型可以接手工作。',
+  'fallback.pickFailedOnlyPaid': '其余账号中目前只有 {paid} 可以接手工作，但它按请求付费，机器人不会自行切换到这样的账号。你可以手动切换：/limits',
   'handover.note': '对话上下文将以压缩形式移交。',
   'handover.continueButton': '✅ 继续',
   'handover.cancelButton': '✖️ 取消',

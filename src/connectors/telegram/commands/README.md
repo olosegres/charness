@@ -241,7 +241,9 @@ General edits recheck only conversations inheriting the changed setting, so a ti
 Execution always goes through
 `runThreadCompaction`: only it marks the topic as compacting, so the summary a compaction produces is never
 counted as a turn (a manual compaction used to push the idle stamp back and be compacted again one window
-later). One compaction per topic, from its start line on: a second `/compact` gets one line (`compact.still_running`), and only the
+later). The start line (`compact.started`) goes out as the compaction starts, never ahead of a refusal: the agent's text lands first (`landStreamedOutput`),
+the backend is asked whether it can compact now (`AgentAdapter.getCompactionRefusal`), and nothing is waited for between that and the compaction,
+not even the line's own send. One compaction per topic, from the landing on: a second `/compact` gets one line (`compact.still_running`), and only the
 one that runs drops the mark; the agent's armed one is dropped silently, its wish is being met. One that fails after the person's own `/esc` or `/c`
 (`noteCompactionStoppedByPerson`) reads as stopped (`compact.stopped`), not as failed; a backend that knows which it was
 (`tellsStoppedCompaction`, OpenCode 2) says so itself. A conversation that ENDS while its compaction runs (`clearThreadCompaction`, which every end of a conversation
@@ -390,6 +392,10 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it. Esc in the moment before the agent was told to go on denies a
   Claude agent's call with words that say so (`questionInterruptedText`): nobody answered, and nobody declined. The end of a conversation also
   forgets its withdrawn questions.
+- **The message of a question that is over** loses its buttons and its pin, however the question ended (`endMessages`: answered, closed, withdrawn, asked again, a sixth
+  one, the end of the conversation, the answered question of a call). It is saved as still to be closed (`unclosedQuestionMessages`, the newest 20 of a topic) in the
+  save that ends the question, and leaves that list once Telegram took both or gave a final answer (the message is gone). One it refused for now or never answered is
+  tried again at the start and by every sweep of `questionWithdrawal.ts`, also after `/new`.
 
 ## `questionWithdrawal.ts`
 
@@ -406,7 +412,7 @@ off for hours and the owner replied to the question or tapped it meanwhile: the 
 - **What people wrote comes first.** A look that comes more than five periods after the last one (a boot, a suspended server), or while Telegram was not heard for three
   minutes, withdraws nothing, nor does any after it until a `getUpdates` SENT since then was answered and what it brought is handled (`firstUpdateBatchNote.ts`
   `checkHasHeardSince`, `checkIsHearing`): the poll that was open before a sleep may hang for minutes and says nothing.
-- **A start after more than a minute drops the waiting updates**: the answers among them are taken first (`waitingUpdates.ts`). The rest is noted, `questionWordsMissedTill` for all and
+- **A start after more than a minute leaves out what waited**, all but the answers (`waitingUpdates.ts`). The rest is noted, `questionWordsMissedTill` for all and
   `questionPersonWordsMissedAt` for a topic with questions where somebody the bot listens to wrote or tapped, and the note then says that instead of «nobody». A standstill
   of over 24 hours counts too: Telegram keeps updates no longer.
 - **The time counts** from `countedFrom` — the notification of the question, a later question of a call from its own; an answer no session took starts it
@@ -415,7 +421,7 @@ off for hours and the owner replied to the question or tapped it meanwhile: the 
   whether a person wrote or tapped in the topic since it was asked (`questionPersonWroteAt`, noted by `noteAcceptedUpdate` in `bot.ts` behind both gates, by the time the
   message was sent, a tap by the time it came, only while the topic has questions). Of a question older than `questionWithdrawSince` silence is not claimed.
 - **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` in ONE save (`updateQuestions`) → the message is edited
-  and unpinned (`isMessageDue` until Telegram took both, or said that the message is gone: every sweep tries again) → the note, which waits for neither. The message and the note
+  and unpinned → the note, which waits for neither. The message and the note
   name the time that passed (`getWithdrawnWaitHours`), not the setting. A question whose answer is on its way is left,
   and so is the whole conversation while its agent is being told to go on after another question. An agent that was never told of a question which is withdrawn by
   then reads that (`QuestionOver` `withdrawn`), and the question is not asked anew.
@@ -508,8 +514,23 @@ decided here, so words meant for the agent are never swallowed without a word:
 | A restart of the bot | The step is gone; Cancel still redraws the screen |
 
 The text handler reads it before it cancels a pending retry (words for the bot must not end a wait for a usage limit) and before any route that
-answers with a number. A topic waits for one typed text: arming this step ends the others, and one armed later ends this.
+answers with a number. Arming this step ends every other wait for a typed text, and one armed later ends this (`typedTextWaits.ts`, below).
 A command of the read-only lane (`/limits`, `/status`, `/whoami`, `/help` alone) leaves it, as it leaves every step.
+
+## `typedTextWaits.ts`
+
+**A topic waits for ONE typed text at a time.** The text handler asks the features that take a plain message in a fixed order, so with two of
+them waiting a text goes to the one it asks first, not to the one the person answers. Whoever asks last is therefore the only one who waits: a
+new question ends the older one and the topic says so (`typedText.replaced`; a sign-in says `login.endedByQuestion` itself, for a new account
+with «not kept»).
+
+`bot.ts` lists every such feature once (`createTypedTextWaits`): the sign-ins and an awaited API key, the account name, `/topic`'s names, the
+`/stt` address or key, the reminder's text, `/bind`'s new folder, the `/runners` address, the typed step above. A module calls
+`endOtherTextWaits` of `BotCore` right before it asks; when it asks its own question again, it drops its own wait first, so nothing is said to
+be replaced. **A new feature that takes a plain message goes on this list and makes this call.** A device-code sign-in waits for the browser,
+not for a text, and stays. A numbered list (`/model`, `/sessions`) is no question for a text and is not on the list.
+
+A command ends the older question without a word (`exitPendingInputModes`); `/esc` says what it cancelled.
 
 ## `taskAgents.ts`
 
@@ -627,7 +648,8 @@ featured providers and every page of «More providers…» as `acct_addp_<i>` / 
 `acct_renmenu`, `acct_login_menu`, `acct_rm_menu`) are registered FIRST under one pattern (`accountRetiredCallbackRe`) and answer «out of date» with a
 re-render. The question before a Claude account's removal also names the OpenCode accounts that run on it
 (`openCodeV2/README.md`), and the removal takes them off it (`takeOpenCodeAccountsOff`; ➕ does so for its new id). **Names** (`utils/claudeProfileLabels.ts`): every text and button names an account by its DISPLAY NAME (`formatLabel`:
-the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`); a name is unique
+the record's `label`, `default`'s localised «Main», else the id — a button cuts it to `claudeProfileButtonLabelMaxLength` with `…`, and an OpenCode
+account's button drops the provider first when a phone has no room for both, `utils/phoneButtonWidth.ts`); a name is unique
 across Claude and OpenCode accounts (`readAllNameEntries`: an OpenCode account answers as `getOpenCodeAccountKey`, never a Claude id). The Claude id
 (`<name>` above) stays the record's key and the button data. «➕» captures a display name (free text, `checkClaudeProfileLabel`: ≤ 40 characters,
 no other account's name or id, case ignored) and derives the id (`pickNewProfileId` → `deriveClaudeProfileId`; a number on a clash with an id,
@@ -917,12 +939,11 @@ its buttons re-targeted (`BindPickerCallbacks`) at the wizard; its folders are i
 created meanwhile cannot shift them. The next plain message of the origin topic is the answer to a name question (the topic's, or the
 new folder's) while the wizard holds the capture: the text handler asks `checkIsAwaitingTopicInput` / `submitTopicInput`; any
 command but `/esc` — and but a bare read-only-lane one (`checkIsReadOnlyLaneCommand`), which ends no input step — ends that capture
-silently (`cancelTopicInput`, called from `exitPendingInputModes`, `armFolderCreation` and the
+silently (`cancelTopicInput`, called from `exitPendingInputModes`, `typedTextWaits.ts` and the
 text handler's slash branch) and leaves a question that waits for a tap alone. The way out of a wizard at ANY step is the «✖️ Cancel»
 row (the picker's last row, the folder question's third) and `/esc`: `cancelTopicWizard` ends the topic's newest wizard that is not yet
 creating its topic, consumes its message into the notice and returns `false` when there is none — then `/esc` is the interrupt of the
-agent. Arming the picker's «create new folder» ends `/bind`'s own armed folder-name question (`disarmFolderCreation` port): the two
-would race for the next message. The folder work is the bot's: `createWorkFolder` (the validation and `mkdir` `/bind`'s «create new folder»
+agent. Asking for a name ends whatever else waits for a typed text (`typedTextWaits.ts`), `/bind`'s own folder-name question too. The folder work is the bot's: `createWorkFolder` (the validation and `mkdir` `/bind`'s «create new folder»
 does) and `bindNewTopic` (`applyBinding` with the topic's name, then the usual binding welcome — no agent starts, and no collision
 warning for a folder the person chose on purpose) come through ports. `createForumTopic` is the Bot API call; its refusal for want of
 `can_manage_topics` shows the existing `error.tg.perm.manage_topics` hint. The link is `t.me/c/<chat id without -100>/<topic id>` (a

@@ -49,7 +49,7 @@ test('a new question of the agent, a tool server\'s request and a pinned termina
 });
 
 test('arming the step ends every other typed step, and it gives way to any of them armed later', () => {
-  assert.match(botSource, /exitOtherInputSteps: async \(key\) => \{\s*cancelProfileNameCapture\(key\);\s*cancelRunnersAddressWait\(key\);\s*await exitPendingInputModes\(key, ''\);\s*\},\s*checkIsOtherInputAwaited,/);
+  assert.match(botSource, /exitOtherInputSteps: async \(key\) => typedTextWaits\.endWaits\(key, 'setting'\),\s*checkIsOtherInputAwaited,/);
   const body = getFunctionBody('checkIsOtherInputAwaited');
   for (const step of [
     'checkIsAuthLoginAwaitingCode(key)', 'checkIsOpenCodeOAuthAwaitingReply(key)', 'checkIsAwaitingProfileName(key)', 'checkIsAwaitingTopicInput(key)',

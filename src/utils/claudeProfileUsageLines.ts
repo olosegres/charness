@@ -34,6 +34,8 @@ export interface ClaudeProfileUsageSource {
   creditRenewedAt?: string;
   /** The refusal the operator acted on: the account is usable again, the renewal still awaited. */
   creditUnconfirmedSince?: string;
+  /** A window nobody could read since its reset shows «?», not 0 % ({@link formatOpenCodeAccountUsageLines}). */
+  isUnknownOnceReset?: boolean;
 }
 
 /** What the expired-credit line names when the source carries no profile name (a placeholder the operator replaces). */
@@ -64,6 +66,7 @@ export function formatClaudeProfileUsageLines(source: ClaudeProfileUsageSource |
     const weeklyBucket = getClaudeUsageBucket(usage, 'weekly_all');
     const read = (kind: ClaudeUsageBucketKind) => formatClaudeUsageBucket(getClaudeUsageBucket(usage, kind), nowMs, {
       words,
+      isUnknownOnceReset: source?.isUnknownOnceReset === true && usage.isStale === true,
       fallbackBucket: kind === 'session' ? weeklyBucket : null,
     });
     const stale = usage.isStale ? t('account.row.usageStale') : '';
@@ -77,6 +80,14 @@ export function formatClaudeProfileUsageLines(source: ClaudeProfileUsageSource |
   // The refusal can come from any account (its billing unrecorded, extra usage): the mark keeps it out of the chain.
   if (source?.creditExhaustedAt) lines.push(t('account.row.creditExhausted'));
   return lines;
+}
+
+/**
+ * @description {@link formatClaudeProfileUsageLines} of an OpenCode account: with no reading since a window's reset it shows «?». An idle
+ * Claude account reads 0 % then, since only the CLI's next run renews its sign-in; a ChatGPT account is used on other machines too.
+ */
+export function formatOpenCodeAccountUsageLines(source: ClaudeProfileUsageSource | undefined, timezone: string, nowMs: number): string[] {
+  return formatClaudeProfileUsageLines(source === undefined ? undefined : { ...source, isUnknownOnceReset: true }, timezone, nowMs);
 }
 
 /**

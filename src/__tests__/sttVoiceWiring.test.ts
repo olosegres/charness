@@ -48,7 +48,7 @@ test('the voice job ends the wait BEFORE it answers — AWAITED, so the note is 
   assert.ok(afterTranscription > job.indexOf('await transcribeVoiceFile(key, tempFile'), 'after the chain returned, text or failure');
   assert.ok(afterTranscription < job.indexOf('if (!result.ok)'), 'before the failure notice');
   assert.ok(afterTranscription < job.indexOf("t('voice.transcribed'"), 'before the 🎤 echo, not at the end of a job that may take long to deliver the prompt');
-  assert.ok(afterUnexpectedError < job.indexOf("'Error processing voice message'"), 'the generic error replaces the note');
+  assert.ok(afterUnexpectedError < job.indexOf("t('voice.processingFailedText')"), 'the generic error replaces the note');
 });
 
 test('the note is SILENT and unpaced, its delete is unpaced, and its id rides the transient-message set a restart cleans up', () => {

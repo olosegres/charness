@@ -578,7 +578,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(unbind.indexOf('await releaseConversationIds(key);') > unbind.indexOf('await ending.run('));
     assert.match(unbind, /if \(adapter\.stopSessionAndWait\) await adapter\.stopSessionAndWait\(key\);\n\s*else adapter\.stopSession\(key\);/, 'it waits for the exit (review 23 nit 4)');
     const quitAll = getBody("command('quitall'", "command(['quit', 'q']");
-    assert.match(quitAll, /await Promise\.all\(conversations\.map\(async \(\{ key: bKey \}\) => \{\n\s*cancelEndingConversationRequests\(bKey\);\n\s*const result = await conversationEndings\.hold\(bKey\)\.run\(async \(\) => \{/, '/quitall: each topic marked and queued, side by side (review 23 nit 4)');
+    assert.match(quitAll, /await Promise\.all\(conversations\.map\(async \(\{ key: bKey \}\) => \{\n(?:\s*(?!await)[^\n]*;\n)*?\s*cancelEndingConversationRequests\(bKey\);\n\s*const result = await conversationEndings\.hold\(bKey\)\.run\(async \(\) => \{/, '/quitall: each topic marked and queued, side by side (review 23 nit 4)');
     assert.match(quitAll, /const swept = await stopAndWaitAllAdaptersFor\(bKey\);/, 'each waits for its exits');
     assert.match(getBody('async function moveTopicToOtherBackend(', 'async function resumeTopicOnNewSession('), /await ending\.run\(\(\) => switchThreadAdapter\(/, 'a move across backends, under the hold its caller took ahead of the bridge');
     const start = getBody('async function handleAgentStart(', 'function handleStartCommand(');
@@ -663,9 +663,10 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(indexIn(crossBackend, 'let ending = heldEnding ?? conversationEndings.hold(key);') < indexIn(crossBackend, 'const text = await buildFallbackBridge('), 'the limit move onto the other backend: held ahead of its bridge, unless its caller held it already');
     assert.match(fallback, /\} else if \(to\.backend === 'opencode' && !checkIsFallbackMoveAcrossBackends\(key, from, to\)\) \{/, 'the ways are told apart by the one predicate the callers read too');
     const balance = getBody('async function decideAfterUsedUpBalance(', 'function retargetLimitWait(');
-    const balanceMove = balance.slice(indexIn(balance, 'if (target !== null) {'));
-    assert.ok(indexIn(balanceMove, 'const ending = checkIsFallbackMoveAcrossBackends(key, from, to) ? conversationEndings.hold(key) : undefined;') < indexIn(balanceMove, 'if (checkIsTelegramKey(key)) await replyToThread(key, notice);'), 'a used-up balance\'s move onto the other backend: held ahead of its paced notice (own pass)');
-    assert.match(balanceMove, /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, ending, move, picked \}\)/);
+    assert.match(balance, /moveInterruptedWork\(key, plan, move, \{ beforeMove: postNoticeOnce \}\)/);
+    const interrupted = getBody('async function moveInterruptedWork(', 'async function switchTopicToFallbackEntry(');
+    assert.ok(indexIn(interrupted, 'const ending = beforeMove !== undefined && checkIsFallbackMoveAcrossBackends(key, from, to) ? conversationEndings.hold(key) : undefined;') < indexIn(interrupted, 'await beforeMove?.(to);'), 'a used-up balance\'s move onto the other backend: held ahead of its paced notice (own pass)');
+    assert.match(interrupted, /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, reason, ending, move, picked, isFailedPickLeftToCaller: true \}\)/);
     // Every `await` before the branches, at any depth: only the loop that waits for a pick under way, during which nothing is held.
     const opening = "options: FallbackMoveOptions & { move: TopicMove<SharedMoveState> },\n): Promise<FallbackMoveOutcome | { pickedMeanwhile: PickedPlace }> {";
     const beforeBranches = fallback.slice(indexIn(fallback, opening) + opening.length, indexIn(fallback, "if (from?.backend === 'claude' && to.backend === 'claude') {"));
@@ -702,15 +703,15 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a person whose message an ending command dropped is told the conversation was being ended or switched, not that the agent was starting — read at the drop, while the command holds the conversation (review 24 nit 5)', () => {
     const settle = getBody('function createPersonBufferedSettle(', 'async function reportDroppedPersonPrompt(');
-    assert.match(settle, /if \(outcome !== 'dropped'\) return;\n\s*if \(arrival\?\.checkIsLost\(\) === true\) return;\n\s*arrival\?\.settle\(\);\n\s*const isDroppedForEndingCommand = conversationEndings\.checkIsEnding\(keyToString\(key\)\) \|\| checkHasTopicSwitched\(key, arrival\);\n\s*void withThreadLocale\(key, \(\) => reportDroppedPersonPrompt\(key, requestId, isDroppedForEndingCommand\)\)/, 'read in the drop\'s own tick: the report awaits before it posts, and the hold may be gone by then');
-    const report = getBody('async function reportDroppedPersonPrompt(', '/**\n * @description Deliver a LATE ANSWER');
-    assert.match(report, /isDroppedForEndingCommand\n\s*\? t\('agent\.queued_prompt_dropped_by_command'\)\n\s*: t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)/);
+    assert.match(settle, /if \(outcome !== 'dropped'\) return;\n\s*if \(arrival\?\.checkIsLost\(\) === true\) return;\n\s*arrival\?\.settle\(\);\n\s*const reason = getDropReason\(key, arrival\);\n\s*void withThreadLocale\(key, \(\) => reportDroppedPersonPrompt\(key, requestId, reason\)\)/, 'read in the drop\'s own tick: the report awaits before it posts, and the hold may be gone by then');
+    assert.match(settle, /return conversationEndings\.checkIsEnding\(keyToString\(key\)\) \? 'command' : 'start';/);
+    assert.match(settle, /return reason === 'command' \? t\('agent\.queued_prompt_dropped_by_command'\) : t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\);/);
   });
 
   it('a move\'s first prompt that reached no session tracks no continuation: nothing is reset, lifted or watched for a turn that never starts (review 19 nit 4)', () => {
     const resume = getBody('async function resumeTopicOnNewSession(', 'function getTopicBackendFamily(');
     assert.match(resume, /delivery = await deliverPromptOrBuffer\(key, firstPrompt\.text, \(outcome\) => \{\n\s*if \(outcome === 'replayed'\) \{\n\s*trackContinuation\(firstPrompt\)\.catch\(/, 'a buffered first prompt is tracked at its replay, and only then (review 20 #1)');
-    assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 4, 'a message only the first prompt carried is told lost on each way it reaches no session: no start, a dropped window, a failure on the way, no session');
+    assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 5, 'a message only the first prompt carried is told lost on each way it reaches no session: a command that ended the conversation, no start, a dropped window, a failure on the way, no session');
     assert.match(resume, /\n  try \{\n\s*const ensured = await ensureAgentSession\(key\);[^]*?await getThreadAdapter\(key\)\.setModel\?\.\([^]*?delivery = await deliverPromptOrBuffer\([^]*?\n  \} catch \(e\) \{\n[^\n]*\n\s*tellCarriedMessageLost\(\);\n\s*throw e;\n  \}/, 'also when the model\'s re-spawn throws, between the start and the delivery');
     assert.match(resume, /if \(delivery === 'noSession'\) \{\n[^]*?return false;\n\s*\}\n(?:\s*\/\/[^\n]*\n)*\s*if \(delivery !== 'buffered'\) await trackContinuation\(prompt\);\n\s*return true;\n\}/, 'one forwarded at once, or kept for OpenCode, is tracked at once; one that reached no session, never');
     assert.ok(resume.includes('requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds })'), 'the requests it carries, named as it was built (review 21 nit 3)');
@@ -731,7 +732,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const settle = getBody('function createPersonBufferedSettle(', 'async function deliverLateAnswerPrompt(');
     assert.match(settle, /if \(outcome !== 'dropped'\) return;/);
     assert.ok(settle.includes("await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');"), 'closed `cancelled`, like a prompt that found no session');
-    assert.match(settle, /await replyToThread\(key, isDroppedForEndingCommand\n\s*\? t\('agent\.queued_prompt_dropped_by_command'\)\n\s*: t\('agent\.queued_prompt_dropped', \{ label: getThreadAdapter\(key\)\.label \}\)\);/, 'the line says why (the ending command\'s own, review 24 nit 5)');
+    assert.match(settle, /await replyToThread\(key, getDropLine\(key, reason\)\);/, 'the line says why (the ending command\'s own, review 24 nit 5)');
     const adopt = getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions');
     assert.ok(adopt.includes('await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null, options.arrival), bufferedOptions);'));
     assert.equal(botSource.match(/createPersonBufferedSettle\(key, /g)?.length, 2, 'every buffer a person\'s prompt can wait in');
@@ -744,9 +745,9 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const write = getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle(');
     assert.match(write, /checkIsRefused: \(\) => checkIsPersonPromptRefused\(key, requestId\),/, 'a person\'s prompt at its write');
     assert.match(getBody('function checkIsPersonPromptRefused(', '/**\n * @description Write a person\'s prompt by the state of the session NOW'), /return conversationEndings\.checkIsRefusingMessages\(keyToString\(key\)\) \|\|/);
-    assert.match(write, /reportRefused: \(\) => reportDroppedPersonPrompt\(key, requestId, true\),/, 'its request closed, the ending command\'s line');
+    assert.match(write, /reportRefused: \(\) => reportDroppedPersonPrompt\(key, requestId, 'command'\),/, 'its request closed, the ending command\'s line');
     const adopt = getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions');
-    assert.match(adopt, /\.\.\.\(isPersonInput \? \{\n\s*checkIsRefused: \(\) => checkIsPersonPromptRefused\(key, options\.requestId \?\? null\),\n\s*reportRefused: \(\) => reportDroppedPersonPrompt\(key, options\.requestId \?\? null, true\),\n\s*\} : \{\}\),/, 'and at the adopt-replay re-route');
+    assert.match(adopt, /\.\.\.\(isPersonInput \? \{\n\s*checkIsRefused: \(\) => checkIsPersonPromptRefused\(key, options\.requestId \?\? null\),\n\s*reportRefused: \(\) => reportDroppedPersonPrompt\(key, options\.requestId \?\? null, 'command'\),\n\s*\} : \{\}\),/, 'and at the adopt-replay re-route');
     assert.match(getBody('function checkIsArrivalRoutedAtWrite(', 'async function deliverPromptDuringStartup('), /return startupPromptBuffer\.checkIsStarting\(conversationKey\) \|\| conversationEndings\.checkIsRefusingMessages\(conversationKey\) \|\| checkIsMessageKeptForOpenCode\(key\);/);
     assert.equal(botSource.match(/if \(checkIsArrivalRoutedAtWrite\(key\)\) \{\n\s*await deliverPromptDuringStartup\(/g)?.length, 4, 'an admin\'s text, a talker\'s text, a voice note\'s transcript, the text typed with a start command');
     assert.doesNotMatch(botSource, /if \(startupPromptBuffer\.checkIsStarting\([^)]*\)\) \{\n\s*await deliverPromptDuringStartup\(/, 'no arrival branch reads the window alone');
@@ -794,7 +795,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('every command that ends or replaces the conversation closes its requests and tells a person whose words the agent never read — read off the live process before the command stops or replaces it; an interrupt closes silently; each person is told once (review 25 #3, review 26 #1, #2)', () => {
     const switchAdapter = getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice');
-    assert.match(switchAdapter, /if \(prevName && !checkIsSameConversationSwitch\(prevName, newName\)\) \{\n(?:\s*\/\/[^\n]*\n)*\s*cancelEndingConversationRequests\(key, options\.endReading, \{ isKeptForNextAgent: newName !== terminalAdapterName \}\);/, 'a switch, ahead of its stop');
+    assert.match(switchAdapter, /if \(prevName && !checkIsSameConversationSwitch\(prevName, newName\)\) \{\n(?:\s*\/\/[^\n]*\n)*\s*const isMessageCutOff = [^\n]*\n\s*topicsAwaitingAnswer\.delete\([^\n]*\n\s*cancelEndingConversationRequests\(key, options\.endReading, \{ nextAdapterName: newName, isMessageCutOff \}\);/, 'a switch, ahead of its stop');
     assert.ok(switchAdapter.indexOf('cancelEndingConversationRequests(key, options.endReading, ') < switchAdapter.indexOf('prev.stopSession(key);'));
     const quit = getBody("command(['quit', 'q']", "command('c', async");
     assert.ok(quit.indexOf('cancelEndingConversationRequests(key);') >= 0 && quit.indexOf('cancelEndingConversationRequests(key);') < quit.indexOf('conversationEndings.hold(key)'), '/quit, in the handler\'s tick, ahead of its transition');
@@ -813,11 +814,11 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     // The interrupts keep the silent close: the conversation goes on.
     assert.equal(botSource.match(/^\s*cancelConversationRequest\(key\);/gm)?.length, 2, '`/c` and `/esc`');
     const onEnding = getBody('function cancelEndingConversationRequests(', '/**\n * @name SchedulerWiringDeps');
-    assert.match(onEnding, /reading: ConversationEndReading \| undefined = readEndedConversation\(key\),[^]*?\): void \{\n\s*const engine = requestWakeUpEngine;\n\s*const isKeptMessageLost = !isKeptForNextAgent && openCodeHold\.dropPersonPrompts\(key\);\n\s*if \(!engine \|\| !reading\) \{\n[^}]*\n\s*return;\n\s*\}\n\s*const keptOpen = new Set\(isKeptForNextAgent \? openCodeHold\.listKeptRequestIds\(key\) : \[\]\);\n(?:\s*\/\/[^\n]*\n)*\s*const promptsReachedOrHeld = new Set\(\[\.\.\.reading\.promptsReachedOrHeld, \.\.\.personPromptsInDelivery\.keys\(\)\]\);\n(?:\s*for \([^\n]*\n[^\n]*\n\s*\}\n)\s*void \(async \(\) => \{/, 'the live reading is taken synchronously, at the call');
-    assert.match(onEnding, /const unreadRequestIds = \(await engine\.cancelConversation\(key, promptsReachedOrHeld, keptOpen\)\)\.filter\(\(requestId\) => !personDropsBeingTold\.has\(requestId\)\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(\(unreadRequestIds\.length === 0 && !reading\.isMessageLost && !isKeptMessageLost\) \|\| !checkIsTelegramKey\(key\)\) return;/, 'the engine names them (`wakeUpEngine.test.ts`), the backend says so of a message no request stands for (`conversationEnd.test.ts`)');
+    assert.match(onEnding, /reading: ConversationEndReading \| undefined = readEndedConversation\(key\),[^]*?\): void \{\n\s*const engine = requestWakeUpEngine;\n(?:\s*const (?:isTerminalNext|isKeptForNextAgent|unreadLineKey|lineKey) = [^\n]*\n)*\s*const isKeptMessageLost = !isKeptForNextAgent && openCodeHold\.dropPersonPrompts\(key\);\n\s*if \(!engine \|\| !reading\) \{\n[^}]*\n\s*return;\n\s*\}\n\s*const keptOpen = new Set\(isKeptForNextAgent \? openCodeHold\.listKeptRequestIds\(key\) : \[\]\);\n(?:\s*\/\/[^\n]*\n)*\s*const promptsReachedOrHeld = new Set\(\[\.\.\.reading\.promptsReachedOrHeld, \.\.\.personPromptsInDelivery\.keys\(\)\]\);\n(?:\s*for \([^\n]*\n[^\n]*\n\s*\}\n)\s*void \(async \(\) => \{/, 'the live reading is taken synchronously, at the call');
+    assert.match(onEnding, /const unreadRequestIds = \(await engine\.cancelConversation\(key, promptsReachedOrHeld, keptOpen\)\)\.filter\(\(requestId\) => !personDropsBeingTold\.has\(requestId\)\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(\(unreadRequestIds\.length === 0 && !reading\.isMessageLost && !isKeptMessageLost && !isMessageCutOff\) \|\| !checkIsTelegramKey\(key\)\) return;/, 'the engine names them (`wakeUpEngine.test.ts`), the backend says so of a message no request stands for (`conversationEnd.test.ts`)');
     assert.match(getBody('function readRequestsOfEndingConversation(', 'function readEndedConversation('), /const promptsReachedOrHeld = requestWakeUpEngine\?\.readPromptsReachedOrHeld\(key\);/, 'every reading starts from the live process');
-    assert.match(onEnding, /tellMessageNotRead\(key\);/);
-    assert.match(getBody('function tellMessageNotRead(', '/**\n * @description A command that ends'), /replyToThread\(key, t\('agent\.queued_prompt_dropped_by_command'\)\)/);
+    assert.match(onEnding, /tellMessageNotRead\(key, lineKey\);/);
+    assert.match(getBody('function tellMessageNotRead(', '/**\n * @description A command that ends'), /replyToThread\(key, t\(lineKey\)\)/);
     const report = getBody('async function reportDroppedPersonPrompt(', '/**\n * @description Deliver a LATE ANSWER');
     assert.match(report, /\): Promise<void> \{\n\s*if \(requestId !== null\) personDropsBeingTold\.add\(requestId\);\n\s*try \{/, 'marked in the drop\'s own tick, before its first await');
     assert.match(report, /\} finally \{\n\s*if \(requestId !== null\) personDropsBeingTold\.delete\(requestId\);\n\s*\}/, 'until the request is closed and the line out');
@@ -889,7 +890,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
       assert.ok(readAt < body.indexOf('await buildFallbackBridge('), `${name}: read before the bridge`);
       assert.match(body, /await moveTopicToOtherBackend\([^;]*endReading(?: \}|,(?:\s*\/\/[^\n]*)*\s*openCodeAccount: [^;]*\})\);/, `${name}: handed to the move`);
     }
-    assert.match(getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice'), /cancelEndingConversationRequests\(key, options\.endReading, \{ isKeptForNextAgent: newName !== terminalAdapterName \}\);/);
+    assert.match(getBody('async function switchThreadAdapter(', '/**\n * @description The post-start "ready" notice'), /cancelEndingConversationRequests\(key, options\.endReading, \{ nextAdapterName: newName, isMessageCutOff \}\);/);
   });
 
   it('a message whose request an ending command closed while it was in delivery is refused at its write — also once the command is over — never written into the conversation that follows under the closed request (review 28 nit 4)', () => {
