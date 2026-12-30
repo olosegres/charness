@@ -81,7 +81,7 @@ function createWorkerPollers(directory: string, openai: OpenCodeUsageReader) {
   const accounts = createOpenCodeWorkerAccounts({
     getDataDir: () => directory, getDefaultEnv: () => ({ XDG_DATA_HOME: path.join(directory, 'store') }),
     getWorkerRoot: () => path.join(directory, 'workers'),
-    getStoreUsage: () => store, getStoreLabels: () => ({}), getEnv: () => ({ XDG_CACHE_HOME: directory }),
+    getStoreUsage: () => store, saveStoreUsage: (_provider, record) => { store = record; }, getStoreLabels: () => ({}), getEnv: () => ({ XDG_CACHE_HOME: directory }),
     usageStore: { getAll: () => named, save: (id, record) => { named[id] = record; }, remove: id => { delete named[id]; } },
     readers: { openai },
   });
@@ -164,6 +164,42 @@ test('a refused worker login retries V1 once and reports its identity, plan, usa
   await refresh(controller.signal);
   assert.deepEqual(calls, ['default', 'renewed']);
   assert.deepEqual(accounts.readAccounts(null).accounts.map(account => account.plan), ['plus', 'Pro']);
+});
+
+test('a refusal for the usage limit marks a ChatGPT login used up until its reset while its figures cannot be read; a fresh reading ends it', async (context) => {
+  const directory = createTempDirectory(context, 'open-code-refusal-');
+  const team = createOpenCodeProfile(directory, 'team', 'Team', 'openai');
+  const token = 'secret-signature-of-team';
+  writeAuth(path.join(directory, 'store'), { openai: { type: 'oauth', access: 'secret-signature-of-store' } });
+  writeAuth(team.dataHome, { openai: { type: 'oauth', access: token } });
+  const now = Date.now();
+  const inHours = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
+  let isReadable = false;
+  const { accounts, refresh } = createWorkerPollers(directory, async () => (isReadable
+    ? { ok: true, buckets: [{ kind: 'session', percent: 4, resetsAt: inHours(5), scopeModel: null }] }
+    : { ok: false, error: 'http 500', isAuthError: false }));
+  const readUntil = (id: string) => accounts.getAccounts().find((account) => account.id === id && account.provider === 'openai')?.limitedUntil;
+  const topicsOnly = () => accounts.listRefusals(now).map(({ provider, account, until }) => ({ provider, account, until }));
+
+  assert.equal(accounts.noteRefusal({ id: 'team', provider: 'openai' }, { resetAtMs: now + 3 * 3_600_000 }, now), true);
+  assert.equal(accounts.noteRefusal({ id: 'default', provider: 'openai' }, { isReportedByAgent: true }, now), true);
+  assert.equal(readUntil('team'), inHours(3));
+  assert.equal(readUntil('default'), inHours(1), 'no reset named and none known: looked at again in an hour');
+  assert.deepEqual(topicsOnly(), [{ provider: 'openai', account: 'team', until: inHours(3) }], 'an agent\'s word keeps agents off the account, it moves no topic');
+  await refresh();
+  assert.deepEqual([readUntil('team'), readUntil('default')], [inHours(3), inHours(1)], 'a failed reading does not end it');
+
+  isReadable = true;
+  await refresh();
+  assert.deepEqual([readUntil('team'), readUntil('default')], [undefined, undefined], 'the figures tell now');
+  assert.deepEqual(topicsOnly(), []);
+
+  accounts.noteRefusal({ id: 'team', provider: 'openai' }, {}, now);
+  assert.equal(readUntil('team'), inHours(5), 'no reset named: the one last read');
+  writeAuth(team.dataHome, { openai: { type: 'oauth', access: 'secret-signature-of-another' } });
+  assert.equal(readUntil('team'), undefined, 'another sign-in in the folder is another account');
+  assert.equal(accounts.noteRefusal({ id: 'nobody', provider: 'openai' }, {}, now), false);
+  assert.equal(accounts.noteRefusal({ id: 'team', provider: 'openrouter' }, {}, now), false, 'a provider without windows has its limits per model');
 });
 
 test('a Node process without SQLite uses V1 even with an active registered worker', needsSqlite, context => {
@@ -370,6 +406,7 @@ test('worker account output keeps the default, reports signed-out profiles, and 
       getDataDir: () => directory,
       getDefaultEnv: () => ({ XDG_DATA_HOME: defaultDataHome }),
       getStoreUsage: (provider) => (provider === 'openai' ? { authKind: 'subscription', usage: defaultUsage } : undefined),
+      saveStoreUsage: () => undefined,
       getStoreLabels: () => ({}),
       getEnv: () => ({ XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
       usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
@@ -428,6 +465,7 @@ test('an unreadable named login is left out alone: the others are listed and no 
     getDataDir: () => directory,
     getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }),
     getStoreUsage: () => undefined,
+    saveStoreUsage: () => undefined,
     getStoreLabels: () => ({}),
     getEnv: () => ({ XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
     usageStore: { getAll: () => stored, save: (id, record) => { stored[id] = record; }, remove: (id) => { delete stored[id]; } },
@@ -451,6 +489,7 @@ test('an unchanged named login is not written to the state store again on a refr
     getDataDir: () => directory,
     getDefaultEnv: () => ({ XDG_DATA_HOME: path.join(directory, 'store-xdg') }),
     getStoreUsage: () => undefined,
+    saveStoreUsage: () => undefined,
     getStoreLabels: () => ({}),
     getEnv: () => ({ XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
     usageStore: { getAll: () => stored, save: (id, record) => { saves.push(id); stored[id] = record; }, remove: (id) => { delete stored[id]; } },
@@ -522,6 +561,7 @@ test('agents see every OpenCode account of every provider: ChatGPT\'s store logi
     getDataDir: () => directory,
     getDefaultEnv: () => ({ XDG_DATA_HOME: storeDataHome }),
     getStoreUsage: () => undefined,
+    saveStoreUsage: () => undefined,
     getStoreLabels: () => ({ openrouter: 'Router' }),
     getEnv: () => ({ GEMINI_API_KEY: 'from-env', XDG_CACHE_HOME: path.join(directory, 'no-cache') }),
     usageStore: { getAll: () => ({}), save: () => undefined, remove: () => undefined },

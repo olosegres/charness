@@ -645,7 +645,7 @@ import { checkIsClaudeAccountFull, checkIsClaudeModelClearOfLimit, checkIsClaude
 import { createWakeQueue, type WakeQueueConversation, type WakeSlotOutcome } from './accountLoad/wakeQueue';
 import { createAccountLoadService } from './accountLoad/service';
 import { getConversationMark } from './accountLoad/conversationMark';
-import { composeClaudeProfilesAnswer, getClaudeProfilesAsker, getClaudeProfilesAskKind, getClaudeProfilesAskLoad, getClaudeResumeInputs, planClaudeProfilesReservation } from './accountLoad/claudeProfilesAsk';
+import { composeClaudeProfilesAnswer, getClaudeProfilesAsker, getClaudeProfilesAskKind, getClaudeProfilesAskLoad, getClaudeResumeInputs, getOpenCodeLoginStoppedByAgent, planClaudeProfilesReservation } from './accountLoad/claudeProfilesAsk';
 import { writeAccountLoadSnapshot } from './accountLoad/snapshot';
 import { readProcWorkerCandidates, type ProcProcess, type WorkerCommand } from './accountLoad/workerProcesses';
 import {
@@ -702,6 +702,7 @@ import { getAdapterSwitchSessionIds } from './utils/adapterSwitchSessionIds';
 import {
   buildFallbackSwitchCallbackData,
   addClaudeAccountLimits,
+  addOpenCodeLoginRefusals,
   buildOpenCodeLimitKey,
   getOpenCodeAccountLimitedUntil,
   getOpenCodeLimitedUntil,
@@ -12402,6 +12403,7 @@ const openCodeWorkerAccounts = createOpenCodeWorkerAccounts({
   getDataDir: resolveDataDir,
   getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeDefaultDataHome(resolveDataDir()) }),
   getStoreUsage: (provider) => state.getOpenCodeProviderUsage(provider),
+  saveStoreUsage: (provider, record) => state.setOpenCodeProviderUsage(provider, record),
   getStoreLabels: () => state.getOpenCodeDefaultLabels(),
   getEnv: () => process.env,
   usageStore: {
@@ -12597,13 +12599,13 @@ function getClaudeProfileUsageView(name: string): ClaudeProfileUsageView {
   return buildClaudeProfileUsageView({ dataDir: resolveDataDir(), name, record: state.getClaudeProfileInfo(name), creditAnchor: syncClaudeApiCreditAnchors()[name], records: state.getAllClaudeProfileInfos() });
 }
 
-/** The limit marks of the OpenCode models; an account that runs Claude Code shares those of its Claude account. */
+/** The limit marks of the OpenCode models; an account that runs Claude Code shares those of its Claude account, a refused ChatGPT login is limited for all its models. */
 function readOpenCodeLimits(): Readonly<Record<string, string>> {
   const accounts = listOpenCodeProfiles(resolveDataDir()).flatMap(({ id, provider, dataHome }) => {
     const claudeAccount = provider === claudeAgentProviderId ? readLinkedClaudeAccount(dataHome) : null;
     return claudeAccount === null ? [] : [{ id, claudeAccount: getClaudeProfileUsageView(claudeAccount) }];
   });
-  return addClaudeAccountLimits(state.getOpenCodeModelLimits(), accounts, Date.now(), usageLimitDefaultMs);
+  return addOpenCodeLoginRefusals(addClaudeAccountLimits(state.getOpenCodeModelLimits(), accounts, Date.now(), usageLimitDefaultMs), openCodeWorkerAccounts.listRefusals());
 }
 
 /** The model a topic's Claude session runs (or last ran), for the usage ranking's choice of windows. */
@@ -12948,6 +12950,8 @@ async function planFallbackSwitchFrom(
       nowMs,
       fallbackMs: usageLimitDefaultMs,
     }));
+    // Ended by the figures read just below, when they can be read.
+    openCodeWorkerAccounts.noteRefusal({ id: from.account ?? openCodeStoreAccountId, provider: from.providerId }, { resetAtMs }, nowMs);
   }
   // The Claude rungs are judged on fresh figures whatever backend hit the limit (a minute's cache) — waited for only briefly:
   // a stuck usage endpoint must never hold the switch or the wait notice of a topic that just hit its limit.
@@ -14775,6 +14779,8 @@ async function listClaudeProfilesForAgent(query: ClaudeProfilesQuery): Promise<C
   const claudeQuery = { ...query, ...getClaudeResumeInputs(query, askKind) };
   // The agent launches its worker under whichever folder the answer names, so every folder is put right before it is named.
   for (const view of getClaudeProfileUsageViews()) repairClaudeProfileFolder(view.configDir);
+  const stoppedOpenCodeLogin = getOpenCodeLoginStoppedByAgent(query, askKind);
+  if (stoppedOpenCodeLogin !== null) openCodeWorkerAccounts.noteRefusal(stoppedOpenCodeLogin, { isReportedByAgent: true });
   const stoppedApiProfile = getApiProfileStoppedByAgent(getClaudeProfileUsageViews(), claudeQuery, Date.now());
   const [openCodeCatalog] = await Promise.all([
     askKind.isOpenCodeRole ? readOpenCodeCatalogForWorker() : Promise.resolve(null),

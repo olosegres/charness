@@ -408,7 +408,8 @@ so one account's usage limit does not stop every topic.
   next period ends — never as the old figure with a reset «in 1m»: an account no CLI runs on (a used-up one waiting
   for its reset) has an expired token, so its last reading would otherwise stay at 100 % for good. `0%` means the old
   window is over; what the account has used since, through a login on another machine or another host user, is not
-  visible to the bot (`(stale)` says the figures were not re-read). The recommendation, the `claude_profiles`
+  visible to the bot (`(stale)` says the figures were not re-read). On an OpenCode account such a window reads `?`
+  instead: a ChatGPT account is often used elsewhere too, so nobody can tell. The recommendation, the `claude_profiles`
   figures and the switch of a topic read the same way. A profile whose session was refused on a window is marked
   `⛔ at its limit until …` and is skipped by the recommendation below.
 - **Another account takes over on a limit.** When a topic's account hits a
@@ -543,7 +544,10 @@ so one account's usage limit does not stop every topic.
   were read, and a profile whose usage poll was given up on (it ran past 30
   seconds; its request is cancelled) is marked stale until the next poll succeeds.
   `/accounts` and the switch of a topic that hit a usage limit wait for the same
-  refresh two seconds at most, like `/limits`. The same answer from a shell, for a worker without
+  refresh two seconds at most, like `/limits`.
+  A ChatGPT account that was refused for its usage limit counts as used up, for all its models, until its reset or until its figures can
+  be read again: agents see it marked `✗ … limited until …` and are told to launch nothing on it, and one whose usage reads `?` is
+  offered only when no other is left. When it was an agent's own worker that was refused, the agent reports it, and only agents are kept off. The same answer from a shell, for a worker without
   MCP: `charness claude-profiles [--best] [--model <name>] [--current <name>
   [--stopped-by-limit] [--last-run-ended-at <ISO>]] [--resume-session <session-id>] [--json]` — a hand-over prints
   a `hand over: …` line (on stderr with `--best`, `resume` in `--json`) instead of the

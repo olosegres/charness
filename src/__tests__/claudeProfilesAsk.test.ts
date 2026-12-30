@@ -17,6 +17,7 @@ import {
   getClaudeProfilesAskKind,
   getClaudeProfilesAskLoad,
   getClaudeResumeInputs,
+  getOpenCodeLoginStoppedByAgent,
   planClaudeProfilesReservation,
 } from '../accountLoad/claudeProfilesAsk';
 import { conversationMarkEnvName, getConversationMark } from '../accountLoad/conversationMark';
@@ -58,6 +59,15 @@ function report(overrides: Partial<ClaudeProfilesReport> = {}): ClaudeProfilesRe
 }
 
 const roleWorker: WorkerRoleReport = { role: 'builder', cli: 'opencode', model: 'openai/gpt-5', effort: null, isBuiltIn: false, unavailable: null };
+
+describe('getOpenCodeLoginStoppedByAgent', () => {
+  it('an ask by an OpenCode model that names the account its worker was stopped on; nothing for a Claude ask or without the stop', () => {
+    const stopped = { currentProfile: 'default', isStoppedByLimit: true };
+    assert.deepEqual(getOpenCodeLoginStoppedByAgent(stopped, { openCodeModel: 'openai/gpt-5' }), { id: 'default', provider: 'openai' });
+    assert.equal(getOpenCodeLoginStoppedByAgent(stopped, { openCodeModel: null }), null);
+    assert.equal(getOpenCodeLoginStoppedByAgent({ ...stopped, isStoppedByLimit: false }, { openCodeModel: 'openai/gpt-5' }), null);
+  });
+});
 
 describe('accountLoad/claudeProfilesAsk — the kind of an ask', () => {
   it('a Claude model alias is a Claude ask; `<provider>/<model>` or a role whose default is OpenCode is an OpenCode ask', () => {
@@ -134,6 +144,9 @@ describe('accountLoad/claudeProfilesAsk — the place an answer holds', () => {
 
   it('nothing for an answer no worker launches from: no pick, a busy answer, `worker.unavailable`, a hand-over', () => {
     assert.equal(planClaudeProfilesReservation(report({ recommended: null, pickReason: 'none' }), claudeAsk), null);
+    const usedUpAccount = { id: 'default', label: 'openai', isDefault: true, provider: 'openai', loggedIn: true, authKind: 'subscription' as const, unsetEnv: [], usage: null, limitedUntil: '2026-12-21T12:00:00.000Z' };
+    const usedUp = report({ recommended: null, pickReason: 'none', openCodeModel: 'openai/gpt-5', openCodeAccounts: [usedUpAccount] });
+    assert.equal(planClaudeProfilesReservation(usedUp, { mark: markX, resumeSessionId: null, isOpenCodeAsk: true }), null, 'every account of the provider is used up');
     assert.equal(planClaudeProfilesReservation(report({ recommended: null, pickReason: 'accountsBusy' }), claudeAsk), null);
     assert.equal(planClaudeProfilesReservation(report({ recommended: null, pickReason: 'workersBusy' }), { ...claudeAsk, isOpenCodeAsk: true }), null);
     assert.equal(planClaudeProfilesReservation(report({ worker: { ...roleWorker, unavailable: 'openCodeModelMissing' } }), { ...claudeAsk, isOpenCodeAsk: true }), null);

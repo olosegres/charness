@@ -27,9 +27,10 @@ import {
   type ClaudeProfilesReport,
   type ClaudeUsageBucket,
   type ClaudeUsageBucketKind,
+  type ClaudeUsageSnapshot,
 } from './claudeUsage';
 import { quoteShellWord } from '../remoteRun/ssh';
-import type { OpenCodeWorkerAccount } from './openCodeProfiles';
+import { getUsedUpProviderUntil, type OpenCodeWorkerAccount } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
 import { shellSingleQuote } from './tmuxExec';
 import { describeWorkerRoleVerdict, launchOnClaudeFallback, noOpenCodeWorkersWords } from './workerRoles';
@@ -61,10 +62,12 @@ function buildClaudeAccountVerdict(report: ClaudeProfilesReport, currentProfile:
 }
 
 /** The first line of an OpenCode ask by `model`: its account comes from the OpenCode lines, none from the Claude ones; on OpenCode 2 there is none to take. */
-function describeOpenCodeModelVerdict(openCodeModel: string, isWithoutWorkers: boolean): string {
+function describeOpenCodeModelVerdict(openCodeModel: string, isWithoutWorkers: boolean, accounts: readonly OpenCodeWorkerAccount[]): string {
   if (isWithoutWorkers) return `OpenCode worker: ${noOpenCodeWorkersWords} → ${launchOnClaudeFallback}`;
   const provider = parseOpenCodeModelLabel(openCodeModel)?.providerId ?? openCodeModel;
-  return `OpenCode worker: pick a signed-in account of \`${provider}\` from \`openCodeAccounts\` (no Claude account needed)`;
+  const usedUpUntil = getUsedUpProviderUntil(accounts, provider);
+  if (usedUpUntil !== null) return `OpenCode worker: every signed-in account of \`${provider}\` is at its limit, the first until ${usedUpUntil} → ${launchOnClaudeFallback}`;
+  return `OpenCode worker: pick a signed-in account of \`${provider}\` from \`openCodeAccounts\` (no Claude account needed); never one marked ✗, and one whose usage reads \`?\` only when no other is left`;
 }
 
 /**
@@ -75,7 +78,7 @@ function describeOpenCodeModelVerdict(openCodeModel: string, isWithoutWorkers: b
  */
 export function buildClaudeProfilesVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
   if (report.pickReason === 'workersBusy') return describeClaudeLaunchOutcome(report, currentProfile);
-  if (report.openCodeModel !== undefined) return describeOpenCodeModelVerdict(report.openCodeModel, report.isWithoutOpenCodeWorkers === true);
+  if (report.openCodeModel !== undefined) return describeOpenCodeModelVerdict(report.openCodeModel, report.isWithoutOpenCodeWorkers === true, report.openCodeAccounts ?? []);
   const accountVerdict = buildClaudeAccountVerdict(report, currentProfile);
   return report.worker === undefined ? accountVerdict : describeWorkerRoleVerdict(report.worker, accountVerdict);
 }
@@ -146,15 +149,24 @@ function buildClaudeProfilesVerdictLines(report: ClaudeProfilesReport, currentPr
 // ── the account lines ──
 
 /** The usage windows on one line — `5h 12% 🔄 in 2h · week 40% 🔄 in 2d 1h[ · Fable 3% …][ (stale)]` — or that none was read yet. */
-export function formatClaudeUsageWindows(buckets: readonly ClaudeUsageBucket[], isStale: boolean, nowMs: number): string {
+export function formatClaudeUsageWindows(buckets: readonly ClaudeUsageBucket[], isStale: boolean, nowMs: number, options: { isUnknownOnceReset?: boolean } = {}): string {
   if (buckets.length === 0) return 'usage not read yet';
   const find = (kind: ClaudeUsageBucketKind) => buckets.find((bucket) => bucket.kind === kind) ?? null;
-  const read = (kind: ClaudeUsageBucketKind) => formatClaudeUsageBucket(find(kind), nowMs, { fallbackBucket: kind === 'session' ? find('weekly_all') : null });
+  const read = (kind: ClaudeUsageBucketKind) => formatClaudeUsageBucket(find(kind), nowMs, { ...options, fallbackBucket: kind === 'session' ? find('weekly_all') : null });
   return `${[
     `5h ${read('session')}`,
     `week ${read('weekly_all')}`,
     ...(find('weekly_scoped') === null ? [] : [`Fable ${read('weekly_scoped')}`]),
   ].join(' · ')}${isStale ? ' (stale)' : ''}`;
+}
+
+/**
+ * @description The windows of an OpenCode account as {@link formatClaudeUsageWindows} words them, but one nobody could read since its reset
+ * is `?`: such an account may be used on another machine, or its sign-in lost, and `0%` would send workers to it.
+ */
+export function formatOpenCodeUsageWindows(usage: ClaudeUsageSnapshot | null, nowMs: number): string {
+  const isStale = usage?.isStale === true;
+  return formatClaudeUsageWindows(usage?.buckets ?? [], isStale, nowMs, { isUnknownOnceReset: isStale });
 }
 
 /** The account a NEXT process goes to: a hand-over's new worker, else the pick. */
@@ -235,17 +247,18 @@ function getOpenCodeSharedEnv(accounts: readonly OpenCodeWorkerAccount[]): OpenC
 /**
  * @description One line per signed-in OpenCode account: `• default/openai: ChatGPT team · 5h 1% 🔄 in 3h · week 98% 🔄 in 3d 20h · unset OPENAI_API_KEY`
  * — `(id, provider)`, the display name when it is neither, how it is signed in, its windows when read (a ChatGPT login's), then only what its launch
- * environment adds to the shared one: its own data home, its own variables to unset.
+ * environment adds to the shared one: its own data home, its own variables to unset. A used-up one: `✗ … : limited until <instant> · …`.
  */
 export function formatOpenCodeAccountLine(account: OpenCodeWorkerAccount, shared: OpenCodeSharedEnv, nowMs: number): string {
   const label = account.label === account.id || account.label === account.provider ? '' : ` «${account.label}»`;
   // Only a ChatGPT login's windows are read: no figures, no words about them.
-  const usage = account.usage === null ? '' : ` · ${formatClaudeUsageWindows(account.usage.buckets, account.usage.isStale === true, nowMs)}`;
+  const usage = account.usage === null ? '' : ` · ${formatOpenCodeUsageWindows(account.usage, nowMs)}`;
   // Without a launch environment (OpenCode 2) nothing is said about launching.
   const home = account.env === undefined || account.env.XDG_DATA_HOME === shared.dataHome ? '' : ` · XDG_DATA_HOME=${account.env.XDG_DATA_HOME}`;
   const ownUnset = account.env === undefined ? [] : account.unsetEnv.filter((name) => !shared.unsetEnv.includes(name));
   const unset = ownUnset.length === 0 ? '' : ` · unset ${ownUnset.join(' ')}`;
-  return `• ${account.id}/${account.provider}${label}: ${describeOpenCodeSignIn(account)}${usage}${home}${unset}`;
+  const limited = account.limitedUntil === undefined ? '' : `limited until ${account.limitedUntil} · `;
+  return `${limited === '' ? '•' : '✗'} ${account.id}/${account.provider}${label}: ${limited}${describeOpenCodeSignIn(account)}${usage}${home}${unset}`;
 }
 
 /** The header over the accounts of a bot on OpenCode 2, also in `charness claude-profiles`. */
@@ -323,7 +336,7 @@ export function buildClaudeProfilesAnswerFingerprint(report: ClaudeProfilesRepor
   });
   const openCode = (report.openCodeAccounts ?? []).filter((account) => account.loggedIn).map((account) => {
     const buckets = account.usage?.buckets ?? [];
-    return `${account.id}/${account.provider}:${account.plan ?? ''}:${getWeeklySteps(buckets, account.usage?.isStale === true, nowMs)}${getSessionCeilingMark(buckets, nowMs)}:${account.env?.XDG_DATA_HOME ?? ''}:${account.unsetEnv.join(',')}`;
+    return `${account.id}/${account.provider}:${account.plan ?? ''}:${getWeeklySteps(buckets, account.usage?.isStale === true, nowMs)}${getSessionCeilingMark(buckets, nowMs)}${account.limitedUntil === undefined ? '' : 'x'}:${account.env?.XDG_DATA_HOME ?? ''}:${account.unsetEnv.join(',')}`;
   });
   return [report.relevantBuckets.join(','), ...claude, '|', ...openCode].join(';');
 }

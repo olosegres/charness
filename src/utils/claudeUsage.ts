@@ -1349,14 +1349,16 @@ export function formatClaudeUsageRelativeReset(resetsAt: string | null, nowMs: n
  * says when its next period ends. A snapshot nobody could re-read (an expired token) must not claim a used-up window for ever;
  * its stale mark is the caller's. A bucket whose reset is unknown shows the reset of `fallbackBucket` instead (the session
  * window's reset is often missing while the weekly one is known) while that one is still ahead; with neither it is the bare
- * percent — a «?» after a number would read as a doubt about the number.
+ * percent — a «?» after a number would read as a doubt about the number. With `isUnknownOnceReset` a bucket whose reset has passed
+ * is a bare `?`: nobody could read what the account used since.
  */
 export function formatClaudeUsageBucket(
   bucket: ClaudeUsageBucket | null,
   nowMs: number,
-  options: { fallbackBucket?: ClaudeUsageBucket | null; words?: ClaudeRelativeResetWords } = {},
+  options: { fallbackBucket?: ClaudeUsageBucket | null; words?: ClaudeRelativeResetWords; isUnknownOnceReset?: boolean } = {},
 ): string {
   if (bucket === null) return '—';
+  if (options.isUnknownOnceReset === true && checkIsClaudeBucketResetPassed(bucket, nowMs)) return claudeUsageUnknownStep;
   const percent = getClaudeUsagePercentAsOf(bucket, nowMs);
   if (checkIsClaudeBucketResetPassed(bucket, nowMs)) return `${percent}%`;
   const isOwnResetKnown = bucket.resetsAt !== null && !Number.isNaN(Date.parse(bucket.resetsAt));

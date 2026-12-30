@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**A ChatGPT account that is used up no longer looks free.** When the bot could not read an account's usage, for example because its sign-in had run out, `/limits`, `/accounts` and the list agents choose an account from showed 0 % once the old reset had passed, and agents launched work on an account that refused it. Now such a window shows «?», and an account that was refused for its usage limit is marked as used up until its reset. It also counts as used up when ChatGPT itself says so although its windows look empty.
+
 **When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
 
 **`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait a few seconds and then show what the bot knows by itself.

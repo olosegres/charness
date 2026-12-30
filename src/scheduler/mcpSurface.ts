@@ -2242,7 +2242,9 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
         'names (XDG_DATA_HOME, the variables to unset) and the answer\'s `workerEnvironment`; record it with the session ID and reuse it ' +
         'for `opencode run --session <id>`: ' +
         'the local session database lives in that data home. Only the bot-managed topic servers set `OPENCODE_DB` to the shared ' +
-        'transcript database; do not copy it to a detached worker. In a folder that serves several topics pass `threadKey` (your ' +
+        'transcript database; do not copy it to a detached worker. An OpenCode worker stopped by a usage limit: call this tool with its ' +
+        '`model`, `currentProfile`: the id of its OpenCode account, and `isStoppedByLimit: true` — the account is then marked ✗ until its ' +
+        'reset; never launch on one marked ✗, on one whose usage reads `?` only when no other is left. In a folder that serves several topics pass `threadKey` (your ' +
         'topic\'s key): without it the answer carries no `workerEnvironment` and no cap.',
       inputSchema: createStrictToolInput({
         model: z
@@ -2267,7 +2269,7 @@ function registerClaudeProfilesTool(server: ToolRegistrar, deps: SchedulerMcpDep
           .string()
           .max(claudeProfileNameMaxLength)
           .optional()
-          .describe('The profile the Claude session you RESUME last ran on (the `name` you recorded at its launch); omit for a new agent. Claude only.'),
+          .describe('The profile the Claude session you RESUME last ran on (the `name` you recorded at its launch); omit for a new agent. Claude only, except with `isStoppedByLimit`: then also the id of an OpenCode account.'),
         lastRunEndedAt: z
           .string()
           .max(claudeResumeInstantMaxLength)

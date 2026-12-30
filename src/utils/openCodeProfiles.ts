@@ -18,6 +18,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { usageLimitDefaultMs } from '../apiErrorRetry';
 import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { getCaughtErrnoCode } from './errnoCode';
 import { dataDirFs } from '../dataDirFs';
@@ -33,13 +34,17 @@ import type { ClaudeUsageSnapshot } from './claudeUsage';
 import { getOpenCodeAuthFilePath, getOpenCodeDataHome, getOpenCodeStoreDataHome } from './openCodeAuthLogin';
 import { readOpenCodeLogins, type OpenCodeLoginsRead } from './openCodeStoreCredentials';
 import { readOpenCodeWorkerCredential } from './openCodeWorkerCredential';
+import type { OpenCodeLoginLimit } from './fallbackChain';
 import { checkIsValidProviderId, compareOpenCodeProviders, getOpenCodeProviderName, type OpenCodeProviderCatalog } from './openCodeProviderCatalog';
 import {
   chatGptProviderId,
   createOpenCodeUsagePoller,
   getOpenCodeLoginKey,
+  getOpenCodeRefusedUntil,
+  getUsedUpWindowReset,
   getWorkerTokenHash,
   readChatGptTokenProfile,
+  resolveOpenCodeRefusedUntil,
   type OpenCodeAuthKind,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
@@ -125,6 +130,15 @@ export interface OpenCodeWorkerAccount {
    */
   unsetEnv: readonly string[];
   usage: ClaudeUsageSnapshot | null;
+  /** Until when the account is used up: refused for its usage limit, or a window of it is full. Absent: not known to be. */
+  limitedUntil?: string;
+}
+
+/** @description When every signed-in account of `provider` is used up, the instant the first of them is free again; else `null`. */
+export function getUsedUpProviderUntil(accounts: readonly OpenCodeWorkerAccount[], provider: string): string | null {
+  const signedIn = accounts.filter((account) => account.provider === provider && account.loggedIn);
+  const limits = signedIn.flatMap(({ limitedUntil }) => limitedUntil ?? []).sort((a, b) => Date.parse(a) - Date.parse(b));
+  return limits.length === signedIn.length ? limits[0] ?? null : null;
 }
 
 /** @description The folder of OpenCode 1's named logins, whichever version runs. */
@@ -666,6 +680,7 @@ export function createOpenCodeWorkerAccounts(options: {
   getDefaultEnv: () => { XDG_DATA_HOME?: string; HOME?: string };
   /** What the pollers recorded for a provider's STORE login (`state.json` `openCodeProviderUsage`). */
   getStoreUsage: (provider: string) => OpenCodeProviderUsageRecord | undefined;
+  saveStoreUsage: (provider: string, record: OpenCodeProviderUsageRecord) => void;
   /** The bot's names for store logins (`openCodeDefaultLabels`). */
   getStoreLabels: () => Readonly<Record<string, string>>;
   /** The shared server's environment: which variable enables a provider (the store login that lives on it keeps it). */
@@ -720,9 +735,10 @@ export function createOpenCodeWorkerAccounts(options: {
       const listedIds = new Set(profiles.map(({ id }) => id));
       for (const id of Object.keys(options.usageStore.getAll())) if (!listedIds.has(id)) options.usageStore.remove(id);
     }
-    return getNamedLogins(profiles).flatMap(({ profile, credential, loginKey, record }) => credential === undefined || loginKey === null ? [] : [createOpenCodeUsagePoller({
+    return getNamedLogins(profiles).flatMap(({ profile, credential, loginKey }) => credential === undefined || loginKey === null ? [] : [createOpenCodeUsagePoller({
       readCredentials: () => ({ [profile.provider]: credential }),
-      getRecord: () => record,
+      // Not `record`: a refusal may be noted while the endpoint is asked.
+      getRecord: () => getNamedLogins([profile])[0].record,
       saveRecord: (_provider, next, fallbackLoginKey) => {
         options.usageStore.save(profile.id, { ...next, loginKey: fallbackLoginKey ?? loginKey });
       },
@@ -736,11 +752,70 @@ export function createOpenCodeWorkerAccounts(options: {
     return usage ?? null;
   }
 
+  /** The usage record of a ChatGPT login and the key of the sign-in it holds; `null` for an account whose windows are not read. */
+  function getChatGptLogin(account: { id: string; provider: string }): { loginKey: string; record: OpenCodeProviderUsageRecord | undefined } | null {
+    if (account.provider !== chatGptProviderId) return null;
+    if (account.id === openCodeStoreAccountId) {
+      const credential = readStoreUsageCredentials()?.[chatGptProviderId];
+      return credential?.kind === 'subscription' ? { loginKey: getOpenCodeLoginKey(credential), record: options.getStoreUsage(chatGptProviderId) } : null;
+    }
+    const profile = getOpenCodeProfile(options.getDataDir(), account.id);
+    if (profile?.provider !== chatGptProviderId) return null;
+    const { credential, loginKey, record } = getNamedLogins([profile])[0];
+    return credential?.kind === 'subscription' && loginKey !== null ? { loginKey, record } : null;
+  }
+
+  /**
+   * The provider refused `account` for its usage limit: it counts as used up until the reset (`resolveOpenCodeRefusedUntil`) or until its
+   * figures can be read again, which the next poll tries at once. `false`: no such ChatGPT login, nothing noted.
+   */
+  function noteRefusal(account: { id: string; provider: string }, refusal: { resetAtMs?: number; isReportedByAgent?: boolean }, nowMs: number = Date.now()): boolean {
+    const login = getChatGptLogin(account);
+    if (login === null) return false;
+    const { loginKey, record } = login;
+    // What the bot saw itself is not weakened by an agent's word.
+    const isKnown = getOpenCodeRefusedUntil(record?.refusal, loginKey, nowMs) !== undefined && record?.refusal?.isReportedByAgent !== true;
+    if (refusal.isReportedByAgent === true && isKnown) return true;
+    const until = resolveOpenCodeRefusedUntil({ resetAtMs: refusal.resetAtMs, usage: record?.usage, nowMs, fallbackMs: usageLimitDefaultMs });
+    const next: OpenCodeProviderUsageRecord = {
+      ...record, authKind: 'subscription', refusal: { until, loginKey, ...(refusal.isReportedByAgent === true ? { isReportedByAgent: true } : {}) },
+    };
+    if (account.id === openCodeStoreAccountId) options.saveStoreUsage(chatGptProviderId, next);
+    else options.usageStore.save(account.id, { ...next, loginKey });
+    return true;
+  }
+
+  /** The ChatGPT logins the bot saw refused for their usage limit and that still are: the topics' limit marks of the whole login. */
+  function listRefusals(nowMs: number = Date.now()): OpenCodeLoginLimit[] {
+    const refusedIds = [
+      ...(options.getStoreUsage(chatGptProviderId)?.refusal === undefined ? [] : [openCodeStoreAccountId]),
+      ...Object.entries(options.usageStore.getAll()).filter(([, record]) => record.refusal !== undefined).map(([id]) => id),
+    ];
+    return refusedIds.flatMap((id) => {
+      const login = getChatGptLogin({ id, provider: chatGptProviderId });
+      const refusal = login?.record?.refusal;
+      const until = login === null || refusal?.isReportedByAgent === true ? undefined : getOpenCodeRefusedUntil(refusal, login.loginKey, nowMs);
+      return until === undefined ? [] : [{ provider: chatGptProviderId, ...(id === openCodeStoreAccountId ? {} : { account: id }), until }];
+    });
+  }
+
+  /** Until when an account cannot take a worker ({@link OpenCodeWorkerAccount.limitedUntil}). */
+  function getUsedUpUntil(account: Pick<OpenCodeAccount, 'id' | 'provider'>, usage: ClaudeUsageSnapshot | null, nowMs: number): string | undefined {
+    const login = getChatGptLogin(account);
+    const refusedUntil = login === null ? undefined : getOpenCodeRefusedUntil(login.record?.refusal, login.loginKey, nowMs);
+    return refusedUntil ?? getUsedUpWindowReset(usage ?? undefined, nowMs);
+  }
+
+  function readStoreUsageCredentials() {
+    return readOpenCodeStoreUsageCredentials(getOpenCodeDataHome(options.getDefaultEnv()), options.getWorkerRoot?.() ?? null, getRejectedWorkerTokenHash(openCodeStoreAccountId));
+  }
+
   /**
    * Every account; `catalog` (`GET /provider`, `null` when not known) adds the providers OpenCode enables without a stored sign-in and
    * each provider's own key variables.
    */
   function getAccounts(catalog: OpenCodeProviderCatalog | null = null): OpenCodeWorkerAccount[] {
+    const nowMs = Date.now();
     const storeDataHome = getOpenCodeDataHome(options.getDefaultEnv());
     const env = options.getEnv();
     const isOpenCodeV2 = getOpenCodeV2ActivationOf(options.getDataDir()) !== null;
@@ -751,6 +826,8 @@ export function createOpenCodeWorkerAccounts(options: {
       const authKind = account.authKind ?? (account.source === 'env' ? 'apiKey' : null);
       const namedLogin = isStore ? undefined : named.get(account.id);
       const storeUsage = isStore && account.authKind === 'subscription' ? options.getStoreUsage(account.provider)?.usage : undefined;
+      const usage = (namedLogin === undefined ? storeUsage : getNamedUsage(namedLogin)) ?? null;
+      const limitedUntil = account.isSignedIn ? getUsedUpUntil(account, usage, nowMs) : undefined;
       return {
         id: account.id,
         label: account.label,
@@ -763,7 +840,8 @@ export function createOpenCodeWorkerAccounts(options: {
         ...(account.claudeAccount === undefined ? {} : { claudeAccount: account.claudeAccount }),
         ...(isOpenCodeV2 ? {} : { env: { XDG_DATA_HOME: account.dataHome } }),
         unsetEnv: listOpenCodeAccountUnsetEnv(account.provider, catalog, isStore && account.source === 'env', env),
-        usage: (namedLogin === undefined ? storeUsage : getNamedUsage(namedLogin)) ?? null,
+        usage,
+        ...(limitedUntil === undefined ? {} : { limitedUntil }),
       };
     };
     const store = accounts.filter((account) => account.source !== 'named');
@@ -788,7 +866,9 @@ export function createOpenCodeWorkerAccounts(options: {
   return {
     getAccounts,
     readAccounts,
-    readStoreUsageCredentials: () => readOpenCodeStoreUsageCredentials(getOpenCodeDataHome(options.getDefaultEnv()), options.getWorkerRoot?.() ?? null, getRejectedWorkerTokenHash(openCodeStoreAccountId)),
+    readStoreUsageCredentials,
+    noteRefusal,
+    listRefusals,
     getNamedLoginUsage,
     refreshAll: async (refreshOptions: { maxAgeMs?: number; signal?: AbortSignal }) => {
       await Promise.all(getNamedPollers().map((poller) => poller.refreshAll(refreshOptions)));
