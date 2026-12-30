@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
-import { dataDirFs } from '../dataDirFs';
+import { checkIsPathWithin, dataDirFs } from '../dataDirFs';
 import type { SitePlan } from './planSite';
 import { SiteError } from './siteFacts';
 
@@ -20,10 +20,31 @@ export interface OutputFolders {
   docsDir: string;
 }
 
-/** Is `inner` the folder `folder` itself or inside it? */
-function checkContainsPath(folder: string, inner: string): boolean {
-  const relativePath = path.relative(folder, inner);
-  return relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath);
+/** Is there anything at `target`, a link that leads nowhere included? Below a file there is nothing. */
+function checkIsThere(target: string): boolean {
+  try {
+    return fs.lstatSync(target, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Where `target` really is: links are followed through its nearest existing part, so that an alias of a folder is that folder. */
+function getRealPath(target: string): string {
+  let existing = path.resolve(target);
+  const missing: string[] = [];
+  while (!checkIsThere(existing)) {
+    missing.unshift(path.basename(existing));
+    existing = path.dirname(existing);
+  }
+  let realPath: string;
+  try {
+    realPath = fs.realpathSync(existing);
+  } catch {
+    throw new SiteError(`${target}: ${existing} is a link that leads nowhere`);
+  }
+  if (missing.length > 0 && !fs.statSync(realPath).isDirectory()) throw new SiteError(`${target} is no folder to build into`);
+  return path.join(realPath, ...missing);
 }
 
 /** Every entry under `directory` that is no folder, relative to it. A link is one, whatever it points at. */
@@ -34,9 +55,13 @@ function listFiles(directory: string, prefix = ''): string[] {
   });
 }
 
+/** The files the build in the output folder wrote; `null` when it holds no build's manifest. */
 function readManifest(outputDir: string): Set<string> | null {
   const manifestPath = path.join(outputDir, buildManifestFileName);
-  if (!fs.existsSync(manifestPath)) return null;
+  const stats = fs.lstatSync(manifestPath, { throwIfNoEntry: false });
+  if (!stats) return null;
+  // Looked at before it is read: a pipe would hold the read for ever, a link would answer with another folder's manifest.
+  if (!stats.isFile()) throw new SiteError(`${manifestPath} is not a file a build wrote: name an empty folder`);
   try {
     return new Set(manifestSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8'))).files);
   } catch {
@@ -56,9 +81,9 @@ function removeEmptyFolders(directory: string): void {
 
 /** Remove the earlier build in the output folder, or refuse the folder. */
 function removeEarlierBuild(outputDir: string): void {
+  const built = readManifest(outputDir);
   const files = listFiles(outputDir);
   if (files.length === 0) return;
-  const built = readManifest(outputDir);
   if (!built) throw new SiteError(`${outputDir} holds something that is no earlier build: name an empty folder`);
   // A build writes plain files only, so a link is foreign even under a name the build wrote.
   const foreign = files.filter((file) => (file !== buildManifestFileName && !built.has(file)) || !fs.lstatSync(path.join(outputDir, file)).isFile());
@@ -67,8 +92,12 @@ function removeEarlierBuild(outputDir: string): void {
   removeEmptyFolders(outputDir);
 }
 
-export function writeSite(plan: SitePlan, { outputDir, repositoryRoot, docsDir }: OutputFolders): void {
-  if (checkContainsPath(docsDir, outputDir) || checkContainsPath(outputDir, repositoryRoot)) throw new SiteError(`${outputDir} is no folder to build into`);
+export function writeSite(plan: SitePlan, folders: OutputFolders): void {
+  const outputDir = getRealPath(folders.outputDir);
+  const docsDir = getRealPath(folders.docsDir);
+  const stats = fs.statSync(outputDir, { throwIfNoEntry: false });
+  const isUsable = !checkIsPathWithin(docsDir, outputDir) && !checkIsPathWithin(outputDir, getRealPath(folders.repositoryRoot)) && (stats?.isDirectory() ?? true);
+  if (!isUsable) throw new SiteError(`${folders.outputDir} is no folder to build into`);
   dataDirFs.mkdirSync(outputDir, { recursive: true });
   removeEarlierBuild(outputDir);
   const getTarget = (sitePath: string): string => {

@@ -103,7 +103,7 @@ function getAbsolutePath(target: fs.PathLike): string {
 }
 
 /** @description Is the absolute path `candidate` the folder `directory` itself or inside it? */
-function checkIsPathWithin(directory: string, candidate: string): boolean {
+export function checkIsPathWithin(directory: string, candidate: string): boolean {
   const relativePath = path.relative(directory, candidate);
   return relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath);
 }

@@ -19,7 +19,8 @@ yarn site check [<slug> …]      # what a release can break: commands and links
 yarn site pending               # versions on npm with no live page (or not askable now), and versions with no summary or «New» list
 ```
 
-A build replaces its own earlier output only (the manifest `.site-build.json` in it); a folder holding anything else is refused.
+A build replaces its own earlier output only (the manifest `.site-build.json` in it); a folder holding anything else is refused, and so are `docs/`, the repository and
+any link that leads into them. Two builds into one folder at once are not guarded against.
 
 `check` reads the commands from `docs/commands.md` at the newest `v*` tag, not from `main`. A guide's commands are looked for in all a reader sees (title, description, prose, code), in the reference in code only.
 A build never does either: one stale

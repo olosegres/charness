@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -69,6 +70,49 @@ describe('the output folder of a build', () => {
     build('out');
     fs.rmSync(inRoot('out/index.html'));
     assert.doesNotThrow(() => build('out'));
+  });
+
+  test('a link on the way does not lead a build into the docs or over the repository, existing or not', () => {
+    fs.symlinkSync(inRoot('repo', 'docs'), inRoot('to-docs'));
+    fs.symlinkSync(inRoot('repo'), inRoot('to-repo'));
+    for (const output of ['to-docs', 'to-docs/generated', 'to-docs/a/b', 'to-repo', 'to-repo/docs/out']) assert.throws(() => build(output), /no folder to build into/, output);
+    assert.deepEqual(fs.readdirSync(inRoot('repo', 'docs')), ['site.css'], 'nothing was written into the sources');
+    assert.doesNotThrow(() => build('to-repo/_site'), 'the usual output folder, reached through the same link');
+  });
+
+  test('a repository reached through a link is still no output folder', () => {
+    fs.symlinkSync(inRoot('repo'), inRoot('checkout'));
+    const options = { outputDir: inRoot('repo', 'docs', 'out'), repositoryRoot: inRoot('checkout'), docsDir: inRoot('checkout', 'docs') };
+    assert.throws(() => writeSite(createPlan(['index.html']), options), /no folder to build into/);
+  });
+
+  test('a link that leads nowhere and a file are no output folders', () => {
+    fs.symlinkSync(inRoot('repo', 'docs', 'not-there'), inRoot('dangling'));
+    put('a-file');
+    assert.throws(() => build('dangling'), /a link that leads nowhere/);
+    assert.throws(() => build('dangling/out'), /a link that leads nowhere/);
+    assert.throws(() => build('a-file'), /is no folder to build into/);
+    assert.throws(() => build('a-file/out'), /is no folder to build into/);
+  });
+
+  test('a marker that is no plain file is refused without being read', () => {
+    const marker = (output: string): string => inRoot(output, buildManifestFileName);
+    for (const output of ['pipe', 'linked', 'folder']) fs.mkdirSync(inRoot(output));
+    // A pipe with no writer would hold a read for ever: the test ends only because it is never opened.
+    execFileSync('mkfifo', [marker('pipe')], { timeout: 10_000 });
+    put('a-manifest', JSON.stringify({ files: ['index.html'] }));
+    fs.symlinkSync(inRoot('a-manifest'), marker('linked'));
+    put('linked/index.html');
+    fs.mkdirSync(marker('folder'));
+    for (const output of ['pipe', 'linked', 'folder']) assert.throws(() => build(output), /is not a file a build wrote/, output);
+    assert.equal(fs.readFileSync(inRoot('linked/index.html'), 'utf8'), 'kept');
+  });
+
+  test('a pipe where the build had written a page is refused and left there', () => {
+    build('out');
+    fs.rmSync(inRoot('out/index.html'));
+    execFileSync('mkfifo', [inRoot('out/index.html')], { timeout: 10_000 });
+    assert.throws(() => build('out'), /holds what no build wrote \(index\.html\)/);
   });
 
   test('the docs, the repository and a folder that holds it are no output folders', () => {
