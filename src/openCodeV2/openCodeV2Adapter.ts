@@ -289,6 +289,8 @@ interface OpenCodeV2Session {
   serverModel: OpenCodeV2ModelRef | null;
   /** The model the topic picked, or the conversation ran, was not in the folder's list: the next prompt looks once more. */
   isModelOpen: boolean;
+  /** The former logins to sign in to again before a model is chosen for it, as last looked at ({@link takeModelOfFormerLogin}). */
+  awaitedFormerLogins: readonly string[] | null;
   /** How many `/model` and `/effort` picks have taken effect since it is awake: a prompt made ready before one is made ready again. */
   pickCount: number;
   /** What the topic takes for its model: named by a line, or by no line where nothing changed. A step on another one is told. */
@@ -1790,6 +1792,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       if (canSignIn) missing.push(providerId);
       else if (!isSignedOut) signedIn.push(providerId);
     }
+    session.awaitedFormerLogins = missing.length > 0 ? missing : null;
     if (missing.length > 0) return { kind: 'signedOut', provider: missing[0] };
     if (!isFolderLoaded) await this.waitForLoadedFolder(client, session);
     let chosen = await this.findModelOfFormerLogin(client, session, signedIn);
@@ -1830,6 +1833,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       console.warn(`[OpenCode 2] the ways to sign in to ${providerId} could not be read:`, error instanceof Error ? error.message : error);
       return true;
     }
+  }
+
+  listAwaitedFormerLogins(key: SessionKey): readonly string[] | null {
+    const session = this.sessions.get(keyToString(key));
+    return session && session.model === null ? session.awaitedFormerLogins : null;
   }
 
   /**
@@ -2685,6 +2693,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       model,
       serverModel: model,
       isModelOpen: false,
+      awaitedFormerLogins: null,
       pickCount: 0,
       toldModel: null,
       observedModel: null,

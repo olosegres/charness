@@ -306,6 +306,8 @@ export const ukDict: Record<string, string> = {
     'OpenCode 2: нова розмова. Попередню прочитати не вдалося — напиши агенту, на чому ви зупинилися.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 у {account} потрібно увійти знову.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Для OpenCode 2 увійди знову в усі ці акаунти: {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ Не вдалося дізнатися, на якій моделі працював цей топік. Обери модель: /model',
   'openCodeSwitch.notReady':
@@ -1274,6 +1276,7 @@ export const ukDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ У {account} треба увійти знову.',
   'apiRetry.goesOnAfterSignIn': 'Після входу цей топік продовжить сам.',
+  'apiRetry.orPickModel': 'Або продовж без входу: обери модель через /model і надішли ще одне повідомлення.',
   'apiRetry.compactAgainAfterSignIn': 'Після цього запусти /compact ще раз.',
   'apiRetry.signInButtonOutdated': 'Кнопка застаріла — запусти /login',
   'apiRetry.modelLeftBehind':

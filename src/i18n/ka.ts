@@ -301,6 +301,8 @@ export const kaDict: Record<string, string> = {
     'OpenCode 2: ახალი საუბარი. წინა ვერ წავიკითხეთ — უთხარით აგენტს, სად გაჩერდით.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2-ისთვის საჭიროა {account}-ში შესვლა.',
+  'openCodeSwitch.signInToAllNeeded':
+    'OpenCode 2-ისთვის შედით ყველა ამ ანგარიშში: {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ ვერ დადგინდა, რომელ მოდელზე მუშაობდა ეს თემა ადრე. აირჩიეთ მოდელი: /model',
   'openCodeSwitch.notReady':
@@ -1269,6 +1271,7 @@ export const kaDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account}-ში თავიდან შესვლაა საჭირო.',
   'apiRetry.goesOnAfterSignIn': 'ამის შემდეგ ეს თემა თავად გააგრძელებს.',
+  'apiRetry.orPickModel': 'ან გააგრძელეთ შესვლის გარეშე: აირჩიეთ მოდელი /model-ით და გაგზავნეთ კიდევ ერთი შეტყობინება.',
   'apiRetry.compactAgainAfterSignIn': 'ამის შემდეგ ხელახლა გაგზავნეთ /compact.',
   'apiRetry.signInButtonOutdated': 'ეს ღილაკი მოძველებულია — გაგზავნეთ /login',
   'apiRetry.modelLeftBehind':

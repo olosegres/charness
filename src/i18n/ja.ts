@@ -301,6 +301,8 @@ export const jaDict: Record<string, string> = {
     'OpenCode 2：新しい会話です。前回の会話は読み取れませんでした。どこまで進んでいたかをエージェントに伝えてください。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 では {account} へのサインインが必要です。',
+  'openCodeSwitch.signInToAllNeeded':
+    'OpenCode 2 では次のすべてにサインインしてください: {accounts}。',
   'openCodeSwitch.modelUnknown':
     '⚠️ このトピックが以前どのモデルで動いていたか分かりませんでした。モデルを選んでください: /model',
   'openCodeSwitch.notReady':
@@ -1263,6 +1265,7 @@ export const jaDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} にもう一度サインインしてください。',
   'apiRetry.goesOnAfterSignIn': 'サインインすると、このトピックは自動で再開します。',
+  'apiRetry.orPickModel': 'サインインせずに続けるには、/model でモデルを選び、もう一通メッセージを送ってください。',
   'apiRetry.compactAgainAfterSignIn': 'その後、もう一度 /compact を送ってください。',
   'apiRetry.signInButtonOutdated': 'このボタンは古くなっています。/login を送ってください',
   'apiRetry.modelLeftBehind':

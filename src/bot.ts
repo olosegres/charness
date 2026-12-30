@@ -4091,17 +4091,28 @@ async function surfaceOpenCodeSignInNeeded(
     return surfaceModelPickNotice(key, getThreadAdapter(key).getCurrentModel?.(key) ?? provider);
   }
   openCodeLeftBehindNotices.delete(k);
-  const promiseLine = t('apiRetry.goesOnAfterSignIn');
+  // An account runs its own models alone, so another model is no way on there.
+  const pickLine = accountId === undefined ? `\n${t('apiRetry.orPickModel')}` : '';
+  const promiseLine = `${t('apiRetry.goesOnAfterSignIn')}${pickLine}`;
+  const secondIdleLine = idleLine === undefined ? null : `${idleLine}${pickLine}`;
+  const getName = async (providerId: string) => formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile));
   const { isPosted, noticeLine } = await openCodeSignInWaits.surface(key, {
     provider,
     account: accountId,
     isTurnRefused,
-    getNoticeLine: async () => firstLine
-      ?? t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(provider, profile)) }),
+    getNoticeLine: async () => {
+      // The topic goes on once all of them are there, so one notice names them all.
+      const awaited = getThreadAdapter(key).listAwaitedFormerLogins?.(key) ?? [];
+      if (awaited.length > 1) {
+        const names = await Promise.all(awaited.map(getName));
+        return t('openCodeSwitch.signInToAllNeeded', { accounts: names.join(', ') });
+      }
+      return firstLine ?? t('apiRetry.signInNeededOpenCode', { account: await getName(provider) });
+    },
     promiseLine,
-    idleLine: idleLine ?? null,
+    idleLine: secondIdleLine,
   });
-  return { isPosted, text: `${noticeLine}\n${idleLine ?? promiseLine}` };
+  return { isPosted, text: `${noticeLine}\n${secondIdleLine ?? promiseLine}` };
 }
 
 /** @description Post the notice that only another model helps the topic, with the word that its messages are kept. `goneModel` `null`: nobody knows what it ran. */

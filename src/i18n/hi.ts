@@ -301,6 +301,8 @@ export const hiDict: Record<string, string> = {
     'OpenCode 2: नई बातचीत। पिछली बातचीत पढ़ी नहीं जा सकी — एजेंट को बताएँ कि आप कहाँ थे।',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 के लिए {account} में साइन इन करना ज़रूरी है।',
+  'openCodeSwitch.signInToAllNeeded':
+    'OpenCode 2 के लिए इन सभी में साइन इन करें: {accounts}।',
   'openCodeSwitch.modelUnknown':
     '⚠️ पता नहीं चल सका कि यह टॉपिक पहले किस मॉडल पर चलता था। एक मॉडल चुनें: /model',
   'openCodeSwitch.notReady':
@@ -1268,6 +1270,7 @@ export const hiDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} में फिर से साइन इन करना होगा।',
   'apiRetry.goesOnAfterSignIn': 'उसके बाद यह टॉपिक अपने आप आगे बढ़ेगा।',
+  'apiRetry.orPickModel': 'या साइन इन किए बिना आगे बढ़ें: /model से मॉडल चुनें, फिर एक और संदेश भेजें।',
   'apiRetry.compactAgainAfterSignIn': 'उसके बाद /compact फिर से भेजें।',
   'apiRetry.signInButtonOutdated': 'यह बटन पुराना हो गया है — /login भेजें',
   'apiRetry.modelLeftBehind':

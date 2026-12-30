@@ -15,26 +15,29 @@ import type { SessionKey } from '../sessionKey';
 import type { OpenCodeSignInNeed } from '../openCodeSignInWaits';
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '42' };
-const promiseLine = 'After that this topic goes on by itself.';
+const pickLine = 'Or go on without signing in: pick a model with /model, then send one more message.';
+const promiseLine = `After that this topic goes on by itself.\n${pickLine}`;
 
 interface NoticeTopic {
   isModelLeftBehind?: boolean;
+  awaitedFormerLogins?: readonly string[] | null;
+  accountId?: string;
 }
 
 /** The bot's functions over a topic; `posted`: the plain notices, `waits`: what the wait was given. */
-function createNotice({ isModelLeftBehind = false }: NoticeTopic = {}) {
+function createNotice({ isModelLeftBehind = false, awaitedFormerLogins = null, accountId }: NoticeTopic = {}) {
   const posted: string[] = [];
   const waits: unknown[] = [];
   const ended: SessionKey[] = [];
   const functions = createBotFunctions(['surfaceOpenCodeSignInNeeded', 'surfaceModelPickNotice', 'surfaceOpenCodeModelPickNeeded'], {
-    state: { getAgent: () => undefined },
+    state: { getAgent: () => ({ openCodeProfileId: accountId }) },
     withThreadLocale: (_key: SessionKey, run: () => unknown) => run(),
     resolveDataDir: () => '/unused',
     getOpenCodeProfile: () => undefined,
     checkIsModelLeftBehind: () => isModelLeftBehind,
     getOpenCodeAccountTitle: async (provider: string) => ({ providerName: provider === 'openai' ? 'OpenAI' : provider }),
     formatOpenCodeAccountTitle: ({ providerName }: { providerName: string }) => `«Work» (${providerName})`,
-    getThreadAdapter: () => ({ getCurrentModel: () => 'claude-agent/opus' }),
+    getThreadAdapter: () => ({ getCurrentModel: () => 'claude-agent/opus', listAwaitedFormerLogins: () => awaitedFormerLogins }),
     openCodeLeftBehindNotices: new Map(),
     openCodeSignInWaits: {
       surface: async (_key: SessionKey, { getNoticeLine, ...need }: OpenCodeSignInNeed) => {
@@ -78,8 +81,8 @@ it('a refused compaction: the notice and the answer to the person say what to do
   const idleLine = 'Then run /compact again.';
   const outcome = await notice.surface(false, undefined, idleLine);
   const noticeLine = '⚠️ «Work» (OpenAI) needs signing in again.';
-  assert.deepEqual(notice.waits, [{ provider: 'openai', account: undefined, isTurnRefused: false, noticeLine, promiseLine, idleLine }]);
-  assert.deepEqual(outcome, { isPosted: true, text: `${noticeLine}\n${idleLine}` });
+  assert.deepEqual(notice.waits, [{ provider: 'openai', account: undefined, isTurnRefused: false, noticeLine, promiseLine, idleLine: `${idleLine}\n${pickLine}` }]);
+  assert.deepEqual(outcome, { isPosted: true, text: `${noticeLine}\n${idleLine}\n${pickLine}` });
 });
 
 it('a model that is gone with its account: no wait, the way to pick another and the word that the messages are kept', async () => {
@@ -88,6 +91,24 @@ it('a model that is gone with its account: no wait, the way to pick another and 
   assert.deepEqual(notice.posted, [`⚠️ Your model claude-agent/opus is not available any more — pick a model again: /model\n${t('apiRetry.messagesKept')}`]);
   assert.deepEqual(notice.waits, []);
   assert.deepEqual(notice.ended, [key], 'a wait of before is over: no sign-in brings the model back');
+});
+
+it('several sign-ins are missing: one notice names them all, whatever reason the caller has', async () => {
+  const notice = createNotice({ awaitedFormerLogins: ['openai', 'xai'] });
+  const outcome = await notice.surface(false, 'openai needs signing in for OpenCode 2.');
+  assert.deepEqual(outcome, { isPosted: true, text: `Sign in to all of these for OpenCode 2: «Work» (OpenAI), «Work» (xai).\n${promiseLine}` });
+});
+
+it('the last missing one is named as any other', async () => {
+  const notice = createNotice({ awaitedFormerLogins: ['openai'] });
+  const outcome = await notice.surface(false, 'openai needs signing in for OpenCode 2.');
+  assert.deepEqual(outcome, { isPosted: true, text: `openai needs signing in for OpenCode 2.\n${promiseLine}` });
+});
+
+it('an account of its own offers no other model, so none is promised', async () => {
+  const notice = createNotice({ accountId: 'work' });
+  const outcome = await notice.surface(false);
+  assert.deepEqual(outcome, { isPosted: true, text: '⚠️ «Work» (OpenAI) needs signing in again.\nAfter that this topic goes on by itself.' });
 });
 
 it('no sign-in helps and nobody knows the model: the topic is asked for a pick, not left waiting', async () => {

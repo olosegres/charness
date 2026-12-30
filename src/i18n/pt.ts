@@ -301,6 +301,8 @@ export const ptDict: Record<string, string> = {
     'OpenCode 2: uma conversa nova. Não foi possível ler a última — diz ao agente onde vocês ficaram.',
   'openCodeSwitch.signInNeeded':
     '{account} precisa de login para o OpenCode 2.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Inicia sessão em todas estas contas para o OpenCode 2: {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ Não foi possível saber que modelo este tópico usava antes. Escolhe um: /model',
   'openCodeSwitch.notReady':
@@ -1270,6 +1272,7 @@ export const ptDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ É preciso voltar a iniciar sessão em {account}.',
   'apiRetry.goesOnAfterSignIn': 'Depois disso, este tópico continua sozinho.',
+  'apiRetry.orPickModel': 'Ou continua sem iniciar sessão: escolhe um modelo com /model e envia mais uma mensagem.',
   'apiRetry.compactAgainAfterSignIn': 'Depois disso, envia /compact outra vez.',
   'apiRetry.signInButtonOutdated': 'Este botão está desatualizado — envia /login',
   'apiRetry.modelLeftBehind':

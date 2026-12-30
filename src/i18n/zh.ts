@@ -301,6 +301,8 @@ export const zhDict: Record<string, string> = {
     'OpenCode 2：新的对话。上一次对话无法读取，请告诉代理你们进行到哪里了。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 需要登录 {account}。',
+  'openCodeSwitch.signInToAllNeeded':
+    'OpenCode 2 需要登录以下所有账号：{accounts}。',
   'openCodeSwitch.modelUnknown':
     '⚠️ 无法得知本话题之前使用的模型。请选择一个：/model',
   'openCodeSwitch.notReady':
@@ -1263,6 +1265,7 @@ export const zhDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ 需要重新登录 {account}。',
   'apiRetry.goesOnAfterSignIn': '登录后，本话题会自动继续。',
+  'apiRetry.orPickModel': '也可以不登录直接继续：用 /model 选择模型，然后再发一条消息。',
   'apiRetry.compactAgainAfterSignIn': '之后请再次发送 /compact。',
   'apiRetry.signInButtonOutdated': '此按钮已过期，请发送 /login',
   'apiRetry.modelLeftBehind':

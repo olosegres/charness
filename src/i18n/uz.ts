@@ -301,6 +301,8 @@ export const uzDict: Record<string, string> = {
     'OpenCode 2: yangi suhbat. Oldingisini o‘qib bo‘lmadi — agentga qayerda to‘xtaganingizni yozing.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 uchun {account} hisobiga kirish kerak.',
+  'openCodeSwitch.signInToAllNeeded':
+    'OpenCode 2 uchun shu hisoblarning hammasiga kiring: {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ Bu mavzu avval qaysi modelda ishlaganini aniqlab bo‘lmadi. Model tanlang: /model',
   'openCodeSwitch.notReady':
@@ -1269,6 +1271,7 @@ export const uzDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} hisobiga qayta kirish kerak.',
   'apiRetry.goesOnAfterSignIn': 'Shundan keyin bu mavzu o‘zi davom etadi.',
+  'apiRetry.orPickModel': 'Yoki kirmasdan davom eting: /model orqali model tanlang va yana bitta xabar yuboring.',
   'apiRetry.compactAgainAfterSignIn': 'Shundan keyin /compact ni yana yuboring.',
   'apiRetry.signInButtonOutdated': 'Bu tugma eskirgan — /login yuboring',
   'apiRetry.modelLeftBehind':

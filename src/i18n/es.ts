@@ -301,6 +301,8 @@ export const esDict: Record<string, string> = {
     'OpenCode 2: una conversación nueva. No se pudo leer la última: dile al agente dónde os quedasteis.',
   'openCodeSwitch.signInNeeded':
     '{account} necesita iniciar sesión para OpenCode 2.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Inicia sesión en todas estas cuentas para OpenCode 2: {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ No se pudo saber con qué modelo funcionaba antes este tema. Elige uno: /model',
   'openCodeSwitch.notReady':
@@ -1269,6 +1271,7 @@ export const esDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Hay que volver a iniciar sesión en {account}.',
   'apiRetry.goesOnAfterSignIn': 'Después, este tema continúa solo.',
+  'apiRetry.orPickModel': 'O continúa sin iniciar sesión: elige un modelo con /model y envía un mensaje más.',
   'apiRetry.compactAgainAfterSignIn': 'Después, envía /compact otra vez.',
   'apiRetry.signInButtonOutdated': 'Este botón está desactualizado — envía /login',
   'apiRetry.modelLeftBehind':

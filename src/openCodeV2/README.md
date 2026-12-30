@@ -192,11 +192,13 @@ Built, on an instance with the activation file:
   and sets it before the turn.
   A conversation in place of one on OpenCode 1 whose model nobody knows (it could not be read) runs on nothing but a model of a
   provider in `signInFirst`, the one the person's config names, or a `/model` pick: else a key that lies around would pay for a
-  topic that ran on a subscription. It waits until all those providers are signed in. With all of them back and no model among them, or with nobody signed in before,
+  topic that ran on a subscription. It waits until all those providers are signed in, and one notice names every one still missing
+  («Sign in to all of these for OpenCode 2: …»). With all of them back and no model among them, or with nobody signed in before,
   the notice asks for a pick. While it cannot be told whether a login is there, the message waits and is asked about again.
   That nobody knows its model is kept in `DATA_DIR/opencode2/unknown-former-models/`, one file per conversation, whose presence alone
   counts, until the server has a model for it; a conversation it cannot be saved for does not start.
-- On the default login a provider OpenCode 2 has no sign-in for that the bot can carry through holds up no topic: one that ran on it
+- On the default login that notice names the other way on too: «Or go on without signing in: pick a model with /model, then send
+  one more message.» A provider OpenCode 2 has no sign-in for that the bot can carry through holds up no topic: one that ran on it
   is asked for another model, with the messages kept. Where that cannot be read, a sign-in is asked for.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.

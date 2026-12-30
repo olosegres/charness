@@ -304,6 +304,8 @@ export const ruDict: Record<string, string> = {
     'OpenCode 2: новый разговор. Прошлый прочитать не удалось — напиши агенту, на чём вы остановились.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 в {account} нужно войти заново.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Для OpenCode 2 войди заново во все эти аккаунты: {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ Не удалось узнать, на какой модели работал этот топик. Выбери модель: /model',
   'openCodeSwitch.notReady':
@@ -1272,6 +1274,7 @@ export const ruDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ В {account} нужно войти заново.',
   'apiRetry.goesOnAfterSignIn': 'После входа этот топик продолжит сам.',
+  'apiRetry.orPickModel': 'Или продолжи без входа: выбери модель через /model и отправь ещё одно сообщение.',
   'apiRetry.compactAgainAfterSignIn': 'После этого запусти /compact ещё раз.',
   'apiRetry.signInButtonOutdated': 'Кнопка устарела — запусти /login',
   'apiRetry.modelLeftBehind':

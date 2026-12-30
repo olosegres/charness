@@ -301,6 +301,8 @@ export const frDict: Record<string, string> = {
     'OpenCode 2 : une nouvelle conversation. La dernière n’a pas pu être lue — dites à l’agent où vous en étiez.',
   'openCodeSwitch.signInNeeded':
     '{account} : il faut se connecter pour OpenCode 2.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Connectez-vous à tous ces comptes pour OpenCode 2 : {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ Impossible de savoir quel modèle ce sujet utilisait avant. Choisissez-en un : /model',
   'openCodeSwitch.notReady':
@@ -1269,6 +1271,7 @@ export const frDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Il faut se reconnecter à {account}.',
   'apiRetry.goesOnAfterSignIn': 'Ensuite, ce sujet reprend tout seul.',
+  'apiRetry.orPickModel': 'Ou continuez sans vous connecter : choisissez un modèle avec /model, puis envoyez un message de plus.',
   'apiRetry.compactAgainAfterSignIn': 'Ensuite, envoyez de nouveau /compact.',
   'apiRetry.signInButtonOutdated': 'Ce bouton n\'est plus à jour — envoyez /login',
   'apiRetry.modelLeftBehind':

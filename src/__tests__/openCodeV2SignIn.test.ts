@@ -693,6 +693,22 @@ describe('the sign-in of an OpenCode 2 account', () => {
       assert.deepEqual([getServerModel(), told.length], ['local', 1]);
     });
 
+    test('every login it waits for is named, until the last one is back', async () => {
+      const { adapter, told, getServerModel } = await startMoved(['openai', 'fakeai']);
+      assert.equal(adapter.listAwaitedFormerLogins(unpickedKey), null, 'not looked at yet');
+      adapter.sendInput(unpickedKey, 'first');
+      await assertHeld(told, heldOutLine);
+      assert.deepEqual(adapter.listAwaitedFormerLogins(unpickedKey), ['openai', 'fakeai']);
+      signIn();
+      adapter.sendInput(unpickedKey, 'second');
+      await waitUntil(() => told.length > 1, 'the topic to be told again');
+      assert.deepEqual([told[1], adapter.listAwaitedFormerLogins(unpickedKey)], [{ ...heldOutLine, signedOutProvider: 'fakeai' }, ['fakeai']]);
+      for (const dataHome of ['', getDataHome()]) fake.signIns.addLogin(dataHome, 'fakeai');
+      adapter.sendInput(unpickedKey, 'third');
+      await waitUntil(() => listStarted().length > 0, 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), adapter.listAwaitedFormerLogins(unpickedKey)], ['openai', null]);
+    });
+
     test('a login that OpenCode 2 has no sign-in for is not waited for', async () => {
       signIn();
       const { adapter, told, getServerModel } = await startMoved(['gone-ai', 'openai']);

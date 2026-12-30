@@ -301,6 +301,8 @@ export const deDict: Record<string, string> = {
     'OpenCode 2: ein neues Gespräch. Das letzte ließ sich nicht lesen — schreib dem Agenten, wo ihr wart.',
   'openCodeSwitch.signInNeeded':
     'Für OpenCode 2 ist bei {account} eine neue Anmeldung nötig.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Melde dich für OpenCode 2 bei allen diesen Konten neu an: {accounts}.',
   'openCodeSwitch.modelUnknown':
     '⚠️ Es ließ sich nicht feststellen, mit welchem Modell dieses Thema bisher lief. Wähle eines: /model',
   'openCodeSwitch.notReady':
@@ -1269,6 +1271,7 @@ export const deDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Bei {account} ist eine neue Anmeldung nötig.',
   'apiRetry.goesOnAfterSignIn': 'Danach macht dieses Thema von selbst weiter.',
+  'apiRetry.orPickModel': 'Oder mach ohne Anmeldung weiter: Wähle mit /model ein Modell und sende noch eine Nachricht.',
   'apiRetry.compactAgainAfterSignIn': 'Sende danach noch einmal /compact.',
   'apiRetry.signInButtonOutdated': 'Diese Schaltfläche ist veraltet — sende /login',
   'apiRetry.modelLeftBehind':

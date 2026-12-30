@@ -1660,6 +1660,12 @@ export interface AgentAdapter extends EventEmitter {
   checkIsProviderSignedOut?(key: SessionKey, providerId: string): Promise<boolean>;
 
   /**
+   * The providers whose sign-in the topic's conversation waits for because nobody knows which of them it ran on before OpenCode 2, as
+   * found by its last message; `null`: it is no such conversation. Optional (OpenCode 2 only).
+   */
+  listAwaitedFormerLogins?(key: SessionKey): readonly string[] | null;
+
+  /**
    * Set model override. Returns error message on failure, `null` on
    * success. Audit S10 / #39: unified to `Promise<string | null>` —
    * callers used to branch on `void` vs `Promise<string | null>`.
