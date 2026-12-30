@@ -407,11 +407,34 @@ skips the settle time and the gap, like the edges of ❓. Not gated on an adapte
 
 ## `questionWait.ts`
 
-`/question_wait` and the buttons `qw_<choice>` / `qw_same`. **Nothing reads the choice any more**: an agent never waits on its question, and a tool
-server's request has a limit of its own. The command, `utils/questionWaitChoices.ts` (the choices and `resolveQuestionWait`), `settings.json`
-`questionWait` and `state.json` `questionWaitOverrides` stand until the setting of an unanswered question takes their place. A REPEATED-USE picker:
-a tap answers with the value now in force and re-renders the message; the choice is the button's own data, so a stale keyboard means what it says.
-In General it writes the instance default, in a topic that topic's own choice (`qw_same` drops it). Admin-only.
+**Scenarios.** An admin sets after how long a question an agent asked and nobody answered is withdrawn: in General for every topic, in a topic
+for that one. A button for 1, 3, 6, 12 or 24 hours (24 is the default), «Never withdraw», or «My own time», typed: `6h`, `2d`, `1d 12h`, a bare
+number is hours, 1 hour to 30 days (the unit words of all 12 languages are read, `utils/parseWithdrawTime.ts`). The screen also says that an
+agent never waits on its question. Admin-only.
+
+**Values.** Whole hours, `0` = never: General's in `settings.json` `questionWithdrawHours`, a topic's own in `state.json`
+`questionWithdrawOverrides`; what applies is topic → General → 24 h (`utils/questionWithdrawHours.ts`), read in `bot.ts` through the one
+`readQuestionWithdrawHours`. A set value is told to `applyWithdrawHoursChange`, so it holds for open questions too. The retired `questionWait` /
+`questionWaitOverrides` are accepted and dropped.
+
+**Buttons** `qwd_h_<hours>`, `qwd_same`, `qwd_own`, `qwd_cancel`: a REPEATED-USE screen, one message re-rendered in place; the value is the
+button's own data, so a stale keyboard means what it says. A button of the retired screen (`qw_…`) only redraws.
+
+**The typed step** (`qwd_own`) lives in memory for 10 minutes and takes the next text of the person who tapped; `utils/decideOwnTimeText.ts`
+decides whose a text is:
+
+| What comes while the bot waits | What happens |
+|---|---|
+| A time within the limits | Saved; the screen shows it; «✅ after …» |
+| An attempt that is no time (a digit and at most 20 characters, or a reply to the prompt), or one out of the limits | A hint; the bot waits on; the words do not reach the agent |
+| Any other text of that person, a reply to another message | To the agent as usual; the step ends |
+| Another person's message, a forward, a voice note, a file | As usual; the step stays |
+| Cancel, `/esc`, a command, 10 minutes, another typed step, a new question of the agent | The step ends; the screen takes its buttons back |
+| A restart of the bot | The step is gone; Cancel still redraws the screen |
+
+The text handler reads it before it cancels a pending retry (words for the bot must not end a wait for a usage limit) and before any route that
+answers with a number. A topic waits for one typed text: arming this step ends the others, and one armed later ends this.
+A command of the read-only lane (`/limits`, `/status`, `/whoami`, `/help` alone) leaves it, as it leaves every step.
 
 ## `taskAgents.ts`
 

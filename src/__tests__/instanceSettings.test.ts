@@ -52,9 +52,9 @@ import {
   createCompactionSettingsReader,
   createJiraIssueUpdateCapsReader,
   createEmptyInstanceSettings,
+  saveInstanceSettingsChange,
   createInstanceDefaultEffortReader,
   createLimitRemindersSettingsReader,
-  createQuestionWaitSettingsReader,
   createRunnerHostReader,
   createTaskAgentsMaxConcurrentReader,
   createTaskAgentsProjectBalanceReader,
@@ -72,7 +72,6 @@ import {
 } from '../instanceSettings';
 import { taskAgentsMaxConcurrentUpperBound } from '../trackers/taskAgentLimit';
 import { limitReminderChoices } from '../limitNotes/reminderChoices';
-import { questionWaitChoices } from '../utils/questionWaitChoices';
 import { claudeEffortLevels, defaultEffortLevel, getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 
 let configDir = '';
@@ -305,42 +304,13 @@ test('the bot-skills reader: null with no file or field, the file\'s value, a ha
   assert.match(errors[0], /botSkills/);
 });
 
-test('questionWait takes each of the wait choices and is "not set" in an empty file; a wrong value is an error naming the field', () => {
-  for (const value of questionWaitChoices) {
-    assert.deepEqual(validateInstanceSettings({ questionWait: value }), { ok: true, config: createSettings({ questionWait: value }) }, value);
+test('the retired questionWait is accepted whatever it holds, means nothing, and the next save drops it', () => {
+  for (const value of ['dontWait', 'untilAnswered', 'forever', 30]) {
+    assert.deepEqual(validateInstanceSettings({ questionWait: value }), { ok: true, config: createEmptyInstanceSettings() }, String(value));
   }
-  assert.equal(createEmptyInstanceSettings().questionWait, null);
-  for (const wrong of ['forever', 30, true, 'untilanswered']) {
-    const bad = validateInstanceSettings({ questionWait: wrong });
-    assert.equal(bad.ok, false, String(wrong));
-    assert.match(bad.ok ? '' : bad.errors.join('\n'), /^settings\.json questionWait: /);
-  }
-});
-
-test('questionWait is written only when set and a change keeps it', () => {
-  saveInstanceSettings(settingsPath, createSettings({ questionWait: 'untilAnswered', autoUpdate: 'off' }));
-  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { autoUpdate: 'off', questionWait: 'untilAnswered' });
-  saveInstanceSettings(settingsPath, { ...loadInstanceSettingsForUpdate(settingsPath), defaultEffort: 'high' });
-  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { defaultEffort: 'high', autoUpdate: 'off', questionWait: 'untilAnswered' });
-  saveInstanceSettings(settingsPath, createSettings({ autoUpdate: 'off' }));
-  assert.equal('questionWait' in JSON.parse(fs.readFileSync(settingsPath, 'utf8')), false, 'not set leaves no field');
-});
-
-test('the question-wait reader: null with no file or field, the file\'s value, a hand edit with no restart, a broken file as null with ONE named error', () => {
-  const errors: string[] = [];
-  const read = createQuestionWaitSettingsReader(() => settingsPath, (line) => errors.push(line));
-  assert.equal(read(), null, 'no file');
-  writeRaw('{"autoUpdate":"off"}');
-  assert.equal(read(), null, 'the field left out');
-  writeRaw('{"questionWait":"untilAnswered"}');
-  assert.equal(read(), 'untilAnswered');
-  writeRaw('{"questionWait":"tenMinutes"}');
-  assert.equal(read(), 'tenMinutes');
-  writeRaw('{"questionWait":"forever"}');
-  assert.equal(read(), null, 'a broken file says nothing');
-  read();
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /questionWait/);
+  writeRaw('{"questionWait":"untilAnswered","autoUpdate":"off"}');
+  assert.equal(saveInstanceSettingsChange(settingsPath, { defaultEffort: 'high' }), null);
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { defaultEffort: 'high', autoUpdate: 'off' });
 });
 
 test('taskAgents.maxConcurrent takes 0 (no limit) up to the bound and is "not set" in an empty file; anything else is an error naming the field', () => {

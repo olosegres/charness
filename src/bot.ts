@@ -425,7 +425,7 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTaskAgentsProjectBalanceReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, getTopicIsolationUnknownError, loadInstanceSettingsForUpdate, readOpenCodeWorkerRoot, restoreTopicIsolation, saveInstanceSettingsChange } from './instanceSettings';
+import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWithdrawSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTaskAgentsProjectBalanceReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, getTopicIsolationUnknownError, loadInstanceSettingsForUpdate, readOpenCodeWorkerRoot, restoreTopicIsolation, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots, checkIsSlotHoldingRequest } from './trackers/taskAgentSlots';
 import { getQueueRequestKind, queueRequesterNameAttribute } from './trackers/projectBalance';
@@ -614,6 +614,7 @@ import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClau
 import { createAutoContinueLimits, appendAutoContinueLimitsHint } from './connectors/telegram/commands/autoContinueLimits';
 import { createBotSkills } from './connectors/telegram/commands/botSkills';
 import { createWorkerRoles } from './connectors/telegram/commands/workerRoles';
+import { resolveQuestionWithdrawHours } from './utils/questionWithdrawHours';
 import { createQuestionWait } from './connectors/telegram/commands/questionWait';
 import { createTopicStatus } from './connectors/telegram/commands/topicStatus';
 import { createTopicAccess } from './connectors/telegram/commands/topicAccess';
@@ -1091,7 +1092,10 @@ const telegramOutbound = createTelegramConnectorOutbound({
   getOutputTransport,
   sendStandaloneMessage: (key, text, replyMarkup) =>
     replyChunkWithFallback(key, renderAgentHtml(text), text, { replyMarkup }),
-  pinMessage: (key, messageId) => pinThreadQuestion(key, messageId),
+  pinMessage: (key, messageId) => {
+    questionWait.endOwnTimeStepInBackground(key);
+    return pinThreadQuestion(key, messageId);
+  },
   setTypingLoader: (key, isActive) => {
     if (isActive) startTypingLoader(key);
     else stopTypingLoader(key);
@@ -8624,8 +8628,13 @@ const {
   noteAgentSpoke: (key) => noteAgentSpoke(key),
 });
 
-/** The instance's question wait, re-read from `settings.json` when the file changes (`null`: not set, the default applies). */
-const readInstanceQuestionWait = createQuestionWaitSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+/** General's time until an unanswered question is withdrawn, re-read from `settings.json` when the file changes (`null`: not set). */
+const readInstanceQuestionWithdrawHours = createQuestionWithdrawSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+
+/** The ONE reader of the `/question_wait` setting: after how many hours `key`'s unanswered question is withdrawn (`0` = never). */
+function readQuestionWithdrawHours(key: SessionKey): number {
+  return resolveQuestionWithdrawHours(state.getQuestionWithdrawOverride(key), readInstanceQuestionWithdrawHours() ?? undefined);
+}
 
 const {
   handleQuestionAsked,
@@ -8672,6 +8681,8 @@ const agentRequestPorts = {
   getRequestAdapter: (key: SessionKey) => getAdapter(openCodeAdapterName, key),
   checkHasButtons: (key: SessionKey) => getOutboundFor(key).capabilities.tappableOptions === true,
   landStreamedOutput: async (key: SessionKey) => {
+    // As for a question: what is typed next belongs to the request.
+    questionWait.endOwnTimeStepInBackground(key);
     await landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));
     // The request replaces the "working" cue: a person is waited for.
     getOutboundFor(key).setActivity(key, 'idle');
@@ -8738,6 +8749,7 @@ function checkIsEscapeCommandText(messageText: string): boolean {
  *  - `/connect`'s pending provider connect — cancelled out loud, unless the
  *    command IS another `/connect` (which continues the flow);
  *  - `/topic`'s pending name prompts (the topic's, the new folder's) — but `/esc`, which cancels them with a notice of its own;
+ *  - the typed «own time» of `/question_wait`;
  *  - an in-flight `/reminders` wizard, at whatever step. Unconditional rather
  *    than only during the step-4 text wait: that is what makes a repeat
  *    `/reminders` retire the previous wizard (relabelling its message) instead
@@ -8757,6 +8769,15 @@ async function exitPendingInputModes(key: SessionKey, messageText: string): Prom
   if (hadPendingProviderConnect) void newOpenCodeLogins.releaseAbandoned();
   await cancelSttInput(key);
   await cancelReminderWizard(key);
+  questionWait.endOwnTimeStepInBackground(key);
+}
+
+/** Whether a typed step of another feature takes the topic's next text: the «own time» of `/question_wait` gives way to it. */
+function checkIsOtherInputAwaited(key: SessionKey): boolean {
+  const keyString = keyToString(key);
+  return checkIsAuthLoginAwaitingCode(key) || checkIsOpenCodeOAuthAwaitingReply(key) || checkIsAwaitingProfileName(key)
+    || checkIsAwaitingTopicInput(key) || getAwaitedSttStep(key) !== null || pendingProviderConnects.has(keyString)
+    || awaitingFolderName.has(keyString) || checkIsRunnersAddressAwaited(key);
 }
 
 /**
@@ -10826,12 +10847,22 @@ const { registerBotSkillsCommands, registerBotSkillsCallbacks } = createBotSkill
 
 registerBotSkillsCommands();
 
-// ── The question wait (`/question_wait`): `connectors/telegram/commands/questionWait.ts`, `utils/questionWaitChoices.ts` ──
-const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = createQuestionWait({
+// ── When an unanswered question is withdrawn (`/question_wait`): `connectors/telegram/commands/questionWait.ts` ──
+const questionWait = createQuestionWait({
   ...botCore,
-  readInstanceQuestionWait,
+  readInstanceQuestionWithdrawHours,
+  readQuestionWithdrawHours,
   getSettingsPath: () => getInstanceSettingsPath(),
+  exitOtherInputSteps: async (key) => {
+    cancelProfileNameCapture(key);
+    cancelRunnersAddressWait(key);
+    await exitPendingInputModes(key, '');
+  },
+  checkIsOtherInputAwaited,
+  // The withdrawal of open questions takes a new value from here.
+  applyWithdrawHoursChange: () => {},
 });
+const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = questionWait;
 
 registerQuestionWaitCommands();
 
@@ -10916,7 +10947,7 @@ registerTaskAgentsCommands();
 
 // ── Paired runners (`/runners`): `connectors/telegram/commands/runners.ts`, the hub in `runners/` ──
 const runnersHub = createHubContext();
-const { registerRunnersCommands, registerRunnersCallbacks, handleRunnersAddressText, cancelRunnersAddressWait, startRunnersWatcher } = createRunners({
+const { registerRunnersCommands, registerRunnersCallbacks, handleRunnersAddressText, cancelRunnersAddressWait, checkIsRunnersAddressAwaited, startRunnersWatcher } = createRunners({
   ...botCore,
   hub: runnersHub,
   // The pairing messages this instance sent: its own record (the hub registry is shared by every instance of the OS user).
@@ -15974,6 +16005,19 @@ async function handleSpeakerText(
     return;
   }
 
+  // The typed «own time» of `/question_wait` is words for the bot, not for the agent, so it is read before a pending retry is
+  // cancelled. A command is no time: it ends the step below. Another typed step armed meanwhile wins (`checkIsOtherInputAwaited`).
+  const isOwnTime = !ctx.message.text.trim().startsWith('/') && (await questionWait.takeOwnTimeText(key, {
+    text: ctx.message.text,
+    senderId: ctx.from?.id,
+    replyToMessageId: getTelegramReplyTargetId(ctx.message),
+    isForwarded: checkIsTelegramForward(ctx.message),
+  }, arrival));
+  if (isOwnTime) {
+    await state.pushMessageId(key, ctx.message.message_id);
+    return;
+  }
+
   // User took over before a pending API-error retry fired → cancel it silently
   // (no give-up notice). Fires for EVERY authorised inbound text — a plain
   // prompt AND an owned slash-command — before the bot-command early-return.
@@ -16003,6 +16047,8 @@ async function handleSpeakerText(
     await cancelSttInput(key);
     // ... and the `/runners` address step.
     cancelRunnersAddressWait(key);
+    // ... and the typed «own time» of `/question_wait`.
+    questionWait.endOwnTimeStepInBackground(key);
     if (botCommands.has(cmd)) {
       // No handler took it: a retired name. One for another bot of the group is not ours to answer.
       const unanswered = getTelegramCommand(ctx.message, { username: bot.botInfo?.username });
@@ -19357,6 +19403,8 @@ function buildQuestionTexts(question: OpenCodeQuestion): { html: string; plain: 
  * second copy of the question would be posted under it (its id stays unknown until the first tap on it tells).
  */
 async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<QuestionPostOutcome> {
+  // A new question of the agent is what the next typed number answers, not a time.
+  questionWait.endOwnTimeStepInBackground(key);
   const { html, plain } = buildQuestionTexts(question);
   const outcome = await replyChunkDetailed(key, html, plain, { replyMarkup: keyboard });
   if (outcome.kind === 'sent') return { kind: 'sent', messageId: outcome.messageId };
@@ -19801,7 +19849,7 @@ export const COMMANDS_MENU = [
   { command: 'compact_self_review', description: '💡 Agent self-review on compaction: its mistakes and what to change in its instructions' },
   { command: 'bot_skills', description: '🧰 The bot\'s own skills for agents (on/off)' },
   { command: 'workers', description: '🛠 Worker models and effort per role' },
-  { command: 'question_wait', description: '⏳ How long the agent waits for your answer to its question' },
+  { command: 'question_wait', description: '⏳ When the agent\'s unanswered question is withdrawn' },
   { command: 'topic_status', description: '❓ Marks at the end of topic names: question, working, finished, asleep' },
   { command: 'task_agents', description: '🧵 How many tracker task agents work at once' },
   { command: 'runners', description: '🖥 Runners — machines for the agents\' tests and builds' },
@@ -21680,7 +21728,8 @@ function getBotIdleVerdict(isUserRequested: boolean): IdleVerdict {
       awaitingModelSelection.size > 0 ||
       awaitingSessionSelection.size > 0 ||
       pendingProviderConnects.size > 0 ||
-      checkIsAnySttInputAwaited(),
+      checkIsAnySttInputAwaited() ||
+      questionWait.checkIsOwnTimeAwaited(),
     isInputArriving: albumCollector.size > 0 || arrivingInputs.checkIsAnyExpected(),
     isTopicMoving: topicMoves.checkIsAnyExpected() || openCodeAccountRemovals.checkIsAnyExpected(updateWaitLimitMs),
     lastHumanMessageAt: lastHumanInboundAt,
