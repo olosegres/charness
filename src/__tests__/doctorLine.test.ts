@@ -4,7 +4,7 @@
  * legacy-Markdown reply. The same lines in the running bot: `telegramCommandsE2e.test.ts` › its first step and the voice steps.
  */
 
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -21,10 +21,12 @@ import {
   getDoctorInstallLine,
   getDoctorSystemLine,
   getDoctorVoiceLines,
+  getOpenCodeV2DoctorLine,
   getPrivacyDoctorLine,
   type DoctorInstallStatus,
 } from '../utils/doctorLine';
 import { enDict } from '../i18n/en';
+import type { CliVersionDisplay } from '../utils/cliVersionRead';
 import type { ResolvedSttSettings, SttEngineSetting, UnavailableSttEngine } from '../stt/sttSettings';
 
 test('an ok line is the label behind a check mark', () => {
@@ -286,4 +288,27 @@ test('the last voice note: recognised by which engine, or failed (in which engin
   );
   assert.equal(lines({ at: now - 2 * minuteMs, isRecognised: false, error: 'download failed: socket hang up' }), '⚠️ Last voice note, 2 min ago: failed — download failed: socket hang up');
   assert.equal(lines({ at: now + minuteMs, isRecognised: true }), '🎙 Last voice note, just now: recognised', 'a clock that went back reads «just now»');
+});
+
+describe('OpenCode 2\'s line of /doctor', () => {
+  const binary = '~/.charness/tools/opencode/2.5.1/opencode';
+  const read = { kind: 'read', version: '2.5.1' } as const;
+  const getText = (facts: { display: CliVersionDisplay; isPluginLoaded: boolean | null }) => formatDoctorLine(getOpenCodeV2DoctorLine({ ...facts, binary }, t), t);
+
+  test('names the version, whether the Charness plugin works, and the binary in use', () => {
+    assert.equal(getText({ display: read, isPluginLoaded: true }), `✅ OpenCode 2.5.1 · Charness plugin loaded · \`${binary}\``);
+    assert.equal(getText({ display: read, isPluginLoaded: false }), `⚠️ OpenCode 2.5.1 · Charness plugin not loaded · \`${binary}\``);
+  });
+
+  test('says that the server does not run instead of a plugin it did not ask', () => {
+    assert.equal(getText({ display: read, isPluginLoaded: null }), `✅ OpenCode 2.5.1 · the server is not running · \`${binary}\``);
+  });
+
+  test('a binary that is gone or silent is named with where it should be, not with the PATH the bot never looks in', () => {
+    assert.equal(getText({ display: { kind: 'missing' }, isPluginLoaded: null }), `⚠️ OpenCode — not found: \`${binary}\``);
+    assert.equal(
+      getText({ display: { kind: 'unreadable', failureReason: 'exit 1' }, isPluginLoaded: true }),
+      `⚠️ OpenCode — installed, but it gave no version (exit 1); check that \`${binary} --version\` runs`,
+    );
+  });
 });

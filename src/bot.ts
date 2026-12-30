@@ -143,12 +143,14 @@ import {
   getDoctorVoiceLines,
   getPrivacyDoctorLine,
   type DoctorLine,
+  getOpenCodeV2DoctorLine,
+  type DoctorHome,
 } from './utils/doctorLine';
 import { detectHostSystem, readHostSystemFacts } from './utils/hostSystem';
 import { createVoiceOutcomeRecord, type VoiceOutcome } from './utils/voiceOutcome';
 import { getContainerRuntime } from './configDirFile';
 import { getRealEnvFilePath } from './configDirectory';
-import { getCliVersionDisplay } from './utils/cliVersionRead';
+import { getCliVersionDisplay, type CliVersionReading } from './utils/cliVersionRead';
 import { formatGroupWelcome } from './connectors/telegram/groupWelcome';
 import {
   getNativeWindowsConsoleLine,
@@ -356,6 +358,8 @@ import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { buildEnsureNotice, tellEnsureOutcome } from './utils/ensureNotice';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendNoticeError, AgentBackendUnavailableError, ConversationNotMovedError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
+import { checkIsOpenCodeV2Installed, readInstalledOpenCodeV2Version } from './openCodeV2/binaryVersion';
+import { getOpenCodeV2BinaryPath } from './openCodeV2/openCodeV2Server';
 import { checkIsOpenCodeV2ActivationUnreadableOf, getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
@@ -10010,6 +10014,18 @@ async function getCliVersion(cmd: string, args: string[] = ['--version']): Promi
 /** @description Claude Code's line of `/version`: its version, «still being read», or «unavailable» (missing, or silent about its version). */
 function formatClaudeCodeVersionDisplay(display: ClaudeCodeVersionDisplay): string {
   if (display.kind === 'read') return display.version;
+/** @description The version of the binary the bot's OpenCode servers run. */
+function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
+  return getRunningOpenCodeVersion() === 1 ? readOpenCodeVersion() : readInstalledOpenCodeV2Version(resolveDataDir());
+}
+
+/** @description Is there an OpenCode the bot can start? Not while its activation file cannot be read: none starts then. */
+function checkIsOpenCodeAvailable(): boolean {
+  const version = getRunningOpenCodeVersion();
+  if (version === 2) return getOpenCodeV2Activation()?.externalUrl !== undefined || checkIsOpenCodeV2Installed(resolveDataDir());
+  return version === 1 && checkIsInstalled('opencode');
+}
+
   return display.kind === 'reading' ? t('version.reading') : t('version.unknown');
 }
 
@@ -10023,11 +10039,11 @@ command('version', async (_ctx, key) => {
 
   // Claude Code's version is the bot's own shared read of the binary it launches (`utils/agentPlugin.ts`), awaited at most 2 s
   // (then «still being read»: the read goes on); a kept version is read again in the background for the next `/version`.
-  // OpenCode's is read from the binary its server runs, with the deadline a loaded host needs (`readOpenCodeVersion`).
+  // OpenCode's is read from the binary its server runs, with the deadline a loaded host needs.
   const [tmuxV, claudeDisplay, openCodeReading] = await Promise.all([
     getCliVersion('tmux', ['-V']),
     getClaudeCodeVersionDisplay(getClaudeBinary()),
-    readOpenCodeVersion(),
+    readOpenCodeVersionInUse(),
   ]);
   void refreshClaudeCodeVersion(getClaudeBinary());
   const claudeV = formatClaudeCodeVersionDisplay(claudeDisplay);
@@ -10346,6 +10362,16 @@ function getDoctorAboutLines(): string[] {
 async function runDoctor(): Promise<DoctorLine[]> {
   const lines: DoctorLine[] = [];
   // The home folder, read once for every path line of this reply (shown as `~`).
+/** OpenCode's line: the binary the bot's servers run, on OpenCode 2 with whether the Charness plugin works in them. */
+async function getOpenCodeDoctorLine(doctorHome: DoctorHome): Promise<DoctorLine> {
+  const version = getRunningOpenCodeVersion();
+  if (version === null) return { status: 'warn', label: 'OpenCode', hint: t('openCodeSwitch.activationUnreadableReason') };
+  const display = getCliVersionDisplay(await readOpenCodeVersionInUse());
+  if (version === 1) return getCliDoctorLine(display, { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode'), doctorHome) }, t);
+  const isPluginLoaded = await getAdapter(openCodeAdapterName).checkIsPluginLoaded?.() ?? null;
+  return getOpenCodeV2DoctorLine({ display, isPluginLoaded, binary: formatDoctorPath(getOpenCodeV2BinaryPath(resolveDataDir()), doctorHome) }, t);
+}
+
   const doctorHome = readDoctorHome();
 
   // 0. Native Windows runs with limits (no tmux, no self-update restart, no hot mode, no local speech install).
@@ -10416,12 +10442,12 @@ async function runDoctor(): Promise<DoctorLine[]> {
 
   // 5. The CLIs and their versions — informational, auto-install kicks in on first /claude or /opencode anyway. Claude Code:
   //    the bot's shared read of the binary it launches, as `/version` reads it; OpenCode: the binary its server runs.
-  const [claudeDisplay, openCodeReading] = await Promise.all([
+  const [claudeDisplay, openCodeLine] = await Promise.all([
     getClaudeCodeVersionDisplay(getClaudeBinary()),
-    readOpenCodeVersion(),
+    getOpenCodeDoctorLine(doctorHome),
   ]);
   lines.push(getCliDoctorLine(claudeDisplay, { label: t('doctor.claudeCliLabel'), binary: formatDoctorPath(getClaudeBinary(), doctorHome) }, t));
-  lines.push(getCliDoctorLine(getCliVersionDisplay(openCodeReading), { label: t('doctor.opencodeCliLabel'), binary: formatDoctorPath(getToolCommand('opencode'), doctorHome) }, t));
+  lines.push(openCodeLine);
 
   // 6. State validity (and archive notice).
   const bindings = state.listBindings();
@@ -22327,7 +22353,7 @@ async function sendStartupStatus(isHotReload: boolean): Promise<void> {
     groupId !== null &&
     getTelegramConversations(state.listBindings()).some(({ key }) => getTelegramChatId(key) === groupId);
   const availableAgents = (['claude', 'opencode'] as const).filter((name) =>
-    checkIsInstalled(name),
+    name === 'opencode' ? checkIsOpenCodeAvailable() : checkIsInstalled(name),
   );
 
   // When the owner is unset we fall back to General up front; a SET-but-unopened

@@ -225,6 +225,15 @@ describe('OpenCode 2 compaction in the backend', () => {
     assert.equal(await adapter.checkHasCompactionResumeHook(key), true);
   });
 
+  test('`/doctor` is told whether the plugin works, in the folder the agent works in', async () => {
+    createAdapter({ pluginRetry });
+    await start();
+    fake.plugin.isLoaded = false;
+    assert.equal(await adapter.checkIsPluginLoaded(), false);
+    fake.plugin.isLoaded = true;
+    assert.equal(await adapter.checkIsPluginLoaded(), true);
+  });
+
   test('stopping the session gives the compaction up and takes it off the server', async () => {
     createAdapter({ pluginRetry });
     await start();

@@ -1633,6 +1633,9 @@ export interface AgentAdapter extends EventEmitter {
   /** {@link getProviderCatalog} that never starts the server: the cached catalog, else one read from a running server, else `null`. */
   peekProviderCatalog?(): Promise<OpenCodeProviderCatalog | null>;
 
+  /** Has the backend's server the Charness plugin? `null`: no server runs, and none is started to know it. OpenCode 2 only. */
+  checkIsPluginLoaded?(): Promise<boolean | null>;
+
   /**
    * Reload provider credentials after an out-of-band OAuth login. OpenCode
    * caches auth in its live server process, so its adapter performs a

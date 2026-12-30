@@ -71,6 +71,7 @@ const markedUpTextKeys = new Set([
   'doctor.can_pin_messages',
   'doctor.cli_version_unreadable',
   'doctor.datadir_path',
+  'doctor.openCodeBinaryMissing',
   'doctor.workroot_subdirs',
   'effort.cleared_on_model_switch',
   'error.tg.perm.delete',

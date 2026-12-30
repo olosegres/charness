@@ -147,6 +147,20 @@ export function getCliDoctorLine(display: CliVersionDisplay, cli: { label: strin
   return { status: 'warn', label, hint: translate('doctor.cli_version_unreadable', { reason: display.failureReason, binary }) };
 }
 
+/**
+ * @description OpenCode 2's line of `/doctor`: the version of the bot's own binary, whether the Charness plugin works in its server
+ * (`null`: the server does not run now, and `/doctor` starts none), and where the binary is.
+ */
+export function getOpenCodeV2DoctorLine(facts: { display: CliVersionDisplay; isPluginLoaded: boolean | null; binary: string }, translate: Translate): DoctorLine {
+  const { display, isPluginLoaded, binary } = facts;
+  const label = 'OpenCode';
+  if (display.kind === 'missing') return { status: 'warn', label, hint: translate('doctor.openCodeBinaryMissing', { binary }) };
+  if (display.kind !== 'read') return getCliDoctorLine(display, { label, binary }, translate);
+  const pluginWords = isPluginLoaded === null ? 'doctor.openCodeServerNotRunning' : isPluginLoaded ? 'doctor.openCodePluginLoaded' : 'doctor.openCodePluginNotLoaded';
+  const parts = [`${label} ${escapeDoctorText(display.version)}`, translate(pluginWords), `\`${binary}\``];
+  return { status: isPluginLoaded === false ? 'warn' : 'ok', label: parts.join(installPartSeparator) };
+}
+
 /** @description The machine's name as the system line words it, its parts joined by commas. */
 function getHostSystemParts(system: HostSystem, translate: Translate): string[] {
   switch (system.kind) {

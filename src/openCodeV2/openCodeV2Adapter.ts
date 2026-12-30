@@ -1129,6 +1129,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return this.server.checkIsRunning() ? this.connectClient() : null;
   }
 
+  /** Asked in a folder the bot works in, else in the store's own: every folder's plugins are loaded apart. */
+  async checkIsPluginLoaded(): Promise<boolean | null> {
+    const [session] = this.sessions.values();
+    const directory = session?.workDir ?? this.getSignInDirectory();
+    const client = await this.findRunningClient().catch(() => null);
+    if (client === null || directory === undefined) return null;
+    try {
+      await retryOpenCodeV2PluginCall(() => pingOpenCodeV2Plugin(client, directory), this.pluginRetry);
+      return true;
+    } catch (error) {
+      console.warn(`[OpenCode 2] the Charness plugin does not answer in ${directory}:`, error instanceof Error ? error.message : error);
+      return false;
+    }
+  }
+
   runSessionCall<TResult>(sessionId: string, call: (client: OpenCodeV2Client) => Promise<TResult>): Promise<TResult> {
     return this.sessionCalls.run(sessionId, async () => {
       const client = await this.connectClient();
