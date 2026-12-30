@@ -6,7 +6,7 @@
  *   before Claude Code has started once: the short names stand without a version
  *   → `/claude` → each short name with the version it stands for now → «Other version…»: the list → Opus 5.5 by a button: the agent runs it
  *   → «Type a name»: a text that is no name gets a hint, words for the agent reach it and end the step, «Sonnet 5.5» is taken
- *   → a version the account does not have: the topic says so, goes back, and the agent answers the same message on the version before
+ *   → a version the account does not have: the topic says so, goes back, and the agent goes on with the message on the version before
  *   → one Claude Code replaces without a word: the topic says so and goes back
  *   → «As in General» → General: the same screen for all topics, and back to «Claude decides»
  *   → `/limits`, `/limits_autoswitch` and `/workers` name the current versions
@@ -203,7 +203,7 @@ function readModelChoice(walk: Walk): string | null | undefined {
   return readPersistedState(getLayout()).topicChoices?.[`${group.id}:${walk.threadId}`]?.claudeModel;
 }
 
-/** The `--model` of the process that read `task`, one entry per process: a refused turn hands it to the next one. */
+/** The `--model` of the process that read `task`, one entry per process. */
 function getModelsThatRead(task: string): Array<string | null> {
   const launches = getSessionLaunches(getLayout());
   return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts))
@@ -286,14 +286,16 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
         assert.deepEqual([...getModelsThatRead('5.5'), ...getModelsThatRead('Sonnet 5.5')], [], 'neither reached the agent');
       });
 
-      it('a version the account does not have: the topic says so, goes back, and the agent answers the same message', async () => {
+      it('a version the account does not have: the topic says so, goes back, and the agent goes on with the message', async () => {
         await topic.tap(screen, pickedSonnet + ' ✓');
         await topic.waitForMessageText('the list of versions', screen, (text) => text.endsWith(say(walk, 'model.versionsNote')));
         await topic.tap(screen, walk.refused.name);
         await topic.waitForPick(screen, getPickedVersionLabel(walk, walk.refused.name));
         const notice = await topic.sendAndWait(walk.secondTask, say(walk, 'model.refused', { model: walk.refused.name }));
         assert.ok(notice.text.includes(`${say(walk, 'model.backToPrevious', { previous: 'Sonnet 5.5' })} ${say(walk, 'model.agentGoesOn')}`), notice.text);
-        await waitForModelsThatRead(walk.secondTask, [walk.refused.id, 'claude-sonnet-5-5']);
+        await waitForModelsThatRead(walk.secondTask, [walk.refused.id]);
+        // The message itself stands in the conversation Claude Code resumes.
+        await waitForModelsThatRead(say(walk, 'apiRetry.continueNudge'), ['claude-sonnet-5-5']);
         await assertOnceSaved(() => assert.equal(readModelChoice(walk), 'claude-sonnet-5-5'));
 
         screen = await topic.open();
