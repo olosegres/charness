@@ -104,7 +104,7 @@ test('the profile scan of the usage poll and of /accounts ends the refusals of a
 });
 
 test('a turn that ended on a real model answer settles the refusal of the account its process runs on, and the end tells the wake queue like any end', () => {
-  assert.match(getFunctionBody('handleAgentTurnEnded'), /if \(turnEnd\.modelAnswer\) settleClaudeAuthRefusalOfAnswer\(turnEnd\.modelAnswer\);/);
+  assert.match(getFunctionBody('handleAgentTurnEnded'), /if \(turnEnd\.modelAnswer\) \{\s*settleClaudeAuthRefusalOfAnswer\(turnEnd\.modelAnswer\);\s*claudeModels\.noteAnswer\(key, turnEnd\.modelAnswer\);\s*\}/);
   const answer = getFunctionBody('settleClaudeAuthRefusalOfAnswer');
   assert.match(answer, /const name = resolveClaudeProfileNameForDir\(answer\.configDir\);\s*if \(name !== null\) settleClaudeAuthRefusal\(name, answer\);/, 'the process\'s own folder: a switch the person picked may still wait for the turn\'s end');
   const settle = getFunctionBody('settleClaudeAuthRefusal');
