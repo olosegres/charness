@@ -226,7 +226,8 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
 
     const [note] = getNotes();
     assert.ok(note.text.includes(`\n1. "${fakeAskSecondQuestion.question}" (1. ${fakeAskSecondQuestion.firstOptionLabel} 2. ${fakeAskSecondQuestion.secondOptionLabel}), asked `), note.text);
-    assert.ok(note.text.includes(`, message id ${second.message_id}, ${formatHours(withdrawHours, 'en')} without an answer. `), note.text);
+    // How long exactly depends on the sweep, whose period is longer than an hour of the setting here.
+    assert.match(note.text, new RegExp(`, message id ${second.message_id}, (24 hr|1 day( \\d+ hr)?) without an answer\\. ${nobodyWrote}`));
     assert.ok(note.text.includes(`Answered before that: "${getFakeAskQuestionText(1)}" → "${fakeAskQuestion.shortOptionLabel}"`), note.text);
     assert.ok(note.text.endsWith('write to the user IN English.'), note.text);
     assert.notEqual(note.pid, getAgentPrompts('CALL-1')[0].pid, 'a new process read it: the conversation slept');
