@@ -8,6 +8,7 @@ OpenCode 2 server still expects the binary to be there.
 
 - `pickAsset(platform, arch, libc)`: the release archive of the pin and its sha256, from the release's `SHA256SUMS`. `null`
   for a system with no build (all but Linux with glibc on x64 / arm64). A new pin needs `releaseSumsVersion` and new sums.
+- `getProcessLibc` asks Node's report with `excludeNetwork` on: else it looks up the name of every open connection.
 - `installOpenCodeBinary`: download into `DATA_DIR/tools/.staging` → sha256 → unpack → `--version` → rename to
   `DATA_DIR/tools/opencode/<pin>/opencode`. A binary already there that answers with the pin is kept.
 - A failure is an `OpenCodeInstallError` with a `kind`: `download`, `checksum`, `unpack`, `version`, `disk`, `cancelled`.

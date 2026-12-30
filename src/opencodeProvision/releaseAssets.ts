@@ -5,6 +5,15 @@
 
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 
+declare global {
+  namespace NodeJS {
+    interface ProcessReport {
+      /** Leaves out the network interfaces and the name lookups of open connections. In Node since 22.0; `@types/node` 22 lacks it. */
+      excludeNetwork: boolean;
+    }
+  }
+}
+
 /** The release the sums below are of: another pin needs their new values. */
 export const releaseSumsVersion = '2.5.1';
 
@@ -21,11 +30,29 @@ export interface OpenCodeAsset {
   sha256: string;
 }
 
-/** @description The libc this Node runs on: its report names the glibc version only when there is one. */
+/** Kept once read: a process keeps its libc. */
+let processLibc: ProcessLibc | null = null;
+
+/** @description The libc this Node runs on. */
 export function getProcessLibc(): ProcessLibc {
-  const report = process.report.getReport();
-  const header: unknown = 'header' in report ? report.header : null;
-  return typeof header === 'object' && header !== null && 'glibcVersionRuntime' in header ? 'glibc' : 'other';
+  processLibc ??= readProcessLibc();
+  return processLibc;
+}
+
+/**
+ * The report names the glibc version only when there is one. It is made on the main thread and looks up the name of every open
+ * connection's address, a minute with a silent name server: `excludeNetwork` leaves that out.
+ */
+function readProcessLibc(): ProcessLibc {
+  const excludedNetworkBefore = process.report.excludeNetwork;
+  process.report.excludeNetwork = true;
+  try {
+    const report = process.report.getReport();
+    const header: unknown = 'header' in report ? report.header : null;
+    return typeof header === 'object' && header !== null && 'glibcVersionRuntime' in header ? 'glibc' : 'other';
+  } finally {
+    process.report.excludeNetwork = excludedNetworkBefore;
+  }
 }
 
 /** @description The archive for a system; `null` when the bot has no build for it. */

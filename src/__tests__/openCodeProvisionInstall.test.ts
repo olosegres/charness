@@ -125,10 +125,25 @@ describe('the archive of this system', () => {
     assert.equal(pickAsset('win32', 'x64', 'other'), null);
   });
 
-  test('the libc of this process is read', { skip: process.platform !== 'linux' }, () => {
-    const report = process.report.getReport();
-    assert.ok('header' in report);
-    assert.equal(getProcessLibc(), 'glibcVersionRuntime' in Object(report.header) ? 'glibc' : 'other');
+  // Before every other question about the libc: the answer is kept once read.
+  test('the report is asked without its name lookups, and the setting is put back', (context) => {
+    const former = process.report.excludeNetwork;
+    // The real report, so that the answer kept from here on is this system's own.
+    const realReport = process.report.getReport();
+    assert.ok('header' in realReport);
+    const libc = 'glibcVersionRuntime' in Object(realReport.header) ? 'glibc' : 'other';
+    const seen: boolean[] = [];
+    context.mock.method(process.report, 'getReport', () => {
+      seen.push(process.report.excludeNetwork);
+      if (seen.length === 1) throw new Error('no report');
+      return realReport;
+    });
+    assert.throws(() => getProcessLibc(), /no report/);
+    assert.equal(process.report.excludeNetwork, former);
+    assert.equal(getProcessLibc(), libc);
+    assert.equal(getProcessLibc(), libc);
+    assert.deepEqual(seen, [true, true]);
+    assert.equal(process.report.excludeNetwork, former);
   });
 });
 
