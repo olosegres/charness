@@ -309,6 +309,41 @@ describe('createOpenCodeUsagePoller', () => {
     }
   });
 
+  it('an account refused with no window at all is marked used up, looked at again within the hour; figures that can be read end it (TGC-172)', async () => {
+    let body: unknown = { rate_limit: { allowed: false, limit_reached: true, primary_window: null, secondary_window: null } };
+    const h = createHarness({
+      credentials: { openai: subscription() },
+      read: (login) => fetchChatGptUsage(login, { fetchImpl: async () => ({ status: 200, json: async () => body }), nowMs }),
+    });
+    await h.poller.refreshAll();
+    const refusal = { until: new Date(nowMs + 3_600_000).toISOString(), loginKey: getOpenCodeLoginKey(subscription()) };
+    assert.deepEqual(h.records.get('openai')?.refusal, refusal);
+    await h.poller.refreshAll();
+    assert.equal(h.saves.length, 1, 'the same answer again: nothing to save');
+    body = { ...bothWindows, rate_limit: { ...bothWindows.rate_limit, allowed: true, limit_reached: false } };
+    await h.poller.refreshAll();
+    assert.equal(h.records.get('openai')?.refusal, undefined);
+  });
+
+  it('such an answer keeps the reset a refusal named, and takes the place of what an agent only said', async () => {
+    const loginKey = getOpenCodeLoginKey(subscription());
+    const named = { until: new Date(nowMs + 3 * 3_600_000).toISOString(), loginKey };
+    const poll = async (refusal: OpenCodeProviderUsageRecord['refusal']): Promise<OpenCodeProviderUsageRecord['refusal']> => {
+      const h = createHarness({
+        credentials: { openai: subscription() },
+        records: { openai: { authKind: 'subscription', refusal } },
+        read: (login) => fetchChatGptUsage(login, { fetchImpl: async () => ({ status: 200, json: async () => ({ rate_limit: { limit_reached: true } }) }), nowMs }),
+      });
+      await h.poller.refreshAll();
+      return h.records.get('openai')?.refusal;
+    };
+    const inOneHour = { until: new Date(nowMs + 3_600_000).toISOString(), loginKey };
+    assert.deepEqual(await poll(named), named);
+    assert.deepEqual(await poll({ ...named, isReportedByAgent: true }), inOneHour);
+    assert.deepEqual(await poll({ ...named, loginKey: 'another sign-in' }), inOneHour);
+    assert.deepEqual(await poll({ ...named, until: new Date(nowMs - 1).toISOString() }), inOneHour);
+  });
+
   it('an API key is stored as its kind alone and never polled', async () => {
     const h = createHarness({ credentials: { openrouter: apiKey } });
     await h.poller.refreshAll();

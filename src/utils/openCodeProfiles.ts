@@ -18,7 +18,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { usageLimitDefaultMs } from '../apiErrorRetry';
 import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { getCaughtErrnoCode } from './errnoCode';
 import { dataDirFs } from '../dataDirFs';
@@ -40,11 +39,12 @@ import {
   chatGptProviderId,
   createOpenCodeUsagePoller,
   getOpenCodeLoginKey,
+  addOpenCodeRefusal,
+  checkIsRefusalSeen,
   getOpenCodeRefusedUntil,
   getUsedUpWindowReset,
   getWorkerTokenHash,
   readChatGptTokenProfile,
-  resolveOpenCodeRefusedUntil,
   type OpenCodeAuthKind,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
@@ -780,12 +780,8 @@ export function createOpenCodeWorkerAccounts(options: {
     if (login === null) return false;
     const { loginKey, record } = login;
     // What the bot saw itself is not weakened by an agent's word.
-    const isKnown = getOpenCodeRefusedUntil(record?.refusal, loginKey, nowMs) !== undefined && record?.refusal?.isReportedByAgent !== true;
-    if (refusal.isReportedByAgent === true && isKnown) return true;
-    const until = resolveOpenCodeRefusedUntil({ resetAtMs: refusal.resetAtMs, usage: record?.usage, nowMs, fallbackMs: usageLimitDefaultMs });
-    const next: OpenCodeProviderUsageRecord = {
-      ...record, authKind: 'subscription', refusal: { until, loginKey, ...(refusal.isReportedByAgent === true ? { isReportedByAgent: true } : {}) },
-    };
+    if (refusal.isReportedByAgent === true && checkIsRefusalSeen(record, loginKey, nowMs)) return true;
+    const next = addOpenCodeRefusal(record, { ...refusal, loginKey }, nowMs);
     if (account.id === openCodeStoreAccountId) options.saveStoreUsage(chatGptProviderId, next);
     else options.usageStore.save(account.id, { ...next, loginKey });
     return true;

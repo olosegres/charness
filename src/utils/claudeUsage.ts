@@ -114,7 +114,14 @@ export function checkIsClaudeTokenExpired(token: ClaudeOAuthToken, nowMs: number
 
 export type ClaudeUsageFetchResult =
   | { ok: true; buckets: ClaudeUsageBucket[] }
-  | { ok: false; error: string; isAuthError: boolean };
+  /** `isLimitReached`: the answer has no figures, only that the account is refused for its usage limit. */
+  | { ok: false; error: string; isAuthError: boolean; isLimitReached?: true };
+
+/** What the body of a usage endpoint says: its windows, and whether the account is refused for its usage limit now. */
+export interface UsageReading {
+  buckets: ClaudeUsageBucket[];
+  isLimitReached?: boolean;
+}
 
 export type UsageFetchLike = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
 
@@ -122,7 +129,7 @@ export type UsageFetchLike = (url: string, init: { headers: Record<string, strin
 export interface UsageEndpointRequest {
   url: string;
   headers: Record<string, string>;
-  parse: (body: unknown) => ClaudeUsageBucket[];
+  parse: (body: unknown) => UsageReading;
   fetchImpl?: UsageFetchLike;
   timeoutMs?: number;
   /** The caller's own cancel: aborting it ends the request at once, answered as `cancelled`. */
@@ -145,8 +152,8 @@ export async function fetchUsageBuckets(request: UsageEndpointRequest): Promise<
     const response = await fetchImpl(request.url, { headers: request.headers, signal });
     if (response.status === 401 || response.status === 403) return { ok: false, error: `http ${response.status}`, isAuthError: true };
     if (response.status !== 200) return { ok: false, error: `http ${response.status}`, isAuthError: false };
-    const buckets = request.parse(await response.json());
-    if (buckets.length === 0) return { ok: false, error: 'no limits in the response', isAuthError: false };
+    const { buckets, isLimitReached } = request.parse(await response.json());
+    if (buckets.length === 0) return { ok: false, error: 'no limits in the response', isAuthError: false, ...(isLimitReached === true ? { isLimitReached } : {}) };
     return { ok: true, buckets };
   } catch (e) {
     if (request.signal?.aborted) return { ok: false, error: cancelledReason, isAuthError: false };
@@ -169,7 +176,7 @@ export async function fetchClaudeUsage(
   return fetchUsageBuckets({
     url: claudeUsageEndpoint,
     headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': claudeOAuthBetaHeader, Accept: 'application/json' },
-    parse: parseClaudeUsageResponse,
+    parse: (body) => ({ buckets: parseClaudeUsageResponse(body) }),
     ...options,
   });
 }
