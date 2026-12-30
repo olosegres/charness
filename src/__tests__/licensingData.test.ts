@@ -1,7 +1,8 @@
 /**
  * @description `licensing.json` is the machine-readable twin of `LICENSE` that people and AI agents read to decide whether
  * Charness needs a licence and what it costs. The binding text is `LICENSE`; these checks fail when the two disagree on a
- * figure or rule (the notice's fixed text URL, the free limits, the band and OEM tables, the rules on models trained on Charness, the
+ * figure or rule (the notice's fixed text URL, attribution under another name, the free limits, the band and OEM tables,
+ * the rules on models trained on Charness, the
  * discounts, the refund window, the contact, the buying steps), and when an example price in `LICENSE` does not follow
  * from its own discounts or a band does not start where the one before it ends.
  *
@@ -47,6 +48,7 @@ type LicensingData = {
   licenseText: string;
   sourceAvailable: boolean;
   openSource: boolean;
+  attributionUnderAnotherName: string;
   telemetry: boolean;
   free: FreeUse;
   organizationLicence: { perUserOrSeatPricing: boolean; bands: PriceBand[] };
@@ -106,6 +108,12 @@ const getUpperBound = (cell: string): number | null => {
 test('the title and the Required Notice of LICENSE name the licence and the fixed text licensing.json points at', () => {
   assert.match(licenseText, new RegExp(`^# ${licensingData.license}$`, 'm'));
   assert.ok(licenseText.includes(`Required Notice: Licensed under the ${licensingData.license}: ${licensingData.licenseText}\n`), 'the notice names another text');
+});
+
+test('licensing.json gives the attribution rule of LICENSE 2.8 word for word', () => {
+  const clause = licenseText.match(/^2\.8\. \*\*Another name\.\*\* ([\s\S]+?)\n\n/m);
+  assert.ok(clause, 'LICENSE 2.8 lost its attribution rule');
+  assert.equal(licensingData.attributionUnderAnotherName, clause[1].replace(/\s+/g, ' '));
 });
 
 test('the free limits of LICENSE Part 1 are the ones in licensing.json', () => {

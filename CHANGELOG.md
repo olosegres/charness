@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Licence 2.1: a copy shown or shared under another name must say next to it that it is based on Charness, with a link (LICENSE 2.8).** Nothing else changes.
+
 ## 4.17.1 — 2026-12-30
 
 **When the agent has answered you in plain text, the bot no longer tells it to send that answer once more.** You write while the agent works, and it often answers in the last text of its turn. The bot then asked it to send the answer all the same, because such a text may as well speak only of the work before your message, and mostly the same text came a second time. Now the bot tells the agent that you already have its text and asks only for what is not answered there. A promise to answer later does not count as an answer, unless you asked to leave it for later: the agent is asked for the answer itself. Whether something is still open is the agent's judgement, so it can still repeat itself now and then. A message nobody answered is asked for as before.

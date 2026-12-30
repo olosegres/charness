@@ -1,7 +1,7 @@
 Required Notice: Copyright 2026 Sergei Solo (https://github.com/olosegres/charness)
-Required Notice: Licensed under the Charness License 2.0: https://github.com/olosegres/charness/blob/license-2.0/LICENSE
+Required Notice: Licensed under the Charness License 2.1: https://github.com/olosegres/charness/blob/license-2.1/LICENSE
 
-# Charness License 2.0
+# Charness License 2.1
 
 This file is the whole licence of Charness: when it is free, what you may do with the code, and the paid terms. It
 covers the code of the commit it is in. A copy you received with a different licence file (an earlier release under MIT
@@ -108,6 +108,8 @@ sections 2.3, 2.5 and 3.3 do not reach code built on them or a model trained on 
 
 2.7. **Names.** These terms grant no right to the name Charness or the licensor's marks beyond the required notices and
 uses the law allows without permission. Section 3.6(a) adds one limited permission.
+
+2.8. **Another name.** Whoever shows or shares Charness or a copy or fork of it under another name must say next to that name that it is based on Charness, with a link to https://github.com/olosegres/charness. This mention is a use of the name the licensor permits.
 
 ## Part 3. Commercial terms
 
@@ -289,7 +291,7 @@ licence, its buyer terms govern that purchase and these terms the software right
 
 4.8. **Changes and versions.** The licensor may publish new terms; they apply to code published with them, never
 silently to a licence already paid. Any change of these terms gets a new version number, and the text of each version
-stays unchanged at https://github.com/olosegres/charness/blob/license-<version>/LICENSE (this one: license-2.0). A
+stays unchanged at https://github.com/olosegres/charness/blob/license-<version>/LICENSE (this one: license-2.1). A
 renewal at a new price needs 30 days' notice.
 
 4.9. **Notices and signed agreements.** E-mail is written notice: to the licensor at charnesshub@gmail.com, to you at
