@@ -231,9 +231,14 @@ recorder attached, and draws what it recorded: an H.264 `.mp4` of the whole run 
 ```bash
 yarn build                                    # a flow runs the built bot
 yarn walkthrough record src/__tests__/limitRemindersE2e.test.ts \
-  [--config cfg.json] [--shots shots.json] [--out dir] [--no-video] [--browser /path/to/chrome]
+  [--config cfg.json] [--shots shots.json] [--out dir] [--no-video] [--browser /path/to/chrome] [--package 4.2.0]
 yarn walkthrough render agent/tmp/walkthroughs/limitRemindersE2e/limitRemindersE2e.recording.json --shots shots.json   # redraw, no re-run
 ```
+
+`--package <version>` installs the published `charness@<version>` into a temp folder and runs the flow on it instead of the
+checkout's build: pictures for a guide show what a user has. A flow may also give the fake agent its answers
+(`scripted-answers.json` in the instance's fake state dir, `[{ "prompt", "answer" }]`): the chat then shows a person's question and the
+answer word for word, with no `[fake:…]` marks.
 
 Nothing is drawn for a flow that fails. The output goes to `agent/tmp/walkthroughs/<flow>/` (the ignored temp dir) unless `--out` says
 otherwise: `<flow>.mp4`, `<flow>.recording.json` (what the recorder saw; `render` draws it again with another config) and
@@ -252,9 +257,10 @@ below lists the flow's steps (one dot each: pending, running, passed) and names 
 left to right (without it every topic with a message gets one: `General`, `Topic <id>`); `agentLabels` — a card's label by the key prefix
 of its request (`{ "NOTE": "orchestrating" }`); `agentKeep` and `agentWidth` — how many cards stay and how wide the column is;
 `highlightMarker` / `highlightName`. **The screenshots** (`--shots`, a JSON array): `{ "name", "thread", "match" (a regular expression for
-the message's text), "keyboardMatch"?, "isOperatorMessage"?, "topicName", "subtitle"?, "caption", "before"? }` — the first state of the
+the message's text), "keyboardMatch"?, "isOperatorMessage"?, "topicName", "subtitle"?, "caption", "before"?, "cutWidth"? }` — the first state of the
 chat in which the message matches, cut at it with `before` messages (default 2) above it; a picker the bot later edits into its
-confirmation is found as the picker.
+confirmation is found as the picker. With `cutWidth` (390) the picture is the messages alone, that wide and as tall as they are, with no
+name and no caption bar (`topicName` and `caption` are then not needed).
 
 The recorder (`src/walkthrough/recorder.ts`) only reads: it wraps `it`, the fake Bot API's `start` / `stop` / `pushCallback` and reads
 the fake agent's logs, and every wrapped method gives back what the original does, so a flow behaves as without it. The tool is dev

@@ -87,8 +87,10 @@ export async function renderWalkthroughScreenshots(input: { recording: Walkthrou
         unmatched.push(shot.name);
         continue;
       }
+      // A cut picture takes the page's own height: a viewport of one pixel makes the full page exactly its content.
+      await page.setViewportSize(shot.cutWidth === undefined ? { width: phoneWidthPx, height: phoneHeightPx } : { width: shot.cutWidth, height: 1 });
       await page.setContent(buildShotPageHtml({ shot, messages }), { waitUntil: 'load' });
-      await page.screenshot({ path: path.join(outputDir, `${shot.name}.png`) });
+      await page.screenshot({ path: path.join(outputDir, `${shot.name}.png`), fullPage: shot.cutWidth !== undefined });
       written.push(shot.name);
     }
   } finally {

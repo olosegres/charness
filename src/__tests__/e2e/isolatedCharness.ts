@@ -40,6 +40,7 @@ import { fakeClaudeLogFileNames, fakeClaudePlatformEnvName, fakeClaudeQueuedWait
 import { probeOpenCodePort } from '../../installManager';
 import { claudeJsonStreamUsageLogPrefix } from '../../adapters/claudeJsonStreamAdapter';
 import type { ClosedRequestRecord } from '../../requests/types';
+import { walkthroughCliPathEnvName } from '../../walkthrough/walkthroughTypes';
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 export const builtCliPath = path.join(repoRoot, 'dist', 'cli.js');
@@ -753,11 +754,13 @@ export class IsolatedCharness {
       ...isolatedSandboxEnv,
     };
     const cliArgs = this.options.cliArgs ?? [];
+    // `yarn walkthrough record --package` runs any flow on a published package: its flow names no install of its own.
+    const cliPath = this.options.cliPath ?? process.env[walkthroughCliPathEnvName];
     // Another install than the checkout's gets exactly what run-isolated.sh gives the checkout's: `node <cli.js>` with ENV_FILE.
     const child = this.options.launch
       ? spawn(this.options.launch.file, [...this.options.launch.args], { env: { ...instanceEnv, ENV_FILE: this.layout.envFile }, cwd: this.layout.testRoot, stdio: ['ignore', 'pipe', 'pipe'] })
-      : this.options.cliPath
-      ? spawn(process.execPath, [this.options.cliPath, ...cliArgs], { env: { ...instanceEnv, ENV_FILE: this.layout.envFile }, cwd: this.layout.testRoot, stdio: ['ignore', 'pipe', 'pipe'] })
+      : cliPath
+      ? spawn(process.execPath, [cliPath, ...cliArgs], { env: { ...instanceEnv, ENV_FILE: this.layout.envFile }, cwd: this.layout.testRoot, stdio: ['ignore', 'pipe', 'pipe'] })
       : spawn(runIsolatedPath, [this.layout.envFile, ...cliArgs], { env: instanceEnv, cwd: this.layout.testRoot, stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
     child.stdout?.on('data', (chunk: Buffer) => { this.output += chunk.toString('utf8'); });

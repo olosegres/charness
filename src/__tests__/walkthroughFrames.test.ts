@@ -11,8 +11,8 @@ import assert from 'node:assert/strict';
 import { buildWalkthroughFrames, frameBurstWindowMs, idleCaptionAfterMs, lastFrameHoldSeconds, planFrameTimings, tapHighlightMs } from '../walkthrough/buildWalkthroughFrames';
 import { describeAgentCard, extractHighlightedBlock } from '../walkthrough/describeAgentCard';
 import { selectShotView } from '../walkthrough/selectShotView';
-import { getBotMessageDisplayText, listTopicColumns } from '../walkthrough/walkthroughPages';
-import { walkthroughRecordingSchema, type RecordedMessage, type WalkthroughEvent, type WalkthroughRecording, type WalkthroughShot } from '../walkthrough/walkthroughTypes';
+import { buildShotPageHtml, getBotMessageDisplayText, listTopicColumns } from '../walkthrough/walkthroughPages';
+import { walkthroughRecordingSchema, walkthroughShotSchema, type RecordedMessage, type WalkthroughEvent, type WalkthroughRecording, type WalkthroughShot } from '../walkthrough/walkthroughTypes';
 
 const noteMarker = '[Accounts';
 
@@ -98,6 +98,25 @@ describe('which state of the chat a screenshot is taken from', () => {
     assert.equal(selectShotView(recording, shot({ keyboardMatch: 'lrm_60' }))?.length, 3);
     assert.deepEqual(selectShotView(recording, shot({ match: '^op$', isOperatorMessage: true, before: 0 }))?.map((candidate) => candidate.id), [1]);
     assert.equal(selectShotView(recording, shot({ thread: 112 })), null);
+  });
+});
+
+describe('a screenshot\'s page', () => {
+  const messages = [message(1, 111, 'hello')];
+
+  it('a phone screen names the topic and captions it; a cut one is the messages alone, as wide as asked', () => {
+    const phone = buildShotPageHtml({ shot: { name: 'a', thread: 111, match: 'x', topicName: 'Topic', caption: 'Seen here' }, messages });
+    assert.match(phone, /class="head">Topic/);
+    assert.match(phone, /class="caption">Seen here/);
+    const cut = buildShotPageHtml({ shot: { name: 'a', thread: 111, match: 'x', cutWidth: 390 }, messages });
+    assert.match(cut, /body\{width:390px/);
+    assert.doesNotMatch(cut, /class="(head|caption)"/);
+    assert.match(cut, /class="bubble">hello/);
+  });
+
+  it('without cutWidth it needs the topic\'s name and a caption', () => {
+    assert.equal(walkthroughShotSchema.safeParse({ name: 'a', thread: 1, match: 'x', cutWidth: 390 }).success, true);
+    assert.equal(walkthroughShotSchema.safeParse({ name: 'a', thread: 1, match: 'x', caption: 'c' }).success, false);
   });
 });
 

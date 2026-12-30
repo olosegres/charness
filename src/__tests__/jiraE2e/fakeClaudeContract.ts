@@ -51,6 +51,18 @@ export const fakeClaudeExitFlushDelayFileName = 'exit-flush-delay-ms';
  * A file in the fake's state dir that, while it exists, makes every fake process ignore SIGTERM and SIGHUP: a CLI that does
  * not leave when it is asked to (only SIGKILL ends it). A test of a launch that must never run beside the process it replaces.
  */
+/**
+ * State-dir file with the answers a flow scripts ({@link FakeClaudeScriptedAnswer}[]): a prompt that ends with one of its `prompt`s is
+ * answered with that text alone, so a recorded chat (`yarn walkthrough`) shows a person's question and a real agent's answer, with no
+ * `[fake:…]` marks.
+ */
+export const fakeClaudeScriptedAnswersFileName = 'scripted-answers.json';
+
+export interface FakeClaudeScriptedAnswer {
+  prompt: string;
+  answer: string;
+}
+
 export const fakeClaudeIgnoreStopSignalsFileName = 'ignore-stop-signals';
 /**
  * A file in the fake's state dir that, while it exists, makes every SESSION launch exit at once with an error, before it

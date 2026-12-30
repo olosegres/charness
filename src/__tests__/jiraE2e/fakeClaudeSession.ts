@@ -39,6 +39,8 @@ import {
   fakeClaudeSlowStartOnceFileName,
   fakeClaudeCompactionDelayFileName,
   fakeClaudeCompactionSummaryFileName,
+  fakeClaudeScriptedAnswersFileName,
+  type FakeClaudeScriptedAnswer,
   fakeClaudeNextOutputWhileAskedFileName,
   fakeClaudeOutputWhileAskedFileName,
   fakeOutputWhileAskedPollMs,
@@ -1791,6 +1793,14 @@ async function runQueueTurn(argv: readonly string[], sessionId: string, content:
   endTurn(sessionId, 'Decided.');
 }
 
+/** The answer the state dir's script gives the prompt (`fakeClaudeScriptedAnswersFileName`); the bot's preambles stand before it. */
+function findScriptedAnswer(content: string): string | undefined {
+  const scriptPath = path.join(getStateDir(), fakeClaudeScriptedAnswersFileName);
+  if (!fs.existsSync(scriptPath)) return undefined;
+  const answers = JSON.parse(fs.readFileSync(scriptPath, 'utf8')) as FakeClaudeScriptedAnswer[];
+  return answers.find((entry) => content.trimEnd().endsWith(entry.prompt))?.answer;
+}
+
 async function runTurn(argv: readonly string[], sessionId: string, content: string, answeredContent: string = content): Promise<void> {
   recordTranscriptMessage(sessionId, content);
   writeTurnStart(argv, sessionId);
@@ -1814,6 +1824,13 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   if (fs.existsSync(alwaysUsageLimitPath)) {
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
     endTurnOnUsageLimit(sessionId, fs.readFileSync(alwaysUsageLimitPath, 'utf8').trim());
+    return;
+  }
+  const scripted = findScriptedAnswer(content);
+  if (scripted !== undefined) {
+    appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
+    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: scripted } } });
+    endTurn(sessionId, scripted);
     return;
   }
   const requestId = requestIdRe.exec(answeredContent)?.[0];
