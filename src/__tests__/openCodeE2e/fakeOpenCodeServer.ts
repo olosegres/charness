@@ -109,6 +109,8 @@ export interface FakeOpenCodePrompt {
   directory: string | null;
   /** The text parts of the prompt, joined. */
   text: string;
+  /** The id the bot named the message with: OpenCode reads messages in its order, whatever order they arrive in. */
+  messageId: string | null;
   /** `provider/model` of the prompt's model override, `null` when it names none. */
   model: string | null;
   /** The named login whose own server relayed it ({@link fakeOpenCodeLoginHeader}); `null` when the bot sent it to this server itself. */
@@ -1068,7 +1070,7 @@ export class FakeOpenCodeServer {
   private recordPrompt(session: FakeOpenCodeSession, body: PromptBody | null, login: string | null): void {
     const text = (body?.parts ?? []).filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n');
     const model = body?.model?.providerID && body.model.modelID ? `${body.model.providerID}/${body.model.modelID}` : null;
-    this.prompts.push({ sessionId: session.id, directory: session.directory, text, model, login });
+    this.prompts.push({ sessionId: session.id, directory: session.directory, text, messageId: body?.messageID ?? null, model, login });
     // The client's own id when it names one (the bot names every prompt it posts), else one in OpenCode's ascending format: the
     // bot compares a step's `parentID` with the message it watches, as strings.
     const userMessageId = body?.messageID ?? createOpenCodeMessageId(null);

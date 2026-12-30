@@ -1297,7 +1297,9 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fs.rmSync(holdFile);
     await getCharness().waitFor('both messages to reach OpenCode', agentStartTimeoutMs, () => ['FIRST-C', 'SECOND-C'].every((label) => fakeOpenCode.prompts.some((prompt) => prompt.text.includes(label))));
     assert.equal(isWrittenEarly, false, 'the typed message waits for the move');
-    assert.deepEqual(listPromptsOf(topicC.folder).slice(promptsBefore).map(({ sessionId, login, model, text }) => [sessionId, login, model, /(FIRST|SECOND)-C/u.exec(text)?.[0]]), [
+    // Two posts, which the server may take in either order: the order OpenCode reads them in is their ids', given as the bot posts.
+    const posted = listPromptsOf(topicC.folder).slice(promptsBefore).sort((first, second) => ((first.messageId ?? '') < (second.messageId ?? '') ? -1 : 1));
+    assert.deepEqual(posted.map(({ sessionId, login, model, text }) => [sessionId, login, model, /(FIRST|SECOND)-C/u.exec(text)?.[0]]), [
       [sessionC, 'research', `openrouter/${routerModelB}`, 'FIRST-C'],
       [sessionC, 'research', `openrouter/${routerModelB}`, 'SECOND-C'],
     ]);
