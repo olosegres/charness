@@ -493,6 +493,7 @@ export const deDict: Record<string, string> = {
   'agent.queued_prompt_dropped': '⚠️ Eine Nachricht, die du gesendet hast, während {label} startete, hat ihn nicht erreicht. Sende sie noch einmal.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Eine Nachricht, die du gesendet hast, hat den Agenten nicht erreicht: Sie wurde gestoppt, oder das Gespräch wurde beendet oder gewechselt, bevor der Agent sie gelesen hat. Sende sie noch einmal, wenn du sie noch brauchst.',
   'agent.message_cut_off_by_switch': '⚠️ Der Wechsel hat deine letzte Nachricht abgebrochen: Es war noch nichts darauf zurückgekommen. Wenn du sie noch einmal sendest, geht sie an das, was jetzt offen ist.',
+  'agent.not_delivered_topic_changed': '⚠️ Nicht zugestellt: Dieses Topic hat nach dem Senden zwischen einem Agenten und dem Terminal gewechselt. Was du jetzt sendest, geht an das, was jetzt offen ist.',
   'agent.question_hint': 'ℹ️ Antworte mit der Optionsnummer (z.B. 1) oder y/n. Auch: /up /down zum Bewegen, /enter zum Bestätigen, /c zum Abbrechen.',
   'agent.start_failed': '{label} konnte nicht gestartet werden: {error}',
   'agent.no_response': '⚠️ Der Agent hat deine Anfrage angenommen, aber nicht begonnen zu antworten – die Sitzung hängt möglicherweise. Sende sie erneut oder /new für eine neue Sitzung.',

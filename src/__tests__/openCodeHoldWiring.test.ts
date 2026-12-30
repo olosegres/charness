@@ -343,15 +343,27 @@ describe('what a topic’s end or change does with its kept messages', () => {
     openCodeHold.setView(switching);
     await openCodeHold.keep(openCodeTopic, { kind: 'person', text: 'fix it', messageId: 7 });
     const told: SessionKey[] = [];
-    const bot = createBotFunctions<'cancelEndingConversationRequests', [SessionKey, undefined, { isKeptForNextAgent?: boolean }?]>(['cancelEndingConversationRequests'], {
+    const bot = createBotFunctions<'cancelEndingConversationRequests', [SessionKey, undefined, { nextAdapterName?: string }?]>(['cancelEndingConversationRequests'], {
       keyToString, openCodeHold, requestWakeUpEngine: null, readEndedConversation: () => undefined, checkIsTelegramKey: () => true, tellMessageNotRead: (key: SessionKey) => { told.push(key); },
     });
-    bot.cancelEndingConversationRequests(openCodeTopic, undefined, { isKeptForNextAgent: true });
+    bot.cancelEndingConversationRequests(openCodeTopic, undefined, { nextAdapterName: 'claude-json-stream' });
     assert.equal(queue.listOpenCodePrompts(openCodeTopic).length, 1, 'a move to another agent takes them along');
     bot.cancelEndingConversationRequests(openCodeTopic, undefined);
     assert.deepEqual([queue.listOpenCodePrompts(openCodeTopic), told], [[], [openCodeTopic]]);
     bot.cancelEndingConversationRequests(openCodeTopic, undefined);
     assert.equal(told.length, 1, 'with nothing kept there is nothing to tell');
+  });
+
+  it('a switch to a terminal drops them too, without the advice to send them again: a shell would run them (TGC-171)', async () => {
+    const { world: { openCodeHold } } = createWorld();
+    openCodeHold.setView(switching);
+    await openCodeHold.keep(openCodeTopic, { kind: 'person', text: 'fix it', messageId: 7 });
+    const told: string[] = [];
+    const bot = createBotFunctions<'cancelEndingConversationRequests', [SessionKey, undefined, { nextAdapterName?: string }?]>(['cancelEndingConversationRequests'], {
+      keyToString, openCodeHold, terminalAdapterName: 'terminal', requestWakeUpEngine: null, readEndedConversation: () => undefined, checkIsTelegramKey: () => true, tellMessageNotRead: (_key: SessionKey, lineKey: string) => { told.push(lineKey); },
+    });
+    bot.cancelEndingConversationRequests(openCodeTopic, undefined, { nextAdapterName: 'terminal' });
+    assert.deepEqual(told, ['agent.not_delivered_topic_changed']);
   });
 
   it('a topic the bot may touch again gets them, once the bot has started', () => {

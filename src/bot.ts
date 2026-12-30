@@ -6881,11 +6881,10 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // words the agent never read is told (review 25 #3).
   if (prevName && !checkIsSameConversationSwitch(prevName, newName)) {
     // A bridged move hands in what it read ahead of its bridge, so the reading and the bridge describe the same moment (review 27 nit 5).
-    // What is kept for OpenCode goes to the agent that takes over, and nowhere from a shell.
     // A bridge takes an unanswered message along; with none, whoever sent it a moment ago has to hear that nobody answers it.
     const isMessageCutOff = options.endReading === undefined && checkIsMessageUnanswered(key);
     topicsAwaitingAnswer.delete(keyToString(key));
-    cancelEndingConversationRequests(key, options.endReading, { isKeptForNextAgent: newName !== terminalAdapterName, isMessageCutOff });
+    cancelEndingConversationRequests(key, options.endReading, { nextAdapterName: newName, isMessageCutOff });
     // What a tool server asked in it goes too: the stop below reaches only a session that is up.
     toolRequests.endRequests(key);
     // The same for its open questions — unless the bot moved the conversation itself (an automatic usage-limit
@@ -8036,7 +8035,7 @@ async function forwardPromptToAgent(
     // A person's prompt is refused while a command ends or replaces the conversation, as at its own write (review 25 #1).
     ...(isPersonInput ? {
       checkIsRefused: () => checkIsPersonPromptRefused(key, options.requestId ?? null),
-      reportRefused: () => reportDroppedPersonPrompt(key, options.requestId ?? null, true),
+      reportRefused: () => reportDroppedPersonPrompt(key, options.requestId ?? null, 'command'),
     } : {}),
     buffer: async () => {
       const bufferedText = `${options.requestHeader ?? ''}${getPromptWithMessageContext(text, options.messageContext)}`;
@@ -8134,14 +8133,25 @@ function checkIsTerminalTopic(key: SessionKey): boolean {
  * gone: a sentence for an agent is no command, and a password said to a shell is nothing for an agent to read and keep.
  */
 function checkHasTopicSwitched(key: SessionKey, arrival: ArrivingInputTicket | undefined): boolean {
-  return arrival !== undefined && (arrival.isForShell === true) !== checkIsTerminalTopic(key);
+  return arrival !== undefined && arrival.isForShell !== null && (arrival.isForShell === true) !== checkIsTerminalTopic(key);
 }
+
+/** @description Whom a message that comes now is for ({@link ArrivingInput.isForShell}): a terminal closed by `/quit` still names the topic, but nobody is there. */
+function getIsForShell(key: SessionKey): boolean | null {
+  if (!checkIsTerminalTopic(key)) return false;
+  return getThreadAdapter(key).checkIsActive(key) || startupPromptBuffer.checkIsStarting(keyToString(key)) ? true : null;
+}
+
+/** The messages {@link refuseIfTopicSwitched} has told of: what waited for a start is told of by its settle too, which then only closes its request. */
+const messagesToldOfSwitch = new WeakSet<ArrivingInputTicket>();
 
 /** @description Do not deliver a message to the other side of such a switch ({@link checkHasTopicSwitched}), and tell its sender. Awaits nothing: asked right before a write. */
 function refuseIfTopicSwitched(key: SessionKey, arrival: ArrivingInputTicket | undefined): boolean {
   if (!checkHasTopicSwitched(key, arrival)) return false;
   console.log(`[arriving] ${keyToString(key)}: the topic changed between an agent and a terminal; a message sent before that is not delivered`);
-  if (arrival?.claimHandOver() !== false) void replyToThread(key, t('agent.queued_prompt_dropped_by_command'));
+  if (arrival === undefined || messagesToldOfSwitch.has(arrival) || !arrival.claimHandOver()) return true;
+  messagesToldOfSwitch.add(arrival);
+  void replyToThread(key, t('agent.not_delivered_topic_changed'));
   return true;
 }
 
@@ -17212,7 +17222,7 @@ const arrivingInputs = createArrivingInputs<SessionKey>({ waitLimitMs: updateWai
  */
 async function trackArriving(ctx: Context, input: ArrivingInput<SessionKey>, handle: (arrival: ArrivingInputTicket) => Promise<void>): Promise<void> {
   if (!updateDispatcher.claim(ctx.update)) return;
-  await arrivingInputs.track({ isForShell: checkIsTerminalTopic(input.key), ...input }, handle);
+  await arrivingInputs.track({ isForShell: getIsForShell(input.key), ...input }, handle);
 }
 
 /** The most a stop waits for the lines of {@link tellInputsLostByStop}: Telegram may be out of reach, and the next bot tells the rest. */
@@ -17365,7 +17375,7 @@ async function handleAlbumFile(
 
   // The album is on its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells its topic (TGC-113).
   let stopExpectingFile = albumCollector.expectItem(groupKey);
-  const isForShell = checkIsTerminalTopic(key);
+  const isForShell = getIsForShell(key);
   try {
     // One gate for the whole album: a wake that fails for one item and works for the next would tell the person to send the album again
     // and hand the agent the rest of it (TGC-99). It says one thing: the notice of a failed wake, without the guidance after it.
@@ -18439,7 +18449,7 @@ function deliverPersonPromptAtWrite(
     checkIsRefused: () => checkIsPersonPromptRefused(key, requestId),
     // The request closes here, ahead of the line, so a switch closing the conversation's requests meanwhile does not tell it again; the
     // caller's own close of a `noSession` prompt then finds it closed.
-    reportRefused: () => reportDroppedPersonPrompt(key, requestId, true),
+    reportRefused: () => reportDroppedPersonPrompt(key, requestId, 'command'),
     hold: () => {
       if (!checkIsMessageKeptForOpenCode(key)) return null;
       // Claimed in the tick it is kept in: a stop of the bot from here on tells nobody to send it again.
@@ -18483,11 +18493,27 @@ function createPersonBufferedSettle(key: SessionKey, requestId: string | null, a
     if (outcome !== 'dropped') return;
     if (arrival?.checkIsLost() === true) return;
     arrival?.settle();
-    const isDroppedForEndingCommand = conversationEndings.checkIsEnding(keyToString(key)) || checkHasTopicSwitched(key, arrival);
-    void withThreadLocale(key, () => reportDroppedPersonPrompt(key, requestId, isDroppedForEndingCommand)).catch((e) =>
+    const reason = getDropReason(key, arrival);
+    void withThreadLocale(key, () => reportDroppedPersonPrompt(key, requestId, reason)).catch((e) =>
       console.error(`[startupPromptBuffer] ${keyToString(key)}: reporting a dropped message failed:`, e),
     );
   };
+}
+
+/** Why a person's prompt reached nobody. `told`: they know already ({@link messagesToldOfSwitch}). */
+type PersonPromptDropReason = 'start' | 'command' | 'topicSwitch' | 'told';
+
+/** @description Why a prompt that waited for a start was dropped, read at the drop. */
+function getDropReason(key: SessionKey, arrival: ArrivingInputTicket | undefined): PersonPromptDropReason {
+  if (arrival !== undefined && messagesToldOfSwitch.has(arrival)) return 'told';
+  if (checkHasTopicSwitched(key, arrival)) return 'topicSwitch';
+  return conversationEndings.checkIsEnding(keyToString(key)) ? 'command' : 'start';
+}
+
+/** @description The line for a person whose prompt reached nobody. After a change between an agent and a terminal it is no advice to send it again: the other one would get it. */
+function getDropLine(key: SessionKey, reason: Exclude<PersonPromptDropReason, 'told'>): string {
+  if (reason === 'topicSwitch') return t('agent.not_delivered_topic_changed');
+  return reason === 'command' ? t('agent.queued_prompt_dropped_by_command') : t('agent.queued_prompt_dropped', { label: getThreadAdapter(key).label });
 }
 
 /**
@@ -18496,14 +18522,12 @@ function createPersonBufferedSettle(key: SessionKey, requestId: string | null, a
  * drop's own tick) until the request is closed and the line out, so a switch that closes the conversation's requests meanwhile does not
  * tell the same message again.
  */
-async function reportDroppedPersonPrompt(key: SessionKey, requestId: string | null, isDroppedForEndingCommand: boolean): Promise<void> {
+async function reportDroppedPersonPrompt(key: SessionKey, requestId: string | null, reason: PersonPromptDropReason): Promise<void> {
   if (requestId !== null) personDropsBeingTold.add(requestId);
   try {
-    console.warn(`[startupPromptBuffer] ${keyToString(key)}: a message never reached the agent${isDroppedForEndingCommand ? ' (a command ends the conversation)' : ''}; ${requestId ?? 'no request'} is closed`);
+    console.warn(`[startupPromptBuffer] ${keyToString(key)}: a message never reached the agent (${reason}); ${requestId ?? 'no request'} is closed`);
     await settleTopicRequestAfterDelivery(key, { requestId }, 'noSession');
-    await replyToThread(key, isDroppedForEndingCommand
-      ? t('agent.queued_prompt_dropped_by_command')
-      : t('agent.queued_prompt_dropped', { label: getThreadAdapter(key).label }));
+    if (reason !== 'told') await replyToThread(key, getDropLine(key, reason));
   } finally {
     if (requestId !== null) personDropsBeingTold.delete(requestId);
   }
@@ -21464,7 +21488,7 @@ function takeBackRequestMessagesForSleep(key: SessionKey): ConversationEndReadin
  * Tell the topic that a message a person sent reached no agent, or was cut off by the switch away from the one it reached. Not awaited:
  * the line waits its turn in the send pacer.
  */
-function tellMessageNotRead(key: SessionKey, lineKey: 'agent.queued_prompt_dropped_by_command' | 'agent.message_cut_off_by_switch' = 'agent.queued_prompt_dropped_by_command'): void {
+function tellMessageNotRead(key: SessionKey, lineKey: 'agent.queued_prompt_dropped_by_command' | 'agent.message_cut_off_by_switch' | 'agent.not_delivered_topic_changed' = 'agent.queued_prompt_dropped_by_command'): void {
   // A tracker conversation has no topic to say it in.
   if (!checkIsTelegramKey(key)) return;
   withThreadLocale(key, () => replyToThread(key, t(lineKey))).catch((e) =>
@@ -21488,8 +21512,9 @@ function tellMessageNotRead(key: SessionKey, lineKey: 'agent.queued_prompt_dropp
  * `reading`: how the conversation ends (`requests/conversationEnd.ts`), for good by default. A backend that keeps a message no turn has
  * read says so itself there, so it is told also in a view without requests, and after an interrupt or a limit left it waiting.
  *
- * `isKeptForNextAgent`: people's messages kept while OpenCode was not ready ({@link openCodeHold}) go to the agent that takes the topic
- * over, their requests stay open; else they end with the conversation, and their people are told like the others.
+ * `nextAdapterName`: what takes the topic over at a switch. An agent gets people's messages kept while OpenCode was not ready
+ * ({@link openCodeHold}), and their requests stay open; else they end with the conversation, and their people are told like the others —
+ * at a switch to a terminal without the advice to send them again, a shell would run them.
  *
  * `isMessageCutOff`: the switch also stops the answer to a message sent right before it ({@link checkIsMessageUnanswered}). One line tells of
  * it and of what no agent read.
@@ -21497,10 +21522,13 @@ function tellMessageNotRead(key: SessionKey, lineKey: 'agent.queued_prompt_dropp
 function cancelEndingConversationRequests(
   key: SessionKey,
   reading: ConversationEndReading | undefined = readEndedConversation(key),
-  { isKeptForNextAgent = false, isMessageCutOff = false }: { isKeptForNextAgent?: boolean; isMessageCutOff?: boolean } = {},
+  { nextAdapterName, isMessageCutOff = false }: { nextAdapterName?: string; isMessageCutOff?: boolean } = {},
 ): void {
   const engine = requestWakeUpEngine;
-  const lineKey = isMessageCutOff ? 'agent.message_cut_off_by_switch' : 'agent.queued_prompt_dropped_by_command';
+  const isTerminalNext = nextAdapterName === terminalAdapterName;
+  const isKeptForNextAgent = nextAdapterName !== undefined && !isTerminalNext;
+  const unreadLineKey = isTerminalNext ? 'agent.not_delivered_topic_changed' : 'agent.queued_prompt_dropped_by_command';
+  const lineKey = isMessageCutOff ? 'agent.message_cut_off_by_switch' : unreadLineKey;
   const isKeptMessageLost = !isKeptForNextAgent && openCodeHold.dropPersonPrompts(key);
   if (!engine || !reading) {
     // The bot is still starting: no agent reads or answers anything yet, but what was kept before the start can be lost.

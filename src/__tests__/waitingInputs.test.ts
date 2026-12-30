@@ -129,7 +129,7 @@ describe('a message whose handling has begun', () => {
   const claim = 'updateDispatcher.claim(ctx.update)';
 
   it('goes from the line onto the list of what is on its way in one step, whatever it is', () => {
-    assert.match(getOwnBody('trackArriving'), /^[^]*\{\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;\n  await arrivingInputs\.track\(\{ isForShell: checkIsTerminalTopic\(input\.key\), \.\.\.input \}, handle\);\n\}$/);
+    assert.match(getOwnBody('trackArriving'), /^[^]*\{\n  if \(!updateDispatcher\.claim\(ctx\.update\)\) return;\n  await arrivingInputs\.track\(\{ isForShell: getIsForShell\(input\.key\), \.\.\.input \}, handle\);\n\}$/);
     for (const [kind, handler] of [['text', 'handleSpeakerText(ctx, speaker, arrival)'], ['voice', 'getVoiceTranscriptionQueue(key)'], ['file', 'handleSingleFile(ctx, key, meta, isFromTalker, arrival)']]) {
       assert.ok(botSource.includes(`trackArriving(ctx, { key, kind: '${kind}', messageId: ctx.message.message_id }, (arrival) => ${handler}`), kind);
     }

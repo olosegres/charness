@@ -493,6 +493,7 @@ export const jaDict: Record<string, string> = {
   'agent.queued_prompt_dropped': '⚠️ {label} の起動中に送ったメッセージは届きませんでした。もう一度送ってください。',
   'agent.queued_prompt_dropped_by_command': '⚠️ 送ったメッセージはエージェントに届きませんでした：エージェントが読む前に、メッセージが止められたか、会話が終了または切り替えられました。まだ必要ならもう一度送ってください。',
   'agent.message_cut_off_by_switch': '⚠️ 切り替えにより、直前のメッセージが中断されました：まだ何も返ってきていませんでした。もう一度送ると、今開いているほうに届きます。',
+  'agent.not_delivered_topic_changed': '⚠️ 届きませんでした：送信後に、このトピックがエージェントとターミナルの間で切り替わりました。これから送るものは、今開いているほうに届きます。',
   'agent.question_hint': 'ℹ️ オプション番号（例: 1）または y/n で返答してください。他: /up /down で移動、/enter で確定、/c でキャンセル。',
   'agent.start_failed': '{label} の起動に失敗: {error}',
   'agent.no_response': '⚠️ エージェントはリクエストを受け付けましたが、応答を開始しませんでした。セッションが停止している可能性があります。もう一度送信するか、/new で新しいセッションを開始してください。',

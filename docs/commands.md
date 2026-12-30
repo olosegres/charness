@@ -119,7 +119,8 @@ can send the words as text. Where the files were saved, forwarded ones too, is
 said in the topic, to use in a command of yours. A message goes only to what the
 topic was when it came. If you switch between an agent and the terminal while a
 voice message is still being recognized or an album is still coming in, it is not
-handed over, and the topic asks you to send it again. A text or a single file is
+handed over; the topic says so, and that what you send now goes to what is open
+now. A text or a single file is
 handed over before the switch, which then stops the agent or closes the terminal:
 sent right before `/terminal`, `/claude` or `/opencode`, it can stay unanswered, or
 its caption not run. If nothing had come back for it by then, the topic says that

@@ -284,7 +284,9 @@ maintainer must not break (`fileSendGateway.ts` with `../../utils/fileSendServic
   the one write into a shell): whatever the bot puts into a prompt — the topic's name included, which anyone who may rename the topic
   chooses — a shell would run. What a message may be handed to is fixed when it ARRIVES (`ArrivingInput.isForShell`): right before each
   write to an agent or a shell `refuseIfTopicSwitched` (`bot.ts`) compares it with what the topic is now, and a message of a topic that
-  went from an agent (or none) to a terminal meanwhile, or back, is told as not handed over instead. A FORWARDED message is content, never control input (`MessageContext.isForwarded`,
+  went from an agent (or none) to a terminal meanwhile, or back, is told as not handed over instead — once, and without the advice to send it
+  again, which would give the other side what was not meant for it. A terminal closed by `/quit` still names the topic, but a message sent
+  after it is nobody's (`null`) and goes to whatever opens next. A FORWARDED message is content, never control input (`MessageContext.isForwarded`,
   `checkIsTelegramForward`): `getTelegramCommand` returns `null` for it (Telegram keeps the original's `bot_command` entity), its
   text starting with `/` is folded under the mark and decorated like any prompt (`checkIsSlashCommandPrompt`), and it answers no
   pending question, option pick or selector, starts no agent and wipes no context; the routes that take text as an ANSWER the bot

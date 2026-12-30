@@ -403,8 +403,8 @@ export interface AlbumItem {
   messageContext?: MessageContext;
   /** The sender, by Telegram user id — the album's request is filed under them. */
   requesterId: string;
-  /** The topic was a terminal when the item came (`ArrivingInput.isForShell`). */
-  isForShell?: boolean;
+  /** Whom the item was for when it came (`ArrivingInput.isForShell`). */
+  isForShell?: boolean | null;
 }
 
 /** What a settled album hands to the agent: one prompt, the context it carries and whose request it is. */

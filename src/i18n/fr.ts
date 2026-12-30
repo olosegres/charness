@@ -493,6 +493,7 @@ export const frDict: Record<string, string> = {
   'agent.queued_prompt_dropped': '⚠️ Un message envoyé pendant le démarrage de {label} ne lui est pas parvenu. Renvoyez-le.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Un message que vous avez envoyé n\'est pas parvenu à l\'agent : il a été arrêté, ou la conversation a été terminée ou changée, avant qu\'il ne le lise. Renvoyez-le si vous en avez encore besoin.',
   'agent.message_cut_off_by_switch': '⚠️ Le changement a interrompu votre dernier message : rien n\'était encore revenu. Si vous le renvoyez, il ira à ce qui est ouvert maintenant.',
+  'agent.not_delivered_topic_changed': '⚠️ Non remis : ce sujet est passé d\'un agent au terminal, ou l\'inverse, après votre envoi. Ce que vous envoyez maintenant va à ce qui est ouvert maintenant.',
   'agent.question_hint': 'ℹ️ Répondez avec le numéro d\'option (ex. 1) ou y/n. Aussi : /up /down pour naviguer, /enter pour confirmer, /c pour annuler.',
   'agent.start_failed': 'Échec du démarrage de {label} : {error}',
   'agent.no_response': '⚠️ L’agent a accepté votre demande mais n’a jamais commencé à répondre — la session est peut-être bloquée. Renvoyez-la, ou /new pour une nouvelle session.',

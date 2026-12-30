@@ -497,6 +497,7 @@ export const enDict: Record<string, string> = {
   'agent.queued_prompt_dropped': '⚠️ A message you sent while {label} was starting did not reach it. Send it again.',
   'agent.queued_prompt_dropped_by_command': '⚠️ A message you sent did not reach the agent: it was stopped, or the conversation was ended or switched, before the agent read it. Send it again if you still need it.',
   'agent.message_cut_off_by_switch': '⚠️ The switch cut off your last message: nothing had come back for it yet. If you send it again, it goes to what is open now.',
+  'agent.not_delivered_topic_changed': '⚠️ Not delivered: this topic changed between an agent and the terminal after you sent it. What you send now goes to what is open now.',
   'agent.question_hint': 'ℹ️ Reply with the option number (e.g. 1) or y/n. Also: /up /down to move, /enter to confirm, /c to cancel.',
   'agent.start_failed': 'Failed to start {label}: {error}',
   'agent.no_response': '⚠️ The agent accepted your request but never started responding — the session may be stuck. Send it again, or /new to start a fresh session.',

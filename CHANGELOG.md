@@ -22,6 +22,8 @@
 
 **The topic now says when a switch cut off the message you sent right before it.** Sent just ahead of `/terminal`, `/claude` or `/opencode`, a message could stay unanswered without a word: the switch stopped the agent, or closed the terminal, before anything came back. Now one line tells you, and you can send it again.
 
+**A message that missed its terminal or its agent no longer comes with the advice to send it again.** When you switched between an agent and the terminal while a voice message was still being recognized, the topic said «send it again», and a password meant for the terminal went to the agent, or a sentence for the agent ran as a command. Now it says that the topic changed and where your next message goes. The line no longer comes twice, and after you close a terminal with `/quit` a voice message reaches the agent you open next.
+
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 
 **A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
