@@ -65,6 +65,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
   let failure: string | null = null;
   let isCarrying = false;
   let isFinishing = false;
+  let isRetrying = false;
   let finishing: Promise<void> = Promise.resolve();
   /** What is being done names the failure: the accounts of OpenCode 1 are read. */
   let isReadingAccounts = false;
@@ -105,9 +106,9 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     }
   }
 
-  /** `switch.json` was lost right after the commit: nobody knows what was read, but everything is still to be brought over. */
+  /** `switch.json` was lost right after the commit: everything is still to be brought over. What was read is found by the id. */
   function beginWithoutFile({ switchId, signInFirst }: OpenCodeV2ActivationInput): void {
-    console.log('[OpenCode switch] OpenCode 2 runs and nothing was brought over yet: the topics begin new conversations');
+    console.log('[OpenCode switch] the file of the switch is lost and nothing was brought over yet: all of it is now');
     isReadingAccounts = true;
     const keysToCarry = ports.listKeysToCarry();
     isReadingAccounts = false;
@@ -327,8 +328,19 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     }
   }
 
+  function checkIsRunning(): boolean {
+    return isCarrying || isFinishing || isRetrying;
+  }
+
+  /** What failed may be mended by now, and an attempt from before that would answer for the next one. */
+  async function waitForAttempts(): Promise<void> {
+    await Promise.allSettled(attempts.values());
+    // Each is taken off the list a moment after its end.
+    await new Promise((resolve) => { setImmediate(resolve); });
+  }
+
   async function retry(): Promise<boolean> {
-    if (isCarrying || isFinishing) return false;
+    if (checkIsRunning()) return false;
     const runs = ports.getRunningVersion();
     const file = files.get();
     if (runs === null && file !== null) {
@@ -336,17 +348,20 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       return true;
     }
     if (runs !== 2) return false;
-    // Not told by a key: an account with none may be silent too, and its topics wait as well.
-    const silent = [...silentAccounts.keys()];
     if (failure !== null) {
       isCarrying = true;
       void onChange();
       await carryOver();
     } else {
+      isRetrying = true;
+      void onChange();
+      await waitForAttempts();
       keys = keys.map((key) => ({ ...key, stand: 'first' }));
+      isRetrying = false;
     }
     void onChange();
-    await Promise.all([finish(), ...silent.map((account) => bringServerUp(account).catch(() => undefined))]);
+    // Not told by a key: an account with none may be silent too, and its topics wait as well.
+    await Promise.all([finish(), ...[...silentAccounts.keys()].map((account) => bringServerUp(account).catch(() => undefined))]);
     return true;
   }
 
@@ -364,14 +379,14 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     waitForKeys: async (account) => {
       if (listKeysOf(account, ['first', 'serverSilent']).length > 0) await bringServerUp(account).catch(() => undefined);
     },
-    checkIsRunning: () => isCarrying || isFinishing,
+    checkIsRunning,
     waitUntilFinished: () => finishing,
     checkIsCarrying: () => isCarrying,
     getFailure: () => failure,
     listUntriedKeys: () => keys.filter(({ stand }) => stand === 'first').map(({ account, provider }) => ({ account, provider })),
     getStatus: () => ({
       setup: {
-        isRunning: isCarrying || isFinishing,
+        isRunning: checkIsRunning(),
         silentAccounts: [...silentAccounts.values()],
         openKeys: keys.map(({ account, provider }) => ({ account, provider })),
       },

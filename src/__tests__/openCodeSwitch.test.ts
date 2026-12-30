@@ -439,6 +439,19 @@ describe('the keys', () => {
     assert.equal(world.calls.filter((port) => port === 'bringServerUp').length, 2);
   });
 
+  it('«Try again» does not join an attempt from before the server was mended', async () => {
+    const { world, bot } = await startWithKeys((prepared) => { prepared.downAccounts.add(null); });
+    await finishStart(world, bot);
+    const early = bot.bringServerUp(null).catch(() => undefined);
+    world.downAccounts.clear();
+    const retried = bot.retry();
+    assert.equal(bot.getStatus().setup.isRunning, true);
+    assert.equal(await bot.retry(), false, 'one at a time');
+    assert.equal(await retried, true);
+    assert.deepEqual(world.saved.storedKeys, [keys[1], keys[0]]);
+    await early;
+  });
+
   it('a key that could not be stored stays for «Try again» and the next start', async () => {
     const world = createWorld({ formerKeys: keys });
     await runJob(world, await world.start());
