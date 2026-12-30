@@ -434,4 +434,10 @@ test('a Claude account a setting of the machine signs in instead of: /status say
   const plainLines = renderAccount('en', { kind: 'claude', view: buildView(), pendingName: null });
   assert.equal(lines.at(-1), "⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in.");
   assert.deepEqual(lines.slice(0, -1), plainLines, 'the rest is unchanged');
+
+  // At a limit too: what belongs to the account stays together above the note, the way out included.
+  const limited = buildView({ limitedUntil: new Date(nowMs + 3_600_000).toISOString() });
+  const limitedLines = renderAccount('en', { kind: 'claude', view: limited, machineSignIn: { variable: 'ANTHROPIC_AUTH_TOKEN', filePath: null }, pendingName: 'work' });
+  assert.deepEqual(limitedLines.slice(0, -1), renderAccount('en', { kind: 'claude', view: limited, pendingName: 'work' }));
+  assert.equal(limitedLines.at(-2), '    Switch: /limits');
 });

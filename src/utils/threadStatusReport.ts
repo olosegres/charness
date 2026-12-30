@@ -174,7 +174,7 @@ function getFiguresOrNoneYet(usageLines: string[]): string[] {
 
 /**
  * The Claude account's lines: `👤 Account: <name> — <detail>` (its name alone while its sign-in was never read), its usage lines,
- * the machine's setting that wins over its sign-in (a long line, so with no indent it would lose where it wraps), a pending switch, and the way out of a problem. One that cannot work says why, as `/limits` does, instead of its figures.
+ * a pending switch, the way out of a problem, and last the machine's setting that wins over its sign-in (a long line, so with no indent it would lose where it wraps). One that cannot work says why, as `/limits` does, instead of its figures.
  */
 function formatClaudeAccountLines({ view, machineSignIn, pendingName }: ThreadStatusClaudeAccount, timezone: string, nowMs: number): string[] {
   const name = view.label ?? view.name;
@@ -190,7 +190,7 @@ function formatClaudeAccountLines({ view, machineSignIn, pendingName }: ThreadSt
   const figures = view.billing === 'api' ? usageLines : getFiguresOrNoneYet(usageLines);
   const isProblem = checkIsLimitMarkHolding(view.limitedUntil, nowMs) || view.creditExhaustedAt !== null;
   const machineNote = machineSignIn == null ? [] : [formatClaudeMachineSignIn(machineSignIn)];
-  return [head, ...figures, ...machineNote, ...pending, ...(isProblem ? [t('status.switchHint')] : [])];
+  return [head, ...figures, ...pending, ...(isProblem ? [t('status.switchHint')] : []), ...machineNote];
 }
 
 /** An OpenCode account's usage lines by how the bot knows its limits; the limit mark with them while it holds. */
