@@ -14627,9 +14627,17 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
     // Removed meanwhile: its conversations are on the default login's store.
     const isPreviousGone = previous !== undefined && checkIsAccountGone(previous);
     await state.setAgent(key, { name: openCodeAdapterName, openCodeProfileId: isPreviousGone ? undefined : previous, model: oldModel ?? undefined });
-    if (oldRecordedModel === null) clearModelPref(key);
-    else saveModelPref(key, oldRecordedModel);
-    if (oldModel) await current.setModel?.(key, oldModel);
+    if (oldRecordedModel === null) {
+      // The model it ran on was the account's default: set again, it would become the topic's choice.
+      clearModelPref(key);
+      return;
+    }
+    try {
+      const modelError = oldModel === null ? null : await current.setModel?.(key, oldModel);
+      if (modelError) console.warn(`[accounts] ${keyToString(key)}: the model ${oldModel} from before the move was not set again:`, modelError);
+    } finally {
+      saveModelPref(key, oldRecordedModel);
+    }
   };
   let failure: Awaited<ReturnType<typeof resumeSleepingSession>> = null;
   try {

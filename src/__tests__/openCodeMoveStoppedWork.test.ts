@@ -124,3 +124,57 @@ it('the stopped work is named in every language, on a made move and on a failed 
     }
   }
 });
+
+/** A failed move of a topic whose chosen model is `recorded`, over adapters that keep a model set on them as the topic's choice, as the real ones do. */
+async function runFailedMove({ recorded, running, isWayBackRefused = false }: { recorded: string | null; running: string; isWayBackRefused?: boolean }) {
+  let choice = recorded;
+  const warnings: string[] = [];
+  const current = {
+    checkIsBusy: () => false,
+    checkIsWorking: () => false,
+    checkIsActive: () => true,
+    getCurrentModel: () => running,
+    setModel: async (_key: SessionKey, model: string) => {
+      if (isWayBackRefused) return 'no such model here';
+      choice = model;
+      return null;
+    },
+    stopSessionForResume: async () => {},
+  };
+  let resumeCount = 0;
+  const { moveOpenCodeAccountInTransition } = createBotFunctions(['moveOpenCodeAccountInTransition', 'stopForOpenCodeAccountMove', 'getOpenCodeRunningWork', 'checkIsTurnOrWorkRunning'], {
+    getTopicBackendFamily: () => 'opencode',
+    openCodeAccountRemovals: { waitForEnd: async () => {}, checkIsBeingRemoved: () => false },
+    checkIsOpenCodeTargetOffered: async () => true,
+    getThreadAdapter: () => current,
+    getOpenCodeProfile: () => ({ id: 'second', provider: 'openai', label: 'Second' }),
+    state: { getAgent: () => undefined, setAgent: async () => {}, getOpenCodeSessionId: () => 'ses_1' },
+    getOpenCodeProfileAdapter: () => ({ setModel: async () => { choice = 'openai/gpt-5.4'; return null; } }),
+    loadRecordedModel: () => choice,
+    clearModelPref: () => { choice = null; },
+    saveModelPref: (_key: SessionKey, model: string) => { choice = model; },
+    buildOpenCodeModelLabel: () => 'openai/gpt-5.4',
+    keyToString: () => 'topic',
+    console: { log: () => {}, warn: (...words: string[]) => { warnings.push(words.join(' ')); } },
+    resumeSleepingSession: async () => {
+      resumeCount += 1;
+      return resumeCount === 1 ? { notMovedReason: 'disk full' } : null;
+    },
+    formatOpenCodeMoveTargetName: () => 'Second',
+    t,
+  });
+  const outcome = await moveOpenCodeAccountInTransition(key, target, { isWorkIgnored: true });
+  return { status: JSON.stringify(outcome).includes('"refused"'), choice, warnings };
+}
+
+it('after a failed move the topic has the choice of a model it had before, «none» too, whatever it runs on (TGC-125)', async () => {
+  assert.deepEqual(await runFailedMove({ recorded: null, running: 'openai/gpt-5-mini' }), { status: true, choice: null, warnings: [] });
+  assert.deepEqual(await runFailedMove({ recorded: 'openai/gpt-5-mini', running: 'openai/gpt-5-mini' }), { status: true, choice: 'openai/gpt-5-mini', warnings: [] });
+});
+
+it('a model the account it goes back to refuses is logged, and stays the choice of the topic (TGC-125)', async () => {
+  const { choice, warnings } = await runFailedMove({ recorded: 'openai/gpt-5-mini', running: 'openai/gpt-5-mini', isWayBackRefused: true });
+  assert.equal(choice, 'openai/gpt-5-mini');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /topic: .*openai\/gpt-5-mini.*no such model here/);
+});
