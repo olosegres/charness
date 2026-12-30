@@ -1,9 +1,10 @@
 /**
  * @description Model and effort of the OpenCode 2 backend (`openCodeV2/openCodeV2Adapter.ts`, `modelChoice.ts`,
  * `contextTokens.ts`): with no pick the server chooses the model and the bot stores the one that ran; a topic's `/model` and
- * `/effort` picks reach the session before its next prompt, also when the folder was being loaded anew as they were looked up; a
- * name the folder's catalog lacks is never sent (the server takes any), and `/status` and the idle compaction get the model and
- * context figures.
+ * `/effort` picks reach the session before its next prompt, also when the folder was being loaded anew as they were looked up, the
+ * first answer's model was just being stored, the conversation was being started or taken up, or that prompt was being made ready; a
+ * start waits for no pick; a name the folder's catalog lacks is never sent (the server takes any), and `/status` and the idle
+ * compaction get the model and context figures.
  * Against the fake server, reached as an operator's own; the same on the real binary: `openCodeV2Harness/openCodeV2ModelLive.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -67,6 +68,9 @@ describe('model and effort on OpenCode 2', () => {
   let outputs: string[];
   /** The hints of each of {@link outputs}. */
   let outputHints: OutboundHints[];
+  /** The messages whose step's end has reached {@link adapter}: one started before it may still listen, and hear of them earlier. */
+  let seenMessageIds: Set<string>;
+  let announcedEndCount = 0;
   let topicCount = 0;
   let key: SessionKey;
 
@@ -96,6 +100,11 @@ describe('model and effort on OpenCode 2', () => {
   function startBot(): void {
     adapter = new OpenCodeV2Adapter({ externalUrl: fake.url, env: { OPENCODE_PASSWORD: password }, pluginRetry: { budgetMs: 50, delayMs: 10 }, modelListRetryMs });
     startedAdapters.push(adapter);
+    const ownSeenMessageIds = new Set<string>();
+    seenMessageIds = ownSeenMessageIds;
+    adapter.setSeenWatermarkWriter((_key, { opencodeMessageId }) => {
+      if (opencodeMessageId !== undefined) ownSeenMessageIds.add(opencodeMessageId);
+    });
     const ownOutputs: string[] = [];
     outputs = ownOutputs;
     const ownHints: OutboundHints[] = [];
@@ -140,16 +149,31 @@ describe('model and effort on OpenCode 2', () => {
     fake.emit('session.step.started', { sessionID: sessionId, assistantMessageID: message, agent: 'build', model });
   const mini = { providerID: 'openai', id: 'gpt-5.4-mini' };
 
+  /** Returns once the bot has handled all the server has announced so far: one more step ends, with no figures, and the bot has seen it. */
+  async function waitUntilAnnouncedIsHandled(sessionId: string): Promise<void> {
+    announcedEndCount += 1;
+    const message = `msg_end${announcedEndCount}`;
+    const tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+    fake.emit('session.step.ended', { sessionID: sessionId, assistantMessageID: message, tokens });
+    await waitUntil(() => seenMessageIds.has(message), 'the bot has handled what was announced');
+  }
+
   /** The effort levels the plugin was last told for the session; `undefined`: none. */
   const getToldEffort = (sessionId: string) =>
     fake.plugin.calls.filter((call) => call.method === 'setSessionFlags' && call.input.sessionID === sessionId).at(-1)?.input.effortLevels;
+
+  /**
+   * Returns once the bot runs the conversation on the model of its first answer. A moment earlier only the server has it: its answer
+   * to the bot's call is still on the way, and the bot knows of no effort that runs.
+   */
+  const waitUntilTakenOver = () => waitUntil(() => typeof adapter.getEffortState(key)?.running === 'string', 'the model of the first answer is taken over');
 
   /** A conversation whose first answer runs: the server chose the folder's default, and the bot has stored it. */
   async function startAnswered(): Promise<string> {
     const sessionId = await start();
     await send(sessionId, 'first');
     beginStep(sessionId, 'msg_a0', defaultModel);
-    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model of the first answer is stored');
+    await waitUntilTakenOver();
     return sessionId;
   }
 
@@ -159,7 +183,7 @@ describe('model and effort on OpenCode 2', () => {
     await adapter.resumeSession(key, folder, sessionId);
     await send(sessionId, text);
     beginStep(sessionId, `msg_${text}`, model);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
   }
 
   test('a start without a pick leaves the model to the server and the default effort to the plugin; what the first answer runs is stored', async () => {
@@ -172,7 +196,7 @@ describe('model and effort on OpenCode 2', () => {
     assert.deepEqual(getToldEffort(sessionId), defaultEffortLevels);
     assert.deepEqual(getCalls(sessionId), ['prompt']);
     beginStep(sessionId, 'msg_a1', defaultModel);
-    await waitUntil(() => getServerModel(sessionId) !== undefined, 'the model is stored');
+    await waitUntilTakenOver();
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
     assert.equal(adapter.getEffort(key), defaultEffort);
     assert.equal(adapter.getOwnEffort(key), null);
@@ -197,6 +221,42 @@ describe('model and effort on OpenCode 2', () => {
     await send(sessionId, 'two');
     assert.deepEqual(getCalls(sessionId), ['prompt', 'model', 'prompt']);
     assert.equal(getServerModel(sessionId)?.variant, 'high');
+  });
+
+  /** What `act` does while the server's answer to the bot's own storing of the first answer's model is on its way. */
+  async function actWhileModelIsStored(sessionId: string, act: () => Promise<void>): Promise<void> {
+    const sendAnswer = fake.holdModelAnswers();
+    try {
+      beginStep(sessionId, 'msg_a1', defaultModel);
+      await waitUntil(() => getServerModel(sessionId) !== undefined, 'the server has stored the model');
+      await act();
+    } finally {
+      sendAnswer();
+    }
+    await waitUntilTakenOver();
+  }
+
+  test('an effort picked while the server is storing the first answer\'s model holds: it is shown, and goes out with the next message', async () => {
+    createTopic();
+    const sessionId = await start();
+    await send(sessionId, 'one');
+    await actWhileModelIsStored(sessionId, async () => {
+      assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    });
+    assert.deepEqual(adapter.getEffortState(key), { running: 'high', nextStart: 'high' });
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: 'high' });
+  });
+
+  test('an effort dropped while the server is storing the first answer\'s model is gone: the next message runs the default one', async () => {
+    createTopic();
+    const sessionId = await start();
+    assert.deepEqual(await adapter.setEffort(key, 'high'), { status: 'applied' });
+    await send(sessionId, 'one');
+    await actWhileModelIsStored(sessionId, () => adapter.clearEffort(key));
+    assert.deepEqual(adapter.getEffortState(key), { running: defaultEffort, nextStart: defaultEffort });
+    await send(sessionId, 'two');
+    assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
   });
 
   test('a start in a folder the server is still loading waits for the config\'s models: it never runs a built-in one', async () => {
@@ -247,7 +307,7 @@ describe('model and effort on OpenCode 2', () => {
     await waitUntil(() => fake.inbox.some((item) => item.text === 'hi' && item.resume), 'the prompt starts its turn');
     assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' });
     beginStep(sessionId, 'msg_a1', mini);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
   });
 
@@ -263,7 +323,7 @@ describe('model and effort on OpenCode 2', () => {
     await waitUntil(() => fake.inbox.some((item) => item.text === 'on with it' && item.resume), 'the prompt starts its turn');
     assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
     beginStep(sessionId, 'msg_a1', defaultModel);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
   });
 
@@ -299,7 +359,7 @@ describe('model and effort on OpenCode 2', () => {
     await adapter.resumeSession(key, folder, sessionId);
     await waitUntil(() => getCalls(sessionId).slice(callCount).includes('prompt'), 'the waiting message is posted again');
     beginStep(sessionId, 'msg_a1', defaultModel);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
   });
 
@@ -454,13 +514,13 @@ describe('model and effort on OpenCode 2', () => {
     beginStep(sessionId, 'msg_a2', defaultModel);
     fake.emit('session.created', { sessionID: 'ses_child', parentID: sessionId, location: { directory: folder } });
     beginStep('ses_child', 'msg_c1', mini);
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, []);
     await send(sessionId, 'two');
     beginStep(sessionId, 'msg_a3', mini);
     beginStep(sessionId, 'msg_a4', mini);
     await waitUntil(() => outputs.length > 0, 'the line');
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, ['Model: openai/gpt-5.4-mini']);
   });
 
@@ -480,7 +540,7 @@ describe('model and effort on OpenCode 2', () => {
     beginStep(sessionId, 'msg_a1', defaultModel);
     beginStep(sessionId, 'msg_a2', defaultModel);
     await waitUntil(() => outputs.length > 0, 'the line');
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.deepEqual(outputs, ['Model: openai/gpt-5.4']);
   });
 
@@ -733,6 +793,385 @@ describe('model and effort on OpenCode 2', () => {
     assert.equal(getServerModel(sessionId)?.variant, 'minimal');
   });
 
+  // What the topic says it uses is what the next request runs, whenever the pick lands.
+  describe('a pick made at an awkward moment', () => {
+    const createCall = /^POST \/api\/session$/;
+    const listCall = /^GET \/api\/model$/;
+    const readCall = /^GET \/api\/session\/ses_[^/]+$/;
+    const environmentCall = /^PUT \/api\/session\/[^/]+\/environment$/;
+    /** Long enough for a pick, or a start, that waits for nothing to be over. */
+    const headStartMs = 150;
+    const plain = { providerID: 'local', id: 'plain' };
+    const getLabel = (model: { providerID: string; id: string }) => `${model.providerID}/${model.id}`;
+    const pickModel = (model: { providerID: string; id: string }) => adapter.setModel(key, getLabel(model));
+    const applied = { status: 'applied' };
+
+    const countCalls = (from: number, route: RegExp) => fake.requests.slice(from).filter((request) => route.test(`${request.method} ${request.path}`)).length;
+
+    /**
+     * `act` begins while `begun` waits for the server's answer to `route`, and gets as far as it can by itself before the answer
+     * comes. Returns what `act` did, once both are over.
+     */
+    async function actDuring<TResult>(route: RegExp, begin: () => Promise<unknown>, act: () => Promise<TResult>): Promise<TResult> {
+      const from = fake.requests.length;
+      const release = fake.holdCalls(route);
+      const begun = begin();
+      let acted: Promise<TResult> | null = null;
+      try {
+        await waitUntil(() => countCalls(from, route) > 0, `the call ${route}`);
+        acted = act();
+        await Promise.race([acted, sleep(headStartMs)]);
+      } finally {
+        release();
+      }
+      await begun;
+      return acted;
+    }
+
+    /** The topic shows the model and the effort, and its next message runs just them. */
+    async function assertNextRuns(model: { providerID: string; id: string }, effort?: string): Promise<void> {
+      const sessionId = adapter.getOpenCodeSessionId(key);
+      assert.ok(sessionId);
+      assert.equal(adapter.getCurrentModel(key), getLabel(model), 'the model shown');
+      if (effort !== undefined) assert.equal(adapter.getEffortState(key)?.nextStart, effort, 'the effort shown');
+      await send(sessionId, 'after the pick');
+      assert.deepEqual(getServerModel(sessionId), { ...model, ...(effort === undefined ? {} : { variant: effort }) }, 'what the message runs');
+    }
+
+    /** A conversation that ran `model` with nothing picked; the folder's default is another one by now. */
+    async function startAnsweredOn(model: { providerID: string; id: string }): Promise<string> {
+      fake.setDefaultModel(model);
+      const sessionId = await start();
+      await send(sessionId, 'first');
+      beginStep(sessionId, 'msg_a0', model);
+      await waitUntilTakenOver();
+      fake.setDefaultModel(defaultModel);
+      return sessionId;
+    }
+
+    /** {@link startAnsweredOn}, and the conversation sleeps. */
+    async function startSleepingOn(model: { providerID: string; id: string }): Promise<string> {
+      const sessionId = await startAnsweredOn(model);
+      await adapter.stopSessionForResume(key);
+      return sessionId;
+    }
+
+    test('a model picked while the conversation is created is what its first message runs', async () => {
+      createTopic();
+      assert.equal(await actDuring(createCall, start, () => pickModel(mini)), null);
+      await assertNextRuns(mini, 'medium');
+    });
+
+    test('so is one that takes the place of an earlier pick', async () => {
+      createTopic();
+      await pickModel(plain);
+      assert.equal(await actDuring(createCall, start, () => pickModel(mini)), null);
+      await assertNextRuns(mini, 'medium');
+    });
+
+    test('an effort picked while the conversation is created on a picked model', async () => {
+      createTopic();
+      await pickModel(mini);
+      assert.deepEqual(await actDuring(createCall, start, () => adapter.setEffort(key, 'low')), applied);
+      await assertNextRuns(mini, 'low');
+    });
+
+    test('an effort dropped while the conversation is created gives way to the default one', async () => {
+      createTopic();
+      await pickModel(mini);
+      await adapter.setEffort(key, 'low');
+      await actDuring(createCall, start, () => adapter.clearEffort(key));
+      await assertNextRuns(mini, 'medium');
+    });
+
+    test('several picks made while the conversation is created take effect in their order, and a wrong one changes nothing', async () => {
+      createTopic();
+      const outcomes = await actDuring(createCall, start, () => Promise.all([
+        pickModel(plain), adapter.setModel(key, 'openai/gpt-nothing'), pickModel(mini), adapter.setEffort(key, 'low'), adapter.setEffort(key, 'xhigh'),
+      ]));
+      assert.deepEqual(outcomes, [
+        null, 'Model "openai/gpt-nothing" not found. Use /model to see available models.', null,
+        applied, { status: 'refused', reason: t('effort.invalid_level', { level: 'xhigh', valid: 'low, medium' }) },
+      ]);
+      await assertNextRuns(mini, 'low');
+    });
+
+    test('a model picked while a conversation is created that is quit at once is what the one after it runs', async () => {
+      createTopic();
+      await actDuring(createCall, () => adapter.startSession(key, folder), () => {
+        const picked = pickModel(mini);
+        const over = adapter.stopSessionAndWait(key);
+        return Promise.all([picked, over, start(), adapter.setEffort(key, 'low')]);
+      });
+      await assertNextRuns(mini, 'low');
+    });
+
+    test('a start that fails keeps the model picked meanwhile for the next one', async () => {
+      createTopic();
+      const succeedAgain = fake.failCalls(createCall, 500, { count: 1 });
+      const outcomes = await Promise.all([start().then(() => 'started', () => 'failed'), pickModel(mini)]);
+      succeedAgain();
+      assert.deepEqual(outcomes, ['failed', null]);
+      await start();
+      await assertNextRuns(mini, 'medium');
+    });
+
+    test('a model picked while the start waits for the folder to load', async () => {
+      createTopic();
+      fake.setLoading(true);
+      const from = fake.requests.length;
+      const outcome = actDuring(createCall, start, () => pickedWhileLoading);
+      await waitUntil(() => countCalls(from, /^GET \/api\/plugin$/) > 0, 'the start asks about the folder');
+      const pickedWhileLoading = pickModel(mini);
+      await sleep(headStartMs);
+      fake.setLoading(false);
+      assert.equal(await outcome, null);
+      await assertNextRuns(mini, 'medium');
+    });
+
+    test('a model whose pick began just before the start', async () => {
+      createTopic();
+      await actDuring(listCall, () => pickModel(mini), start);
+      await assertNextRuns(mini, 'medium');
+    });
+
+    test('a start does not wait for a pick that is still being looked up', async () => {
+      createTopic();
+      const loginsCall = /^GET \/api\/credential$/;
+      const from = fake.requests.length;
+      const release = fake.holdCalls(loginsCall);
+      const picked = adapter.setModel(key, 'openai/gpt-nothing');
+      let isStarted = false;
+      const started = start().then(() => (isStarted = true));
+      try {
+        await waitUntil(() => countCalls(from, loginsCall) > 0, 'the pick asks who is signed in');
+        await waitUntil(() => isStarted, 'the conversation is started');
+      } finally {
+        release();
+      }
+      await started;
+      assert.equal(await picked, 'Model "openai/gpt-nothing" not found. Use /model to see available models.');
+    });
+
+    test('a model picked while the conversation is created runs the message the conversation is started with, too', async () => {
+      createTopic();
+      const release = fake.holdCalls(environmentCall);
+      try {
+        const picked = await actDuring(createCall, () => adapter.startSession(key, folder, 'the task'), () => pickModel(mini));
+        assert.equal(picked, null);
+      } finally {
+        release();
+      }
+      const sessionId = adapter.getOpenCodeSessionId(key);
+      assert.ok(sessionId);
+      await waitUntil(() => fake.inbox.some((item) => item.text === 'the task' && item.resume), 'the task is started');
+      assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'medium' });
+    });
+
+    test('a model whose pick began just before the conversation is taken up again', async () => {
+      createTopic();
+      const sessionId = await startSleepingOn(defaultModel);
+      await actDuring(listCall, () => pickModel(mini), () => adapter.resumeSession(key, folder, sessionId));
+      await assertNextRuns(mini, 'medium');
+    });
+
+    for (const { moment, route } of [{ moment: 'it is read', route: readCall }, { moment: 'the list of models is read for it', route: listCall }]) {
+      test(`an effort picked for a conversation being taken up again, as ${moment}, leaves its model alone`, async () => {
+        createTopic();
+        const sessionId = await startSleepingOn(mini);
+        const outcome = await actDuring(route, () => adapter.resumeSession(key, folder, sessionId), () => adapter.setEffort(key, 'low'));
+        assert.deepEqual(outcome, applied);
+        await assertNextRuns(mini, 'low');
+      });
+
+      test(`an effort its model lacks is refused then, as ${moment}, though the default model has it`, async () => {
+        createTopic();
+        const sessionId = await startSleepingOn(mini);
+        const outcome = await actDuring(route, () => adapter.resumeSession(key, folder, sessionId), () => adapter.setEffort(key, 'xhigh'));
+        assert.equal(outcome.status, 'refused');
+        await assertNextRuns(mini, 'medium');
+      });
+    }
+
+    for (const { what, level, outcome } of [
+      { what: 'is refused where the new one lacks it', level: 'medium', outcome: { status: 'refused', reason: t('effort.invalid_level', { level: 'medium', valid: 'low, high, xhigh' }) } },
+      { what: 'is taken where the new one has it', level: 'low', outcome: applied },
+    ]) {
+      test(`an effort looked up for the model of a conversation that a new one replaces meanwhile ${what}`, async () => {
+        createTopic();
+        await startAnsweredOn(mini);
+        let picked: unknown;
+        await actDuring(listCall, async () => {
+          picked = await adapter.setEffort(key, level);
+        }, start);
+        assert.deepEqual(picked, outcome);
+        const sessionId = adapter.getOpenCodeSessionId(key);
+        assert.ok(sessionId);
+        await send(sessionId, 'after the pick');
+        beginStep(sessionId, 'msg_b0', defaultModel);
+        await waitUntilTakenOver();
+        assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+      });
+    }
+
+    test('an effort looked up for the default model while the first answer begins on another one leaves the conversation on that one', async () => {
+      createTopic();
+      const sessionId = await start();
+      await send(sessionId, 'one');
+      const session = fake.sessions.find((entry) => entry.id === sessionId);
+      assert.ok(session);
+      session.model = { ...mini, variant: 'medium' };
+      const release = fake.holdCalls(/^GET \/api\/model\/default$/);
+      const from = fake.requests.length;
+      const picks = [adapter.setEffort(key, 'low'), adapter.setEffort(key, 'xhigh')];
+      try {
+        await waitUntil(() => countCalls(from, /^GET \/api\/model\/default$/) > 0, 'the default model is asked for');
+        beginStep(sessionId, 'msg_a1', mini);
+        await waitUntilTakenOver();
+      } finally {
+        release();
+      }
+      const [offered, lacking] = await Promise.all(picks);
+      assert.deepEqual(offered, applied);
+      assert.equal(lacking.status, 'refused', 'the model that runs has no such effort');
+      await assertNextRuns(mini, 'low');
+    });
+
+    /** The first answer runs, and the bot could not make its model the conversation's: an effort picked now has to go out all the same. */
+    describe('the model of the first answer could not be stored', () => {
+      async function answerFirst(prepare: (sessionId: string) => void): Promise<string> {
+        createTopic();
+        fake.plugin.isLoaded = false;
+        const sessionId = await start();
+        await send(sessionId, 'one');
+        prepare(sessionId);
+        const from = fake.requests.length;
+        beginStep(sessionId, 'msg_a1', defaultModel);
+        await waitUntilAnnouncedIsHandled(sessionId);
+        await waitUntil(() => countCalls(from, readCall) > 0, 'the bot asks what the server has stored');
+        return sessionId;
+      }
+
+      test('the server refuses the call that stores it', async () => {
+        await answerFirst(() => fake.failCalls(/^POST \/api\/session\/[^/]+\/model$/, 500, { count: 1 }));
+        assert.deepEqual(await adapter.setEffort(key, 'high'), applied);
+        await assertNextRuns(defaultModel, 'high');
+      });
+
+      test('the plugin has stored it, with the effort of then, and the bot cannot read that', async () => {
+        await answerFirst((sessionId) => {
+          fake.plugin.isLoaded = true;
+          const session = fake.sessions.find((entry) => entry.id === sessionId);
+          assert.ok(session);
+          session.model = { ...defaultModel, variant: defaultEffort };
+          fake.failCalls(readCall, 500, { count: 1 });
+        });
+        assert.deepEqual(await adapter.setEffort(key, 'high'), applied);
+        await assertNextRuns(defaultModel, 'high');
+      });
+
+      test('nor can the list of models be read, then and for the next message: that one runs at the effort the plugin stored', async () => {
+        const endFailures = fake.failCalls(listCall, 500);
+        try {
+          const sessionId = await answerFirst((id) => {
+            fake.plugin.isLoaded = true;
+            const session = fake.sessions.find((entry) => entry.id === id);
+            assert.ok(session);
+            session.model = { ...defaultModel, variant: defaultEffort };
+          });
+          await waitUntilAnnouncedIsHandled(sessionId);
+          await send(sessionId, 'two');
+          assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+        } finally {
+          endFailures();
+        }
+      });
+
+      test('the folder is loaded anew, still as the next message is sent: that one waits for it', async () => {
+        const sessionId = await answerFirst(() => fake.setReloading(builtInModels));
+        // The look at the list that misses the model, and the second one a moment later.
+        await sleep(modelListRetryMs * 2);
+        fake.inbox.length = 0;
+        adapter.sendInput(key, 'two');
+        await waitUntil(() => getCalls(sessionId).filter((call) => call === 'prompt').length > 1, 'the message is on its way');
+        fake.setReloading(null);
+        await waitUntil(() => fake.inbox.some((item) => item.text === 'two' && item.resume), 'the message is started');
+        assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
+        assert.deepEqual(await adapter.setEffort(key, 'high'), applied);
+        await assertNextRuns(defaultModel, 'high');
+        assert.deepEqual(outputs, [], 'no word of a model that is not found');
+      });
+    });
+
+    test('an effort picked before the first message goes out with it on a server without the plugin', async () => {
+      createTopic();
+      fake.plugin.isLoaded = false;
+      await start();
+      assert.deepEqual(await adapter.setEffort(key, 'high'), applied);
+      await assertNextRuns(defaultModel, 'high');
+    });
+
+    test('where the server does not tell there what it would choose, the message goes out all the same, and the next one has the effort', async () => {
+      createTopic();
+      fake.plugin.isLoaded = false;
+      const sessionId = await start();
+      await adapter.setEffort(key, 'high');
+      const errors: string[] = [];
+      adapter.on('error', (_key: SessionKey, error: Error) => errors.push(error.message));
+      const endFailures = fake.failCalls(/^GET \/api\/agent$/, 404);
+      try {
+        await send(sessionId, 'one');
+      } finally {
+        endFailures();
+      }
+      assert.equal(getServerModel(sessionId), undefined);
+      assert.deepEqual(errors, []);
+      beginStep(sessionId, 'msg_a1', defaultModel);
+      await waitUntilTakenOver();
+      await assertNextRuns(defaultModel, 'high');
+    });
+
+    for (const { what, before, pick, runs } of [
+      { what: 'a model picked', before: null, pick: () => pickModel(mini), runs: { ...mini, variant: 'medium' } },
+      { what: 'a model picked in place of another', before: defaultModel, pick: () => pickModel(mini), runs: { ...mini, variant: 'medium' } },
+      { what: 'an effort picked', before: defaultModel, pick: () => adapter.setEffort(key, 'high'), runs: { ...defaultModel, variant: 'high' } },
+    ]) {
+      test(`${what} while a message is made ready is what that message runs`, async () => {
+        createTopic();
+        if (before) await pickModel(before);
+        const sessionId = await start();
+        await actDuring<unknown>(environmentCall, async () => adapter.sendInput(key, 'made ready'), pick);
+        await waitUntil(() => fake.inbox.some((item) => item.text === 'made ready' && item.resume), 'the message is started');
+        assert.deepEqual(getServerModel(sessionId), runs);
+        assert.equal(fake.inbox.filter((item) => item.text === 'made ready').length, 1, 'and it is there once');
+      });
+    }
+
+    test('an effort picked with no model while the first message is made ready reaches the plugin ahead of it', async () => {
+      createTopic();
+      const sessionId = await start();
+      await actDuring<unknown>(environmentCall, async () => adapter.sendInput(key, 'made ready'), () => adapter.setEffort(key, 'high'));
+      await waitUntil(() => fake.inbox.some((item) => item.text === 'made ready' && item.resume), 'the message is started');
+      assert.equal((getToldEffort(sessionId) as string[] | undefined)?.[0], 'high');
+    });
+
+    test('an effort picked while a message looks once more for a model that was missing', async () => {
+      createTopic();
+      await pickModel(mini);
+      fake.setReloading(builtInModels);
+      const sessionId = await start();
+      fake.setReloading(null);
+      const release = fake.holdCalls(environmentCall);
+      try {
+        assert.deepEqual(await actDuring(listCall, async () => adapter.sendInput(key, 'made ready'), () => adapter.setEffort(key, 'low')), applied);
+      } finally {
+        release();
+      }
+      await waitUntil(() => fake.inbox.some((item) => item.text === 'made ready' && item.resume), 'the message is started');
+      assert.deepEqual(getServerModel(sessionId), { ...mini, variant: 'low' });
+    });
+  });
+
   test('`/status` and the idle compaction read the newest step of the session itself, not of a sub-agent', async () => {
     createTopic();
     const sessionId = await start();
@@ -745,15 +1184,14 @@ describe('model and effort on OpenCode 2', () => {
     emit('session.step.ended', sessionId, { assistantMessageID: 'msg_a1', finish: 'stop', tokens: usage(10) });
     fake.emit('session.created', { sessionID: 'ses_child', parentID: sessionId, location: { directory: folder } });
     emit('session.step.ended', 'ses_child', { assistantMessageID: 'msg_c1', finish: 'stop', tokens: usage(90_000) });
-    // A step the server has not counted yet.
-    emit('session.step.ended', sessionId, { assistantMessageID: 'msg_a2', tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } });
-    await sleep(100);
+    // It ends a step the server has not counted yet.
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.equal(await adapter.getContextUsedTokens(key), 1_260);
     assert.deepEqual(await adapter.getRuntimeInfo(key), { version: '2.5.1', model: 'openai/gpt-5.4', contextWindowTokens: 200_000, contextUsedTokens: 1_260 });
 
     // After a compaction the last step's figure is the old context.
     emit('session.compaction.ended', sessionId, { reason: 'auto', text: 'summary' });
-    await sleep(100);
+    await waitUntilAnnouncedIsHandled(sessionId);
     assert.equal(await adapter.getContextUsedTokens(key), null);
   });
 

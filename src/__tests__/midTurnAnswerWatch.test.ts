@@ -33,7 +33,7 @@ import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJ
 import { OpenCodeAdapter, type OpenCodeSession } from '../adapters/openCodeAdapter';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { checkIsMidTurnAnswerWatched, checkIsAnswerTool, getWatchAfterMidTurnMessage, midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
+import { checkIsMidTurnAnswerWatched, checkIsAnswerTool, getWatchAfterMidTurnMessage, midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import { sentReplyRuleShortText } from '../scheduler/sentReplyRule';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { createOpenCodeSessionFixture } from './openCodeSessionFixture';
@@ -173,11 +173,24 @@ describe('checkIsAnswerTool — the bot\'s send tools as each CLI names them', (
   });
 });
 
+/** A question must not be lost behind a promise: no later turn of the agent comes by itself. */
+const promiseRule = 'The turn they arrived in is over: an answer put off until after it, by the user or by you, is due now, the answer itself. A short acknowledgement or a promise answers only a message that needs nothing more or that the user left for some later time. ';
+
 describe('midTurnAnswerReminderPrompt — what the reminder asks for', () => {
-  it('asks for the answer through send_messages_to_user, then carries the delivered-reply rule (TGC-69): never repeat it in text, more to say → the tool again, the last message may end the turn with `end_turn`, else exactly «Answered via MCP.»', () => {
-    assert.match(midTurnAnswerReminderPrompt, /Send each such answer \(a short acknowledgement for a message that needs no reply\) now through send_messages_to_user\./);
+  it('asks for the answer through send_messages_to_user, invites no promise in its place, then carries the delivered-reply rule (TGC-69): never repeat it in text, more to say → the tool again, the last message may end the turn with `end_turn`, else exactly «Answered via MCP.»', () => {
+    assert.ok(midTurnAnswerReminderPrompt.includes(`${promiseRule}Send each such answer now through send_messages_to_user. `));
     assert.ok(midTurnAnswerReminderPrompt.endsWith(sentReplyRuleShortText), 'the short rule, word for word, last');
     assert.match(midTurnAnswerReminderPrompt, /never repeat, summarise or translate it in text; more to say → call it again\. Last message, no more work → end_turn: true \(Claude Code ends the turn there; never mid-work\); else nothing more to say → your whole final text is exactly `Answered via MCP\.`$/);
+  });
+});
+
+describe('midTurnAnswerCheckPrompt — the reminder of a turn whose plain text the topic shows', () => {
+  it('says that the user has the text and never the reasoning, forbids to repeat any of that text in any words, counts an acknowledgement or a promise only where it is enough, still asks for what is not answered and for that alone, and gives the words to end on with nothing left', () => {
+    assert.match(midTurnAnswerCheckPrompt, /plain text you wrote since the first of them WAS posted in the topic: the user has it, so never send any of it again, not even shortened or reworded\. Your reasoning was not posted\./);
+    assert.ok(midTurnAnswerCheckPrompt.includes(`Check each of those messages against that plain text. ${promiseRule}Answered there → nothing to send for it. `));
+    assert.match(midTurnAnswerCheckPrompt, /Not answered there \(a text about your other work is no answer\) → send that answer alone now through send_messages_to_user\./);
+    assert.match(midTurnAnswerCheckPrompt, /All answered there → send nothing, your whole final text is exactly `Answered via MCP\.` \(the user never sees it\)\./);
+    assert.ok(midTurnAnswerCheckPrompt.endsWith(sentReplyRuleShortText), 'the short rule, word for word, last');
   });
 });
 

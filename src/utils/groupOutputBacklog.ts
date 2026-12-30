@@ -68,8 +68,8 @@ export interface GroupOutputDrainDeps {
    * again, as a message of their own. `false`: the bot itself goes away, and the next one adds them.
    */
   leaveMessage: () => boolean;
-  /** `unsentRemainder` of `segment` is dropped, for `reason`. */
-  onDropped: (segment: PendingOutputSegment, unsentRemainder: string, reason: GroupOutputDropReason) => void;
+  /** `unsentRemainder` of `segment`, numbered `seq`, is dropped, for `reason`. */
+  onDropped: (segment: PendingOutputSegment, unsentRemainder: string, reason: GroupOutputDropReason, seq: number) => void;
   /** A send threw instead of resolving: the segment counts as sent (never sent again) and the loop goes on. */
   onSendError: (error: Error) => void;
   /** Everything that was queued has settled. */
@@ -146,13 +146,13 @@ async function runDrainLoop(backlog: GroupOutputBacklog, deps: GroupOutputDrainD
       }
       if (result.unsentRemainder !== null) {
         if (!result.isRetryable) {
-          deps.onDropped(taken.segment, result.unsentRemainder, 'refused');
+          deps.onDropped(taken.segment, result.unsentRemainder, 'refused', taken.seq);
         } else if (taken.seq > backlog.finalAttemptThroughSeq) {
           requeueUnsentRemainder(backlog, result.unsentRemainder, result.isContinuation);
           deps.onStalled();
           return;
         } else {
-          deps.onDropped(taken.segment, result.unsentRemainder, 'finalAttempt');
+          deps.onDropped(taken.segment, result.unsentRemainder, 'finalAttempt', taken.seq);
         }
       }
       settleGroupOutputThrough(backlog, taken.seq);

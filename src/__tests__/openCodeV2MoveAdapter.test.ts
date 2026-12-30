@@ -2,7 +2,7 @@
  * @description A topic takes its OpenCode 2 conversation up on another account (`openCodeV2/openCodeV2Adapter.ts` over
  * `moveConversation.ts`): the conversation comes along with what waited, a bot start moves nothing, one that cannot be brought is
  * told and not lost, and what is read of a sleeping conversation or taken back from it goes to the account that has it. Also the
- * model of an account nobody is signed in to. One adapter per account, each on a server with a store of its own. The store side of
+ * model of an account nobody is signed in to, and an effort picked with `/effort` as the bot moves the topic. One adapter per account, each on a server with a store of its own. The store side of
  * a move, broken off at every call: `openCodeV2Move.test.ts`; the ways in through the topic: `openCodeV2AccountsE2e.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -16,7 +16,10 @@ import type * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { openCodeAdapterName } from '../adapters/adapterNames';
 import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
+import { getThreadAdapter, setThreadAdapter } from '../adapters/createAdapter';
+import { createModelProviders } from '../connectors/telegram/commands/modelProviders';
 import { t } from '../i18n';
 import { OpenCodeV2Client } from '../openCodeV2/client';
 import { OpenCodeV2Conversations } from '../openCodeV2/moveConversation';
@@ -25,11 +28,13 @@ import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Store } from '../openCodeV2/storePaths';
 import { resetSchedulerMcpInjection } from '../scheduler/injection';
-import type { SessionKey } from '../sessionKey';
+import { keyToString, type SessionKey } from '../sessionKey';
 import type { OutboundHints } from '../platform/outbound';
 import type { AgentApiErrorClass } from '../types';
-import { loadSavedModel } from '../utils/openCodePrefs';
+import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
+import { loadSavedModel, saveModelPref } from '../utils/openCodePrefs';
 import { createOpenCodeProfile, getOpenCodeProfile, setOpenCodeAccountLabelReader } from '../utils/openCodeProfiles';
+import { createCommandHarness, createInertModelProvidersPorts } from './commandModuleHarness';
 import { startFakeStoreServer } from './openCodeE2e/fakeOpenCodeV2Serve';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server, type FakeOpenCodeV2StoreData } from './openCodeE2e/fakeOpenCodeV2Server';
 import { createServerStub } from './openCodeV2ServerStub';
@@ -535,6 +540,44 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
     }
   });
 
+  test('an effort picked with `/effort` as the bot moves the topic to another account is what the conversation runs there', async (context) => {
+    const harness = await createCommandHarness();
+    context.after(() => harness.stop());
+    const topic = harness.key;
+    // The topic's queue of `bot.ts`, which every move of it by the bot goes through (`topicMovesWiring.test.ts`).
+    const transitions = new KeyedTransitionQueue();
+    const runInTransition = <TResult>(_topic: SessionKey, step: () => Promise<TResult>) => transitions.run(keyToString(topic), step);
+    let account = 'work';
+    setThreadAdapter(topic, openCodeAdapterName);
+    getThreadAdapter(topic).setEffort = (_topic, level) => getAdapter(account).setEffort(topic, level);
+    createModelProviders({ ...harness.core, ...createInertModelProvidersPorts(), runInTransition }).registerModelCommands();
+
+    const sessionId = await startOn('work', topic);
+    context.after(() => Promise.all(['work', 'second'].map((name) => getAdapter(name).stopSessionAndWait(topic))));
+    assert.equal(await getAdapter('work').setModel(topic, 'openai/gpt-5.4'), null);
+    assert.equal(getAdapter('work').getEffortState(topic)?.running, 'low');
+    const from = fake.requests.length;
+    const release = fake.holdCalls(/^GET \/api\/model$/, getOpenCodeV2Store(getTestDataDir(), 'work').data);
+    const picked = harness.runCommand('effort', 'high');
+    let moved: Promise<void> | null = null;
+    try {
+      await waitUntil(() => fake.requests.slice(from).some((request) => request.path === '/api/model'), 'the effort is looked up');
+      moved = runInTransition(topic, async () => {
+        await getAdapter('work').stopSessionForResume(topic);
+        account = 'second';
+        await getAdapter('second').resumeSession(topic, folder, sessionId);
+      });
+      await Promise.race([moved, sleep(quietMs)]);
+    } finally {
+      release();
+    }
+    await Promise.all([picked, moved]);
+    assert.equal(harness.replies.at(-1)?.text, t('effort.set_success', { level: 'high' }));
+    getAdapter('second').sendInput(topic, 'next');
+    await waitUntil(() => getPrompts('second').includes('next'), 'the next message');
+    assert.equal(getStore('second').sessions.find((session) => session.id === sessionId)?.model?.variant, 'high', 'what the message runs');
+  });
+
   describe('the model of an account nobody is signed in to', () => {
     const signOut = (name: string) => fake.signIns.removeLogins(getOpenCodeV2Store(getTestDataDir(), name).data, 'openai');
     const signIn = (name: string) => fake.signIns.addLogin(getOpenCodeV2Store(getTestDataDir(), name).data, 'openai');
@@ -573,6 +616,28 @@ describe('an OpenCode 2 conversation taken up on another account', () => {
       assert.deepEqual(await getAdapter('second').compactContext(key), { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' });
       assert.equal(countCalls(), callsBefore, 'the server is asked for no summary');
       signIn('second');
+    });
+
+    test('one picked while a message chooses the account\'s own model in place of a pick that is gone counts: that message waits for the sign-in', async (context) => {
+      const topic = createTopic();
+      const adapter = getAdapter('second');
+      context.after(() => adapter.stopSessionAndWait(topic));
+      const signInNotices: unknown[] = [];
+      adapter.on('apiError', (_topic: SessionKey, error: unknown) => signInNotices.push(error));
+      saveModelPref(topic, 'openai/gpt-gone');
+      await adapter.startSession(topic, folder);
+      const from = fake.requests.length;
+      const release = fake.holdCalls(/^GET \/api\/config$/);
+      try {
+        adapter.sendInput(topic, 'hello');
+        await waitUntil(() => fake.requests.slice(from).some((request) => request.path === '/api/config'), 'the account\'s own model is looked for');
+        assert.equal(await adapter.setModel(topic, 'fakeai/any'), null);
+      } finally {
+        release();
+      }
+      await waitUntil(() => signInNotices.length > 0 || getStore('second').inbox.some((item) => item.text === 'hello' && item.resume), 'the message is started or kept');
+      assert.deepEqual(signInNotices.map((notice) => Reflect.get(Object(notice), 'signedOutProvider')), ['fakeai']);
+      assert.equal(adapter.getCurrentModel(topic), 'fakeai/any');
     });
 
     test('a model of a provider the server knows is taken too; any other name is not', async () => {

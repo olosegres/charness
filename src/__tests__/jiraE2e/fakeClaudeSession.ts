@@ -10,6 +10,7 @@ import {
   fakeAnsweredPhrasePartGapMs,
   fakeAnsweredPhraseParts,
   fakeTextBeforeSend,
+  fakeEarlierTaskText,
   fakeMidTurnAnswerText,
   fakeMidTurnHoldToken,
   type FakeMidTurnAnswer,
@@ -115,7 +116,8 @@ import { readClaudeTranscriptContent } from '../../utils/claudeTranscriptContent
 import { checkIsClaudeSkillsReattachCarried } from '../../utils/claudeCodeVersion';
 import { claudeSessionStateEventsVariableName } from '../../utils/jsonStreamHost';
 import { sendEndTurnArgumentName } from '../../scheduler/sentReplyRule';
-import { midTurnAnswerReminderPrompt } from '../../utils/midTurnAnswerWatch';
+import { midTurnAnswerCheckPrompt } from '../../utils/midTurnAnswerWatch';
+import { checkIsMidTurnReminder } from '../midTurnReminder';
 import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
 
 /**
@@ -444,7 +446,7 @@ const defaultTurnToolName = 'Read';
 const bgCountRe = /\[bg-count:(\d+)\]/;
 /** `[fake-steps:<encoded JSON>]` (`getFakeTurnStepsToken`): the turn is exactly these steps. */
 const turnStepsRe = /\[fake-steps:([^\]]+)\]/;
-const midTurnAnswerRe = /\[midturn-answer:(hidden|text|send-phrase|send)\]/;
+const midTurnAnswerRe = /\[midturn-answer:(hidden|text-two-questions|text-earlier|text|send-phrase|send)\]/;
 const todoUpdateToolName = 'todo_update';
 /** The request header's line that the requester sees neither the agent's plain text nor its thinking (`requests/requestHeader.ts`). */
 const requesterDoesNotSeePlainTextPhrase = 'does not see your plain text output or your thinking';
@@ -1156,8 +1158,16 @@ function startNotifyingBackgroundTask(
 
 /** The running `[midturn-hold]` turn's wait for the message the person sends into it; `null` while no such turn waits. */
 let midTurnMessageWaiter: ((content: string) => void) | null = null;
-/** How the last message taken in mid-turn was answered: a reminder after a `hidden` answer is answered the same way. */
+/** How the last message taken in mid-turn was answered: it says what the reminder's turn does ({@link FakeMidTurnAnswer}). */
 let lastMidTurnAnswer: FakeMidTurnAnswer | null = null;
+
+/** Take the next message the person sends into the running turn, echoed at once, as the real CLI does at a tool boundary. */
+async function takeMidTurnMessage(sessionId: string): Promise<string> {
+  const content = await new Promise<string>((resolve) => { midTurnMessageWaiter = resolve; });
+  recordTranscriptMessage(sessionId, content);
+  writeStdout({ type: 'user', message: { role: 'user', content }, session_id: sessionId });
+  return content;
+}
 
 /** Reasoning and a tool call with no text: what the live incident's answer to a mid-turn message held. */
 function emitHiddenAnswer(sessionId: string): void {
@@ -1167,34 +1177,60 @@ function emitHiddenAnswer(sessionId: string): void {
   writeStdout({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'no such file' }] }, parent_tool_use_id: null, session_id: sessionId });
 }
 
+/** Stream `text` as the agent's plain text: one text block of the turn. */
+function emitMidTurnText(text: string): void {
+  writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 3, delta: { type: 'text_delta', text } } });
+}
+
+/** Answer a message taken in mid-turn through `send_messages_to_user`, logged with the tool's result. */
+async function sendMidTurnAnswer(server: McpServerConfig, sessionId: string, issueKey: string, otherArguments: Record<string, boolean> = {}): Promise<void> {
+  const outcome = await callBotToolAsAgent(server, sessionId, sendMessagesToolName, { messages: [fakeMidTurnAnswerText], ...otherArguments });
+  appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: sendMessagesToolName, args: { messages: fakeMidTurnAnswerText }, outcome });
+}
+
+/** The turn of the bot's reminder, by how the message it reminds of was answered ({@link FakeMidTurnAnswer}). */
+async function runMidTurnReminderTurn(argv: readonly string[], sessionId: string, issueKey: string, content: string): Promise<void> {
+  const server = getBotMcpServer(argv);
+  const isAnswerSeen = lastMidTurnAnswer === 'text' && content.includes(midTurnAnswerCheckPrompt);
+  if (lastMidTurnAnswer === 'hidden') {
+    emitHiddenAnswer(sessionId);
+    endTurn(sessionId, '');
+  } else if (!isAnswerSeen && server) {
+    await sendMidTurnAnswer(server, sessionId, issueKey, { [sendEndTurnArgumentName]: true });
+    endTurn(sessionId, '');
+  } else {
+    const phrase = fakeAnsweredPhraseParts.join('');
+    emitMidTurnText(phrase);
+    endTurn(sessionId, phrase);
+  }
+}
+
 /**
  * A `[midturn-hold]` turn ({@link fakeMidTurnHoldToken}): its usual activity, then the next user message taken in mid-turn and answered
- * as its `[midturn-answer:…]` token says; or the bot's reminder, answered hidden again after a hidden answer, else in text.
+ * as its `[midturn-answer:…]` token says; or the turn of the bot's reminder ({@link runMidTurnReminderTurn}).
  */
 async function runMidTurnTurn(argv: readonly string[], sessionId: string, content: string): Promise<void> {
   const issueKey = getPromptIssueKey(content) ?? 'unknown';
-  if (content.includes(midTurnAnswerReminderPrompt)) {
-    if (lastMidTurnAnswer === 'hidden') emitHiddenAnswer(sessionId);
-    else writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fakeMidTurnAnswerText } } });
-    endTurn(sessionId, lastMidTurnAnswer === 'hidden' ? '' : fakeMidTurnAnswerText);
+  if (checkIsMidTurnReminder(content)) {
+    await runMidTurnReminderTurn(argv, sessionId, issueKey, content);
     return;
   }
   await emitTurnActivity(sessionId, issueKey, content);
-  const midTurnContent = await new Promise<string>((resolve) => { midTurnMessageWaiter = resolve; });
-  recordTranscriptMessage(sessionId, midTurnContent);
-  writeStdout({ type: 'user', message: { role: 'user', content: midTurnContent }, session_id: sessionId });
+  const midTurnContent = await takeMidTurnMessage(sessionId);
   const answer = (midTurnAnswerRe.exec(midTurnContent)?.[1] ?? 'text') as FakeMidTurnAnswer;
   lastMidTurnAnswer = answer;
   emitHiddenAnswer(sessionId);
-  if (answer === 'text') writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 3, delta: { type: 'text_delta', text: fakeMidTurnAnswerText } } });
+  const closingText = answer === 'text-earlier' ? fakeEarlierTaskText : fakeMidTurnAnswerText;
+  const isAnsweredInText = answer === 'text' || answer === 'text-two-questions' || answer === 'text-earlier';
+  if (isAnsweredInText) emitMidTurnText(closingText);
+  if (answer === 'text-two-questions') {
+    await takeMidTurnMessage(sessionId);
+    emitHiddenAnswer(sessionId);
+  }
   const server = getBotMcpServer(argv);
   // `send-phrase`: a short line right before the send, in the same burst as its `tool_use` line (no await in between).
   if (answer === 'send-phrase') writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: fakeTextBeforeSend } } });
-  if ((answer === 'send' || answer === 'send-phrase') && server) {
-    const args = { messages: [fakeMidTurnAnswerText] };
-    const outcome = await callBotToolAsAgent(server, sessionId, sendMessagesToolName, args);
-    appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: sendMessagesToolName, args: { messages: fakeMidTurnAnswerText }, outcome });
-  }
+  if ((answer === 'send' || answer === 'send-phrase') && server) await sendMidTurnAnswer(server, sessionId, issueKey);
   if (answer === 'send-phrase') {
     // The turn goes on after its send (no `end_turn` mark) and closes with the phrase, streamed in two parts.
     const [firstPart, secondPart] = fakeAnsweredPhraseParts;
@@ -1205,7 +1241,7 @@ async function runMidTurnTurn(argv: readonly string[], sessionId: string, conten
     return;
   }
   // The real CLI's `result` repeats the turn's last text block: here the one streamed before the message was taken in, or the answer.
-  endTurn(sessionId, answer === 'text' ? fakeMidTurnAnswerText : buildStreamText(issueKey, content));
+  endTurn(sessionId, isAnsweredInText ? closingText : buildStreamText(issueKey, content));
 }
 
 /** How long the turn after a scripted turn's background task is silent before its text: nothing of those steps depends on it. */
@@ -1808,7 +1844,7 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     endTurn(sessionId, `Watch ${watchMode} done.`);
     return;
   }
-  if (!requestId && (content.includes(fakeMidTurnHoldToken) || content.includes(midTurnAnswerReminderPrompt))) {
+  if (!requestId && (content.includes(fakeMidTurnHoldToken) || checkIsMidTurnReminder(content))) {
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
     await runMidTurnTurn(argv, sessionId, content);
     return;

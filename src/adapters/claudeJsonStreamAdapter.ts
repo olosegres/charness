@@ -198,7 +198,7 @@ let nextProcessGeneration = unnumberedProcessGeneration + 1;
 
 /**
  * The re-spawns of each conversation that are under way or about to start ({@link ClaudeJsonStreamAdapter.waitForRespawn}): a model,
- * effort or account change replaces the process outside the bot's session queue, with the process down for seconds. MODULE-level, like
+ * effort or account change replaces the process, with it down for seconds, and only `/effort` in the bot's session queue. MODULE-level, like
  * {@link stopsInFlightByKey}: the bot asks whichever instance the topic runs now. Each entry settles (never rejects) once its re-spawn
  * is over, whatever its end.
  */
@@ -3086,9 +3086,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   /**
    * @description Forget the thread's own pick. A live process that runs a different level than the conversation now
    * resolves to (the platform's default, the instance default) is re-spawned with it, like a pick; one that
-   * already runs it is left alone, and a stopped conversation reads the default at its next start.
+   * already runs it is left alone, and a stopped conversation reads the default at its next start. A re-spawn under
+   * way brings its process up with the level the old one ran, so it is waited for, and that process is looked at.
    */
   async clearEffort(key: SessionKey): Promise<void> {
+    await this.waitForRespawn(key);
     const levelBefore = this.getEffort(key);
     clearEffortPref(key);
     const session = this.sessions.get(keyToString(key));

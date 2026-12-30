@@ -397,9 +397,13 @@ take it into the running turn, and the agent answers it as it goes. The bot make
 - when a turn that took your message in ends without the agent sending an answer through the bot's tools (a message it sent to the
   topic, or its answer to a request), the bot at once asks the agent, in one line, to send its answer that way. The agent's plain text
   does not count: it cannot be told apart from the agent's running commentary on its work, so an agent that answered in plain text is
-  asked too, and you may see that answer twice. A message that needs no reply («thanks», «also run the tests») is covered the same
-  way: the agent acknowledges it through the send tool, or the bot asks it to. The bot asks once; never after you stopped the turn
-  (`/interrupt`), nor when the turn failed.
+  asked too. It is then told that you already have that text and is to send only what is not answered there. A promise to answer later
+  («I'll get to it after this») is no answer, unless you asked to leave it for later yourself: the agent is asked for the answer at once.
+  The agent decides what is answered itself, so now and then you may still see an answer twice. The bot asks once; never after you
+  stopped the turn (`/interrupt`), nor when the turn failed.
+- a message that needs no reply («thanks», «also run the tests»), or one you asked to leave for later: the agent is told to acknowledge
+  it through the send tool. When it does not, the bot asks it the same way, but what comes of it is up to the agent: such a message can
+  stay without any sign in the topic, and one you asked to leave for later can be answered at once.
 
 This applies to the `/verbosity` view «Stream only». In a view with answers («Stream + answers», «Answers only») your message is a
 request, and a request the agent leaves unanswered gets the bot's own reminder already. The deprecated tmux backend stops the turn before it types your message, so nothing is taken in

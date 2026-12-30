@@ -23,6 +23,7 @@ import { connectOpenCodeV2ClaudeAgent, getOpenCodeV2SignInAnswer, listOpenCodeV2
 import { stopOpenCodeV2Conversations } from '../openCodeV2/stopRunning';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { keyToString } from '../sessionKey';
+import { clearEffortPref } from '../utils/openCodePrefs';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { openAiModelIds } from './openCodeE2e/openAiModelIds';
 import { createServerStub } from './openCodeV2ServerStub';
@@ -540,6 +541,71 @@ describe('the sign-in of an OpenCode 2 account', () => {
       release();
       await waitUntil(() => told.length > 0 || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
       assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[heldOutLine], []]);
+    });
+  });
+
+  describe('what is picked while a topic waits for a sign-in is what runs after it', () => {
+    const mini = { providerID: 'openai', id: 'gpt-5.4-mini' };
+    const environmentCall = /^PUT \/api\/session\/[^/]+\/environment$/;
+    const withEfforts = [{ providerID: 'openai', id: 'gpt-5.4', variants: ['low', 'high'] }, { ...mini, variants: ['low', 'medium'] }];
+
+    beforeEach(() => {
+      // Saved for the topic: one a test before picked would already be what runs.
+      clearEffortPref(key);
+      fake.setModels(withEfforts);
+    });
+    afterEach(() => fake.setModels(models));
+
+    /** A named account signs out and in again: in its store, and at the server that answers for it here. */
+    const signIn = () => { for (const dataHome of ['', getDataHome('work')]) fake.signIns.addLogin(dataHome, 'openai'); };
+    const signOut = () => { for (const dataHome of ['', getDataHome('work')]) fake.signIns.removeLogins(dataHome, 'openai'); };
+
+    /** A conversation that waits for the sign-in, `held` messages kept back, and another model picked there meanwhile. */
+    async function waitForSignIn(held: readonly string[]) {
+      signIn();
+      const { adapter, told } = createWatchedAdapter(namedProfile);
+      assert.equal(await adapter.setModel(key, 'openai/gpt-5.4'), null);
+      await adapter.startSession(key, folder);
+      signOut();
+      for (const [index, text] of held.entries()) {
+        adapter.sendInput(key, text);
+        await waitUntil(() => told.length > index, `«${text}» to be held`);
+      }
+      assert.equal(await adapter.setModel(key, 'openai/gpt-5.4-mini'), null);
+      signIn();
+      const sessionId = adapter.getOpenCodeSessionId(key);
+      return { adapter, getServerModel: () => fake.sessions.find((session) => session.id === sessionId)?.model };
+    }
+
+    for (const { what, held, goOn, read } of [
+      { what: 'the held message', held: ['held back'], goOn: (adapter: OpenCodeV2Adapter) => adapter.sendHeldInputs(key), read: [['held back', true]] },
+      { what: 'the «continue» after a refused turn', held: [], goOn: (adapter: OpenCodeV2Adapter) => adapter.sendInput(key, 'continue'), read: [['continue', true]] },
+    ]) {
+      test(`${what} runs on the model and the effort picked meanwhile`, async () => {
+        const { adapter, getServerModel } = await waitForSignIn(held);
+        assert.deepEqual(await adapter.setEffort(key, 'low'), { status: 'applied' });
+        goOn(adapter);
+        await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+        assert.deepEqual(getServerModel(), { ...mini, variant: 'low' });
+        assert.deepEqual(listInboxTexts(), read);
+      });
+    }
+
+    test('an effort picked while the held message is being made ready is what it runs on, sent once', async () => {
+      const { adapter, getServerModel } = await waitForSignIn(['held back']);
+      const from = fake.requests.length;
+      const release = fake.holdCalls(environmentCall);
+      try {
+        adapter.sendHeldInputs(key);
+        await waitUntil(() => fake.requests.slice(from).some((request) => environmentCall.test(`${request.method} ${request.path}`)), 'the message to be made ready');
+        assert.deepEqual(await adapter.setEffort(key, 'low'), { status: 'applied' });
+      } finally {
+        release();
+      }
+      await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+      await sleep(settleMs);
+      assert.deepEqual(getServerModel(), { ...mini, variant: 'low' });
+      assert.deepEqual(listInboxTexts(), [['held back', true]]);
     });
   });
 

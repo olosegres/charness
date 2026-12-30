@@ -76,9 +76,9 @@ announcement (General) and the sign-in button of a private sign-out message (the
 Chosen once at boot by `CHAT_MODE` — an internal detail of this connector, not the platform seam.
 
 Before any transport, every agent text passes `bot.ts` `handleAgentOutput`, which drops the one text the owner never sees: the
-`Answered via MCP.` closing line of a turn whose answer already went through `send_messages_to_user` (TGC-69,
-`utils/answeredPhraseFilter.ts`). A text that is only that phrase — white space, backticks or quotes around it, any case, the final dot
-optional — is hidden on every backend, in every view and in DM and group alike; the bot logs `[Bot] hid the agent's «Answered via MCP.»
+`Answered via MCP.` closing line of a turn whose answer already went through `send_messages_to_user`, or that had nothing left to send
+(the reminder of a mid-turn message already answered in plain text; TGC-69, `utils/answeredPhraseFilter.ts`). A text that is only that
+phrase — white space, backticks or quotes around it, any case, the final dot optional — is hidden on every backend, in every view and in DM and group alike; the bot logs `[Bot] hid the agent's «Answered via MCP.»
 final text …` (in the output trace it is an `emit` with no `sendTry`). Streamed in parts, a text that STARTS a message and may still
 become the phrase is held (at most 2.5 s after its last part) until a part shows it is something else — then it is posted whole, as
 one text with its first part's hints — or a boundary settles it: a tool's status (json-stream flushes the text written before the call

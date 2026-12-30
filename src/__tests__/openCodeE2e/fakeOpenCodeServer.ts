@@ -100,6 +100,9 @@ export interface FakeOpenCodeRequest {
   body: unknown;
 }
 
+/** The request header by which a named login's own server, a relay to this one (`fakeOpenCodeLogins.ts`), names its login. */
+export const fakeOpenCodeLoginHeader = 'x-fake-opencode-login';
+
 /** One `POST /session/:id/prompt_async` the bot sent. */
 export interface FakeOpenCodePrompt {
   sessionId: string;
@@ -108,6 +111,8 @@ export interface FakeOpenCodePrompt {
   text: string;
   /** `provider/model` of the prompt's model override, `null` when it names none. */
   model: string | null;
+  /** The named login whose own server relayed it ({@link fakeOpenCodeLoginHeader}); `null` when the bot sent it to this server itself. */
+  login: string | null;
 }
 
 export interface FakeOpenCodeSession {
@@ -911,7 +916,7 @@ export class FakeOpenCodeServer {
         return reply(true);
       }
       if (session && method === 'POST' && action === '/prompt_async') {
-        this.recordPrompt(session, record.body as PromptBody | null);
+        this.recordPrompt(session, record.body as PromptBody | null, request.headers[fakeOpenCodeLoginHeader]?.toString() ?? null);
         response.writeHead(noContentStatus);
         response.end();
         return;
@@ -1060,10 +1065,10 @@ export class FakeOpenCodeServer {
     return [...this.storedSummaries].filter(([, summaries]) => summaries.some((summary) => !summary.isFinished)).map(([sessionId]) => sessionId);
   }
 
-  private recordPrompt(session: FakeOpenCodeSession, body: PromptBody | null): void {
+  private recordPrompt(session: FakeOpenCodeSession, body: PromptBody | null, login: string | null): void {
     const text = (body?.parts ?? []).filter((part) => part.type === 'text').map((part) => part.text ?? '').join('\n');
     const model = body?.model?.providerID && body.model.modelID ? `${body.model.providerID}/${body.model.modelID}` : null;
-    this.prompts.push({ sessionId: session.id, directory: session.directory, text, model });
+    this.prompts.push({ sessionId: session.id, directory: session.directory, text, model, login });
     // The client's own id when it names one (the bot names every prompt it posts), else one in OpenCode's ascending format: the
     // bot compares a step's `parentID` with the message it watches, as strings.
     const userMessageId = body?.messageID ?? createOpenCodeMessageId(null);

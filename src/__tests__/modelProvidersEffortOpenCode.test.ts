@@ -24,7 +24,7 @@ import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '.
 import { effortSameCallback } from '../utils/effortPickerPlan';
 import { buildRecentModelPickCallback } from '../utils/modelRecentPlan';
 import { getThreadAdapter } from '../adapters/createAdapter';
-import { createCommandHarness, harnessThreadId, type CommandHarness } from './commandModuleHarness';
+import { createCommandHarness, createInertModelProvidersPorts, harnessThreadId, type CommandHarness } from './commandModuleHarness';
 import { useStubbedOpenCodeServer } from './openCodeServerStub';
 
 const openCodeServer = useStubbedOpenCodeServer();
@@ -80,19 +80,7 @@ describe('/effort on an OpenCode topic: General\'s value as the model will reall
     setThreadAdapter(harness.key, openCodeAdapterName);
     const modelProviders = createModelProviders({
       ...harness.core,
-      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, noteOpenCodeModelPicked: () => {}, onOpenCodeAccountSignedIn: async () => {}, checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => undefined,
-      awaitingModelSelection: new Set(),
-      awaitingSessionSelection: new Set(),
-      awaitingFolderName: new Set(),
-      threadModelLists: new Map(),
-      pendingProviderConnects: new Map(),
-      connectMethodLists: new Map(),
-      disconnectProviderLists: new Map(),
-      showClaudeAccountPicker: async () => {},
-      startOpenCodeOAuthLogin: async () => {},
-      endPendingSignIns: () => async () => {},
-      getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),
-      checkIsOpenCodeAccountMissingFromLimitsList: () => false,
+      ...createInertModelProvidersPorts(),
       getInstanceSettingsPath: () => settingsPath,
     });
     modelProviders.registerModelCommands();

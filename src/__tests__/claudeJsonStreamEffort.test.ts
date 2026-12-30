@@ -3,7 +3,7 @@
  * chain is, first that exists: the topic's own `/effort` pick, the platform's default (Jira's `jira.json`), the
  * instance default (`settings.json`, via the registered reader), the code fallback (medium). Clearing a pick drops
  * it from disk and brings a live process to the default only when it runs a different level (a re-spawn is a
- * restart of the child, so none is made for nothing).
+ * restart of the child, so none is made for nothing); a process that is being replaced is waited for first.
  *
  * Private members are reached via bracket access, like the neighbouring json-stream adapter tests.
  *
@@ -105,6 +105,37 @@ describe('claude-json-stream effort: the launch chain and «as in General»', ()
     await adapter.clearEffort(key);
     assert.deepEqual(respawns, []);
     assert.equal(adapter['getLaunchOptions'](key).effort, 'low');
+  });
+
+  it('clearing a pick while the process starts again for another account: the new process runs the default, not the pick the re-spawn began with', async () => {
+    setInstanceDefaultEffortReader(() => 'low');
+    saveEffortPref(key, 'max');
+    const adapter = new ClaudeJsonStreamAdapter();
+    adapter.setClaudeConfigDirReader(() => '/profiles/other');
+    const putSession = (effort: string | null, configDir: string | null): void => {
+      adapter['sessions'].set(keyToString(key), createStreamSessionFixture({ key, workDir: '/tmp/jsonstream-effort-work', sessionId: 'sess-json-effort', effort, configDir, model: 'sonnet' }));
+    };
+    putSession('max', null);
+    let endOldProcess = (): void => {};
+    const oldProcessEnding = new Promise<void>((resolveEnding) => {
+      adapter['terminateSessionProcess'] = () => new Promise<void>((resolve) => {
+        endOldProcess = resolve;
+        resolveEnding();
+      });
+    });
+    adapter['spawnSession'] = async (_key, _workDir, _sessionId, options) => {
+      adapter['terminateSessionProcess'] = async () => {};
+      putSession(options.effort, options.configDir);
+    };
+
+    const moved = adapter.applyClaudeConfigDir(key);
+    await oldProcessEnding;
+    const cleared = adapter.clearEffort(key);
+    endOldProcess();
+    await Promise.all([moved, cleared]);
+
+    assert.equal(adapter.getSessionClaudeConfigDir(key), '/profiles/other', 'the move was made');
+    assert.deepEqual(adapter.getEffortState(key), { running: 'low', nextStart: 'low' });
   });
 
   it('a pick whose re-spawn fails is taken back, so the next start runs the level from before; a newer pick made meanwhile stays', async () => {

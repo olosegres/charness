@@ -34,6 +34,7 @@ import { buildMessageSnapshotKey } from '../connectors/telegram/commands/callbac
 import { claudeJsonStreamAdapterName, openCodeAdapterName, terminalAdapterName } from '../adapters/adapterNames';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { effortSameCallback } from '../utils/effortPickerPlan';
+import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
 import { enDict } from '../i18n/en';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import type { OpenCodeAuthMethod } from '../utils/openCodeAuthLogin';
@@ -88,6 +89,10 @@ const chatGptMethods: OpenCodeAuthMethod[] = [
   { type: 'api', label: 'Manually enter API Key', hasPrompts: false },
 ];
 
+/** How long a tap may go on by itself before the start beside it ends. */
+const tapHeadStartMs = 50;
+/** The topics' queue of `bot.ts`, which every start of an agent goes through. */
+const transitions = new KeyedTransitionQueue();
 let harness: CommandHarness;
 let modelProviders: ReturnType<typeof createModelProviders>;
 /** The logins the stand-in tracker counts as just created by ➕ (their first sign-in not over). */
@@ -155,6 +160,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         topicOpenCodeLogin = openCodeMoveStatus === 'moved' ? loginId : topicOpenCodeLogin;
         return { status: openCodeMoveStatus, text: openCodeMoveStatus === 'asked' ? '' : `the move is ${openCodeMoveStatus}` };
       },
+      runInTransition: (key, step) => transitions.run(keyToString(key), step),
       runPersonPick: async (_key, pick) => {
         openCodePicksUnderWay += 1;
         try { return await pick(); } finally { openCodePicksUnderWay -= 1; }
@@ -1059,6 +1065,44 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     } finally {
       adapter['respawnWithChange'] = originalRespawn;
       adapter['sessions'].delete(keyString);
+    }
+  });
+
+  it('«As in General» tapped while the bot starts the sleeping agent: the agent comes up on General\'s value, not on the pick the start had read', async () => {
+    writeSettingsByHand(JSON.stringify({ defaultEffort: 'low' }));
+    const adapter = getThreadAdapter(harness.key);
+    assert.ok(adapter instanceof ClaudeJsonStreamAdapter, 'the harness topic runs the default Claude backend');
+    await adapter.setEffort(harness.key, 'max');
+    await harness.runCommand('effort');
+    const pickerId = harness.replies.at(-1)?.messageId;
+    assert.ok(pickerId);
+
+    const originalSpawn = adapter['spawnSession'];
+    const originalRespawn = adapter['respawnWithChange'];
+    let finishStart = (): void => {};
+    const spawning = new Promise<void>((resolveSpawning) => {
+      adapter['spawnSession'] = async (_key, _workDir, _sessionId, options) => {
+        const finished = new Promise<void>((resolve) => { finishStart = resolve; });
+        resolveSpawning();
+        await finished;
+        adapter['sessions'].set(keyString, createStreamSessionFixture({ key: harness.key, effort: options.effort, model: null }));
+      };
+    });
+    adapter['respawnWithChange'] = async (target, change) => { target.effort = change.effort; };
+    try {
+      const started = transitions.run(keyString, () => adapter.startSession(harness.key, os.tmpdir()));
+      await spawning;
+      const tapped = harness.tapButton(pickerId, effortSameCallback);
+      await Promise.race([tapped, new Promise((resolve) => setTimeout(resolve, tapHeadStartMs))]);
+      finishStart();
+      await Promise.all([started, tapped]);
+      assert.deepEqual(adapter.getEffortState(harness.key), { running: 'low', nextStart: 'low' });
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'As in General: low');
+    } finally {
+      adapter['spawnSession'] = originalSpawn;
+      adapter['respawnWithChange'] = originalRespawn;
+      adapter['sessions'].delete(keyString);
+      clearEffortPref(harness.key);
     }
   });
 

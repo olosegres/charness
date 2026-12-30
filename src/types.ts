@@ -983,7 +983,7 @@ export interface ClaudeAccountChange {
  * - 'started'  (key: SessionKey)                  — session is up and ready
  * - 'stopped'  (key: SessionKey)                  — `stopSession` completed (explicit teardown)
  * - 'suspended' (key: SessionKey)                 — `suspendSession` completed: the process is gone, the session stays resumable (the idle stop; lifecycle plan L3)
- * - 'midTurnAnswerMissing' (key: SessionKey) — a turn that took a person's message in mid-turn ended normally with no delivered answer after it (no successful call of the bot's send tools or `answer_request`; the agent's plain text does not count; json-stream, OpenCode); the bot writes one reminder (`utils/midTurnAnswerWatch.ts`)
+ * - 'midTurnAnswerMissing' (key: SessionKey) — a turn that took a person's message in mid-turn ended normally with no delivered answer after it (no successful call of the bot's send tools or `answer_request`; the agent's plain text does not count; json-stream, OpenCode); the bot writes one reminder (`utils/midTurnAnswerWatch.ts`), worded by whether the topic shows that text (`utils/midTurnPlainText.ts`)
  * - 'turnEnded' (key: SessionKey, event: TurnEndedEvent) — a turn's terminal `result` was processed (json-stream); the per-turn lifecycle stops the process on it (L5); the event says whether input is still on its way (the next turn's)
  * - 'contextCompacted' (key: SessionKey, trigger: string | null) — a compaction COMPLETED (json-stream): one the bot issued, or the CLI's own overflow compaction; the conversation's context was replaced by a summary (Jira prompt context C6)
  * - 'compactionRecovered' (key: SessionKey, outcome: Promise<CompactionResult>) — a `compactContext` asked for before the bot restarted, or put off as the server was gone, is taken up again (OpenCode; put off only by OpenCode 2): nobody waits on that call any more, so the bot tells the topic how it ends
@@ -1173,9 +1173,9 @@ export interface AgentAdapter extends EventEmitter {
 
   /**
    * Resolves once no re-spawn of the conversation's process is under way or about to start (json-stream Claude; the span
-   * {@link checkIsRespawnPending} reads, also when it ends in a no-op or a failure). A re-spawn runs inside the adapter, outside the bot's
-   * session queue, with the process down for seconds: the bot's ensure and command transitions wait here first, so none starts or
-   * resumes a second process beside it. Optional: a backend that never re-spawns on its own omits it.
+   * {@link checkIsRespawnPending} reads, also when it ends in a no-op or a failure). A re-spawn runs inside the adapter, with the process
+   * down for seconds, and one for a model or an account outside the bot's session queue: the bot's ensure and command transitions wait
+   * here first, so none starts or resumes a second process beside it. Optional: a backend that never re-spawns on its own omits it.
    */
   waitForRespawn?(key: SessionKey): Promise<void>;
 

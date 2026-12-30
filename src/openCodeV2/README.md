@@ -47,6 +47,9 @@ Built, on an instance with the activation file:
   next message, to the one the conversation ran, else to the default: one line says it was not found, and the answer's
   `Model: <provider/model>` names what runs instead. Where the conversation keeps its own model, that is said once for a pick, also over
   bot restarts; a new conversation, and one whose own model is gone too, says it each time.
+- A pick made while the conversation is being started or come back to, while its folder is loaded, or while a message is still being
+  made ready is confirmed once the conversation is there, and the next message runs it: that very message, if it has not gone out yet.
+  An effort picked then is checked against the model the conversation runs, not against the default. No start waits for a pick.
 - The first answer after a `/model` pick posts `Model: <provider/model>`, and so does an answer on a model the topic was not shown (the
   default could not be read at the start, or another one ran) or was told is gone: a pick that is back in the list applies from the next
   start or resume. Any other start and resume says nothing.
@@ -446,7 +449,10 @@ Built, on an instance with the activation file:
   conversation, whatever provider that ran on. A model of another provider the conversation ran is not kept there, unless it is the
   topic's pick, and no turn starts without a model of the account (`findProviderWithNoModel`).
   The Charness plugin stores what the server chose, with the topic's effort, before the first call; the bot takes it over at the
-  first step, and stores it itself on a server without the plugin (the first call then has no effort). A picked or stored model
+  first step, and stores it itself on a server without the plugin (the first call then has no effort, unless a person picked one: the
+  bot sets the server's choice with it ahead of the turn, `checkIsPickedEffortUntaken`; an effort picked or dropped
+  while the server stores it goes out with the next prompt). Until the bot has it the choice is open (`isModelOpen`), so where the list
+  lacks the model at that step, or a call fails, the next prompt sets it with the effort of then. A picked or stored model
   missing from the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with
   `resume: false`, which the server answers only when it is done with the folder. Then the list is read once more, the model is set
   or given up, and the prompt is started. The same is done when the plugin has not taken the effort yet, and after the topic went back to
@@ -500,8 +506,14 @@ Built, on an instance with the activation file:
     model instead of a sign-in (`checkIsModelLeftBehind`).
 - **The list of models** (`listEnabledChatModels`, the one way the bot reads it) has a second look for the same reason. What a list should
   hold: what the folder listed last; for a folder not read yet (the server's own, which `/limits_autoswitch` reads) what all the others
-  have in common. A model gone for good is waited for once. A topic's picks go one at a time, so that one that looks twice never
-  undoes a later one.
+  have in common. A model gone for good is waited for once.
+- **A pick at any moment.** A topic's picks go one at a time (`picks`), so that one that looks twice never undoes a later one. A pick
+  looks its model up freely and takes effect in turn with the topic's starts (`starts`, `applyPick`): a session being made has read the
+  picks already and is not there yet to be told. So a start never waits for a pick, a pick waits for the start. An effort is looked up again
+  when the topic runs another model by then, or a new conversation whose model is not known yet (`applyEffortPick`). A prompt being made
+  ready is made ready again when a pick took effect meanwhile (`pickCount`); one the server has got runs as it went out.
+  Both queues are of one account's adapter, so they do not hold a move of the topic to another account: `/effort` runs in the topic's own
+  queue for that (`runInTransition` of `../connectors/telegram/commands/modelProviders.ts`).
 - **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
   own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
   is told again); the note of a skill given twice at
