@@ -22,7 +22,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { buildConfigDirEnvPrefix } from '../adapters/claudeCliAdapter';
-import { buildClaudeAccountSettings, buildClaudeWorkerLaunch, checkIsMainAccountOutOfReach, findClaudeMachineSignIn, readClaudeSettingsAddress, readClaudeSettingsSources, type ClaudeSettingsSource } from '../utils/claudeAccountSettings';
+import { buildClaudeAccountSettings, buildClaudeWorkerLaunch, checkIsClaudeAtOtherAddress, checkIsMainAccountOutOfReach, findClaudeMachineSignIn, readClaudeSettingsAddress, readClaudeSettingsSources, type ClaudeSettingsSource } from '../utils/claudeAccountSettings';
 import { buildClaudeApiKeyHelperCommand } from '../utils/claudeApiKeyHelper';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { getClaudeAuthCommandEnvironment, writeClaudeProfileApiKey } from '../utils/claudeProfiles';
@@ -365,6 +365,23 @@ describe('the setting that wins over an account\'s sign-in, for the screens', ()
   it('a later file has the last word: a project that empties the user\'s token leaves the sign-in in force', () => {
     const { sources } = createSettings({ user: { env: { ANTHROPIC_AUTH_TOKEN: 'made-up' } }, project: { env: { ANTHROPIC_AUTH_TOKEN: '' } } });
     assert.equal(findClaudeMachineSignIn({ configDir: null, sources, environment: {} }), null);
+  });
+});
+
+describe('whether a session talks to another address than Anthropic\'s own', () => {
+  it('the main account goes where the settings files say, else the environment; Anthropic\'s own address is no other', () => {
+    const { sources } = createSettings({ user: { env: { ANTHROPIC_BASE_URL: foreignAddress } } });
+    assert.equal(checkIsClaudeAtOtherAddress({ configDir: null, sources, environment: {} }), true);
+    assert.equal(checkIsClaudeAtOtherAddress({ configDir: null, sources: [], environment: { ANTHROPIC_BASE_URL: foreignAddress } }), true);
+    assert.equal(checkIsClaudeAtOtherAddress({ configDir: null, sources: [], environment: {} }), false);
+    assert.equal(checkIsClaudeAtOtherAddress({ configDir: null, sources: [], environment: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' } }), false);
+  });
+
+  it('a named account is taken there by an administrator\'s settings alone', () => {
+    const { sources } = createSettings({ user: { env: { ANTHROPIC_BASE_URL: foreignAddress } } });
+    assert.equal(checkIsClaudeAtOtherAddress({ configDir: accountDir, sources, environment: { ANTHROPIC_BASE_URL: foreignAddress } }), false);
+    const managed = createSettings({ managed: { env: { ANTHROPIC_BASE_URL: foreignAddress } } });
+    assert.equal(checkIsClaudeAtOtherAddress({ configDir: accountDir, sources: managed.sources, environment: {} }), true);
   });
 });
 

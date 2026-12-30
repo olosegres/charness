@@ -320,7 +320,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
 
       fs.appendFileSync(session.paths.stdoutFile, initLine + modelAnswerResultLine);
       adapter.refreshWorkingState(key);
-      assert.deepEqual(turnEnds.at(-1), { isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs } }, 'the next fully observed turn can prove recovery');
+      assert.deepEqual(turnEnds.at(-1), { isCompletedAgentTurn: true, modelAnswer: { configDir: null, processLaunchedAtMs, launchedModel: null, reportedModel: null } }, 'the next fully observed turn can prove recovery');
     });
   }
 
@@ -361,7 +361,7 @@ describe('a json-stream session adopted at a restart is read only from the boot\
       if (originalHome === undefined) delete process.env.HOME;
       else process.env.HOME = originalHome;
     }
-    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: true, replayedTurnEndAtMs: timestamp.getTime(), modelAnswer: { configDir: null, processLaunchedAtMs } }]);
+    assert.deepEqual(turnEnds, [{ isCompletedAgentTurn: true, replayedTurnEndAtMs: timestamp.getTime(), modelAnswer: { configDir: null, processLaunchedAtMs, launchedModel: null, reportedModel: null } }]);
   });
 
   it('refreshWorkingState — the automatic stop\'s last look — reads nothing of a held tail; once released it reads the replay', () => {

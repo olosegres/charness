@@ -57,6 +57,8 @@ export function createStreamSessionFixture(overrides: Partial<StreamSession> = {
     outstandingToolUseIds: new Set(),
     model: null,
     reportedModel: null,
+    replacedByModel: null,
+    isAtOtherAddress: false,
     configDir: null,
     launchedAtMs: null,
     launchAutoCompactWindow: { isKnown: false },

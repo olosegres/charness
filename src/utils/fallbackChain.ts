@@ -19,7 +19,7 @@
  */
 
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
-import { checkIsRunningClaudeModel } from './claudeModelPlan';
+import { checkIsRunningClaudeModel, claudeModelAliases, formatClaudeModelName, parseClaudeModelId, type ClaudeModelVersions } from './claudeModelPlan';
 import { checkIsValidClaudeProfileName, defaultClaudeProfileName } from './claudeProfiles';
 import { buildClaudeProfilesReport, formatClaudeUsageResetAt, getClaudeChainExclusion, getClaudeUsageBucket, getClaudeUsageBucketAsOf, getRelevantClaudeUsageKinds, type ClaudeLaunchChainScope, type ClaudeProfileUsageView } from './claudeUsage';
 import { findNamedDefaultOpenCodeModel, listGeneralOpenCodeModels, pickDefaultOpenCodeModel } from './pickDefaultOpenCodeModel';
@@ -43,7 +43,7 @@ export const fallbackChainMaxLength = 12;
 export const fallbackSwitchMaxOffers = 3;
 
 /** Claude's CLI model aliases (`claudeJsonStreamAdapter.getAvailableModels`), the choices a Claude entry offers. */
-export const fallbackClaudeModelAliases: readonly string[] = ['fable', 'opus', 'sonnet', 'haiku'];
+export const fallbackClaudeModelAliases: readonly string[] = claudeModelAliases;
 
 /** A Claude model alias or id a rung (or a worker role, `utils/workerRoles.ts`) may name. */
 export const claudeModelAliasRe = /^[a-z0-9][a-z0-9._-]{0,31}$/;
@@ -231,29 +231,43 @@ export function getOpenCodeRungAccountName(entry: Extract<FallbackChainEntry, { 
 }
 
 /**
- * @description The entry for a human: `Claude · Work · fable`, `Claude · Main · <topic's model>`,
+ * @description The entry for a human: `Claude · Work · Opus 5.5`, `Claude · Main · <topic's model>`,
  * `OpenCode · openai/gpt-5`, `OpenCode · Second · openai/gpt-5` (a named login, or a store login the operator named). The backend words,
- * the topic-model stand-in and what an account is called (its display name; the id when absent — this module reads no locale) come
- * from the caller.
+ * the topic-model stand-in and what an account is called (its display name; when absent the entry is told by ids, the model's too, as the
+ * log and the agents have it — this module reads no locale) come from the caller.
  */
 export function formatFallbackEntryLabel(
   entry: FallbackChainEntry,
   words: { claude: string; openCode: string; topicModel: string; profileLabel?: (name: string) => string; openCodeAccountName?: OpenCodeAccountNameReader },
 ): string {
-  if (entry.backend === 'claude') return `${words.claude} · ${words.profileLabel?.(entry.profile) ?? entry.profile} · ${entry.model ?? words.topicModel}`;
+  if (entry.backend === 'claude') {
+    const { profileLabel } = words;
+    const model = entry.model !== null && profileLabel !== undefined ? formatClaudeModelName(entry.model) : entry.model;
+    return `${words.claude} · ${profileLabel?.(entry.profile) ?? entry.profile} · ${model ?? words.topicModel}`;
+  }
   const name = getOpenCodeRungAccountName(entry, words.openCodeAccountName);
   return `${words.openCode}${name === null ? '' : ` · ${name}`} · ${buildOpenCodeModelLabel(entry)}`;
 }
 
+/** What a person's own pick of a model is held against: what the short names stand for now, and the model kept for the topic. */
+export interface FallbackModelPickState {
+  versions: ClaudeModelVersions;
+  keptModel: string | null;
+}
+
 /**
- * @description The model a switch onto `to` pins on the topic's Claude session: the rung's alias, unless the
- * session already runs it (`fable` against a reported `claude-fable-5-1`). `null` for a rung that names no model
- * (the topic keeps its own) and for an OpenCode rung (its model is part of the rung, not a pin).
+ * @description The model a switch onto `to` pins on the topic's Claude session: the rung's, unless the session already runs it. `null`
+ * for a rung that names no model (the topic keeps its own) and for an OpenCode rung (its model is part of the rung, not a pin).
+ *
+ * To the bot's own move any version answers to its family's short name (`fable` against a running `claude-fable-5-1`), so a topic held on
+ * an older version stays there. A person who picks the short name (`pick`) wants the version it stands for now.
  */
-export function getFallbackModelToPin(to: FallbackChainEntry, runningModel: string | null): string | null {
+export function getFallbackModelToPin(to: FallbackChainEntry, runningModel: string | null, pick?: FallbackModelPickState): string | null {
   if (to.backend !== 'claude' || to.model === null) return null;
-  const isRunning = runningModel !== null && checkIsRunningClaudeModel(runningModel, to.model);
-  return isRunning ? null : to.model;
+  if (runningModel === null || !checkIsRunningClaudeModel(runningModel, to.model, pick?.versions)) return to.model;
+  if (pick === undefined || pick.keptModel === null) return null;
+  const isHeldOnVersion = parseClaudeModelId(pick.keptModel) !== null && parseClaudeModelId(to.model) === null;
+  return isHeldOnVersion && pick.versions[to.model] === undefined ? to.model : null;
 }
 
 /**

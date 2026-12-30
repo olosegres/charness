@@ -182,6 +182,9 @@ export type ClaudeStreamAction =
    */
   | { kind: 'apiErrorCode'; code: string };
 
+/** The CLI's code of a turn whose model the API refused: it does not exist, or the account has no access to it (measured on 2.1.358). */
+export const modelNotFoundErrorCode = 'model_not_found';
+
 /**
  * @description The refusal of the account a CLI error code ({@link ClaudeStreamAction} `apiErrorCode`) means: `authentication_failed`
  * (no login, or one that expired or was revoked) → `signedOut`, `oauth_org_not_allowed` (the organization disabled Claude

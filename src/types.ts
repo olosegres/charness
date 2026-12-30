@@ -177,6 +177,10 @@ export interface TurnModelAnswer {
   configDir: string | null;
   /** When the bot launched that process (ms since the epoch); `null` when unknown (an adopted process whose wrapper holds none). */
   processLaunchedAtMs: number | null;
+  /** The model the process was started with (`null`: none, Claude Code chose). */
+  launchedModel: string | null;
+  /** The model Claude Code says it runs; `null` when it has not said. */
+  reportedModel: string | null;
 }
 
 /**
@@ -1028,6 +1032,7 @@ export type AgentPluginState = 'loaded' | 'notLoaded' | 'serverDown' | 'serverSi
  * - 'suspended' (key: SessionKey)                 — `suspendSession` completed: the process is gone, the session stays resumable (the idle stop; lifecycle plan L3)
  * - 'midTurnAnswerMissing' (key: SessionKey) — a turn that took a person's message in mid-turn ended normally with no delivered answer after it (no successful call of the bot's send tools or `answer_request`; the agent's plain text does not count; json-stream, OpenCode); the bot writes one reminder (`utils/midTurnAnswerWatch.ts`), worded by whether the topic shows that text (`utils/midTurnPlainText.ts`)
  * - 'turnEnded' (key: SessionKey, event: TurnEndedEvent) — a turn's terminal `result` was processed (json-stream); the per-turn lifecycle stops the process on it (L5); the event says whether input is still on its way (the next turn's)
+ * - 'claudeModelRejected' (key: SessionKey, rejection: ClaudeModelRejection) — the turn that is ending showed that Claude Code does not run the model the process was started with: the account was refused it, or another one was started in its place (json-stream); emitted ahead of 'turnEnded'; the bot takes the pick back and tells the topic
  * - 'contextCompacted' (key: SessionKey, trigger: string | null) — a compaction COMPLETED (json-stream): one the bot issued, or the CLI's own overflow compaction; the conversation's context was replaced by a summary (Jira prompt context C6)
  * - 'compactionRecovered' (key: SessionKey, outcome: Promise<CompactionResult>) — a `compactContext` asked for before the bot restarted, or put off as the server was gone, is taken up again (OpenCode; put off only by OpenCode 2): nobody waits on that call any more, so the bot tells the topic how it ends
  * - 'skillsGivenTwice' (key: SessionKey, skills: SkillGivenTwice[]) — a compaction gave the agent the full text of these skills twice (the backend's own copy beside the bot's restore; `utils/skillsGivenTwice.ts`): json-stream reads it from the transcript a moment after the compaction, OpenCode from the bot plugin's note at the turn's end; told once per compaction
@@ -1706,6 +1711,9 @@ export interface AgentAdapter extends EventEmitter {
    * callers used to branch on `void` vs `Promise<string | null>`.
    */
   setModel?(key: SessionKey, modelId: string): Promise<string | null>;
+
+  /** Json-stream: starts a live process again on the model kept for the conversation, where it runs another (a refused pick taken back). */
+  applyKeptModel?(key: SessionKey): Promise<void>;
   getCurrentModel?(key: SessionKey): string | null;
 
   /**

@@ -48,6 +48,8 @@ const expectedJiraRoutes: Record<AdapterEventName, 'telegramHandler' | 'requestS
   suspended: 'requestSideHandler',
   // The per-turn stop applies to an issue's conversation too; the handler posts nothing.
   turnEnded: 'telegramHandler',
+  // Picked with buttons in a topic; an issue's model comes from its settings.
+  claudeModelRejected: 'requestSideHandler',
   // The mid-turn answer reminder is a topic's: an issue's requester reads only answer_request, whose silent turns the wake-ups re-prod.
   midTurnAnswerMissing: 'nothing',
   // A completed compaction resets what an issue's conversation was told: the handler only tells its connector (C6).

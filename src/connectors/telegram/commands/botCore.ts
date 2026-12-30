@@ -10,6 +10,7 @@ import type { CommandRegistrationOptions } from '../../../platform/commandRouter
 import type { SenderRole } from '../../../accessControl';
 import type { SessionKey } from '../../../sessionKey';
 import type { StateStore } from '../../../state';
+import type { ClaudeModelsView } from '../../../utils/claudeModelVersions';
 import type { ThreadSendOutcome } from '../sendOutcome';
 
 /** The Telegram context a command handler receives — a text message, always. */
@@ -98,6 +99,8 @@ export interface BotCore {
   /** Run `fn` with the topic's resolved locale for `t(…)`. */
   withThreadLocale: <TResult>(key: SessionKey, fn: () => TResult) => TResult;
   checkIsGeneral: (key: SessionKey) => boolean;
+  /** What the bot knows of an account's Claude models, by the account's id: the versions of the short names now, the exact versions to pick. Never waits for a process. */
+  getClaudeModelsView: (account: string) => ClaudeModelsView;
   /** A bound folder as a person reads it: the work root by its own name and the word for «root» (`formatFolderLabel`). */
   getFolderLabel: (subdir: string) => string;
   /** Refresh (or create) the topic's pinned status banner. */

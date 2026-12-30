@@ -25,6 +25,7 @@ import type {
   SurfaceOpenQuestionOutcome,
   ThinkingEvent,
   TurnEndedEvent,
+  TurnModelAnswer,
 } from '../types';
 import { unnumberedProcessGeneration } from '../types';
 import type { OutboundHints } from '../platform/outbound';
@@ -36,10 +37,10 @@ import { readTranscriptErrorWrittenAtMs } from '../utils/transcriptErrorTime';
 import { questionInterruptedText } from '../utils/openQuestionPlan';
 import { checkIsInstalled, installTool } from '../installManager';
 import { prepareMcpFlags, cleanupMcpTempFiles } from '../mcpConfig';
-import { buildClaudeLaunchAccount, getClaudeUserSettingsDir, readClaudeSettingsAddress, readClaudeSettingsSources } from '../utils/claudeAccountSettings';
+import { buildClaudeLaunchAccount, checkIsClaudeAtOtherAddress, getClaudeUserSettingsDir, readClaudeSettingsAddress, readClaudeSettingsSources } from '../utils/claudeAccountSettings';
 import { prepareClaudeCompactHookFlags } from '../utils/claudeCompactHook';
 import { claudeSettingsFlag } from '../utils/claudeApiKeyHelper';
-import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
+import type { ClaudeConfigDirApplyResult, ClaudeConfigDirReader, ClaudeModelRejection, ClaudeModelsSink, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
 import { checkLoadsUserClaudeSettings, getClaudePlatformEnvironment, getClaudePlatformFlags } from './claudePlatformFlags';
 import { getClaudeAgentPluginFlags, getUnloadedAgentSkillsDir } from '../utils/agentPlugin';
 import { checkIsBotSkillsEnabled } from '../utils/botSkills';
@@ -86,6 +87,7 @@ import {
   getClaudeAuthErrorCodeReason,
   checkIsModelAnswerTurnEnd,
   type ClaudeStreamAction,
+  modelNotFoundErrorCode,
 } from '../utils/claudeStreamJson';
 import {
   buildMcpReconnectControlRequest,
@@ -147,6 +149,8 @@ import {
 } from '../utils/jsonStreamHost';
 import { checkIsSameClaudeConfigDir } from '../utils/claudeProfiles';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName } from './adapterNames';
+import { checkIsOtherClaudeVersion, claudeModelAliases } from '../utils/claudeModelPlan';
+import { readClaudeHandshakeModels } from '../utils/claudeModelVersions';
 import { checkIsClaudeAutoStopSupported } from '../utils/claudeCodeVersion';
 import { getSessionLaunchOptions, type ClaudeModelReader, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import { checkIsNotificationTurnPending, getPendingWorkHoldRemainingMs, getPendingWorkSignals, pendingWorkHoldDefaultMs, type PendingWorkInput } from '../utils/jsonStreamPendingWork';
@@ -374,6 +378,10 @@ export interface StreamSession {
    *  every boot-time adopt. Read by {@link ClaudeJsonStreamAdapter.getCurrentModel}
    *  so `/status` and the pinned banner can name the running model at all. */
   reportedModel: string | null;
+  /** The model Claude Code started in place of the version asked for ({@link model}), until the end of the turn that showed it. */
+  replacedByModel: string | null;
+  /** The process talks to another address than Anthropic's own; read with the handshake's answer alone, so an adopted one says `false`. */
+  isAtOtherAddress: boolean;
   effort: string | null;
   /** The `CLAUDE_CONFIG_DIR` this process runs with (its account profile, `utils/claudeProfiles.ts`); `null` =
    *  the default profile. Set at spawn from the reader, recovered from the wrapper script at adopt. */
@@ -735,6 +743,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   private claudeRateLimitSink: ClaudeRateLimitSink | null = null;
   private claudeTurnCostSink: ClaudeTurnCostSink | null = null;
+  private claudeModelsSink: ClaudeModelsSink | null = null;
 
   /** Where a session's `rate_limit_event` frames go (the bot's per-profile usage cache). */
   setClaudeRateLimitSink(sink: ClaudeRateLimitSink): void {
@@ -744,6 +753,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   /** Where every turn's `total_cost_usd` goes (an API account's spend, `utils/claudeApiSpend.ts`). */
   setClaudeTurnCostSink(sink: ClaudeTurnCostSink): void {
     this.claudeTurnCostSink = sink;
+  }
+
+  /** Where every start's answer about the models goes (what each short name stands for, `utils/claudeModelVersions.ts`). */
+  setClaudeModelsSink(sink: ClaudeModelsSink): void {
+    this.claudeModelsSink = sink;
   }
 
   /** The config directory the conversation's next process must start with (its account profile). */
@@ -932,7 +946,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       reader: new ClaudeStreamLineReader(),
       isActive: true, isStopping: false, isSuspending: false, isRespawning: false, replacement: null, processGeneration: this.createProcessGeneration(), isBusy: false, unconsumedInputs: [],
       lastStdoutActivityAt: Date.now(), outstandingToolUseIds: new Set(),
-      model: opts.model, reportedModel: null, effort: opts.effort,
+      model: opts.model, reportedModel: null, replacedByModel: null, effort: opts.effort,
+      isAtOtherAddress: checkIsClaudeAtOtherAddress({ configDir: opts.configDir, sources: settingsSources, environment: launchEnvironment }),
       configDir: opts.configDir, launchedAtMs, isConfigDirSwitchPending: false, isConfigDirSwitchReleased: false, startCostUsd,
       // What the process reads is what its own `--settings` names: a launch file that could not be written leaves it unknown.
       launchAutoCompactWindow: getAutoCompactWindowOfSettingsArgument(settingsFlags[0] === claudeSettingsFlag ? settingsFlags[1] ?? null : null),
@@ -1308,7 +1323,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       lastStdoutActivityAt: Date.now(), outstandingToolUseIds: new Set(outstandingToolUseIds),
       // The model and level the surviving process was spawned with are in its own wrapper too: it keeps them whatever
       // the topic resolves to now, and a later re-spawn passes them on. The model it answered with comes from the record.
-      model: launchFlags.model, reportedModel: adoptedTail.reportedModel, effort: launchFlags.effort,
+      model: launchFlags.model, reportedModel: adoptedTail.reportedModel, replacedByModel: null, isAtOtherAddress: false, effort: launchFlags.effort,
       // The account the surviving process runs on is in its own wrapper; the bot compares it with the topic's pick.
       // A switch the user picked while the process worked survives the reload: it still applies at the turn's end.
       configDir: readWrapperScriptConfigDir(paths.wrapperFile), launchedAtMs: readWrapperScriptLaunchedAtMs(paths.wrapperFile), isConfigDirSwitchPending: adoptedTail.isConfigDirSwitchPending, isConfigDirSwitchReleased: false, startCostUsd: null,
@@ -2126,6 +2141,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   private handleControlResponse(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'controlResponse' }>): void {
     if (session.pendingInitResolve && action.requestId === session.initRequestId) {
       session.isReadingInput = true;
+      if (action.isSuccess) this.claudeModelsSink?.(session.configDir, readClaudeHandshakeModels(action.payload, { isOtherAddress: session.isAtOtherAddress }));
       session.pendingInitResolve();
       return;
     }
@@ -2343,7 +2359,11 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     if (!session.compactionInProgress) session.isCompactionResultPending = false;
     session.turnApiErrorCode = null;
     session.isTurnErrorHistoryKnown = true;
-    if (action.model) session.reportedModel = action.model;
+    if (action.model) {
+      // Read at the process' first turn: Claude Code runs the newest version in place of one it knows as retired, and says nothing.
+      if (session.reportedModel === null && checkIsOtherClaudeVersion(session.model, action.model)) session.replacedByModel = action.model;
+      session.reportedModel = action.model;
+    }
     if (action.claudeCodeVersion) session.claudeCodeVersion = action.claudeCodeVersion;
   }
 
@@ -2650,6 +2670,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.applyTurnEnd(session, action);
     // The turn's text has been emitted (or dropped) by now: the next turn starts from an empty cursor, whenever its prompt was written.
     this.resetAnswerCursor(session);
+    if (session.replacedByModel !== null) {
+      this.emitModelRejected(session, session.replacedByModel);
+      session.replacedByModel = null;
+    }
     // Released before the bot hears of this end, applied after its handlers: its turn probe reads the re-spawn as coming from here.
     this.releasePendingConfigDirSwitch(session);
     // Ahead of `turnEnded`: the bot writes the reminder before the per-turn stop is decided there.
@@ -2660,9 +2684,20 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       ...(isCompletedAgentTurn && isReplay ? {
         replayedTurnEndAtMs: readClaudeLastModelCallAtMsSync(getClaudeTranscriptPath(session.workDir, session.sessionId)) ?? this.getStdoutModifiedAtMs(session),
       } : {}),
-      ...(isModelAnswer ? { modelAnswer: { configDir: session.configDir, processLaunchedAtMs: session.launchedAtMs } } : {}),
+      ...(isModelAnswer ? { modelAnswer: this.buildModelAnswer(session) } : {}),
     } satisfies TurnEndedEvent);
     this.applyPendingConfigDirSwitch(session);
+  }
+
+  private buildModelAnswer(session: StreamSession): TurnModelAnswer {
+    return { configDir: session.configDir, processLaunchedAtMs: session.launchedAtMs, launchedModel: session.model, reportedModel: session.reportedModel };
+  }
+
+  /** Claude Code does not run the model this process was started with; nothing to tell for one started without a model of its own. */
+  private emitModelRejected(session: StreamSession, actualModel: string | null): boolean {
+    if (session.model === null) return false;
+    this.emit('claudeModelRejected', session.key, { configDir: session.configDir, model: session.model, actualModel } satisfies ClaudeModelRejection);
+    return true;
   }
 
   private applyTurnEnd(session: StreamSession, action: Extract<ClaudeStreamAction, { kind: 'turnEnd' }>): void {
@@ -2733,6 +2768,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
         console.log(`[ClaudeJson] swallowed interrupt-aborted turn error for ${keyToString(session.key)}: ${action.errorText}`);
         return;
       }
+      if (apiErrorCode === modelNotFoundErrorCode && this.emitModelRejected(session, null)) return;
       const emitted = this.maybeEmitApiError(session, action.errorText, apiErrorCode);
       if (!emitted) this.emit('output', session.key, `Claude error: ${action.errorText}`, { isFinal: true, startsNewMessage: true });
       return;
@@ -3032,6 +3068,15 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     return null;
   }
 
+  /** Starts the process again on the model now kept for the conversation, where it runs another; a stopped one reads it at its next start. */
+  async applyKeptModel(key: SessionKey): Promise<void> {
+    await this.waitForRespawn(key);
+    const session = this.sessions.get(keyToString(key));
+    if (!session || !this.checkIsLiveForRespawn(session)) return;
+    const { model } = this.getLaunchOptions(key);
+    if (session.model !== model) await this.respawnWithChange(session, { model, effort: session.effort });
+  }
+
   /**
    * @description The model the session is RUNNING. Claude's own `system/init`
    * report wins over the pinned `--model` pick: it is the resolved id (an alias
@@ -3051,7 +3096,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   async getAvailableModels(): Promise<string[]> {
     // The CLI `--model` accepts these aliases (resolved to the latest snapshot).
-    return ['fable', 'opus', 'sonnet', 'haiku'];
+    return [...claudeModelAliases];
   }
 
   async setEffort(key: SessionKey, level: string): Promise<EffortSetOutcome> {

@@ -32,6 +32,7 @@ import {
   registerSessionLaunchDefaultsReader,
   registerClaudeConfigDirReader,
   registerClaudeModelReader,
+  registerClaudeModelsSink,
   registerClaudeRateLimitSink,
   registerClaudeTurnCostSink,
   registerOpenCodeServerUpBudgetMs,
@@ -622,8 +623,8 @@ import { questionHourMs, questionSweepMs } from './utils/questionTiming';
 import { neverWithdrawHours, resolveQuestionWithdrawHours } from './utils/questionWithdrawHours';
 import { formatHours } from './utils/timeLengthText';
 import { createQuestionWait } from './connectors/telegram/commands/questionWait';
-import { createTopicStatus } from './connectors/telegram/commands/topicStatus';
 import { createTypedSteps } from './connectors/telegram/commands/typedStep';
+import { createTopicStatus } from './connectors/telegram/commands/topicStatus';
 import { createTopicAccess } from './connectors/telegram/commands/topicAccess';
 import { createTaskAgents } from './connectors/telegram/commands/taskAgents';
 import { createRunners } from './connectors/telegram/commands/runners';
@@ -736,7 +737,9 @@ import { getAccountsNotSignedIn, getAccountsToSignInAgain, type OpenCodeSwitchAc
 import { readOpenCodeLogins } from './utils/openCodeStoreCredentials';
 import { createSelfUpdate } from './connectors/telegram/commands/selfUpdate';
 import { createStt } from './connectors/telegram/commands/stt';
-import type { ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
+import type { ClaudeModelRejection, ClaudeRateLimitEvent, ClaudeTurnCostReport } from './adapters/claudeConfigDir';
+import { createClaudeModels } from './claudeModels';
+import { checkIsRunningClaudeModel } from './utils/claudeModelPlan';
 import { claudeAgentProviderId } from './opencodePlugin/claudeAgentProvider';
 import { checkIsModelLeftBehind, listClaudeAccountsBack, readLinkedClaudeAccount, readWaitingClaudeAccount, setClaudeAccountRecordReader } from './utils/claudeAgentAccounts';
 import { addClaudeApiSpend, computeClaudeTurnCostUsd, formatUsd, getClaudeTurnCostOutcome } from './utils/claudeApiSpend';
@@ -756,7 +759,7 @@ import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs, probeCl
 import { formatClaudeApiSpendWords, type ClaudeProfileUsageSource } from './utils/claudeProfileUsageLines';
 import { getClaudeBinary } from './utils/resolveBinary';
 import { runClaudeAuthStatus } from './utils/runClaudeAuthStatus';
-import { getClaudeCodeVersionDisplay, readClaudeCodeVersion, refreshClaudeCodeVersion, type ClaudeCodeVersionDisplay } from './utils/agentPlugin';
+import { getClaudeCodeVersionDisplay, getKnownClaudeCodeVersion, readClaudeCodeVersion, refreshClaudeCodeVersion, type ClaudeCodeVersionDisplay } from './utils/agentPlugin';
 import { getRunnerSummaryLines } from './remoteRun/runnerSummary';
 import { dataDirFs } from './dataDirFs';
 
@@ -7734,7 +7737,10 @@ function noteSkillsGivenTwiceOf(key: SessionKey, skills: SkillGivenTwice[]): voi
  */
 function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   // A real model answer proves its account's login works: a refusal of it the process started after ends here, and the wake queue looks again.
-  if (turnEnd.modelAnswer) settleClaudeAuthRefusalOfAnswer(turnEnd.modelAnswer);
+  if (turnEnd.modelAnswer) {
+    settleClaudeAuthRefusalOfAnswer(turnEnd.modelAnswer);
+    claudeModels.noteAnswer(key, turnEnd.modelAnswer);
+  }
   // The turn's closing text is whole now: a held `Answered via MCP.` is hidden, any other held text posted.
   answeredPhraseFilter.settle(key);
   midTurnPlainText.noteTurnEnded(key);
@@ -8640,6 +8646,7 @@ const botCore: BotCore = {
   authoriseSpeaker: authoriseTopicSpeaker,
   withThreadLocale,
   checkIsGeneral,
+  getClaudeModelsView: (account) => claudeModels.getView(account),
   getFolderLabel,
   updatePinnedStatus,
   cancelConversationRequest,
@@ -12295,6 +12302,27 @@ function resolveClaudeProfileNameForDir(configDir: string | null): string | null
   return state.getClaudeProfileRecord(name) ? name : null;
 }
 
+const claudeModels = createClaudeModels({
+  getState: () => state,
+  resolveAccount: resolveClaudeProfileNameForDir,
+  getInstalledVersion: () => getKnownClaudeCodeVersion(getClaudeBinary()),
+  getGeneralKey: getGroupGeneralKey,
+  checkIsWorking: (key) => getThreadAdapter(key).checkIsWorking?.(key) ?? false,
+  tell: (key, buildText) => withThreadLocale(key, async () => { await replyToThread(key, buildText()); }),
+  applyKeptModel: async (key) => {
+    await getThreadAdapter(key).applyKeptModel?.(key);
+    await updatePinnedStatus(key).catch(() => {});
+  },
+  continueWork: async (key) => { await resumeTopicOnNewSession(key, { getFirstPrompt: () => buildLimitResumeMessage(key) }); },
+});
+
+/** The turn is ending on it: like an API error, it is no end for the open requests until the way back is made and the work goes on. */
+function handleClaudeModelRejected(key: SessionKey, rejection: ClaudeModelRejection): void {
+  const handling = claudeModels.handleRejection(key, rejection).catch((e) =>
+    console.error(`[model] ${keyToString(key)}: taking back ${rejection.model} failed:`, e instanceof Error ? e.message : e));
+  holdTurnEndWhileHandlingApiError(key, handling);
+}
+
 /**
  * A json-stream session's `rate_limit_event`: its windows refresh the owning profile's snapshot; a REJECTED
  * request marks the profile limited until the window resets (the `claude_profiles` ranking skips it; the
@@ -13423,8 +13451,13 @@ function leaveHandOver(key: SessionKey, shared: SharedMoveState, handOver: Share
  */
 async function keepClaudeModelOfMove(key: SessionKey, to: FallbackChainEntry, isModelPick: boolean): Promise<void> {
   if (to.backend !== 'claude' || to.model === null) return;
-  if (isModelPick) await state.setClaudeModelChoice(key, to.model);
-  else await state.setClaudeModelRun(key, to.model);
+  if (isModelPick) {
+    await state.setClaudeModelChoice(key, to.model);
+    return;
+  }
+  // A topic held on a version of the rung's family stays on that version: the move brings it nothing new.
+  const kept = state.getClaudeModel(key);
+  if (kept === null || !checkIsRunningClaudeModel(kept, to.model)) await state.setClaudeModelRun(key, to.model);
 }
 
 /**
@@ -14469,7 +14502,8 @@ async function decideAndMakeOperatorSwitch(key: SessionKey, to: FallbackChainEnt
       }
       const isModelPick = isModelChangeOnly && !checkIsGeneral(key);
       if (to.model !== null) move.noteModelPicked();
-      const modelToPin = getFallbackModelToPin(to, runningModel);
+      const { versions } = claudeModels.getView(to.profile);
+      const modelToPin = getFallbackModelToPin(to, runningModel, { versions, keptModel: state.getClaudeModel(key) });
       if (modelToPin === null) {
         await keepClaudeModelOfMove(key, to, isModelPick);
         return { kind: 'switched', text: switchedText === '' && to.model !== null ? t('cb.model_set', { model: to.model }) : switchedText, label };
@@ -22362,6 +22396,7 @@ export async function startBot(): Promise<void> {
   syncAllCompactSelfReviewFlags();
   registerClaudeRateLimitSink(onClaudeRateLimitEvent);
   registerClaudeTurnCostSink(onClaudeTurnCost);
+  registerClaudeModelsSink(claudeModels.noteStart);
   if (ENV.testTimings.openCodeServerUpBudgetMs !== undefined) registerOpenCodeServerUpBudgetMs(ENV.testTimings.openCodeServerUpBudgetMs);
   // Ahead of every reader of the topics' OpenCode conversations: they may still be the other version's. OpenCode serves Telegram topics only.
   if (ENV.isTelegramServed) await withOperatorLocale(() => openCodeSwitch.carryOver());
@@ -22642,6 +22677,15 @@ export async function startBot(): Promise<void> {
       // otherwise hide from its poll.
       void todoReminderEngine?.noteAdapterTurnEnd(key).catch((e) => console.warn(`[todos] the turn end of ${keyToString(key)} was not noted:`, e instanceof Error ? e.message : e));
       handleAgentTurnEnded(key, turnEnd);
+    }),
+    onClaudeModelRejected: (key, rejection) => dispatchAdapterEvent(key, 'claudeModelRejected', () => {
+      noteTurnOutput(key);
+      handleClaudeModelRejected(key, rejection);
+    }, () => {
+      noteTurnOutput(key);
+      markThreadTurnProducedOutput(key);
+      noteThreadActivity(key);
+      console.error(`[model] ${keyToString(key)}: Claude Code did not run ${rejection.model}: it is set in this instance's configuration`);
     }),
     onMidTurnAnswerMissing: (key) => dispatchAdapterEvent(key, 'midTurnAnswerMissing', () => remindMidTurnAnswerMissing(key)),
     onContextCompacted: (key, trigger) => dispatchAdapterEvent(key, 'contextCompacted', () => {

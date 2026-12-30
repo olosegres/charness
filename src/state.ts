@@ -63,6 +63,7 @@ import { checkIsLimitReminderChoice, type LimitReminderChoice } from './limitNot
 import type { LimitNoteRecord } from './limitNotes/plan';
 import { topicIndicatorSwitches, type TopicStatusPrefs } from './utils/topicIndicatorPlan';
 import { normaliseFallbackChain, type FallbackChainEntry } from './utils/fallbackChain';
+import { normaliseClaudeModelStore, type ClaudeModelStore } from './utils/claudeModelVersions';
 import type { OpenCodeAccountTarget } from './utils/openCodePendingMoves';
 import type { TodoProjectOverride } from './todos/projects';
 import type { ScheduleRecord } from './scheduler/types';
@@ -774,6 +775,10 @@ export interface StateV1 {
   openCodeWaitingMoves?: Record<string, OpenCodeAccountTarget>;
   /** The Claude model a limit move brought to a topic: dropped by a new conversation, by a choice there, and by General's pick. */
   claudeModelRuns?: Record<string, string>;
+  /** The Claude models people picked that have not answered yet, by topic (General's: its pick for all topics). */
+  claudeModelTrials?: Record<string, ClaudeModelTrial>;
+  /** What the starts and answers of Claude Code told of its models, by account (`utils/claudeModelVersions.ts`). */
+  claudeModels?: ClaudeModelStore;
   /**
    * The topic isolation of the last valid `settings.json` (`utils/topicIsolation.ts`): it stays in force when a restart finds the file
    * broken. Absent until an isolation was set once.
@@ -1119,6 +1124,12 @@ function readOpenCodeModelPrefs(filePath: string): Record<string, string> {
   }
 }
 
+/** A picked Claude model nobody knows to work yet, and the pick to go back to when Claude Code refuses it (`null`: there was none). */
+export interface ClaudeModelTrial {
+  model: string;
+  previous: string | null;
+}
+
 /** Per-thread message-id cap — older ids beyond this are dropped to keep state small. */
 const MESSAGE_ID_RING_CAP = 500;
 
@@ -1129,7 +1140,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'claudeModelTrials' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -3817,6 +3828,7 @@ export class StateStore {
   async setClaudeModelChoice(key: SessionKey, model: string | null): Promise<void> {
     await this.withLock(key, async () => {
       const keyStr = keyToString(key);
+      this.putClaudeModelOnTrial(keyStr, this.getTopicChoices(key).claudeModel, model);
       this.writeTopicChoice(keyStr, 'claudeModel', model);
       this.deleteClaudeModelRunOfKey(keyStr);
       this.scheduleSave();
@@ -3828,6 +3840,7 @@ export class StateStore {
    * what a limit move brought it, General's own agent too.
    */
   async setClaudeModelForAllTopics(generalKey: SessionKey, model: string | null): Promise<void> {
+    this.putClaudeModelOnTrial(keyToString(generalKey), this.getTopicDefaults().claudeModel, model);
     await this.setTopicDefault(generalKey, 'claudeModel', model);
     for (const keyStr of Object.keys(this.state.claudeModelRuns ?? {})) {
       if (!this.checkHasClaudeModelChoice(keyStr)) this.deleteClaudeModelRunOfKey(keyStr);
@@ -3842,6 +3855,32 @@ export class StateStore {
       (this.state.claudeModelRuns ??= {})[keyToString(key)] = model;
       this.scheduleSave();
     });
+  }
+
+  /** A pick over an unproven one goes back to what stood before both; going back to it, or to no model at all, needs no proof. */
+  private putClaudeModelOnTrial(keyStr: string, kept: string | undefined, model: string | null): void {
+    const trial = this.state.claudeModelTrials?.[keyStr];
+    const previous = trial === undefined ? kept ?? null : trial.previous;
+    if (model === null || model === previous) this.dropOptionalMapEntry('claudeModelTrials', keyStr);
+    else (this.state.claudeModelTrials ??= {})[keyStr] = { model, previous };
+  }
+
+  getClaudeModelTrial(key: SessionKey): ClaudeModelTrial | null {
+    return this.state.claudeModelTrials?.[keyToString(key)] ?? null;
+  }
+
+  /** The picked model answered. */
+  endClaudeModelTrial(key: SessionKey): void {
+    if (this.dropOptionalMapEntry('claudeModelTrials', keyToString(key))) this.scheduleSave();
+  }
+
+  getClaudeModels(): ClaudeModelStore {
+    return normaliseClaudeModelStore(this.state.claudeModels);
+  }
+
+  setClaudeModels(models: ClaudeModelStore): void {
+    this.state.claudeModels = models;
+    this.scheduleSave();
   }
 
   // ── OpenCode account and model (`openCodeForAllTopics.ts`) ──

@@ -247,6 +247,50 @@ describe('StateStore: what a topic takes from General', () => {
     assert.equal(readStateFile().claudeModelRuns, undefined);
   });
 
+  it('a picked Claude model is on trial until it answers: what stood before it comes back, over several unproven picks, over a restart', async () => {
+    const store = await openStore();
+    await store.setClaudeModelChoice(topicA, 'opus');
+    assert.deepEqual(store.getClaudeModelTrial(topicA), { model: 'opus', previous: null }, 'the topic followed General before');
+    store.endClaudeModelTrial(topicA);
+    assert.equal(store.getClaudeModelTrial(topicA), null, 'it answered');
+
+    await store.setClaudeModelChoice(topicA, 'opus');
+    assert.equal(store.getClaudeModelTrial(topicA), null, 'picked again: there is nothing else to go back to');
+
+    await store.setClaudeModelChoice(topicA, 'claude-opus-9-1');
+    await store.setClaudeModelChoice(topicA, 'claude-opus-9-2');
+    await store.flush();
+    const rebooted = await openStore();
+    assert.deepEqual(rebooted.getClaudeModelTrial(topicA), { model: 'claude-opus-9-2', previous: 'opus' }, 'the last model known to work, not the unproven pick');
+
+    await rebooted.setClaudeModelChoice(topicA, 'opus');
+    assert.equal(rebooted.getClaudeModelTrial(topicA), null, 'back on what stood before');
+    await rebooted.flush();
+    assert.equal(readStateFile().claudeModelTrials, undefined);
+  });
+
+  it('General\'s Claude model is on trial of its own, and a limit move\'s model is nobody\'s pick', async () => {
+    const store = await openStore();
+    await store.setClaudeModelForAllTopics(generalTopic, 'opus');
+    store.endClaudeModelTrial(generalTopic);
+    await store.setClaudeModelForAllTopics(generalTopic, 'claude-opus-9-1');
+    await store.setClaudeModelRun(topicA, 'sonnet');
+    assert.deepEqual(store.getClaudeModelTrial(generalTopic), { model: 'claude-opus-9-1', previous: 'opus' });
+    assert.equal(store.getClaudeModelTrial(topicA), null);
+    await store.setClaudeModelForAllTopics(generalTopic, null);
+    assert.equal(store.getClaudeModelTrial(generalTopic), null, '«Claude decides» needs no proof');
+  });
+
+  it('what is known of the Claude models outlives a restart, and a broken record in the file is no model', async () => {
+    const store = await openStore();
+    assert.deepEqual(store.getClaudeModels(), { accounts: {}, seen: [] });
+    const known = { accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: false, versions: { opus: 'claude-opus-5-6' } } }, seen: ['claude-opus-5-6'] };
+    store.setClaudeModels(known);
+    await store.flush();
+    const rebooted = await openStore();
+    assert.deepEqual(rebooted.getClaudeModels(), known);
+  });
+
   it('a setting is the topic\'s choice, else General\'s value for a Telegram topic only, and General\'s pick replaces what its own agent kept', async () => {
     const store = await openStore();
     await store.setTopicChoice(generalTopic, 'view', 'stream');

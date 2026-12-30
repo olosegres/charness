@@ -10,7 +10,7 @@ import { TerminalAdapter } from './terminalAdapter';
 import { ClaudeJsonStreamAdapter } from './claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, openCodeAdapterName, checkIsClaudeBackend } from './adapterNames';
 import type { ClaudeModelReader, SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
-import type { ClaudeConfigDirReader, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
+import type { ClaudeConfigDirReader, ClaudeModelRejection, ClaudeModelsSink, ClaudeRateLimitSink, ClaudeTurnCostSink } from './claudeConfigDir';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { checkIsOnClaudeAccount, forgetClaudeAccount } from '../utils/claudeAgentAccounts';
 import { getOpenCodeProfile, listOpenCodeProfiles, readOpenCodeProfiles, removeOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
@@ -158,6 +158,7 @@ type RequestClosedHandler = (key: SessionKey, formId: string) => void;
 type ErrorHandler = (key: SessionKey, error: Error) => void;
 /** `trigger` — the CLI's own word for what started the compaction (`manual`, `auto`), when it gave one. */
 type ContextCompactedHandler = (key: SessionKey, trigger: string | null) => void;
+type ClaudeModelRejectedHandler = (key: SessionKey, rejection: ClaudeModelRejection) => void;
 type TurnEndedHandler = (key: SessionKey, event: TurnEndedEvent) => void;
 type MessagesLostHandler = (key: SessionKey, texts: string[]) => void;
 type ClaudeAccountChangedHandler = (key: SessionKey, change: ClaudeAccountChange) => void;
@@ -182,6 +183,7 @@ let onStarted: SessionKeyHandler | null = null;
 let onStopped: SessionKeyHandler | null = null;
 let onSuspended: SessionKeyHandler | null = null;
 let onTurnEnded: TurnEndedHandler | null = null;
+let onClaudeModelRejected: ClaudeModelRejectedHandler | null = null;
 let onMidTurnAnswerMissing: SessionKeyHandler | null = null;
 let onContextCompacted: ContextCompactedHandler | null = null;
 let onSkillsGivenTwice: SkillsGivenTwiceHandler | null = null;
@@ -408,6 +410,20 @@ export function registerClaudeTurnCostSink(sink: ClaudeTurnCostSink): void {
   }
 }
 
+/** Where the json-stream adapter reports what a start said of the models (the model screens) — same idiom. */
+let claudeModelsSink: ClaudeModelsSink | null = null;
+
+function checkAdapterTakesClaudeModelsSink(adapter: AgentAdapter): adapter is AgentAdapter & { setClaudeModelsSink(sink: ClaudeModelsSink): void } {
+  return typeof (adapter as { setClaudeModelsSink?: unknown }).setClaudeModelsSink === 'function';
+}
+
+export function registerClaudeModelsSink(sink: ClaudeModelsSink): void {
+  claudeModelsSink = sink;
+  for (const adapter of adapterInstances.values()) {
+    if (checkAdapterTakesClaudeModelsSink(adapter)) adapter.setClaudeModelsSink(sink);
+  }
+}
+
 function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onOutput) adapter.on('output', onOutput);
   if (onStatus) adapter.on('status', onStatus);
@@ -427,6 +443,7 @@ function wireAdapterEvents(adapter: AgentAdapter): void {
   if (onStopped) adapter.on('stopped', onStopped);
   if (onSuspended) adapter.on('suspended', onSuspended);
   if (onTurnEnded) adapter.on('turnEnded', onTurnEnded);
+  if (onClaudeModelRejected) adapter.on('claudeModelRejected', onClaudeModelRejected);
   if (onMidTurnAnswerMissing) adapter.on('midTurnAnswerMissing', onMidTurnAnswerMissing);
   if (onContextCompacted) adapter.on('contextCompacted', onContextCompacted);
   if (onCompactionRecovered) adapter.on('compactionRecovered', onCompactionRecovered);
@@ -467,6 +484,7 @@ export function registerAdapterEventHandlers(handlers: {
   onStopped?: SessionKeyHandler;
   onSuspended?: SessionKeyHandler;
   onTurnEnded?: TurnEndedHandler;
+  onClaudeModelRejected?: ClaudeModelRejectedHandler;
   onMidTurnAnswerMissing?: SessionKeyHandler;
   onContextCompacted?: ContextCompactedHandler;
   onSkillsGivenTwice?: SkillsGivenTwiceHandler;
@@ -494,6 +512,7 @@ export function registerAdapterEventHandlers(handlers: {
   onStopped = handlers.onStopped ?? null;
   onSuspended = handlers.onSuspended ?? null;
   onTurnEnded = handlers.onTurnEnded ?? null;
+  onClaudeModelRejected = handlers.onClaudeModelRejected ?? null;
   onMidTurnAnswerMissing = handlers.onMidTurnAnswerMissing ?? null;
   onContextCompacted = handlers.onContextCompacted ?? null;
   onSkillsGivenTwice = handlers.onSkillsGivenTwice ?? null;
@@ -664,6 +683,9 @@ function getAdapterInstance(name: string, profile?: OpenCodeProfile): AgentAdapt
     }
     if (claudeTurnCostSink && checkAdapterTakesClaudeTurnCostSink(adapter)) {
       adapter.setClaudeTurnCostSink(claudeTurnCostSink);
+    }
+    if (claudeModelsSink && checkAdapterTakesClaudeModelsSink(adapter)) {
+      adapter.setClaudeModelsSink(claudeModelsSink);
     }
     if (openCodeServerUpBudgetMs !== null && checkAdapterTakesServerUpBudget(adapter)) {
       adapter.setServerRestartRetryBudgetMs(openCodeServerUpBudgetMs);

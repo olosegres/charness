@@ -570,6 +570,11 @@ code is the exact bytes.
      (optionally modified) tool input.
    - deny/reject → `response.behavior:"deny"` with a `message`.
 
+The ack of `initialize` also names the models: `models[]` with `value` (the short name) and `resolvedModel` (the version it stands for), and
+`account.apiProvider`, with no call of a model (measured on 2.1.358). It says `firstParty` behind a gateway too, so the adapter tells by the
+process's address (`readClaudeHandshakeModels`). `--model` is not checked at the start: an id the account does not have ends the first turn with
+`error: "model_not_found"`, and some retired ids start another version, which only `init` tells; both reach `src/claudeModels.ts` as one event.
+
 The same channel carries the bot's OWN requests, answered by a `control_response`
 matched on `request_id`: the `initialize` handshake above, and the MCP heal's
 `{subtype:"mcp_status"}` (returns `response.mcpServers[]` with a `status` per

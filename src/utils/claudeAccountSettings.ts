@@ -126,6 +126,15 @@ export function readClaudeSettingsAddress(sources: readonly ClaudeSettingsSource
 }
 
 /**
+ * @description Whether a session of the account in `configDir` (`null`: the main one) talks to another address than Anthropic's own, so what
+ * Claude Code says of the models is not what runs there. A named account goes around every address but an administrator's.
+ */
+export function checkIsClaudeAtOtherAddress(input: { configDir: string | null; sources: readonly ClaudeSettingsSource[]; environment: ClaudeSettingValues }): boolean {
+  if (input.configDir !== null) return checkIsForeignClaudeAddress(readClaudeSettingsAddress(input.sources.filter(({ isManaged }) => isManaged)));
+  return checkIsForeignClaudeAddress(readClaudeSettingsAddress(input.sources) ?? input.environment[claudeBaseUrlVariableName]);
+}
+
+/**
  * @description What a process of the account in `configDir` (`null`: the main one) that must run on its own sign-in is started with in its
  * `--settings`: Anthropic's own address, and emptied whatever else a settings file sets over that sign-in; the key helper of an account
  * that holds a pasted key. Only what is really set is emptied, since the agent's own commands inherit it: an empty `ANTHROPIC_API_KEY`

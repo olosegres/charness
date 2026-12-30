@@ -1140,6 +1140,22 @@ describe('checkHasHeadroomForClaudeModel — is a model clear of an exhausted wi
     assert.equal(checkIsClaudeModelClearOfLimit(snapshotOf(10, 100, 40), 'claude-fable-5-1', 'opus', nowMs), false, 'so does the shared weekly window');
     assert.equal(checkIsClaudeModelClearOfLimit(undefined, 'claude-fable-5-1', 'opus', nowMs), false, 'no figures: the limit is taken to cover it');
   });
+
+  it('an exact version picked with a button stands on the windows of its short name, as the limited model and as the pick', () => {
+    const onlyFableIsOut = snapshotOf(10, 20, 100);
+    for (const [shortName, versions] of [
+      ['fable', ['claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2']],
+      ['opus', ['claude-opus-4-5-20251101', 'claude-opus-5-5', 'claude-opus-5-6']],
+      ['sonnet', ['claude-sonnet-4-5', 'claude-sonnet-5-6']],
+      ['haiku', ['claude-haiku-4-5', 'claude-haiku-5-5']],
+    ] as const) {
+      for (const version of versions) {
+        assert.deepEqual(getRelevantClaudeUsageKinds(version), getRelevantClaudeUsageKinds(shortName), version);
+        assert.equal(checkHasHeadroomForClaudeModel(onlyFableIsOut, version, nowMs), shortName !== 'fable', version);
+        assert.equal(checkIsClaudeModelClearOfLimit(onlyFableIsOut, 'claude-fable-5-1', version, nowMs), shortName !== 'fable', `${version} after a limit of Fable 5.1`);
+      }
+    }
+  });
 });
 
 describe('readStoredClaudeUsageSnapshot', () => {

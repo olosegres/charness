@@ -1,4 +1,5 @@
 import type { SessionKey } from '../sessionKey';
+import type { ClaudeHandshakeModels } from '../utils/claudeModelVersions';
 
 /**
  * @description The Claude config directory a conversation's NEXT process must start with — the resolved
@@ -46,6 +47,23 @@ export interface ClaudeTurnCostReport {
  * (`utils/claudeApiSpend.ts`). Registered at boot through `registerClaudeTurnCostSink`.
  */
 export type ClaudeTurnCostSink = (key: SessionKey, configDir: string | null, report: ClaudeTurnCostReport) => void;
+
+/**
+ * @description Where the json-stream adapter reports what every start of Claude Code said of its models, by the config directory the
+ * process runs under (`null` = the default profile) — the model screens show it (`src/claudeModels.ts`). Registered at boot through
+ * `registerClaudeModelsSink`.
+ */
+export type ClaudeModelsSink = (configDir: string | null, started: ClaudeHandshakeModels) => void;
+
+/** The payload of the `claudeModelRejected` event: Claude Code does not run the model a conversation was started with. */
+export interface ClaudeModelRejection {
+  /** The config directory the process runs under (`null` = the default profile). */
+  configDir: string | null;
+  /** The model the process was started with. */
+  model: string;
+  /** The model Claude Code started in its place, saying nothing (a retired version); `null`: the request was refused (no such model, or no access). */
+  actualModel: string | null;
+}
 
 /** What a live Claude session reports about the account it runs on and whether it matches the topic's pick. */
 export type ClaudeConfigDirApplyResult =

@@ -31,6 +31,7 @@ export const adapterEventNames = [
   'stopped',
   'suspended',
   'turnEnded',
+  'claudeModelRejected',
   'midTurnAnswerMissing',
   'contextCompacted',
   'compactionRecovered',
@@ -78,6 +79,8 @@ export const foreignKeyEventRoutes = {
   suspended: 'requestSide',
   // The per-turn stop (L5) applies to an issue's conversation as to a topic's; the handler posts nothing.
   turnEnded: 'all',
+  // The model is picked in a topic; an issue's comes from its settings: logged, and its turn has produced its (failed) output.
+  claudeModelRejected: 'requestSide',
   // A tracker's requester sees only `answer_request`, whose silent turns the wake-ups already re-prod: the reminder is a topic's.
   midTurnAnswerMissing: 'none',
   // A completed compaction resets what the conversation was told: its connector sends the whole issue next (C6).
