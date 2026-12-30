@@ -46,7 +46,7 @@ export type OpenCodeAuthKind = 'subscription' | 'apiKey' | 'unknown';
 export interface OpenCodeProviderUsageRecord {
   authKind: OpenCodeAuthKind;
   usage?: ClaudeUsageSnapshot;
-  /** The provider refused the account for its usage limit; ended by the next figures that could be read. */
+  /** The provider refused the account for its usage limit; ended by the next figures that could be read, asked for after it. */
   refusal?: OpenCodeLoginRefusal;
   /** V1 answered after a worker refusal. Only that exact worker token is bypassed. */
   rejectedWorkerTokenHash?: string;
@@ -408,8 +408,12 @@ export function createOpenCodeUsagePoller(deps: OpenCodeUsagePollerDeps): OpenCo
       rejectedWorkerTokenHash = getWorkerTokenHash(credential.accessToken);
     }
     if (!result.ok) { markStale(result.error, result.isLimitReached); return; }
+    // A refusal noted since the poll began may be newer than these figures: the next poll, which it makes due at once, tells.
+    const refusal = deps.getRecord(providerId)?.refusal;
+    const isRefusedMeanwhile = refusal !== undefined && JSON.stringify(refusal) !== JSON.stringify(previous?.refusal);
     deps.saveRecord(providerId, {
       authKind: 'subscription', usage: mergeClaudeUsageSnapshot(previous?.usage, result.buckets, 'api', now()),
+      ...(isRefusedMeanwhile ? { refusal } : {}),
       ...(rejectedWorkerTokenHash ? { rejectedWorkerTokenHash } : {}),
     }, fallbackLoginKey);
   }
