@@ -73,7 +73,8 @@ more; an older board's `lim_rem` button still opens the picker.
   MCP surface appends the note as the last block (`takeLimitNoteForSend`; the conversation is the resolved thread, for
   `answer_request` the request's). Never the reminder; recorded as delivered at once. A failed send gets none.
 - **Hidden from the topic.** The renderer of a tool result cuts the note off a bot tool's output (`checkIsBotMcpToolName`) before it
-  truncates or shows it, for every `/tool_results` mode. The five readers of a stored user prompt — the resume context, the fallback
+  truncates or shows it, for every `/tool_results` mode; the result of a send that landed is not shown at all
+  (`utils/toolResultRender.ts` `checkIsToolResultShown`). The five readers of a stored user prompt — the resume context, the fallback
   hand-over, both session-title builders and the OpenCode auto-rename — cut the glue through ONE helper, `getUserPromptWithoutGlue`
   (the preamble, then every note): stale figures must not reach a new agent. The strip follows the note's SHAPE (`noteText.ts`: a
   summary is its header line; a reminder its header, at most one `Then …` / `ChatGPT: …` line and the fixed instruction line) wherever
