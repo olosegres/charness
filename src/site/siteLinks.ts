@@ -10,6 +10,7 @@ const linkAttributePattern = /\s(?:href|src|srcset)="([^"]*)"/g;
 const idPattern = /\sid="([^"]*)"/g;
 const scriptPattern = /<script\b[\s\S]*?<\/script>/g;
 const absolutePattern = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+const webAddressPattern = /^https?:\/\//i;
 const indexFile = 'index.html';
 const siteBase = new URL(siteBaseUrl);
 /** The site's root written without its slash, which the host forwards to it. */
@@ -26,15 +27,23 @@ function decodeAddressPart(part: string): string {
 
 /**
  * The path inside the site a link of `page` points at, resolved as a browser does at the site's address; `null` for a link that
- * leaves for another place, `outside` for one that means this site and lands beside it (`/guides/` misses the site's own folder).
+ * leaves for another place, `broken` for one that means this site and lands beside it (`/guides/` misses the site's own folder)
+ * or is no address at all. A web address that is none (`https://host:port-typo/`) is left to `yarn site check`: it names the
+ * guide, and one dead link must not take the whole site down.
  */
-function getTargetPath(page: string, address: string): string | null | 'outside' {
-  const url = new URL(address, new URL(page, siteBase));
-  const isAbsolute = absolutePattern.test(address);
+function getTargetPath(page: string, address: string): string | null | 'broken' {
+  const pageAddress = new URL(page, siteBase);
+  if (!URL.canParse(address, pageAddress.href)) return webAddressPattern.test(address) ? null : 'broken';
+  const url = new URL(address, pageAddress);
   if (url.origin !== siteBase.origin) return null;
-  if (url.pathname !== siteRootPath && !url.pathname.startsWith(siteBase.pathname)) return isAbsolute ? null : 'outside';
+  if (url.pathname !== siteRootPath && !url.pathname.startsWith(siteBase.pathname)) return absolutePattern.test(address) ? null : 'broken';
   const resolved = decodeAddressPart(url.pathname.slice(siteBase.pathname.length));
   return resolved === '' || resolved.endsWith('/') ? `${resolved}${indexFile}` : resolved;
+}
+
+/** An attribute's value as it was before the page escaped it: the address a browser follows, and the one the source holds. */
+function unescapeAttribute(value: string): string {
+  return value.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
 }
 
 /**
@@ -44,11 +53,12 @@ function getTargetPath(page: string, address: string): string | null | 'outside'
 export function findBrokenLinks(pages: ReadonlyMap<string, string>, files: ReadonlySet<string>): BrokenLink[] {
   const ids = new Map([...pages].map(([page, html]) => [page, new Set([...html.matchAll(idPattern)].map((match) => match[1]))]));
   return [...pages].flatMap(([page, html]) =>
-    [...html.replace(scriptPattern, '').matchAll(linkAttributePattern)].flatMap(([, href]): BrokenLink[] => {
-      const [address, anchor] = href.replaceAll('&amp;', '&').split('#', 2);
+    [...html.replace(scriptPattern, '').matchAll(linkAttributePattern)].flatMap(([, value]): BrokenLink[] => {
+      const href = unescapeAttribute(value);
+      const [address, anchor] = href.split('#', 2);
       const target = getTargetPath(page, address);
       if (target === null) return [];
-      if (target === 'outside') return [{ page, href }];
+      if (target === 'broken') return [{ page, href }];
       const file = files.has(target) || !files.has(`${target}/${indexFile}`) ? target : `${target}/${indexFile}`;
       const isBroken = !files.has(file) || (anchor !== undefined && anchor !== '' && ids.has(file) && !ids.get(file)?.has(decodeAddressPart(anchor)));
       return isBroken ? [{ page, href }] : [];

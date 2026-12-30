@@ -8,7 +8,7 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { findUncuratedVersions, findUnknownCommands } from '../site/checkSite';
+import { findUncuratedVersions, findUnknownCommands, getExternalLinks } from '../site/checkSite';
 import { parseGuide } from '../site/guides';
 import { askForPage, mapWithLimit, readLimitedText } from '../site/network';
 import { planSite, type SiteSources } from '../site/planSite';
@@ -42,6 +42,25 @@ describe('a link is resolved at the address the site has', () => {
   test('the site\'s own full address is followed; another path or host of the web is left alone', () => {
     assert.equal(checkIsBroken('https://olosegres.github.io/charness/gone/'), true);
     for (const href of ['https://olosegres.github.io/other/', 'https://example.com/guides/', 'mailto:a@example.com']) assert.equal(checkIsBroken(href), false, href);
+  });
+
+  test('a web address that is none does not stop the build: check names it', async () => {
+    const badAddresses = ['https://example.com:bad/docs', 'https://[half/docs', 'https://olosegres.github.io:bad/charness/'];
+    for (const address of badAddresses) {
+      const inNext = build(replaced('https://example.com/commands', address));
+      const inText = build(replaced('Ask once, in General.', `Ask [once](${address}).`));
+      assert.ok(getExternalLinks(inNext.guides[0]).includes(address) && getExternalLinks(inText.guides[0]).includes(address), address);
+      const answer = await askForPage(address, () => assert.fail('no request is made for it'));
+      assert.deepEqual(answer, { state: 'missing', reason: 'is no valid address' });
+    }
+    const changelog = '## 4.2.0 — 2026-11-20\n\n**General is now a chat with an agent too.** [Docs](https://example.com:bad/x).';
+    assert.doesNotThrow(() => build(createGuideText(), { changelog }));
+  });
+
+  test('a link of the site that is no address stops the build at its line, also one the page escapes', () => {
+    assert.equal(checkIsBroken('//[half/'), true);
+    assert.equal(checkIsBroken('\\\\[half'), true);
+    assert.throws(() => build(replaced('Ask once, in General.', 'Ask [once](../gone&more/).')), /index\.md:15: the link «\.\.\/gone&more\/» leads nowhere/);
   });
 
   test('a guide\'s root-relative link stops the build at its line', () => {
@@ -145,13 +164,14 @@ describe('reads from outside', () => {
   };
 
   test('a 404 is a missing page; an error of the server or the network says nothing about it', async () => {
-    const ask = async (head: number, get = head): Promise<string> => (await askForPage('https://example.com/', answering({ HEAD: head, GET: get }))).state;
-    assert.equal(await ask(200), 'live');
-    assert.equal(await ask(405, 200), 'live');
-    assert.equal(await ask(404), 'missing');
-    assert.equal(await ask(503), 'unknown');
-    assert.equal(await ask(429), 'unknown');
-    assert.equal(await ask(0), 'unknown');
+    const ask = async (head: number, get = head): Promise<string> => {
+      const answer = await askForPage('https://example.com/', answering({ HEAD: head, GET: get }));
+      return answer.state;
+    };
+    // The status of HEAD, then of GET; 0 is a lost network.
+    const cases: [number, number, string][] = [[200, 200, 'live'], [405, 200, 'live'], [404, 404, 'missing'], [503, 503, 'unknown'], [429, 429, 'unknown'], [0, 0, 'unknown']];
+    const states = await Promise.all(cases.map(([head, get]) => ask(head, get)));
+    assert.deepEqual(states, cases.map(([, , state]) => state));
   });
 
   test('no more than the limit run at once, the results in order', async () => {
@@ -169,7 +189,8 @@ describe('reads from outside', () => {
   });
 
   test('a body over its limit is refused', async () => {
-    assert.equal(await readLimitedText(new Response('abcd'), 4), 'abcd');
+    const whole = await readLimitedText(new Response('abcd'), 4);
+    assert.equal(whole, 'abcd');
     await assert.rejects(readLimitedText(new Response('abcde'), 4), /over 4 bytes/);
   });
 });

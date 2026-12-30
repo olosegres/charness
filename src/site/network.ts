@@ -38,6 +38,8 @@ export async function readLimitedText(response: Response, maxBytes: number): Pro
 
 /** @description Whether a page is there. A server that refuses HEAD is asked again with GET. */
 export async function askForPage(url: string, request: typeof fetch = fetch): Promise<PageAnswer> {
+  // Asking again would not help: not a lost network, an address to correct.
+  if (!URL.canParse(url)) return { state: 'missing', reason: 'is no valid address' };
   try {
     const head = await request(url, { method: 'HEAD', signal: AbortSignal.timeout(networkTimeoutMs) });
     if (head.ok) return { state: 'live' };
