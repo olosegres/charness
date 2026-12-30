@@ -181,13 +181,10 @@ On boot the bot:
      (stdin held on a FIFO, stdout appended to a file), so the restart
      never kills it: the bot adopts it and replays the downtime tail
      from the persisted offset — an in-flight turn is delivered
-     end-to-end, and a pending interactive question is restored from its
-     on-disk sidecar (one whose process is gone cannot be answered: its message
-     stays in the topic with a «not answered» note in place of the buttons, and
-     its pin is released; a question the idle compaction re-asked keeps its
-     buttons across the restart while the conversation can still be resumed, and
-     one the restart interrupted before it was asked again is asked again at
-     boot on the same condition).
+     end-to-end, and a question the agent asked in that moment is taken up:
+     it stands in the topic once, and the agent goes on. An open question
+     keeps its buttons and its pin, whether the process runs or the
+     conversation sleeps; the answer wakes it.
      A topic whose process is gone (stopped at the idle
      mark, or after its turn in per-turn mode) is NOT restarted at boot:
      it sleeps, and your next message resumes it. An adopted process
@@ -356,7 +353,10 @@ keys, instead of being dropped unseen. It exposes:
   bot keeps the latest 200 ids of each topic and links only those. A reply that is not linked never loses the message: it
   goes out without the link and the result says why (not one of the agent's messages in this topic, most likely deleted, or
   no text in the call). A Telegram topic's `answer_request` reports the id of its first message and takes `reply_to` the
-  same way; a Jira issue's takes neither.
+  same way; a Jira issue's takes neither;
+- `close_question` — the agent never waits on its [question](commands.md#the-agents-questions), so an answer given in ordinary
+  words reaches it as an ordinary message. With this tool it then closes the question («✅ Answered in your message»), or closes
+  one it no longer needs («✖️ The agent no longer needs an answer»). Telegram topics only.
 
 A send answers before the agent's CLI gives up on the call. The bot registers
 its server with a call timeout of 290 s (OpenCode ends any call at about 300 s,

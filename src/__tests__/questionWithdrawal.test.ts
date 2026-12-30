@@ -128,6 +128,7 @@ function createWorld(): World {
     getRequestWorkedOn: () => undefined,
     noteAskedUnderRequest: async () => {},
     checkIsWithdrawnInTime: () => created.hours !== 0,
+    checkIsConversationUnopened: () => false,
   };
   const questions = createOpenQuestions(ports);
   const withdrawal = createQuestionWithdrawal({

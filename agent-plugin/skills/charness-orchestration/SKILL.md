@@ -141,7 +141,9 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited (<run-dir>)"; exit 1; }
 - The user keeps the bot's topics muted: your plain text reaches the topic silently. Anything they must notice —
   a blocker, a fork, "ready to push" — ask as a native question (Claude Code: `AskUserQuestion`; OpenCode: its
   question tool); the bot pins it, and the pin notifies. In autonomous mode stop and report instead.
-- A question never stops your work: when the bot sets it aside, go on; the answer comes later as a message.
+- A question never stops your work: the tool returns at once, so go on with what does not depend on the answer; it comes later as
+  a message. The user answered in ordinary words, or the question no longer matters → `close_question`. A note that nobody
+  answered in time → the question is withdrawn and you decide: drop it, take the answer from the conversation, or ask again.
 - A message headed `[Request <id> · from: …]` is answered through `answer_request` (`progress`, `question`,
   `final`); do not repeat its text as plain text afterwards. A header that says to answer only when you have a result
   (a scheduled run) may be left unanswered: with nothing to report, end the turn silently.

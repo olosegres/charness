@@ -113,6 +113,8 @@ export interface OpenQuestionPorts extends Pick<BotCore, 'withThreadLocale' | 'a
   noteAskedUnderRequest: (key: SessionKey, requestId: string) => Promise<void>;
   /** Whether a question nobody answers is withdrawn in this conversation after a time (`/question_wait`). */
   checkIsWithdrawnInTime: (key: SessionKey) => boolean;
+  /** Whether the start of the bot left the conversation unopened (`openCodeReopening.ts`): what its agent stands on is not known yet. */
+  checkIsConversationUnopened: (key: SessionKey) => boolean;
   /** The wait between two tries when the server could not be told ({@link tellRetryDelayMs} unless a test shortens it). */
   retryDelayMs?: number;
 }
@@ -132,6 +134,12 @@ interface UntoldQuestion {
   conversation: string;
   recordId: string;
   ending?: QuestionOver;
+}
+
+/** A question that ended while nobody knew whether its agent still stands on it. */
+interface QuestionEndedUnopened {
+  record: OpenQuestionRecord;
+  ending: QuestionOver;
 }
 
 /** A text message of the topic as far as the answer route reads it: what it says, what it replies to, whether it is a forward. */
@@ -165,7 +173,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   const {
     getState, withThreadLocale, authoriseSpeaker, replyToThread, getThreadAdapter, runQuestionLifecycleOp, prepareQuestionPost, editQuestionMessageWithNote,
     redrawQuestionMessage, closeQuestionMessage, unpinMessage, pinMessage, sendQuestionMessage, deliverLateAnswer, markNeedsNewMessage, notePersonClock,
-    showAgentWorking, noteOpenQuestionsChanged, getRequestWorkedOn, noteAskedUnderRequest, checkIsWithdrawnInTime,
+    showAgentWorking, noteOpenQuestionsChanged, getRequestWorkedOn, noteAskedUnderRequest, checkIsWithdrawnInTime, checkIsConversationUnopened,
   } = ports;
   const retryDelayMs = ports.retryDelayMs ?? tellRetryDelayMs;
 
@@ -182,6 +190,11 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    * whose question ended meanwhile must not be asked anew. In memory only.
    */
   const untoldQuestions = new Map<string, UntoldQuestion>();
+  /**
+   * What ended in a conversation before it was opened, by conversation: its agent may stand on the question, which is raised then with a
+   * request nobody has seen. In memory only, until {@link forgetQuestionsEndedUnopened}.
+   */
+  const questionsEndedUnopened = new Map<string, QuestionEndedUnopened[]>();
   /**
    * The record whose question is the last thing the agent said, by conversation: an option's number typed now is meant for it. In memory
    * only: after a restart nobody knows what the agent said last.
@@ -263,12 +276,27 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     return questionsInWork.has(keyToString(key));
   }
 
-  /** Record `recordId` is over: its request, should it be raised again, is told so. */
-  function noteUntoldQuestionOver(key: SessionKey, recordId: string, ending: QuestionOver): void {
+  /** `record` is over: its request, should it be raised again, is told so. */
+  function noteUntoldQuestionOver(key: SessionKey, record: OpenQuestionRecord, ending: QuestionOver): void {
     const conversation = keyToString(key);
     for (const untold of untoldQuestions.values()) {
-      if (untold.conversation === conversation && untold.recordId === recordId) untold.ending = ending;
+      if (untold.conversation === conversation && untold.recordId === record.id) untold.ending = ending;
     }
+    if (checkIsConversationUnopened(key)) questionsEndedUnopened.set(conversation, [...questionsEndedUnopened.get(conversation) ?? [], { record, ending }]);
+  }
+
+  /** A request raised while its conversation is being opened: is it a question that ended before? Then it is one nobody told to go on. */
+  function recogniseQuestionEndedUnopened(key: SessionKey, asked: OpenCodePendingQuestion): void {
+    const conversation = keyToString(key);
+    const ended = questionsEndedUnopened.get(conversation) ?? [];
+    const record = getOpenQuestionAskedAgain(ended.map((candidate) => candidate.record), asked.questions)?.record;
+    const ending = ended.find((candidate) => candidate.record === record)?.ending;
+    if (record && ending) untoldQuestions.set(getAttemptKey(key, asked.requestId), { conversation, recordId: record.id, ending });
+  }
+
+  /** @description The conversation is open, and what its agent stands on was raised: the same question asked from now on is a new one. */
+  function forgetQuestionsEndedUnopened(key: SessionKey): void {
+    questionsEndedUnopened.delete(keyToString(key));
   }
 
   /** How the question of a request that is raised again ended, `null` for one that is open or was never asked. An answer on its way counts. */
@@ -294,6 +322,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     const inWork = questionsInWork.get(kStr) ?? new Set<string>();
     if (inWork.has(asked.requestId)) return;
     questionsInWork.set(kStr, inWork.add(asked.requestId));
+    recogniseQuestionEndedUnopened(key, asked);
     const isAskedAgain = getQuestionOver(key, asked.requestId) !== null || getOpenQuestionAskedAgain(getOpenRecords(key), asked.questions) !== null;
     const prepared = isAskedAgain ? null : prepareForQuestion(key);
     runQuestionLifecycleOp(key, () => askQuestion(key, asked, prepared)).catch((error) => {
@@ -584,7 +613,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    */
   async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd, over: QuestionOver = 'closed'): Promise<void> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
-    noteUntoldQuestionOver(key, record.id, over);
+    noteUntoldQuestionOver(key, record, over);
     const question = getOpenAnswerTarget(record)?.question ?? record.questions[0];
     if (record.messageId === null || !question) return;
     await closeQuestionMessage(key, record.messageId, question, ending);
@@ -790,7 +819,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     answer: { shown: string[]; attributed: string[] },
   ): Promise<boolean> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
-    noteUntoldQuestionOver(key, record.id, 'answered');
+    noteUntoldQuestionOver(key, record, 'answered');
     if (checkIsWithdrawnRecord(record)) {
       const answers = record.answers.map((given, answerIndex) => (answerIndex === index ? answer.attributed : given));
       const { isMessageDue: _over, isPostUnconfirmed: _answered, originalMessageId: _original, ...kept } = record;
@@ -1101,6 +1130,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   function closeOpenQuestions(key: SessionKey): Promise<void> {
     return runQuestionLifecycleOp(key, async () => {
       const records = getOpenRecords(key);
+      forgetQuestionsEndedUnopened(key);
       if (getWithdrawnRecords(key).length > 0) await saveQuestions(key, { withdrawn: [] });
       if (records.length === 0) return;
       await saveRecords(key, []);
@@ -1112,6 +1142,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   return {
     handleQuestionAsked,
+    forgetQuestionsEndedUnopened,
     checkIsQuestionInWork,
     registerOpenQuestionCallbacks,
     answerOpenQuestionByReply,
