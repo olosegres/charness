@@ -6,6 +6,8 @@
  *   → the offer: what becomes of the topics, which accounts to sign in again, that there is no way back
  *   → the download fails: the screen says why, and offers it again
  *   → an agent works: the screen names its topic; asked for again, it goes on in the new message; «Cancel» ends it
+ *   → the bot is stopped while the screen waits: the same message says that it was interrupted, and offers the move again
+ *   → a conversation cannot be read: its topic is named before anything changes, and the person decides
  *   → a double tap is one move; no «Cancel» is left once the bot restarts, and one from before does nothing
  *   → after the restart the same message goes on: what is not ready, and «Try again», which makes it so
  *   → an old «Switch» button begins nothing; `/doctor` speaks of OpenCode 2
@@ -19,6 +21,7 @@
 
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { openCodeSwitchCallbacks } from '../utils/openCodeSwitchScreenPlan';
 import { OpenCodeSwitchFlow, type SwitchTopic } from './openCodeE2e/openCodeSwitchFlowKit';
@@ -30,7 +33,7 @@ const second: SwitchTopic = { threadId: 382, folder: 'ocscreen-second', label: '
 const outsider: TelegramUser = { id: 515151, is_bot: false, first_name: 'Outsider' };
 const noWayBack = '⚠️ This is for good: there is no way back to OpenCode 1.';
 const atRestart = '[flow] hold before restart';
-const { start, cancel, retry } = openCodeSwitchCallbacks;
+const { start, startAnyway, dismiss, cancel, retry } = openCodeSwitchCallbacks;
 
 const flow = new OpenCodeSwitchFlow('charness-ocscreen-', [home, second]);
 let general: TopicDriver;
@@ -97,6 +100,35 @@ describe('/opencode2 in General: built charness, fake Bot API, stand-in servers 
     assert.doesNotMatch(screen.text, /135 MB/, 'OpenCode 2 is on the disk by now');
     flow.answerFormerPrompt(home, 'HOME:WORKING.');
     await flow.converse(home, 'HOME:AFTER-CANCEL.');
+  });
+
+  it('interrupted by a restart of the bot, it says so in the same message, and offers the move again', async () => {
+    flow.fakeTelegram.pushOperatorMessage(home.threadId, 'HOME:INTERRUPTED.');
+    await flow.awaitFormerPrompt(home, 'HOME:INTERRUPTED.');
+    await general.tapAndAwaitAnswer(screen, start);
+    await waitForScreen('waiting until the agents finish', [cancel]);
+    flow.forgetStatus();
+    await flow.restart();
+    await waitForScreen('OpenCode 2 was not switched on: the bot was stopped in the middle. Nothing changed.', [start]);
+    assert.deepEqual(general.getKeyboardLabels(screen), [['Try again']]);
+    await flow.waitForStatus('the bot to be up again', ({ runs, job }) => runs === 1 && job === null);
+    assert.equal(fs.existsSync(flow.getSwitchFilePath()), false);
+    flow.answerFormerPrompt(home, 'HOME:INTERRUPTED.');
+    await flow.converse(home, 'HOME:AFTER-RESTART.');
+  });
+
+  it('a conversation that cannot be read: its topic is named, and nothing is lost without the person', async () => {
+    const [{ sessionId }] = flow.listFormerPrompts(flow.getEarlierMark(second));
+    const conversation = new RegExp(`^/session/${sessionId}/message$`);
+    // Both looks at it.
+    for (let look = 0; look < 2; look += 1) flow.former.holdNextRequest('GET', conversation, Promise.resolve(500));
+    await general.tapAndAwaitAnswer(screen, start);
+    await waitForScreen(`The last conversation could not be read in «${second.folder}», the bot's log says why.`, [startAnyway, dismiss]);
+    assert.match(screen.text, /\nNothing changed so far\.\n/);
+    assert.equal(fs.existsSync(flow.getActivationPath()), false);
+    await general.tapAndAwaitAnswer(screen, dismiss);
+    await waitForScreen('OpenCode 2: off', [start]);
+    await flow.converse(second, 'SECOND:AFTER-UNREAD.');
   });
 
   it('a double tap is one move, and nothing can be cancelled once the bot restarts', async () => {
