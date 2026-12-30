@@ -2451,7 +2451,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   checkHasUnconsumedInput(key: SessionKey): boolean {
-    return (this.sessions.get(keyToString(key))?.unconsumedInputCount ?? 0) > 0;
+    // One that waits for its post (a server restart, a compaction's end) counts as well: the hand-over to another agent quotes it.
+    return (this.sessions.get(keyToString(key))?.unconsumedInputCount ?? 0) > 0 || this.listPromptsNotPosted(key).length > 0;
   }
 
   /**

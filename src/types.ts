@@ -1157,7 +1157,7 @@ export interface AgentAdapter extends EventEmitter {
    *    together are ONE echo), for as long as they can still be on their way: while a turn
    *    runs, and for a short grace after its end or their write.
    *  - **OpenCode** — prompts sent minus the new user messages seen on the event
-   *    stream.
+   *    stream, and those that still wait to be sent.
    * Optional: a backend without such a signal omits it, and the engine falls
    * back to busy or output seen since the forward. That fallback is exact for
    * the tmux Claude backend only because it interrupts the running turn before

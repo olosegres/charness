@@ -123,4 +123,15 @@ describe('a prompt whose sender must know that OpenCode took it', () => {
     assert.equal(await sent.read(), 'failed: the conversation was closed');
     assert.equal(world.posts.length, 0);
   });
+
+  it('that waits for its post is input not taken in yet: a move to OpenCode 2 would hand it to the agent twice', async () => {
+    world.putSession();
+    world.adapter['serverRestart'] = new Promise<boolean>(() => {});
+    assert.equal(world.adapter.checkHasUnconsumedInput(key), false);
+    const sent = world.send();
+    assert.equal(world.adapter.checkHasUnconsumedInput(key), true);
+    world.adapter.sendEscape(key);
+    assert.equal(await sent.read(), 'stopped');
+    assert.equal(world.adapter.checkHasUnconsumedInput(key), false);
+  });
 });

@@ -858,6 +858,8 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   Its limit: when the server took the message and only its answer was lost, the post counts as failed and the message is sent twice.
   The scheduled runs a prompt carries after a usage limit are held as long, with any message (`SendInputOptions.onOutcome`), under the same
   limit: they go again with each such message, so more than twice while the server keeps taking messages without answering in time.
+  A prompt that waits for its post is input not taken in yet (`checkHasUnconsumedInput`): the move to OpenCode 2 waits for it, for the
+  conversation it reads there quotes such a prompt, and what it carries would be held and told once more.
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole
   sub-agent run, so a new message queues behind it and the topic looks hung (abort does not free it). The server
   is spawned with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true` and `forwardPromptToAgent` calls
