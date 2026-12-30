@@ -22869,7 +22869,7 @@ export async function startBot(): Promise<void> {
   });
   registerOpenCodeProfileReader((key) => getOpenCodeProfile(resolveDataDir(), openCodeForAllTopics.getAccountId(key)));
   registerInheritedOpenCodeModelReader((key) => openCodeForAllTopics.getInheritedModel(key));
-  registerFormerOpenCodeModelReader((key) => openCodeHandovers.getFormerModel(key));
+  registerFormerOpenCodeModelReader((key) => openCodeHandovers.getFormerModel(key), (key) => openCodeHandovers.checkIsFormerModelUnknown(key));
   setOpenCodeAccountLabelReader((id) => getOpenCodeProfile(resolveDataDir(), id)?.label);
   setOpenCodeStoreLabelsReader(() => state.getOpenCodeDefaultLabels());
   // A Claude Agent account of OpenCode is signed in, and pays, as its Claude account does.

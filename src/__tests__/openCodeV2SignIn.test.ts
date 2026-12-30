@@ -23,7 +23,7 @@ import { connectOpenCodeV2ClaudeAgent, getOpenCodeV2SignInAnswer, listOpenCodeV2
 import { stopOpenCodeV2Conversations } from '../openCodeV2/stopRunning';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { keyToString } from '../sessionKey';
-import { clearEffortPref } from '../utils/openCodePrefs';
+import { clearEffortPref, registerFormerOpenCodeModelReader } from '../utils/openCodePrefs';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { openAiModelIds } from './openCodeE2e/openAiModelIds';
 import { createServerStub } from './openCodeV2ServerStub';
@@ -541,6 +541,66 @@ describe('the sign-in of an OpenCode 2 account', () => {
       release();
       await waitUntil(() => told.length > 0 || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
       assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[heldOutLine], []]);
+    });
+  });
+
+  describe('a conversation in place of one on OpenCode 1 whose model nobody knows, `local` standing for a key that lies around', () => {
+    const stray = { providerID: 'local', id: 'qwen' };
+    let isModelUnknown = true;
+    /** In the store of the default login, and at the server that answers for it here. */
+    const signIn = () => { for (const dataHome of ['', getDataHome()]) fake.signIns.addLogin(dataHome, 'openai'); };
+
+    beforeEach(() => {
+      isModelUnknown = true;
+      registerFormerOpenCodeModelReader(() => null, () => isModelUnknown);
+      fake.setDefaultModel(stray);
+    });
+    afterEach(() => {
+      registerFormerOpenCodeModelReader(() => null);
+      fake.setDefaultModel(undefined);
+      fake.setConfigModel(null);
+    });
+
+    async function startMoved(): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[]; getServerModel: () => string | undefined }> {
+      const { adapter, told } = createWatchedAdapter({ signInFirst: ['openai'] });
+      await adapter.startSession(unpickedKey, folder);
+      const sessionId = adapter.getOpenCodeSessionId(unpickedKey);
+      return { adapter, told, getServerModel: () => fake.sessions.find((session) => session.id === sessionId)?.model?.providerID };
+    }
+
+    test('waits for the login the person had, also after a restart of the bot, and then runs on it', async () => {
+      const { adapter: former, getServerModel } = await startMoved();
+      // Told by the first prompt, the handover is gone before its turn is looked at.
+      isModelUnknown = false;
+      const sessionId = former.getOpenCodeSessionId(unpickedKey);
+      assert.ok(sessionId);
+      await former.stopSessionAndWait(unpickedKey);
+      const { adapter, told } = createWatchedAdapter({ signInFirst: ['openai'] });
+      await adapter.resumeSession(unpickedKey, folder, sessionId);
+      adapter.sendInput(unpickedKey, 'who pays for this');
+      await waitUntil(() => told.length > 0 || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
+      assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[heldOutLine], []]);
+      signIn();
+      adapter.sendInput(unpickedKey, 'after the sign-in');
+      await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), fake.inbox.map((item) => item.text)], ['openai', ['who pays for this', 'after the sign-in']]);
+    });
+
+    test('runs what the person\'s own config names once they are signed in', async () => {
+      signIn();
+      fake.setConfigModel(stray);
+      const { adapter, told, getServerModel } = await startMoved();
+      adapter.sendInput(unpickedKey, 'as in the config');
+      await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), told], ['local', []]);
+    });
+
+    test('a topic that had no conversation there runs what the server chooses, as ever', async () => {
+      isModelUnknown = false;
+      const { adapter, told, getServerModel } = await startMoved();
+      adapter.sendInput(unpickedKey, 'a new topic');
+      await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), told], ['local', []]);
     });
   });
 

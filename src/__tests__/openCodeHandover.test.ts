@@ -189,6 +189,18 @@ describe('openCodeHandovers: the topics when the bot moves to OpenCode 2', () =>
     assert.equal(handovers.checkIsPending(topic, openCodeAdapterName), false);
   });
 
+  it('that nobody knows the model of the conversation outlives a detour through Claude too', async () => {
+    assert.equal(handovers.checkIsFormerModelUnknown(topic), false, 'nothing has changed yet');
+    sessions.set('ses_one', new Promise<never>(() => {}));
+    await change();
+    assert.equal(handovers.checkIsFormerModelUnknown(topic), true);
+    handovers.take(topic, claudeJsonStreamAdapterName)?.markDelivered();
+    assert.equal(handovers.checkIsFormerModelUnknown(topic), true);
+    assert.equal(handovers.checkHasNews(topic, openCodeAdapterName), false, 'Claude was told');
+    handovers.take(topic, openCodeAdapterName)?.markDelivered();
+    assert.equal(handovers.checkIsFormerModelUnknown(topic), false);
+  });
+
   it('a message Claude never read, taken back by `/sleep`: the next one tells all of it', async () => {
     await change();
     const taken = handovers.take(topic, claudeJsonStreamAdapterName);

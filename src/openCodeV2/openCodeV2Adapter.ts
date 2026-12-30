@@ -63,7 +63,7 @@ import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
 import type { LostWork } from '../utils/lostWork';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
-import { clearEffortPref, loadFormerModel, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
+import { checkIsFormerModelUnknown, clearEffortPref, loadFormerModel, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
 import { pickDefaultOpenCodeModel } from '../utils/pickDefaultOpenCodeModel';
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { getSubagentPartAction } from '../utils/subagentRender';
@@ -954,6 +954,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         // No title: the server names the conversation after its first prompt.
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
+        // The bot forgets it with the first prompt, which may wait for a sign-in and over a restart.
+        this.promptStore.saveSessionOfUnknownModel(key, checkIsFormerModelUnknown(key) ? id : null);
         await this.dropSavedInputs(key, null);
         this.ownCompactionCounts.delete(conversation);
         const session = this.createSession(key, id, workDir, model, { isModelOpen, toldModel: expectedModel, isAutoNamePending: true });
@@ -1755,21 +1757,57 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private async takeServerChoice(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<void> {
     if (!isFolderLoaded) await this.waitForLoadedFolder(client, session);
     const models = await this.listEnabledChatModels(session.workDir);
-    const chosen = await findOpenCodeV2ServerChoice(client, session.sessionId, session.workDir, models);
+    const serverChoice = await findOpenCodeV2ServerChoice(client, session.sessionId, session.workDir, models);
+    const chosen = this.checkIsOfUnknownModel(session) ? await this.findModelOfOwnLogin(client, session, models, serverChoice) : serverChoice;
     // Picked, or stopped, meanwhile.
     if (!chosen || !session.isActive || session.model !== null) return;
     session.model = buildOpenCodeV2ModelRef(chosen, loadSavedEffort(session.key));
+    this.promptStore.saveSessionOfUnknownModel(session.key, null);
     await this.prepareModel(client, session, true);
+  }
+
+  /** Did the conversation take the place of one on OpenCode 1 whose model nobody knows, and has it none of its own yet? */
+  private checkIsOfUnknownModel({ key, sessionId }: OpenCodeV2Session): boolean {
+    return this.promptStore.loadSessionOfUnknownModel(key) === sessionId;
+  }
+
+  /**
+   * Such a conversation may have run on any login the person had, so it waits until each is there again: with one missing the server
+   * would choose among the others and the keys that lie around. `null`: none is missing.
+   */
+  private async findMissingFormerLogin(session: OpenCodeV2Session): Promise<string | null> {
+    if (!this.checkIsOfUnknownModel(session)) return null;
+    for (const providerId of this.withheldProviders) {
+      const isMissing = await this.checkIsSignedOut(providerId, session.workDir);
+      if (isMissing) return providerId;
+    }
+    return null;
+  }
+
+  /** What it runs then: `serverChoice` if it is of one of these logins or the person's config names it, else the general model of one of them. */
+  private async findModelOfOwnLogin(client: OpenCodeV2Client, session: OpenCodeV2Session, models: readonly OpenCodeV2ModelInfo[], serverChoice: OpenCodeV2ModelInfo | null): Promise<OpenCodeV2ModelInfo | null> {
+    if (!serverChoice || this.withheldProviders.includes(serverChoice.providerID)) return serverChoice;
+    const configIds = await client.listConfigModelIds(serverChoice.providerID, session.workDir);
+    if (configIds.includes(serverChoice.id)) return serverChoice;
+    for (const providerId of this.withheldProviders) {
+      const { model } = await this.findAccountModel(providerId, session.workDir, models);
+      if (model) return model;
+    }
+    return serverChoice;
   }
 
   /**
    * The last look ahead of a turn that must not start on a model the server chooses. On a named account: `null` once the conversation
    * has a model of the account's; else, with the folder loaded, its provider offers none, and that is for a sign-in to mend. On the
-   * default login always `null`: the server's choice is made the conversation's here, for {@link clearModelOfTurn} to ask about. Throws
-   * while it cannot be told.
+   * default login `null` too, except for {@link findMissingFormerLogin}: the server's choice is made the conversation's here, for
+   * {@link clearModelOfTurn} to ask about. Throws while it cannot be told.
    */
   private async findProviderWithNoModel(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<string | null> {
-    if (this.checkIsServerChoiceAsked(session)) await this.takeServerChoice(client, session, isFolderLoaded);
+    if (this.checkIsServerChoiceAsked(session)) {
+      const missingLogin = await this.findMissingFormerLogin(session);
+      if (missingLogin !== null) return missingLogin;
+      await this.takeServerChoice(client, session, isFolderLoaded);
+    }
     const checkIsReady = () => !session.isActive || this.checkIsModelOfAccount(session.key, session.model);
     if (!this.profile || checkIsReady()) return null;
     if (!isFolderLoaded) {
