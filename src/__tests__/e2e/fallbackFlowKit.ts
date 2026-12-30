@@ -24,7 +24,7 @@ import type { LimitNoteRecord } from '../../limitNotes/plan';
 import type { OpenCodeHandoverRecord, OpenCodeSwitchRecord } from '../../utils/openCodeCarryOver';
 import type { LostInputRecord } from '../../utils/lostInputs';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
-import type { PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, ToolRequestRecord } from '../../types';
+import type { PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, WithdrawnQuestionRecord, ToolRequestRecord } from '../../types';
 import type { TopicChoices, TopicDefaults } from '../../topicChoices';
 
 /** The line the bot prints once its long polling is up. */
@@ -93,6 +93,8 @@ export interface PersistedState {
   reAskedQuestions?: Record<string, ReAskedQuestionRecord>;
   /** The questions each topic's agent was told to go on without (oldest first), keyed by the topic. */
   setAsideQuestions?: Record<string, OpenQuestionRecord[]>;
+  /** The questions of each topic nobody answered in time (oldest first), keyed by the topic. */
+  withdrawnQuestions?: Record<string, WithdrawnQuestionRecord[]>;
   /** How many questions each topic ever set aside: the counter the record ids come from, keyed by the topic. */
   setAsideQuestionSequences?: Record<string, number>;
   /** The question wait each topic chose for itself with `/question_wait` (a topic that follows General has none), keyed by the topic. */

@@ -77,8 +77,8 @@ describe('L8: which callers of the forward mark their prompt a carrier of the ac
     assert.match(getFunctionBody('deliverLateAnswerPrompt'), /deliverPromptByState\(key, text, null, /, 'the answer opens no request');
   });
 
-  it('the bookkeeping prompts — a wake-up, the answer tail, the todo reminder, the lost-work note, a wedge replay, a held prompt — never carry the flag', () => {
-    for (const name of ['forwardRequestWakeUp', 'remindAnswerTail', 'postTodoReminder', 'createLostWorkPostDeps', 'handleWedgeRecovery']) {
+  it('the bookkeeping prompts — a wake-up, the answer tail, the todo reminder, the lost-work note, the note about withdrawn questions, a wedge replay, a held prompt — never carry the flag', () => {
+    for (const name of ['forwardRequestWakeUp', 'remindAnswerTail', 'postTodoReminder', 'createLostWorkPostDeps', 'createWithdrawnNotePostDeps', 'handleWedgeRecovery']) {
       const body = botSource.includes(`function ${name}(`) ? getFunctionBody(name) : '';
       assert.ok(body.length > 0 || name === 'handleWedgeRecovery', `${name} is in bot.ts`);
       assert.equal(body.includes('isAccountsNoteCarrier'), false, `${name} must not mark its prompt a carrier`);

@@ -500,6 +500,7 @@ export const hiDict: Record<string, string> = {
   'agent.question_asked_again_note': '↓ नीचे दोबारा पूछा गया',
   'agent.question_answered_in_words_note': '✅ उत्तर आपके संदेश से लिया गया',
   'agent.question_not_needed_note': '✖️ एजेंट को अब उत्तर की ज़रूरत नहीं है',
+  'agent.question_withdrawn_note': '⌛ {time} तक कोई उत्तर नहीं — प्रश्न वापस ले लिया गया। आप अब भी उत्तर दे सकते हैं: इस संदेश का जवाब दें',
   'agent.question_set_aside_not_taken_note': '⚠️ सर्वर ने पुष्टि नहीं की कि एजेंट को आपके उत्तर के बिना आगे बढ़ने को कहा गया। अगर वह अटक जाए, तो उसे कोई भी संदेश भेजें। आप अब भी उत्तर दे सकते हैं',
   'agent.set_aside_question_gone_notice': 'वह प्रश्न पहले ही उत्तर पा चुका है या बंद है — इससे कुछ नहीं बदला।',
   'agent.set_aside_reply_failed_notice': '⚠️ एजेंट को उसके प्रश्न के बिना आगे बढ़ने को नहीं कहा जा सका — सर्वर ने संदेश नहीं लिया, और एजेंट अब भी उसका इंतज़ार कर रहा हो सकता है। उसे आगे बढ़ाने के लिए कोई भी संदेश भेजें।',

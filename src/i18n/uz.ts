@@ -500,6 +500,7 @@ export const uzDict: Record<string, string> = {
   'agent.question_asked_again_note': '↓ Pastda qayta berildi',
   'agent.question_answered_in_words_note': '✅ Javob xabaringizdan olindi',
   'agent.question_not_needed_note': '✖️ Agentga endi javob kerak emas',
+  'agent.question_withdrawn_note': '⌛ {time} javobsiz — savol olib tashlandi. Hali ham javob berishingiz mumkin: shu xabarga javob bering',
   'agent.question_set_aside_not_taken_note': '⚠️ Server agentga javobingizsiz davom etish aytilganini tasdiqlamadi. Agar u qotib qolsa, unga istalgan xabar yuboring. Hali ham javob berishingiz mumkin',
   'agent.set_aside_question_gone_notice': 'Bu savolga allaqachon javob berilgan yoki u yopilgan — bu hech narsani o‘zgartirmadi.',
   'agent.set_aside_reply_failed_notice': '⚠️ Agentga savolsiz davom etishni aytib bo‘lmadi — server xabarni qabul qilmadi va agent hali ham kutayotgan bo‘lishi mumkin. Davom etishi uchun unga istalgan xabar yuboring.',

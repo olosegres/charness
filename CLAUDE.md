@@ -60,7 +60,8 @@ per-backend controls are optional methods the bot checks before calling.
   Design any "the user must notice this" signal the same way.
 - **An agent never waits on its question.** Asking makes an OPEN question at once (`state.json` `setAsideQuestions`, `commands/openQuestions.ts`): one message with
   buttons and a pin, and the agent's call returns «go on». The answer comes later as a message of its own (`deliverLateAnswerPrompt`), or in the operator's ordinary words: then the agent ends the question with `close_question`. Nothing may treat an open question as a
-  blocked or busy agent. Only a tool server's request (OpenCode 2) and the tmux Claude's own question block.
+  blocked or busy agent. Only a tool server's request (OpenCode 2) and the tmux Claude's own question block. One nobody answers is WITHDRAWN after `/question_wait`'s
+  hours (24; `commands/questionWithdrawal.ts`), the agent told once per absence; a late answer still counts. A path that a person's word or tap takes calls `notePersonClock`, which ends the absence.
 - **One topic ↔ one project folder ↔ one agent session; the bind is mandatory.** The folder is a subfolder
   of `WORK_ROOT` (unset → the launch `$PWD`) or that root itself (stored `.`); an unbound topic refuses every
   agent-facing action. General needs no `/bind`: without a stored folder it has the root (`getTopicFolder`), stored at

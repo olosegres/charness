@@ -500,6 +500,7 @@ export const esDict: Record<string, string> = {
   'agent.question_asked_again_note': '↓ Preguntada de nuevo abajo',
   'agent.question_answered_in_words_note': '✅ Respondida en tu mensaje',
   'agent.question_not_needed_note': '✖️ El agente ya no necesita una respuesta',
+  'agent.question_withdrawn_note': '⌛ {time} sin respuesta: la pregunta se ha retirado. Aún puedes contestar: responde a este mensaje',
   'agent.question_set_aside_not_taken_note': '⚠️ El servidor no confirmó que se le dijera al agente que siguiera sin tu respuesta. Si se queda colgado, envíale cualquier mensaje. Aún puedes responder',
   'agent.set_aside_question_gone_notice': 'Esa pregunta ya está respondida o cerrada: esto no cambió nada.',
   'agent.set_aside_reply_failed_notice': '⚠️ No se pudo decirle al agente que siga sin su pregunta: el servidor no aceptó el mensaje y puede que el agente siga esperándola. Envíale cualquier mensaje para que continúe.',

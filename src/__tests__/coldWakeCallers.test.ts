@@ -77,7 +77,7 @@ test('the gated callers really pass the gate before their ensure', () => {
   assert.match(botSource, /coldWakeGate: \{\s*checkIsNeeded: \(key\) => checkNeedsColdWakeSlot\(key\),\s*awaitSlot: async \(key\) => \{ await awaitColdWakeSlot\(key\); \},/);
   // The bot's posts wait; the tracker requester's post (a person's) never does.
   assert.match(botSource, /createScheduleDeliveryDeps = \(keptPrompt\) => \(\{\s*\.\.\.createSessionPostDeps\('bot', keptPrompt\),/);
-  assert.match(getFunctionBody('createLostWorkPostDeps'), /\.\.\.createSessionPostDeps\('bot'\),/);
+  for (const name of ['createLostWorkPostDeps', 'createWithdrawnNotePostDeps']) assert.match(getFunctionBody(name), /\.\.\.createSessionPostDeps\('bot'\),/, name);
   assert.match(getFunctionBody('createJiraSessionDeps'), /const sessionPostDeps = createSessionPostDeps\('person'\);/);
 });
 

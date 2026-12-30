@@ -41,7 +41,7 @@ import { nodeUpkeepIntervalMs } from '../runnerUtility/nodeUpkeepTiming';
 import { runnerVersionPollMs } from '../runnerUtility/versionPollTiming';
 import { pairingLifetimeMs } from '../runners/pairingTiming';
 import { runnerWaitPollMinMs, runnerWaitPollMs } from '../remoteRun/runnerWaitTiming';
-import { tellRetryDelayMs, toolRequestLimitMs } from '../utils/questionTiming';
+import { questionHourMs, questionSweepMs, tellRetryDelayMs, toolRequestLimitMs } from '../utils/questionTiming';
 import { busyPollIntervalMs, waitIdleTimeoutMs } from '../postToSession';
 import { indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs } from '../utils/topicIndicatorPlan';
 import { maxUserIdleCompactionMinutes, openCodeCompactHoldMs, userIdleSettleMs } from '../utils/compactOnIdle';
@@ -89,6 +89,8 @@ const productionWindowsMs: Array<[keyof TestTimings, number]> = [
   ['bindPickerClaimLimit', bindPickerClaimLimit],
   ['toolRequestLimitMs', toolRequestLimitMs],
   ['questionTellRetryMs', tellRetryDelayMs],
+  ['questionHourMs', questionHourMs],
+  ['questionSweepMs', questionSweepMs],
   ['postBusyPollMs', busyPollIntervalMs],
   ['postWaitForIdleMs', waitIdleTimeoutMs],
   ['tscWatchCheckIntervalMs', tscWatchCheckIntervalMs],

@@ -500,6 +500,7 @@ export const frDict: Record<string, string> = {
   'agent.question_asked_again_note': '↓ Reposée plus bas',
   'agent.question_answered_in_words_note': '✅ Réponse donnée dans votre message',
   'agent.question_not_needed_note': '✖️ L’agent n’a plus besoin de réponse',
+  'agent.question_withdrawn_note': '⌛ {time} sans réponse — la question est retirée. Vous pouvez encore répondre : répondez à ce message',
   'agent.question_set_aside_not_taken_note': '⚠️ Le serveur n’a pas confirmé que l’agent a été invité à poursuivre sans votre réponse. S’il est bloqué, envoyez-lui n’importe quel message. Vous pouvez encore répondre',
   'agent.set_aside_question_gone_notice': 'Cette question est déjà répondue ou fermée — cela n’a rien changé.',
   'agent.set_aside_reply_failed_notice': '⚠️ L’agent n’a pas pu être invité à poursuivre sans sa question : le serveur n’a pas accepté le message, et l’agent l’attend peut-être encore. Envoyez-lui n’importe quel message pour le relancer.',

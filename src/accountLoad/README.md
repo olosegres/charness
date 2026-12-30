@@ -17,7 +17,7 @@ ONE gate, awaited by every cold wake the bot itself starts of a SLEEPING Claude 
 | Bot wake | Where it waits |
 |---|---|
 | a usage-limit wait's resume (the retry kick) | `apiRetryKick.ts` `runApiRetryKick`, before its claim — the wait stays ARMED meanwhile |
-| a scheduled run, the lost-work note | `postToSession.ts`, before each ensure (`createSessionPostDeps('bot')`) |
+| a scheduled run, the lost-work note, the note about withdrawn questions | `postToSession.ts`, before each ensure (`createSessionPostDeps('bot')`) |
 | a wake-up of an open request (re-prod, restart wake), an answer-tail reminder | `requests/wakeUpEngine.ts` `coldWakeGate`, outside the sweep |
 | an account wait's release | `bot.ts` `releaseAccountWait` |
 

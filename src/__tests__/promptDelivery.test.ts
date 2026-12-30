@@ -420,7 +420,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     assert.match(getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts('), /return origin === 'person' \? ensureAgentSessionForWordsNow\(key\) : ensureAgentSessionNow\(key, \{\}\);/, 'a bot prompt\'s wake is the plain ensure');
     // A session post whose prompt found no session and nothing to wake is a failed post (its caller retries it), never one that reads as written.
     // Both go through `deliverPromptToSession`, whose rule (`noSession` fails the post) is unit-tested in its own block below.
-    for (const name of ['createSessionPostDeps', 'createLostWorkPostDeps']) {
+    for (const name of ['createSessionPostDeps', 'createLostWorkPostDeps', 'createWithdrawnNotePostDeps']) {
       assert.match(getBody(`function ${name}(`, name === 'createSessionPostDeps' ? 'async function forwardScheduledRun(' : 'function handleAgentError('), /deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/, name);
     }
     assert.match(botSource, /if \(options\.isPersonInput === true && options\.keptPrompt === undefined && !isAlreadyTold\) await replyToThread\(key, t\('agent\.no_session'\)\);/, 'only a person\'s own prompt is told about in the topic');

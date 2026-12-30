@@ -80,6 +80,10 @@ export interface QuestionAskedTextInput {
   isSubagent?: boolean;
   /** The questions this one closed, as one too many: the agent must not count on an answer to them. */
   closedRecords?: readonly OpenQuestionRecord[];
+  /** Whether a question nobody answers is withdrawn after a time. */
+  isWithdrawnInTime?: boolean;
+  /** What {@link formatEarlierAnswers} says of the withdrawn call this one asks the rest of again, before its agent was told of the withdrawal. */
+  earlierAnswers?: string | null;
 }
 
 /**
@@ -101,7 +105,9 @@ export function buildQuestionAskedText(input: QuestionAskedTextInput): string {
     input.isSubagent === true
       ? 'You are a sub-agent: the answer goes to the main agent. Finish without it and name this open question in your report.'
       : `An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it and call ${closeQuestionToolName}${input.messageId === null ? '' : ' with this id'}. Call it too when the question no longer matters.`,
+    ...(input.isWithdrawnInTime === true && input.isSubagent !== true ? ['If nobody answers in time, the question is withdrawn and you are told.'] : []),
     ...(givenAnswers === null ? [] : [givenAnswers]),
+    ...(input.earlierAnswers == null ? [] : [`${input.earlierAnswers}.`]),
     ...closed,
   ].join('\n');
 }
@@ -141,6 +147,8 @@ export interface AnswerPromptInput {
   askedAtMs: number;
   /** The moment of the answer: a clock of an earlier day reads with its date. */
   nowMs: number;
+  /** The question was withdrawn before the answer came. */
+  withdrawnAtMs?: number;
   isSubagent?: boolean;
 }
 
@@ -150,7 +158,8 @@ export interface AnswerPromptInput {
  * the way one of the bot's own headers does (`neutraliseHeaderLookalikes`) — an answer may be typed by a topic member.
  */
 export function buildAnswerPrompt(input: AnswerPromptInput): string {
-  const asked = formatLocalClockWithDateIfNotToday(input.askedAtMs, input.nowMs);
+  const withdrawn = input.withdrawnAtMs === undefined ? '' : `, withdrawn ${formatLocalClockWithDateIfNotToday(input.withdrawnAtMs, input.nowMs)}`;
+  const asked = `${formatLocalClockWithDateIfNotToday(input.askedAtMs, input.nowMs)}${withdrawn}`;
   const pairs = input.entries.map((entry) =>
     [
       `Question: ${neutraliseHeaderLookalikes(getQuestionText(entry.question))}`,
@@ -244,8 +253,8 @@ function getQuestionMatchKey(question: OpenCodeQuestion): string {
 }
 
 /** @description What {@link getOpenQuestionAskedAgain} found. */
-export interface OpenQuestionAskedAgain {
-  record: OpenQuestionRecord;
+export interface OpenQuestionAskedAgain<TRecord extends OpenQuestionRecord = OpenQuestionRecord> {
+  record: TRecord;
   /** One slot per question of the call the agent asks now: what the owner answered before, `null` for a question still open. */
   answers: (string[] | null)[];
 }
@@ -256,7 +265,7 @@ export interface OpenQuestionAskedAgain {
  * already gave ride along — or as the questions the record still has open (the rest of a call the owner answered in part, asked
  * again alone). The newest such record; `null` for a question that is new.
  */
-export function getOpenQuestionAskedAgain(records: OpenQuestionRecord[], questions: OpenCodeQuestion[]): OpenQuestionAskedAgain | null {
+export function getOpenQuestionAskedAgain<TRecord extends OpenQuestionRecord>(records: readonly TRecord[], questions: OpenCodeQuestion[]): OpenQuestionAskedAgain<TRecord> | null {
   if (questions.length === 0) return null;
   const askedKeys = questions.map(getQuestionMatchKey);
   const checkIsAsked = (candidates: OpenCodeQuestion[]): boolean =>
@@ -402,7 +411,7 @@ export function buildOpenQuestionsNote(records: readonly OpenQuestionRecord[], n
  * @description The open question the agent closes: the one that stands in message `messageId`; without an id the only one there is. `null`:
  * none, or it cannot be told which.
  */
-export function getCloseQuestionTarget(records: readonly OpenQuestionRecord[], messageId: number | undefined): OpenQuestionRecord | null {
+export function getCloseQuestionTarget<TRecord extends OpenQuestionRecord>(records: readonly TRecord[], messageId: number | undefined): TRecord | null {
   if (messageId === undefined) return records.length === 1 ? records[0] : null;
   return records.find((record) => checkIsOpenQuestionMessage(record, messageId)) ?? null;
 }

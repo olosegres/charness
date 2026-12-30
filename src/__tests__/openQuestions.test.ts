@@ -107,6 +107,8 @@ interface HarnessOptions {
   isPinStuck?: boolean;
   prepareQuestionPost?: () => Promise<void>;
   requestWorkedOn?: string;
+  /** The setting says «never». */
+  isNeverWithdrawn?: boolean;
   /** The messages that are not in the topic any more. */
   goneMessageIds?: number[];
 }
@@ -169,6 +171,10 @@ function createHarness(options: HarnessOptions = {}): Harness {
         savedRecords.set(keyToString(savedKey), [...records]);
         events.push(`save:${records.map((record) => `${record.id}@${record.messageId ?? 'none'}`).join(',')}`);
       },
+      // Nothing is withdrawn here: `questionWithdrawal.test.ts` runs both modules over the real store.
+      getWithdrawnQuestions: () => ({}),
+      updateQuestions: async () => {},
+      getQuestionAbsence: () => undefined,
       flush: async () => { events.push('flush'); },
       pushMessageId: async (_key, messageId) => { pushedMessageIds.push(messageId); },
       recordAgentMessageIds: async (_key, messageIds) => { agentMessageIds.push(...messageIds); },
@@ -222,6 +228,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     noteOpenQuestionsChanged: () => {},
     getRequestWorkedOn: () => options.requestWorkedOn,
     noteAskedUnderRequest: async (_key, requestId) => { events.push('noteRequest'); requestNotes.push(requestId); },
+    checkIsWithdrawnInTime: () => options.isNeverWithdrawn !== true,
     retryDelayMs: options.retryDelayMs,
   };
   const settle = async (): Promise<void> => { await queue.run(async () => {}); await sleep(0); };

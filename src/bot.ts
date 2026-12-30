@@ -77,6 +77,7 @@ import {
   type QuestionEnd,
 } from './openCodeQuestionFlow';
 import { createOpenQuestions, type OpenQuestionReplyCandidate, type QuestionPostOutcome } from './connectors/telegram/commands/openQuestions';
+import { createQuestionWithdrawal, type WithdrawnNotePost } from './connectors/telegram/commands/questionWithdrawal';
 import { createToolRequests, type ToolRequestTextOutcome } from './connectors/telegram/commands/toolRequests';
 import { createWebSearchConsent } from './connectors/telegram/commands/webSearchConsent';
 import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs, resolveTopicStatusPrefs, type TopicStatusInputs } from './utils/topicIndicatorPlan';
@@ -614,7 +615,9 @@ import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClau
 import { createAutoContinueLimits, appendAutoContinueLimitsHint } from './connectors/telegram/commands/autoContinueLimits';
 import { createBotSkills } from './connectors/telegram/commands/botSkills';
 import { createWorkerRoles } from './connectors/telegram/commands/workerRoles';
-import { resolveQuestionWithdrawHours } from './utils/questionWithdrawHours';
+import { questionHourMs, questionSweepMs } from './utils/questionTiming';
+import { neverWithdrawHours, resolveQuestionWithdrawHours } from './utils/questionWithdrawHours';
+import { formatHours } from './utils/timeLengthText';
 import { createQuestionWait } from './connectors/telegram/commands/questionWait';
 import { createTopicStatus } from './connectors/telegram/commands/topicStatus';
 import { createTopicAccess } from './connectors/telegram/commands/topicAccess';
@@ -2540,7 +2543,11 @@ async function editQuestionMessageWithNote(key: SessionKey, messageId: number, q
  * language whatever called it — a boot or a session teardown runs in no request, so no locale is set by one.
  */
 async function closeQuestionMessage(key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd): Promise<boolean> {
-  const note = withThreadLocale(key, () => (typeof ending === 'string' ? t(questionClosingNoteKeys[ending]) : t('agent.question_answered_note', { answer: ending.answer })));
+  const note = withThreadLocale(key, () => {
+    if (typeof ending === 'string') return t(questionClosingNoteKeys[ending]);
+    if ('answer' in ending) return t('agent.question_answered_note', { answer: ending.answer });
+    return t('agent.question_withdrawn_note', { time: formatHours(ending.withdrawnAfterHours, getActiveLang()) });
+  });
   return editQuestionMessageWithNote(key, messageId, question, note);
 }
 
@@ -8581,7 +8588,7 @@ const readCompactionSettings = createCompactionSettingsReader(() => getInstanceS
 const {
   checkIsThreadCompacting,
   noteThreadActivity,
-  notePersonClock,
+  notePersonClock: notePersonIdleClock,
   noteThreadTurnContext,
   markThreadTurnProducedOutput,
   postOwnCompactionInstructionGaps,
@@ -8636,6 +8643,12 @@ function readQuestionWithdrawHours(key: SessionKey): number {
   return resolveQuestionWithdrawHours(state.getQuestionWithdrawOverride(key), readInstanceQuestionWithdrawHours() ?? undefined);
 }
 
+/** A person wrote or tapped in the topic: the idle time counts from now, and questions kept through an absence get their whole time again. */
+function notePersonClock(key: SessionKey): void {
+  notePersonIdleClock(key);
+  questionWithdrawal.notePersonIsBack(key);
+}
+
 const {
   handleQuestionAsked,
   checkIsQuestionInWork,
@@ -8650,6 +8663,7 @@ const {
   showConvertedQuestions,
   postUnpostedQuestions,
   closeOpenQuestions,
+  ...questionWithdrawalSteps
 } = createOpenQuestions({
   ...botCore,
   getThreadAdapter,
@@ -8671,7 +8685,22 @@ const {
   noteOpenQuestionsChanged: (key) => topicIndicator.requestRefresh(key),
   getRequestWorkedOn,
   noteAskedUnderRequest,
+  checkIsWithdrawnInTime: (key) => readQuestionWithdrawHours(key) !== neverWithdrawHours,
   retryDelayMs: ENV.testTimings.questionTellRetryMs,
+});
+
+const questionWithdrawal = createQuestionWithdrawal({
+  ...questionWithdrawalSteps,
+  getState: () => state,
+  getServedConversationKey,
+  readQuestionWithdrawHours,
+  checkIsReady: () => firstUpdateBatch.checkIsBacklogHandled(updateDispatcher.size()),
+  checkIsNoteHeld: checkIsWithdrawnNoteHeld,
+  checkIsSessionLive: (key) => getThreadAdapter(key).checkIsActive(key),
+  readReplyLanguage: (key) => withThreadLocale(key, () => getLocaleEndonym(getActiveLang())),
+  postNote: (notePost) => postToSession(createWithdrawnNotePostDeps(notePost), keyToString(notePost.key), '', undefined, { checkIsStillDue: notePost.checkIsStillDue }),
+  sweepMs: ENV.testTimings.questionSweepMs ?? questionSweepMs,
+  hourMs: ENV.testTimings.questionHourMs ?? questionHourMs,
 });
 
 /** What a tool server's request and the web search question (OpenCode 2) take from this file. */
@@ -10859,7 +10888,7 @@ const questionWait = createQuestionWait({
     await exitPendingInputModes(key, '');
   },
   checkIsOtherInputAwaited,
-  // The withdrawal of open questions takes a new value from here.
+  // Nothing to do: the sweep reads the setting afresh, so a new value holds for the open questions from its next look.
   applyWithdrawHoursChange: () => {},
 });
 const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = questionWait;
@@ -15379,6 +15408,7 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   cancelEndingConversationRequests(key, takeBackRequestMessagesForSleep(key));
   if (keptWakeNote !== null && getWakeNoteStillKept(key) === null) await restoreWakeNote(key, keptWakeNote);
   const firstSweep = await sweepSchedulesForSleep(key);
+  questionWithdrawal.noteTopicSleeps(key);
   // Noted at once, before anything else can fail: the removed jobs' prompts survive a later step that throws. Nothing takes the note
   // before the sleep is over: every prompt that comes meanwhile is held (`putTopicToSleep`).
   await addSweepsToSleepNote(key, [firstSweep]);
@@ -19605,6 +19635,25 @@ function createLostWorkPostDeps(notePost: LostWorkNotePost): PostToSessionDeps {
   };
 }
 
+/** Whether a note about withdrawn questions has to wait: a usage limit or a task pause is waited out, `/sleep` holds the topic, or OpenCode is not ready. */
+function checkIsWithdrawnNoteHeld(key: SessionKey): boolean {
+  if (state.getSleepNote(key) !== undefined || openCodeHold.checkIsLineNeeded(key)) return true;
+  return getArmedApiRetry(key)?.kind === 'usageLimit' || taskPause?.checkIsHolding(key) === true;
+}
+
+/**
+ * The session post of a note about withdrawn questions: like the lost-work note, a bot note and no request. What holds it keeps no copy
+ * of its text: an answer that comes meanwhile would leave a wrong one. The questions stay untold and the sweep posts the note after it.
+ */
+function createWithdrawnNotePostDeps(notePost: WithdrawnNotePost): PostToSessionDeps {
+  return {
+    ...createSessionPostDeps('bot'),
+    forwardPrompt: (conversationKey) => notePost.writeNote((note) =>
+      deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), note, onBufferedSettled, {}, null, { kind: 'note' })))),
+    holdForLimitResume: (conversationKey) => checkIsWithdrawnNoteHeld(keyFromString(conversationKey)),
+  };
+}
+
 /**
  * The lost-work notes on their way to the agent inside another prompt, by serialized key (a count): from the moment a forward reads the
  * record until it is cleared — or the write failed. A lost-work post writes nothing meanwhile ({@link resumeConversationForLostWork}).
@@ -20407,7 +20456,7 @@ async function reattachExistingSessions(
  * activity is known. A platform this instance does not serve is left alone.
  */
 function restoreOpenQuestions(): void {
-  for (const keyString of Object.keys(state.getOpenQuestions())) {
+  for (const keyString of new Set([...Object.keys(state.getOpenQuestions()), ...Object.keys(state.getWithdrawnQuestions())])) {
     const key = getServedConversationKey(keyString);
     if (key === null) continue;
     if (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key)) {
@@ -22698,6 +22747,8 @@ export async function startBot(): Promise<void> {
       accountLoad.start();
       // A lost-work resume a restart cut short goes on, through the queue (it joins with the boot's waits).
       resumeLostWorkCutByRestart();
+      // After the queue is open: the note about a withdrawn question may wake its conversation.
+      questionWithdrawal.start();
       // What was kept while OpenCode was not ready goes to its agents, whether or not the bot switched since.
       void openCodeHold.openAll();
     },
@@ -22940,6 +22991,7 @@ export async function startBot(): Promise<void> {
         requestWakeUpEngine?.stop();
         todoReminderEngine?.stop();
         limitNotesEngine?.stop();
+        questionWithdrawal.stop();
         topicIndicator.stop();
         jiraConnector?.stop();
         updateEngine?.stop();

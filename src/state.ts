@@ -10,6 +10,8 @@ import {
   type PendingQuestionState,
   type ReAskedQuestionRecord,
   type OpenQuestionRecord,
+  type QuestionStoreChanges,
+  type WithdrawnQuestionRecord,
   type ToolRequestRecord,
   type WebSearchConsentRecord,
   type ResolvedThreadDisplayPrefs,
@@ -893,6 +895,12 @@ export interface StateV1 {
    * keyboard that stayed live can never answer a newer question (`createOpenQuestionId`).
    */
   setAsideQuestionSequences?: Record<string, number>;
+  /** The questions of each conversation nobody answered in time, oldest first (at most `maxWithdrawnQuestions`): a late answer still finds its question. */
+  withdrawnQuestions?: Record<string, WithdrawnQuestionRecord[]>;
+  /** Since when, epoch ms, nobody was there in a conversation: its questions are not withdrawn until a person writes or taps. */
+  questionAbsences?: Record<string, number>;
+  /** The first start of a version that withdraws questions, epoch ms: no question's time counts from before it. */
+  questionWithdrawSince?: number;
   /** The open requests of tool servers (OpenCode 2) per conversation, oldest first: their messages go on after a restart. */
   toolRequests?: Record<string, ToolRequestRecord[]>;
   /** The web search question the server waits a choice for, one for the server. */
@@ -1121,7 +1129,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionAbsences' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1705,6 +1713,7 @@ export class StateStore {
       this.dropOptionalMapEntry('answerPins', k);
       this.dropOptionalMapEntry('limitNotes', k);
       this.dropOptionalMapEntry('mediaGroups', k);
+      this.dropOptionalMapEntry('questionAbsences', k);
       this.scheduleSave();
     });
   }
@@ -4396,18 +4405,48 @@ export class StateStore {
    * the map once empty, so an idle bot leaves a clean `state.json`.
    */
   async setOpenQuestions(key: SessionKey, records: readonly OpenQuestionRecord[]): Promise<void> {
+    await this.updateQuestions(key, { open: records });
+  }
+
+  /** @description Every conversation's withdrawn questions, oldest first, keyed by {@link SessionKey} string (a copy of the map). */
+  getWithdrawnQuestions(): Record<string, WithdrawnQuestionRecord[]> {
+    return { ...(this.state.withdrawnQuestions ?? {}) };
+  }
+
+  /** @description Since when nobody was there in `key`'s conversation ({@link StateV1.questionAbsences}), `undefined`: no absence. */
+  getQuestionAbsence(key: SessionKey): number | undefined {
+    return this.state.questionAbsences?.[keyToString(key)];
+  }
+
+  /** @description The moment no question's time counts from before, written once: at the first start with the withdrawal it is `nowMs`. */
+  startQuestionWithdrawal(nowMs: number): number {
+    if (this.state.questionWithdrawSince === undefined) {
+      this.state.questionWithdrawSince = nowMs;
+      this.scheduleSave();
+    }
+    return this.state.questionWithdrawSince;
+  }
+
+  /**
+   * @description Change what is kept of `key`'s questions in ONE step: a question that is withdrawn leaves one list and enters the other in
+   * the same save, so a stop in between neither loses nor doubles it. An empty list drops the entry.
+   */
+  async updateQuestions(key: SessionKey, changes: QuestionStoreChanges): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
-      if (records.length === 0) {
-        if (!this.state.setAsideQuestions?.[k]) return;
-        delete this.state.setAsideQuestions[k];
-        if (Object.keys(this.state.setAsideQuestions).length === 0) delete this.state.setAsideQuestions;
-      } else {
-        (this.state.setAsideQuestions ??= {})[k] = [...records];
+      if (changes.open !== undefined) {
+        if (changes.open.length === 0) this.dropOptionalMapEntry('setAsideQuestions', k);
+        else (this.state.setAsideQuestions ??= {})[k] = [...changes.open];
       }
+      if (changes.withdrawn !== undefined) {
+        if (changes.withdrawn.length === 0) this.dropOptionalMapEntry('withdrawnQuestions', k);
+        else (this.state.withdrawnQuestions ??= {})[k] = [...changes.withdrawn];
+      }
+      if (changes.absentSince === null) this.dropOptionalMapEntry('questionAbsences', k);
+      else if (changes.absentSince !== undefined) (this.state.questionAbsences ??= {})[k] = changes.absentSince;
       this.scheduleSave();
     });
-    this.statusSourceChangeListener?.(key);
+    if (changes.open !== undefined) this.statusSourceChangeListener?.(key);
   }
 
   /**

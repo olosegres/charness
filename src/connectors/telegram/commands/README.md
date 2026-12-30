@@ -294,9 +294,10 @@ goes on at once with whatever does not depend on the answer. Seconds or hours la
 voice: «✅ Answer: …» comes under it, the pin goes, and the agent gets the answer as a new message; a sleeping conversation is woken by it. Right below
 the question a bare «1», or an option's own words, is enough. Any other message goes to the agent with a note that names the open questions; when it was
 the answer, the agent closes the question itself («✅ Answered in your message»). An open
-question looks the same from its first second to its end, and it survives a restart of the bot, a compaction and the idle stop.
+question looks the same from its first second to its end, and it survives a restart of the bot, a compaction and the idle stop. One nobody answers is
+withdrawn after 24 hours, or what `/question_wait` says (§ `questionWithdrawal.ts`).
 
-There is ONE state: a question is an `OpenQuestionRecord` of `state.json` `setAsideQuestions` from before it is posted until it is answered or
+There is ONE state while a question is open: it is an `OpenQuestionRecord` of `state.json` `setAsideQuestions` from before it is posted until it is answered or
 closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing texts). Everything about a topic's questions runs in one queue
 (`runQuestionLifecycleOp`), so an ask, an answer and a close never overlap. The pieces:
 
@@ -361,7 +362,36 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   boot that finds the conversation released close every open question as «not answered» and release the pins (`closeOpenQuestions`: the list is emptied
   first, so a late tap finds nothing). Esc, the idle stop, a suspend, an unexpected exit and an AUTOMATIC usage-limit move across backends
   (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it. Esc in the moment before the agent was told to go on denies a
-  Claude agent's call with words that say so (`questionInterruptedText`): nobody answered, and nobody declined.
+  Claude agent's call with words that say so (`questionInterruptedText`): nobody answered, and nobody declined. The end of a conversation also
+  forgets its withdrawn questions.
+
+## `questionWithdrawal.ts`
+
+**Scenarios.** Nobody answers for 24 hours: the question's buttons and pin go, «⌛ 24 hr without an answer — the question is withdrawn. You can still
+answer: reply to this message» comes under it, and the agent, woken if it sleeps, reads one note and decides: ask again, drop it, or take the answer from
+what the owner wrote. Who replies to the withdrawn question after that still answers it. An owner who is away for a week finds the question the agent asked
+again, still pinned: a topic nobody writes in is left alone after its first withdrawal.
+
+`utils/questionWithdrawPlan.ts` holds the rules and the note's words, `openQuestions.ts` what happens to a question (in its queue), this module the clock:
+
+- **One sweep** a minute (`questionSweepMs`), wall clock, the setting read afresh (`readQuestionWithdrawHours`), no timer per question. ONE conversation a sweep, the
+  longest overdue first; with its first due question go those due within a tenth of the period, an hour at most: one note, one wake.
+- **A sweep that comes more than five periods after the last one withdraws nothing**, nor does any after it until the updates that waited are handled: a boot, a
+  downtime and a suspended server take in what people wrote first.
+- **The time counts** from `countedFrom` — the moment the question got into the topic, a later question of a call from its own —, never from before
+  `questionWithdrawSince`, the first start of a version that withdraws.
+- **One withdrawal per absence** (`isWithdrawnOncePerAbsence`, the one switch of this rule): a withdrawal, or `/sleep`, sets `questionAbsences`; the next word or tap
+  of a person (`notePersonClock` in `bot.ts`) ends it, and the open questions get their whole time again from then.
+- **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` and the absence starts, in ONE save (`updateQuestions`) → the message is edited
+  and unpinned (`isMessageDue` until then: the next start does it) → the note. A failed edit changes nothing else. A question whose answer is on its way is left.
+- **The note** is a post of the bot like the lost-work note (`createSessionPostDeps('bot')`: the wake queue, no request, no turn cut off). It is worded at the write from
+  what is still untold (`isAgentTold`), so an answer that comes while it waits drops out of it, and nothing left means no note. A usage limit, a pause, `/sleep` or an
+  OpenCode that is not ready holds it WITHOUT a copy; the sweep posts it afterwards. A write that failed leaves the questions untold; the next try waits for a
+  running agent.
+- **A withdrawn question** (the newest five are kept) is no open one: the ❓, the cap of five and «asked again» never read it. A reply, a button that was on its way,
+  and an option typed right below still answer it, at once and with the answers its call had got, unless the note carried them; the questions of the call after it
+  stay for the note. The same question asked again takes its place, answers included, and the old message says «↓ Asked again below». `close_question` with its message id
+  ends it too.
 
 ## `autoContinueLimits.ts`
 
@@ -414,7 +444,7 @@ agent never waits on its question. Admin-only.
 
 **Values.** Whole hours, `0` = never: General's in `settings.json` `questionWithdrawHours`, a topic's own in `state.json`
 `questionWithdrawOverrides`; what applies is topic → General → 24 h (`utils/questionWithdrawHours.ts`), read in `bot.ts` through the one
-`readQuestionWithdrawHours`. A set value is told to `applyWithdrawHoursChange`, so it holds for open questions too. The retired `questionWait` /
+`readQuestionWithdrawHours`. A set value is told to `applyWithdrawHoursChange`, but the sweep reads the setting at every look, so a new value holds for the open questions too. The retired `questionWait` /
 `questionWaitOverrides` are accepted and dropped.
 
 **Buttons** `qwd_h_<hours>`, `qwd_same`, `qwd_own`, `qwd_cancel`: a REPEATED-USE screen, one message re-rendered in place; the value is the

@@ -500,6 +500,7 @@ export const jaDict: Record<string, string> = {
   'agent.question_asked_again_note': '↓ 下で再度質問しました',
   'agent.question_answered_in_words_note': '✅ メッセージで回答済み',
   'agent.question_not_needed_note': '✖️ エージェントへの回答は不要になりました',
+  'agent.question_withdrawn_note': '⌛ {time}回答がなかったため、質問は取り下げられました。まだ回答できます。このメッセージに返信してください',
   'agent.question_set_aside_not_taken_note': '⚠️ エージェントに回答を待たず先へ進むよう伝えられたか、サーバーが確認できませんでした。止まっている場合は、何かメッセージを送ってください。今からでも回答できます',
   'agent.set_aside_question_gone_notice': 'その質問はすでに回答済みか終了しています — 今回の操作では何も変わりませんでした。',
   'agent.set_aside_reply_failed_notice': '⚠️ エージェントに質問なしで先へ進むよう伝えられませんでした — サーバーがメッセージを受け付けず、エージェントはまだ待っている可能性があります。先へ進めるには、何かメッセージを送ってください。',

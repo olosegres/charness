@@ -90,8 +90,8 @@ export function buildQuestionBodyLinesPlain(question: OpenCodeQuestion): string[
  */
 export type QuestionClosing = 'unanswered' | 'askedAgain' | 'answeredInWords' | 'notNeeded';
 
-/** How a question's message ends: a {@link QuestionClosing}, or with the answer that was given. */
-export type QuestionEnd = QuestionClosing | { answer: string };
+/** How a question's message ends: a {@link QuestionClosing}, with the answer that was given, or withdrawn after so many hours without one. */
+export type QuestionEnd = QuestionClosing | { answer: string } | { withdrawnAfterHours: number };
 
 /**
  * @description The text a question's message is edited to when it ends: the same body it was posted with (header,

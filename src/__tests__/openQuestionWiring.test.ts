@@ -135,6 +135,28 @@ test('a backend switch closes the open questions only when the operator chose it
   assert.doesNotMatch(getFunctionBody('executeBackendSwitch'), /isConversationKept/, 'the operator\'s manual switch ends the conversation it leaves');
 });
 
+test('the withdrawal: started once the wake queue is open, stopped with the bot, told of every word of a person and of /sleep', () => {
+  const opened = botSource.indexOf('wakeQueue.open(ENV.testTimings.wakeQueueBootSettleMs');
+  const started = botSource.indexOf('questionWithdrawal.start();');
+  assert.ok(opened !== -1 && started > opened && started < botSource.indexOf('void openCodeHold.openAll();', opened));
+  assert.match(botSource, /cleanupTimers: \(\) => \{[^]*?questionWithdrawal\.stop\(\);/);
+  assert.match(getFunctionBody('notePersonClock'), /notePersonIdleClock\(key\);\s*questionWithdrawal\.notePersonIsBack\(key\);/);
+  assert.equal(botSource.match(/notePersonIdleClock\(/g)?.length, 1, 'nothing goes past the one that ends an absence');
+  assert.match(getFunctionBody('runTopicSleep'), /questionWithdrawal\.noteTopicSleeps\(key\);/);
+  assert.match(getFunctionBody('restoreOpenQuestions'), /Object\.keys\(state\.getWithdrawnQuestions\(\)\)/, 'a conversation released while the bot was down drops its withdrawn questions too');
+});
+
+test('the note about withdrawn questions is a bot\'s post: held without a copy, worded at the write', () => {
+  const deps = getFunctionBody('createWithdrawnNotePostDeps');
+  assert.match(deps, /\.\.\.createSessionPostDeps\('bot'\),/);
+  assert.match(deps, /forwardPrompt: \(conversationKey\) => notePost\.writeNote\(\(note\) =>/);
+  assert.match(deps, /holdForLimitResume: \(conversationKey\) => checkIsWithdrawnNoteHeld\(keyFromString\(conversationKey\)\),/);
+  const held = getFunctionBody('checkIsWithdrawnNoteHeld');
+  for (const reason of ["getArmedApiRetry(key)?.kind === 'usageLimit'", 'taskPause?.checkIsHolding(key) === true', 'openCodeHold.checkIsLineNeeded(key)']) assert.ok(held.includes(reason), reason);
+  assert.match(held, /state\.getSleepNote\(key\) !== undefined/, 'also a note that waits for its slot when /sleep comes');
+  assert.match(botSource, /checkIsNoteHeld: checkIsWithdrawnNoteHeld,/);
+});
+
 test('/question_wait is a registered, listed command wired to the one reader of the setting', () => {
   assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWithdrawHours,\s*readQuestionWithdrawHours,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),/);
   assert.equal(botSource.match(/registerQuestionWaitCommands\(\);/g)?.length, 1);

@@ -18,7 +18,7 @@ import { limitNoteEnginePollMs } from './limitNotes/engine';
 import { limitNoteMinQuietMs, limitNoteSummaryFloorMs } from './limitNotes/plan';
 import { limitReminderDefaultMinutes } from './limitNotes/reminderChoices';
 import { todoReminderDefaultMinutes } from './todos/nag';
-import { tellRetryDelayMs, toolRequestLimitMs } from './utils/questionTiming';
+import { questionHourMs, questionSweepMs, tellRetryDelayMs, toolRequestLimitMs } from './utils/questionTiming';
 import { todoReminderPollMs } from './todos/reminderEngine';
 import { indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs } from './utils/topicIndicatorPlan';
 import { minFireIntervalMs } from './scheduler/recurrence';
@@ -156,6 +156,10 @@ const testTimingsSchema = z.strictObject({
   toolRequestLimitMs: createShorterWindowSchema(toolRequestLimitMs).optional(),
   /** The pause before the bot tells an agent again to go on without its answer after the agent's server did not take it (production: `tellRetryDelayMs`, 30 s). */
   questionTellRetryMs: createShorterWindowSchema(tellRetryDelayMs).optional(),
+  /** The length of an hour of the time after which an unanswered question is withdrawn (production: `questionHourMs`, an hour). */
+  questionHourMs: createShorterWindowSchema(questionHourMs).optional(),
+  /** How often the bot looks for questions whose time is over (production: `questionSweepMs`, 60 s). */
+  questionSweepMs: createShorterWindowSchema(questionSweepMs).optional(),
   /** How long a name must have been the wanted one before it is written to the topic — a turn runs this long before its ⏳ shows (production: `indicatorSettleMs`, 20 s). */
   topicIndicatorSettleMs: createShorterWindowSchema(indicatorSettleMs).optional(),
   /** The least time between two renames of one topic (production: `indicatorMinRenameGapMs`, 60 s). */
