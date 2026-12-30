@@ -129,6 +129,16 @@ describe('buildLimitsBoardRows', () => {
     }
   });
 
+  it('a row with both marks leaves the provider out sooner than a row with one: it has less room on a phone', () => {
+    const readLabel = (isInUse: boolean) => buildRows({
+      current: null,
+      ...(isInUse ? { openCodeLogin: 'personal chatgpt' } : {}),
+      detection: { ...detectionOf([], []), openCodeAccounts: [{ id: 'personal chatgpt', provider: 'openai', isSignedIn: false, models: [] }] },
+    }).map((row) => row.label);
+    assert.deepEqual(readLabel(false), ['🔑 OpenCode · Personal chatgpt · openai']);
+    assert.deepEqual(readLabel(true), ['✓ 🔑 OpenCode · Personal chatgpt']);
+  });
+
   it('providers outside OpenCode\'s featured ones are ordered by their display name, as /accounts orders them — not by their id', () => {
     const names: Record<string, string> = { zzz: 'Alpha Cloud', aaa: 'Zeta AI' };
     const rows = buildRows({

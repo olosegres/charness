@@ -133,7 +133,7 @@ function buildRow(row: Omit<LimitsBoardRow, 'label'> & { program: string; isMete
   const isSignInRow = row.kind === 'claudeSignIn' || row.kind === 'openCodeSignIn';
   const mark = `${row.isActive ? activeMark : ''}${isSignInRow ? signInMark : ''}`;
   const name = row.kind === 'opencode' || row.kind === 'openCodeSignIn'
-    ? formatOpenCodeAccountButtonName({ label: row.name, provider: row.id })
+    ? formatOpenCodeAccountButtonName({ label: row.name, provider: row.id }, mark)
     : shortenClaudeProfileLabel(row.name);
   return { ...rest, label: `${mark}${program} · ${name}${isMetered ? meteredMark : ''}` };
 }

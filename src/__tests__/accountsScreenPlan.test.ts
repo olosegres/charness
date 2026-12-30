@@ -175,6 +175,8 @@ test('an OpenCode account\'s button fits a phone: a provider there is no room fo
   const accounts = [
     { label: 'Команда маркетинга', provider: 'openrouter', button: 'Команда маркетинга' },
     { label: 'Команда', provider: 'openrouter', button: 'Команда · openrouter' },
+    // The longest that fits with the 🔑, the wider mark: a row never has both.
+    { label: 'Claude here', provider: 'claude-agent', button: 'Claude here · claude-agent' },
     { label: '市场团队的账号', provider: 'openrouter', button: '市场团队的账号' },
     { label: 'The marketing team of the north', provider: 'openai', button: 'The marketing team of t…' },
   ];
@@ -184,7 +186,7 @@ test('an OpenCode account\'s button fits a phone: a provider there is no room fo
     isGeneral: true, current: 'Main', claude: [], openCode, openCodeRevision: 7, removedDefaultNote: null, followDefaultName: null, followOpenCodeName: null, generalOpenCodeName: null,
   });
   // The same words with the key and with the ✓: signing in changes the mark only.
-  assert.deepEqual(getLabels(view).slice(0, 8).flat(), accounts.flatMap(({ button }) => [`🔑 OpenCode · ${button}`, `✓ OpenCode · ${button}`]));
+  assert.deepEqual(getLabels(view).slice(0, 2 * accounts.length).flat(), accounts.flatMap(({ button }) => [`🔑 OpenCode · ${button}`, `✓ OpenCode · ${button}`]));
   assert.ok(view.text.includes('• Команда маркетинга — Provider · 🔑 not signed in'), view.text);
 });
 
