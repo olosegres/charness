@@ -138,8 +138,9 @@ export function getReminderTextAcceptance(text: string): ReminderTextAcceptance 
 
 /**
  * @description Whether a wizard transition leaves the step-4 text wait ARMED.
- * Only the two outcomes that end ON the text step do; every other outcome moves
- * the wizard off step 4 and must disarm it.
+ * The two outcomes that end ON the text step do, and so does `expired`: a tap on a
+ * stale view (the time tapped twice) moves the wizard nowhere, and step 4 still asks
+ * for the text. Every other outcome moves the wizard off step 4 and must disarm it.
  *
  * Load-bearing for «‹ Back» out of the text step: the screen then asks for a TIME
  * again, so a wait left armed would capture the operator's next ordinary message
@@ -149,7 +150,7 @@ export function getReminderTextAcceptance(text: string): ReminderTextAcceptance 
 export function checkIsReminderTextWaitKept(
   transitionKind: ReminderWizardTransition['kind'],
 ): boolean {
-  return transitionKind === 'awaitText' || transitionKind === 'createNow';
+  return transitionKind === 'awaitText' || transitionKind === 'createNow' || transitionKind === 'expired';
 }
 
 /**
