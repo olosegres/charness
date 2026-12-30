@@ -24,9 +24,9 @@ import {
   fakeAskNoAnswerOutcome,
   fakeAskQuestion,
   fakeAskRepeatDescriptions,
-  fakeAskSetAsideOutcome,
-  fakeAskSetAsideTurnText,
-  fakeSetAsideDenyMessagePrefix,
+  fakeAskWentOnOutcome,
+  fakeAskWentOnTurnText,
+  fakeAskedDenyMessagePrefix,
   fakeAskSecondQuestion,
   fakeAskToolName,
   getFakeAskQuestionText,
@@ -39,9 +39,6 @@ import {
   fakeClaudeSlowStartOnceFileName,
   fakeClaudeCompactionDelayFileName,
   fakeClaudeCompactionSummaryFileName,
-  fakeClaudeNextOutputWhileAskedFileName,
-  fakeClaudeOutputWhileAskedFileName,
-  fakeOutputWhileAskedPollMs,
   fakeClaudeUsageWindowsFileName,
   fakeClaudeContextTokensFileName,
   fakeDefaultAccountName,
@@ -228,11 +225,9 @@ import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
  *    `[bg-count:<n>]` token starts n such tasks, listed together — each write of the release file ends one, and
  *    `fakeBackgroundSubagentToken` makes them sub-agents that go on calling tools after the turn;
  *  - `ask`         — puts `fakeAskQuestion` to the user the way the real CLI does (an `AskUserQuestion` control
- *    request on stdout, blocked on the bot's `control_response`; while `fakeClaudeOutputWhileAskedFileName` exists it also
- *    streams that file's content as text right after the question, and each write of `fakeClaudeNextOutputWhileAskedFileName`
- *    while the question waits streams one more text), logs the answer it got to `tool-calls.jsonl`, then
- *    answers `final` (in a turn without a request: ends the turn);
- *  - `ask-again`   — the same; when the bot SETS THE QUESTION ASIDE (a `[Charness] …` deny) the agent does not take «do not
+ *    request on stdout, blocked on the bot's `control_response`), logs what it got to `tool-calls.jsonl`; told to go on without the answer
+ *    it ends its turn with `fakeAskWentOnTurnText`, else it answers `final` (in a turn without a request: ends the turn);
+ *  - `ask-again`   — the same; told to go on (a `[Charness] …` deny) the agent does not take «do not
  *    ask it again» and puts the SAME question a second time, then goes on once that is answered too (the bot's second verdict
  *    is in `control-responses.jsonl`);
  *    `[fake:question-variant <n>]` in the prompt (`fakeQuestionVariantToken`) makes the question read `<question> (<n>)`;
@@ -1277,7 +1272,7 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
     } else if ('backgroundTask' in step) {
       startNotifyingBackgroundTask(argv, sessionId, issueKey, { turnLatencyMs: scriptedStepsTaskTurnLatencyMs });
     } else if ('ask' in step) {
-      const asked = await askUserQuestion('one', { isAskedAgainWhenSetAside: false, questionVariant: undefined });
+      const asked = await askUserQuestion('one', { isAskedAgain: false, questionVariant: undefined });
       appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: fakeAskToolName, args: { question: fakeAskQuestion.question }, outcome: asked.outcome });
     } else {
       await new Promise<void>((resolve) => setTimeout(resolve, step.pauseMs));
@@ -1396,10 +1391,10 @@ interface FakeControlVerdict {
   answers: Record<string, string>;
 }
 
-/** What an ask turn got back: the outcome it logs, and whether the bot SET the question aside (a deny that tells the agent to go on). */
+/** What an ask turn got back: the outcome it logs, and whether the bot told the agent to go on without an answer (a deny). */
 interface FakeAskResult {
   outcome: string;
-  isSetAside: boolean;
+  hasGoneOn: boolean;
 }
 
 /** The `can_use_tool` requests the fake is blocked on, by `request_id`: resolved with the verdict the bot's `control_response` carries. */
@@ -1430,7 +1425,7 @@ function getFakeAskOptionDescription(variant: FakeAskVariant, optionIndex: 0 | 1
  * writes the matching `control_response` on stdin. Resolves with what the user answered to the question — with the `two`
  * variant the call carries a second question too, and it resolves with both answers, joined.
  */
-async function askUserQuestion(variant: FakeAskVariant, options: { isAskedAgainWhenSetAside: boolean; questionVariant: number | undefined }): Promise<FakeAskResult> {
+async function askUserQuestion(variant: FakeAskVariant, options: { isAskedAgain: boolean; questionVariant: number | undefined }): Promise<FakeAskResult> {
   const askRequestId = `req_ask_${randomUUID()}`;
   const answered = new Promise<FakeControlVerdict>((resolve) => controlResponseWaiters.set(askRequestId, resolve));
   const questions: FakeAskedQuestion[] = [{
@@ -1463,33 +1458,22 @@ async function askUserQuestion(variant: FakeAskVariant, options: { isAskedAgainW
       input: { questions },
     },
   });
-  const outputWhileAskedPath = path.join(getStateDir(), fakeClaudeOutputWhileAskedFileName);
-  if (fs.existsSync(outputWhileAskedPath)) {
-    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fs.readFileSync(outputWhileAskedPath, 'utf8').trim() } } });
-  }
-  const nextOutputPath = path.join(getStateDir(), fakeClaudeNextOutputWhileAskedFileName);
-  const nextOutputPoll = setInterval(() => {
-    if (!fs.existsSync(nextOutputPath)) return;
-    const text = fs.readFileSync(nextOutputPath, 'utf8').trim();
-    fs.rmSync(nextOutputPath, { force: true });
-    writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } });
-  }, fakeOutputWhileAskedPollMs);
-  const verdict = await answered.finally(() => clearInterval(nextOutputPoll));
-  if (verdict.behavior === 'deny' && verdict.message?.startsWith(fakeSetAsideDenyMessagePrefix)) {
+  const verdict = await answered;
+  if (verdict.behavior === 'deny' && verdict.message?.startsWith(fakeAskedDenyMessagePrefix)) {
     // `ask-again` mode: the agent ignores «do not ask it again» — the second verdict is read like the first, and the turn goes on after it.
-    if (options.isAskedAgainWhenSetAside) await askUserQuestion(variant, { ...options, isAskedAgainWhenSetAside: false });
-    return { outcome: fakeAskSetAsideOutcome, isSetAside: true };
+    if (options.isAskedAgain) await askUserQuestion(variant, { ...options, isAskedAgain: false });
+    return { outcome: fakeAskWentOnOutcome, hasGoneOn: true };
   }
-  return { outcome: questions.map((question) => verdict.answers[question.question] ?? fakeAskNoAnswerOutcome).join(fakeAskTwoOutcomeSeparator), isSetAside: false };
+  return { outcome: questions.map((question) => verdict.answers[question.question] ?? fakeAskNoAnswerOutcome).join(fakeAskTwoOutcomeSeparator), hasGoneOn: false };
 }
 
 /**
- * The end of a turn whose question the bot set aside: the agent GOES ON, which shows as text it streams after the deny (a turn whose
+ * The end of a turn whose question has no answer yet: the agent GOES ON, which shows as text it streams after the deny (a turn whose
  * result alone carries a text shows nothing in a topic that already got the turn's earlier text), then the turn's own end.
  */
-function endTurnAfterSetAsideQuestion(sessionId: string): void {
-  writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fakeAskSetAsideTurnText } } });
-  endTurn(sessionId, fakeAskSetAsideTurnText);
+function endTurnAfterAskedQuestion(sessionId: string): void {
+  writeStdout({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fakeAskWentOnTurnText } } });
+  endTurn(sessionId, fakeAskWentOnTurnText);
 }
 
 /**
@@ -1881,10 +1865,10 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     if (noRequestAskVariant) {
       await armScheduledPrompt(argv, content, noRequestIssueKey);
       emitNarrationInThinking(content);
-      const asked = await askUserQuestion(noRequestAskVariant, { isAskedAgainWhenSetAside: noRequestMode === 'ask-again', questionVariant: getFakeQuestionVariant(content) });
+      const asked = await askUserQuestion(noRequestAskVariant, { isAskedAgain: noRequestMode === 'ask-again', questionVariant: getFakeQuestionVariant(content) });
       appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey: noRequestIssueKey, tool: fakeAskToolName, args: { question: fakeAskQuestion.question }, outcome: asked.outcome });
-      if (asked.isSetAside) {
-        endTurnAfterSetAsideQuestion(sessionId);
+      if (asked.hasGoneOn) {
+        endTurnAfterAskedQuestion(sessionId);
         return;
       }
     }
@@ -2059,10 +2043,10 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   if (askVariant) {
     await armScheduledPrompt(argv, content, state.issueKey);
     emitNarrationInThinking(content);
-    const asked = await askUserQuestion(askVariant, { isAskedAgainWhenSetAside: state.mode === 'ask-again', questionVariant: getFakeQuestionVariant(content) });
+    const asked = await askUserQuestion(askVariant, { isAskedAgain: state.mode === 'ask-again', questionVariant: getFakeQuestionVariant(content) });
     logToolCall(fakeAskToolName, { question: fakeAskQuestion.question }, asked.outcome);
-    if (asked.isSetAside) {
-      endTurnAfterSetAsideQuestion(sessionId);
+    if (asked.hasGoneOn) {
+      endTurnAfterAskedQuestion(sessionId);
       return;
     }
   }

@@ -5,7 +5,6 @@
  * starting / restarting the instance. Matches neither runner glob.
  */
 
-import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeTurn } from '../jiraE2e/fakeClaudeContract';
@@ -25,7 +24,7 @@ import type { LimitNoteRecord } from '../../limitNotes/plan';
 import type { OpenCodeHandoverRecord, OpenCodeSwitchRecord } from '../../utils/openCodeCarryOver';
 import type { LostInputRecord } from '../../utils/lostInputs';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
-import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord, ToolRequestRecord } from '../../types';
+import type { PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, ToolRequestRecord } from '../../types';
 import type { TopicChoices, TopicDefaults } from '../../topicChoices';
 
 /** The line the bot prints once its long polling is up. */
@@ -91,11 +90,10 @@ export interface PersistedState {
   /** The question the idle compaction re-asked for each topic (its message id among the fields), keyed by the topic. */
   reAskedQuestions?: Record<string, ReAskedQuestionRecord>;
   /** The questions each topic's agent was told to go on without (oldest first), keyed by the topic. */
-  setAsideQuestions?: Record<string, SetAsideQuestionRecord[]>;
+  setAsideQuestions?: Record<string, OpenQuestionRecord[]>;
   /** How many questions each topic ever set aside: the counter the record ids come from, keyed by the topic. */
   setAsideQuestionSequences?: Record<string, number>;
   /** The question wait each topic chose for itself with `/question_wait` (a topic that follows General has none), keyed by the topic. */
-  questionWaitOverrides?: Record<string, string>;
   /** The compact-on-idle instants each topic's conversation carries (dropped when the conversation ends), keyed by the topic. */
   compactIdleTracking?: Record<string, CompactIdleTrackingEntry>;
   /** What the accounts notes keep per conversation (`limitNotes/plan.ts`), keyed by the topic. */
@@ -138,18 +136,6 @@ export async function assertOnceSaved(assertSaved: () => void, timeoutMs: number
     await new Promise((resolve) => setTimeout(resolve, savedStatePollMs));
   } while (Date.now() < deadline);
   throw lastError;
-}
-
-/** The `askedAt` the bot saved for the question that waits now, the one `questionMessageId` shows, once the save is there. */
-export async function waitForSavedAskedAt(layout: IsolatedInstanceLayout, topicKey: string, questionMessageId: number): Promise<number> {
-  let askedAt = 0;
-  await assertOnceSaved(() => {
-    const pending = readPersistedState(layout).pendingQuestions?.[topicKey];
-    assert.equal(pending?.messageId, questionMessageId, 'the waiting question is saved');
-    assert.ok(pending?.askedAt !== undefined, 'with the moment it was asked');
-    askedAt = pending.askedAt;
-  });
-  return askedAt;
 }
 
 /** One launch the fake `claude` logged. */

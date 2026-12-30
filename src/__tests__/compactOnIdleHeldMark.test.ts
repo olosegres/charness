@@ -29,8 +29,8 @@ import { EventEmitter } from 'node:events';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
-import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
-import { keyToString, type SessionKey } from '../sessionKey';
+import type { AgentAdapter, AgentSession, CompactionResult } from '../types';
+import type { SessionKey } from '../sessionKey';
 import { enDict } from '../i18n/en';
 import { StateStore } from '../state';
 import { getTestDataDir } from './testOwnedDirectory';
@@ -88,7 +88,6 @@ describe('the idle mark of a held process: told once, compacted never later', ()
   let steps: string[] = [];
   let logs: string[] = [];
   const modules: Array<ReturnType<typeof createCompaction>> = [];
-  const pendingQuestions = new Map<string, PendingQuestionState>();
   const originalLog = console.log;
 
   /** A module over the harness' saved state — a second one stands for the bot after a restart. */
@@ -101,13 +100,9 @@ describe('the idle mark of a held process: told once, compacted never later', ()
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
-      pendingQuestions,
-      clearPendingQuestion: (clearedKey) => { pendingQuestions.delete(keyToString(clearedKey)); },
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
       checkIsLimitWaitArmed: () => false,
-      // As `bot.ts` does it: the stop finds a process that works (a turn blocked on a question is busy) and does nothing, then re-arms
+      // As `bot.ts` does it: the stop finds a process that works and does nothing, then re-arms
       // the countdown from the saved instants.
       surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async (suspendedKey) => {
@@ -119,11 +114,7 @@ describe('the idle mark of a held process: told once, compacted never later', ()
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
-      deliverLabel: async () => null,
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: () => {},
     });
     modules.push(module);
     return module;
@@ -146,7 +137,6 @@ describe('the idle mark of a held process: told once, compacted never later', ()
     adapter.signals = [];
     adapter.isBusy = false;
     adapter.isActive = true;
-    pendingQuestions.clear();
   });
 
   /** The state of a topic whose agent finished a turn `idleWindowMs - windowLeftMs` ago, held by `signals`; the timer armed as a re-adopt arms it. */
@@ -285,35 +275,6 @@ describe('the idle mark of a held process: told once, compacted never later', ()
     assert.equal(adapter.compactions, 0, 'no compaction: the cache has been cold since the window ended');
     assert.ok(logs.some((line) => line.includes('the idle mark had already passed when the countdown was armed')), `the log says why:\n${logs.join('\n')}`);
     assert.deepEqual(harness.replies.map((reply) => reply.text), [enDict['compactOnIdle.uncompactedSleep.momentMissed']]);
-  });
-
-  it('an overdue fire with a question that WAITS for an answer keeps the busy process and does not re-arm: the fire does not come back every few minutes for as long as the question waits (review)', async () => {
-    const module = createModule();
-    harness.replies.length = 0;
-    steps = [];
-    logs = [];
-    adapter.compactions = 0;
-    // The agent's turn is blocked on its question («Wait for my answer»: `setQuestionAsideAtIdle` could set nothing aside), so the
-    // process reads busy, but the question excuses that turn for the idle fire (D1).
-    adapter.isBusy = true;
-    pendingQuestions.set(keyToString(key), {
-      data: { requestId: 'que_1', questions: [{ question: 'Which one?', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] },
-      messageId: 77,
-      answers: [null],
-      currentIndex: 0,
-    });
-    console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
-    module.markThreadTurnProducedOutput(key);
-    harness.state.noteCompactIdleActivity(key, Date.now() - 10 * idleWindowMs);
-    module.rearmThreadIdleTimer(key);
-    await waitUntil('the overdue fire', () => logs.some((line) => line.includes('timer fired but the compaction is skipped')));
-    // Far longer than the overdue stagger at this window: a re-armed countdown would have fired several times by now.
-    await new Promise((resolve) => setTimeout(resolve, quietMs));
-    assert.deepEqual(steps, [], 'no stop: the process is blocked on the question, a stop would find it busy and do nothing');
-    assert.equal(logs.filter((line) => line.includes('timer fired but the compaction is skipped')).length, 1, `one fire, no loop:\n${logs.join('\n')}`);
-    assert.ok(logs.some((line) => line.includes('its turn waits on a pending question')), `the log says why it is kept:\n${logs.join('\n')}`);
-    assert.equal(adapter.compactions, 0);
-    assert.deepEqual(harness.replies.map((reply) => reply.text), []);
   });
 
   it('a held overdue fire is not announced either: the compaction would not have run anyway', async () => {

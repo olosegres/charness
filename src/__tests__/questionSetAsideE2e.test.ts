@@ -44,7 +44,7 @@ import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import {
   fakeAskQuestion,
   fakeAskSecondQuestion,
-  fakeAskSetAsideTurnText,
+  fakeAskWentOnTurnText,
   fakeClaudeLogFileNames,
   fakeQuestionVariantToken,
   getFakeAskQuestionText,
@@ -72,9 +72,9 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { computeResetsAtIso, getAgentTurns, getStatePath, readPersistedState, restartCharnessWithState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
-import { assertShownAsOpen as assertShownAsOpenInTopic, assertToldToGoOn, firstAskedQuestion, type ShownQuestion } from './e2e/setAsideFlowKit';
+import { assertShownAsOpen as assertShownAsOpenInTopic, assertToldToGoOn, firstAskedQuestion, type ShownQuestion } from './e2e/openQuestionFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
-import type { SetAsideQuestionRecord } from '../types';
+import type { OpenQuestionRecord } from '../types';
 import type { ClosedRequestRecord, OpenRequestState } from '../requests/types';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -162,12 +162,12 @@ function getControlRequests(): FakeClaudeControlRequest[] {
   return readJsonLines<FakeClaudeControlRequest>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.controlRequests));
 }
 
-function getOpenQuestions(): SetAsideQuestionRecord[] {
+function getOpenQuestions(): OpenQuestionRecord[] {
   return readPersistedState(getLayout()).setAsideQuestions?.[topicKey] ?? [];
 }
 
 /** The topic's open questions once the SAVED state holds `count` of them: the bot saves its state a moment after it changes. */
-async function waitForOpenQuestions(count: number): Promise<SetAsideQuestionRecord[]> {
+async function waitForOpenQuestions(count: number): Promise<OpenQuestionRecord[]> {
   await getCharness().waitFor(`${count} open question${count === 1 ? '' : 's'} to be saved`, replyTimeoutMs, () => getOpenQuestions().length === count);
   return getOpenQuestions();
 }
@@ -221,14 +221,14 @@ async function waitForVerdict(description: string, responsesBefore: number): Pro
   return getControlResponses()[responsesBefore];
 }
 
-/** The question is on screen as an open one (`setAsideFlowKit.ts`) — this flow's topic and fake Bot API. */
-function assertShownAsOpen(message: FakeTelegramMessage, record: SetAsideQuestionRecord, question: ShownQuestion, questionIndex = 0): void {
+/** The question is on screen as an open one (`openQuestionFlowKit.ts`) — this flow's topic and fake Bot API. */
+function assertShownAsOpen(message: FakeTelegramMessage, record: OpenQuestionRecord, question: ShownQuestion, questionIndex = 0): void {
   assertShownAsOpenInTopic(fakeTelegram, topic, message, record, question, questionIndex);
 }
 
 /** The agent went on after its question `question`: its turn ends with the fake's fixed text for a question nobody answered yet. */
 async function waitForAgentGoingOn(question: FakeTelegramMessage): Promise<FakeTelegramMessage> {
-  return agentTopic.waitForMessage('the agent going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskSetAsideTurnText));
+  return agentTopic.waitForMessage('the agent going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskWentOnTurnText));
 }
 
 function countInterrupts(): number {
@@ -236,7 +236,7 @@ function countInterrupts(): number {
 }
 
 /** Ask a question and wait until its message is saved in the newest record and the agent went on: the message and the record. */
-async function askAndGoOn(promptLabel: string): Promise<{ question: FakeTelegramMessage; record: SetAsideQuestionRecord }> {
+async function askAndGoOn(promptLabel: string): Promise<{ question: FakeTelegramMessage; record: OpenQuestionRecord }> {
   const question = await askQuestion(promptLabel);
   await waitForPinned(question);
   // At the cap the count does not change with a new question: the newest record is what tells.
@@ -439,7 +439,7 @@ describe('The agent never waits on its question, end to end: built charness, fak
   describe('an open question is answered', () => {
     /** The answers the agent read. */
     const getAnswerPrompts = (): FakeClaudePrompt[] => getAgentPrompts(answerHeader);
-    const isRecordOpen = (record: SetAsideQuestionRecord): boolean => getOpenQuestions().some((candidate) => candidate.id === record.id);
+    const isRecordOpen = (record: OpenQuestionRecord): boolean => getOpenQuestions().some((candidate) => candidate.id === record.id);
     const countSuspendedSessions = (): number => getCharness().output.split(`session ${topicKey} suspended (code=`).length - 1;
 
     /** A member's answer: the bot's block leads, and the attribution travels on the `Answer:` line itself. */

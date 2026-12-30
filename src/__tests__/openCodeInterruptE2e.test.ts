@@ -12,9 +12,7 @@
  *   → the older `/esc` does the same
  *   → an interrupt before the turn produced anything: the aborted turn's idle is not taken for a session that ran
  *     nothing, so the prompt is not replayed on a recovered session
- *   → a turn blocked on a question: `/interrupt` cancels the question (its buttons are replaced by a «not answered» note
- *     under the question, which stays; the server's question is rejected) and aborts the turn — without waiting for
- *     Telegram's answer to that edit
+ *   → a turn that asked a question: `/interrupt` aborts the turn and leaves the question open, with its buttons and its pin
  *   → a message to the sleeping topic, `/esc` while the bot still looks at the conversation's history before it posts it: the
  *     message never reaches the server and the topic says so, once; the next message is answered as usual (TGC-115)
  *   → the same moment met by `/quit` and `/new`, each in a topic of its own: said once, in either view
@@ -101,9 +99,6 @@ const questionRequestId = 'que_interrupt_1';
 const questionHeader = 'Lexer';
 const questionText = 'Which lexer should I write?';
 const questionOptionLabels = ['hand-written', 'regex'];
-/** A cancelled question stays in the topic as asked, its buttons replaced by the «not answered» note. */
-const checkIsQuestionClosedUnanswered = (text: string): boolean =>
-  text.includes(questionHeader) && text.includes(questionText) && questionOptionLabels.every((label) => text.includes(label)) && text.endsWith(enDict['agent.question_unanswered_note']);
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -385,30 +380,28 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
     assert.equal(fakeOpenCode.sessions.size, sessionsBefore, 'no fresh session');
   });
 
-  it('a turn blocked on a question: /interrupt cancels the question and aborts the turn', async () => {
+  it('a turn that asked a question: /interrupt aborts the turn, and the question stays open — it can still be answered', async () => {
     const sessionId = getTopicSessionId();
     await sendPrompt('STEER-5 pick a lexer');
     fakeOpenCode.emitSessionBusy(sessionId);
     fakeOpenCode.emitAssistantText(sessionId, 'msg_a5', 'I need a decision.');
     fakeOpenCode.emitQuestionAsked(sessionId, questionRequestId, [{ question: questionText, header: questionHeader, options: questionOptionLabels.map((label) => ({ label })) }]);
     const bubble = await topic.waitForMessage('the question with its buttons', (message) => message.text.includes(questionText));
-    assert.ok(topic.getKeyboardData(bubble).flat().some((data) => data.startsWith('qa_')), 'the options are buttons');
+    const [[firstOption], ...otherOptions] = topic.getKeyboardData(bubble);
+    assert.ok(firstOption.startsWith('qs_') && otherOptions.length === 1, 'the options are buttons');
+    await getCharness().waitFor('the agent to be told to go on', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/question/${questionRequestId}/reply`).length > 0);
+    await getCharness().waitFor('the question to be pinned', replyTimeoutMs, () => fakeTelegram.listPinnedMessageIds().includes(bubble.message_id));
 
-    const rejectsBefore = fakeOpenCode.listRequests('POST', `/question/${questionRequestId}/reject`).length;
-    // The Telegram answer to the question buttons' edit is held: the abort must not wait for it (that edit goes through the
-    // send pacer, seconds late on a busy instance, while the agent keeps working).
-    let releaseEdit = (): void => {};
-    fakeTelegram.holdNextResponse('editMessageText', new Promise<void>((resolve) => { releaseEdit = resolve; }), (payload) => checkIsQuestionClosedUnanswered(String(payload.text)));
-    try {
-      await interruptWith('/interrupt', sessionId);
-      await getCharness().waitFor('the question rejected on the server while the buttons\' edit is still held', replyTimeoutMs, () => fakeOpenCode.listRequests('POST', `/question/${questionRequestId}/reject`).length > rejectsBefore);
-    } finally {
-      releaseEdit();
-    }
-    await topic.waitForMessageText('the question closed as unanswered, its text kept', bubble, checkIsQuestionClosedUnanswered);
-    assert.equal(fakeOpenCode.listRequests('POST', `/question/${questionRequestId}/reject`).length, rejectsBefore + 1, 'the question is rejected on the server');
-    assert.deepEqual(topic.getKeyboardData(bubble).flat(), [], 'the stale buttons are gone');
-    assert.ok(topic.listMessages().some((message) => message.message_id === bubble.message_id), 'the question message is still in the topic, not deleted');
+    await interruptWith('/interrupt', sessionId);
+    assert.deepEqual(fakeOpenCode.listRequests('POST', `/question/${questionRequestId}/reject`), [], 'nothing is rejected: the agent does not stand on it');
+    assert.deepEqual(topic.getKeyboardData(bubble), [[firstOption], ...otherOptions], 'the buttons stay');
+    assert.ok(fakeTelegram.listPinnedMessageIds().includes(bubble.message_id), 'and the pin');
+
+    const promptsBefore = fakeOpenCode.prompts.length;
+    assert.equal(await topic.tapAndAwaitAnswer(bubble, firstOption), questionOptionLabels[0]);
+    await getCharness().waitFor('the answer to reach the session', replyTimeoutMs, () => fakeOpenCode.prompts.length > promptsBefore);
+    assert.ok(fakeOpenCode.prompts[promptsBefore].text.includes(`Question: ${questionText}\nAnswer: ${questionOptionLabels[0]}\n`), fakeOpenCode.prompts[promptsBefore].text);
+    fakeOpenCode.emitSessionIdle(sessionId);
   });
 
   it('a message to a sleeping topic stopped before it was posted: the topic says once that it did not reach the agent (TGC-115)', async () => {

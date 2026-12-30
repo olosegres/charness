@@ -1,17 +1,12 @@
 /**
- * The inline keyboard of a pending question's options and the `extra` object a send carries it in.
+ * The inline keyboard of a question's options and the `extra` object a send carries it in.
  */
 import type { InlineKeyboardMarkup } from 'telegraf/typings/core/types/typegram';
 import type { OpenCodeQuestion } from '../../types';
 import { buildOptionsKeyboard } from './outbound';
 
 /**
- * @description Build the tappable keyboard for an OpenCode question's options.
- *
- * The bot offers a question's options twice with different callback wiring —
- * the live answer buttons (`qa_<qIdx>_<optIdx>`) and the idle-compaction re-ask
- * buttons (`reask_<optIdx>`) — so `buildCallbackId` is the only thing that
- * varies. Labels are passed through untouched: the button width cap and its
+ * @description Build the tappable keyboard for a question's options. Labels are passed through untouched: the button width cap and its
  * elision are Telegram's, and belong to the connector's
  * {@link buildOptionsKeyboard}, not here.
  *

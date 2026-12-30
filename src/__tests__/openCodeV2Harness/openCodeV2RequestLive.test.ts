@@ -31,7 +31,7 @@ const waitStepMs = 50;
 const laterMessageId = 1_000_000;
 /** Longer than every batch window of the rendering. */
 const quietMs = 1_000;
-const shortenedWaitMs = 3_000;
+const shortenedLimitMs = 3_000;
 /** The server's own minute for the web search consent, and room for it to close the search. */
 const consentTimeoutMs = 90_000;
 
@@ -51,7 +51,7 @@ class BotAround {
   private readonly outputs = new Map<string, string[]>();
   private readonly queue = createSerialQueue();
   readonly toolRequests: ReturnType<typeof createToolRequests>;
-  /** As `toolRequests`, with a short question wait: for the one test that lets a wait end. */
+  /** As `toolRequests`, with a short limit: for the one test that lets a request run out. */
   readonly hurriedToolRequests: ReturnType<typeof createToolRequests>;
   isHurried = false;
   readonly consent: ReturnType<typeof createWebSearchConsent>;
@@ -67,17 +67,12 @@ class BotAround {
       landStreamedOutput: async () => {},
       pinMessage: async () => {},
       unpinMessage: async () => {},
-      getQuestionWaitChoice: () => 'tenMinutes' as const,
-      // The agent's own question is not part of these tests: a request never stands in line behind one.
-      checkHasPendingQuestion: () => false,
-      postQuestion: () => assert.fail('no question of the agent is held'),
-      closeReAskedQuestion: () => {},
       checkIsRequestBackend: () => true,
       checkIsConversationUp: () => true,
       getTopicName: () => null,
     };
-    this.toolRequests = createToolRequests({ ...requestPorts, shortenedWaitMs: undefined });
-    this.hurriedToolRequests = createToolRequests({ ...requestPorts, shortenedWaitMs });
+    this.toolRequests = createToolRequests(requestPorts);
+    this.hurriedToolRequests = createToolRequests({ ...requestPorts, limitMs: shortenedLimitMs });
     this.consent = createWebSearchConsent(requestPorts);
   }
 
@@ -381,7 +376,7 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     });
   }
 
-  test('the wait is over: the server gets the cancel, the turn goes on', async () => {
+  test('nobody answers for half an hour: the server gets the cancel, the turn goes on', async () => {
     bot.isHurried = true;
     const from = await startCall(callTracker('ticket'), 'No answer came.');
     await waitForScreen();
@@ -389,7 +384,7 @@ describe('requests of tool servers on the OpenCode 2 real binary', { skip: binar
     await bot.waitForTurnEnd(key);
     assert.equal(readAsked(from).action, 'cancel');
     assert.ok(bot.texts(key).includes('No answer came.'), JSON.stringify(bot.texts(key)));
-    assert.ok(harness.edits.some(({ text }) => text.endsWith(t('toolRequest.timedOut', { wait: t('questionWait.tenMinutes') }))));
+    assert.ok(harness.edits.some(({ text }) => text.endsWith(t('toolRequest.timedOut', { wait: '30 min' }))));
   });
 
   test('the bot restarts with a request open: the same message still answers it, nothing is asked twice', async () => {

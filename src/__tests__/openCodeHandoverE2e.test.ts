@@ -8,7 +8,7 @@
  *     conversation ran; the topic gets one line in place of «ready in»; two messages at once, and a bot killed right after
  *   → the same where the messages are requests (`/verbosity answers`)
  *   → each other thing that wakes an agent: a voice note, a scheduled run, the retry of a usage limit, an open request nobody answered,
- *     a late answer to a question set aside, `/opencode <text>` — never «No agent running»
+ *     an answer to a question that was open, `/opencode <text>` — never «No agent running»
  *   → a conversation that could not be read: its topic says so, its agent is told that it is missing
  *   → `/quit` and `/new` ahead of the first message: nothing of the old conversation comes back
  *   → a topic moved to Claude first takes it along, and is back on the earlier model when OpenCode has it again; one that ran Claude all the time hears nothing, and gets it back on OpenCode,
@@ -54,7 +54,7 @@ const voice: FlowTopic = { threadId: 304, folder: 'ocswitch-voice', label: 'VOIC
 const scheduled: FlowTopic = { threadId: 305, folder: 'ocswitch-scheduled', label: 'SCHEDULED' };
 const limited: FlowTopic = { threadId: 306, folder: 'ocswitch-limited', label: 'LIMITED' };
 const requested: FlowTopic = { threadId: 307, folder: 'ocswitch-requested', label: 'REQUESTED' };
-const aside: FlowTopic = { threadId: 308, folder: 'ocswitch-aside', label: 'ASIDE' };
+const asked: FlowTopic = { threadId: 308, folder: 'ocswitch-asked', label: 'ASKED' };
 const typed: FlowTopic = { threadId: 309, folder: 'ocswitch-typed', label: 'TYPED' };
 const unread: FlowTopic = { threadId: 310, folder: 'ocswitch-unread', label: 'UNREAD' };
 const quit: FlowTopic = { threadId: 311, folder: 'ocswitch-quit', label: 'QUIT' };
@@ -62,11 +62,10 @@ const renewed: FlowTopic = { threadId: 312, folder: 'ocswitch-renewed', label: '
 const moved: FlowTopic = { threadId: 313, folder: 'ocswitch-moved', label: 'MOVED' };
 const parked: FlowTopic = { threadId: 314, folder: 'ocswitch-parked', label: 'PARKED' };
 const compacted: FlowTopic = { threadId: 315, folder: 'ocswitch-compacted', label: 'COMPACTED' };
-const openCodeTopics = [first, second, answers, voice, scheduled, limited, requested, aside, typed, unread, quit, renewed, moved, parked, compacted];
+const openCodeTopics = [first, second, answers, voice, scheduled, limited, requested, asked, typed, unread, quit, renewed, moved, parked, compacted];
 
 const formerModel = { providerID: 'google', id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' };
 const defaultModel = { providerID: 'openai', id: 'gpt-5.4', name: 'GPT-5.4' };
-const questionWaitMs = 3000;
 const voiceFileId = 'voice-1';
 const claudeTimeoutMs = 60 * 1000;
 const msPerHour = 60 * 60 * 1000;
@@ -80,7 +79,7 @@ const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocswitch-',
   folders: [...new Set(openCodeTopics.map((topic) => topic.folder))],
   models: [defaultModel, formerModel],
-  timings: { questionSetAsideWaitMs: questionWaitMs, requestSweepIntervalMs: 500 },
+  timings: { requestSweepIntervalMs: 500 },
 });
 let speechEngine: FakeSpeechEngine;
 /** The conversations from before the change, by the topic's label. */
@@ -182,19 +181,19 @@ describe('The first messages after a change of the OpenCode version: built charn
       await getDriver(topic).sendAndAwaitReply('/opencode', readyWords);
     }));
     for (const topic of [answers, requested]) await getDriver(topic).sendAndAwaitReply('/verbosity answers', 'This topic shows:');
-    // One request stays unanswered, one question is set aside, one topic runs Claude over its OpenCode conversation.
+    // One request stays unanswered, one question stays open, one topic runs Claude over its OpenCode conversation.
     const requestedSessionId = await flow.beginTurn(requested.threadId, 'REQUESTED-0 count the boxes');
-    const asideSessionId = await flow.beginTurn(aside.threadId, 'ASIDE-0 paint the door');
+    const askedSessionId = await flow.beginTurn(asked.threadId, 'ASKED-0 paint the door');
     flow.fake.askForm(
       {
-        sessionID: asideSessionId, title: 'Questions', metadata: { kind: 'question', tool: { messageID: 'msg_q', id: 'call_q' } },
+        sessionID: askedSessionId, title: 'Questions', metadata: { kind: 'question', tool: { messageID: 'msg_q', id: 'call_q' } },
         fields: [{ key: 'q0', title: 'Color', description: 'Which color?', type: 'string', custom: true, options: [{ value: 'red', label: 'red', description: '' }] }],
       },
-      path.join(flow.getLayout().workRoot, aside.folder),
+      path.join(flow.getLayout().workRoot, asked.folder),
     );
-    await flow.waitFor('the question to be set aside', () => (readPersistedState(flow.getLayout()).setAsideQuestions?.[getTopicKey(aside)]?.length ?? 0) === 1);
-    flow.say(asideSessionId, 'msg_aside', 'Going on without a color.');
-    await flow.endTurn(asideSessionId);
+    await flow.waitFor('the question to be open', () => (readPersistedState(flow.getLayout()).setAsideQuestions?.[getTopicKey(asked)]?.length ?? 0) === 1);
+    flow.say(askedSessionId, 'msg_asked', 'Going on without a color.');
+    await flow.endTurn(askedSessionId);
     flow.fakeTelegram.pushOperatorMessage(parked.threadId, '/claude PARKED-0 look around');
     await waitForClaudePrompt('PARKED-0');
     // Only then it comes back as a reminder and not as itself. The bot looks every ten seconds.
@@ -273,12 +272,12 @@ describe('The first messages after a change of the OpenCode version: built charn
     for (const topic of [scheduled, limited, requested]) assert.deepEqual(listTexts(topic).filter((text) => text.includes(noAgentLine)), [], topic.label);
   });
 
-  it('a late answer to a question set aside', async () => {
-    const question = getDriver(aside).listMessages().find((message) => message.text.includes('Which color?'));
+  it('an answer to a question that was open', async () => {
+    const question = getDriver(asked).listMessages().find((message) => message.text.includes('Which color?'));
     assert.ok(question);
-    const [data] = getDriver(aside).getKeyboardData(question).flat();
-    await getDriver(aside).tapAndAwaitAnswer(question, data);
-    await assertToldFirst(aside, '[Late answer to your question asked ');
+    const [data] = getDriver(asked).getKeyboardData(question).flat();
+    await getDriver(asked).tapAndAwaitAnswer(question, data);
+    await assertToldFirst(asked, '[Answer to your question asked ');
   });
 
   it('`/opencode <text>`', async () => {

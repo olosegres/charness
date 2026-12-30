@@ -67,7 +67,6 @@ export interface SessionTurnProbeDeps {
     'checkIsActive' | 'checkIsBusy' | 'checkHasUnconsumedInput' | 'isQuestionPending' | 'isLoginPastePending' | 'checkIsRespawnPending'
     | 'checkIsTurnOnItsWay' | 'checkIsCliOwnTurn' | 'getProcessGeneration' | 'getBackgroundWorkSignals'
   >;
-  checkHasPendingQuestion: (keyString: string) => boolean;
   checkHasQuestionPin: (keyString: string) => boolean;
   checkIsCompacting: (keyString: string) => boolean;
   getApiRetryTimer: (keyString: string) => NodeJS.Timeout | null | undefined;
@@ -97,7 +96,6 @@ export function createSessionTurnProbe(deps: SessionTurnProbeDeps): (key: Sessio
     const isHeldForOpenCode = deps.checkIsHeldForOpenCode?.(key) === true;
     const isTurnEndBlocked =
       isHeldForOpenCode ||
-      deps.checkHasPendingQuestion(keyString) ||
       deps.checkHasQuestionPin(keyString) ||
       (adapter.isQuestionPending?.(key) ?? false) ||
       (adapter.isLoginPastePending?.(key) ?? false) ||

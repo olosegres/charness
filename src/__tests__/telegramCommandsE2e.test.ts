@@ -82,7 +82,7 @@ import { defaultLocale, getKeyInLang, localeCodes } from '../i18n';
 import { appendInstallProgress, holdInstallLock, releaseInstallLock, writeInstalledMarker } from './fixtures/sttInstallFiles';
 import type { FallbackChainEntry } from '../utils/fallbackChain';
 import type { ScheduleRecord } from '../scheduler/types';
-import { fakeAskQuestion, fakeAskToolName, fakeClaudeCodeVersionOverrideFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeVersion, fakeClaudeVersionDelayFileName, fakeClaudeVersionRefusalFileName, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeToolCall, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
+import { fakeAskQuestion, fakeAskWentOnTurnText, fakeClaudeCodeVersionOverrideFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeVersion, fakeClaudeVersionDelayFileName, fakeClaudeVersionRefusalFileName, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeTurn } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -1252,34 +1252,39 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   async function askQuestion(promptLabel: string): Promise<FakeTelegramMessage> {
     const sentMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, `${promptLabel} [fake:ask] ask me something`);
     const question = await topic.waitForMessage(`the question of ${promptLabel}`, (message) => message.message_id > sentMessageId && message.text.includes(fakeAskQuestion.question) && message.reply_markup !== undefined);
-    assert.deepEqual(topic.getKeyboardData(question), [['qa_0_0'], ['qa_0_1']], 'one button per option');
+    const optionData = topic.getKeyboardData(question);
+    assert.ok(optionData.length === 2 && optionData.every((row) => row.length === 1 && row[0].startsWith('qs_')), 'one button per option');
+    // The agent goes on at once: from here its turn is over, and what reaches it next is the answer.
+    await topic.waitForMessage('the agent going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskWentOnTurnText));
     return question;
   }
 
-  /** What the user answered, as the fake agent received it (`undefined` until it did). */
-  function getAskOutcome(promptLabel: string): string | undefined {
-    return readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).find((call) => call.issueKey === promptLabel && call.tool === fakeAskToolName)?.outcome;
+  /** The answers the agent read, in order: each a message with the question and its answer. */
+  const readDeliveredAnswers = (): string[] =>
+    readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text).filter((text) => text.includes('[Answer to your question asked '));
+
+  /** The agent reads `answer`, whole, after the `answersBefore` answers it had read already. */
+  async function waitForDeliveredAnswer(answer: string, answersBefore: number): Promise<void> {
+    await getCharness().waitFor('the answer to reach the agent', agentStartTimeoutMs, () => readDeliveredAnswers().length > answersBefore);
+    assert.ok(readDeliveredAnswers()[answersBefore].includes(`\nAnswer: ${answer}\n`), readDeliveredAnswers()[answersBefore]);
   }
 
-  it('a pending question\'s buttons: the tap on a short option is answered with it whole; on one longer than a toast holds, with its start — the question message keeps the question and carries the whole answer, nothing is posted beside it, and the agent gets the whole label', async () => {
-    const shortAskPrompt = 'ASK-1';
-    const longAskPrompt = 'ASK-2';
-
-    const shortQuestion = await askQuestion(shortAskPrompt);
-    assert.equal(await topic.tapAndAwaitAnswer(shortQuestion, 'qa_0_0'), fakeAskQuestion.shortOptionLabel, 'a label that fits is the toast, whole');
-    await getCharness().waitFor('the short answer to reach the agent', agentStartTimeoutMs, () => getAskOutcome(shortAskPrompt) !== undefined);
-    assert.equal(getAskOutcome(shortAskPrompt), fakeAskQuestion.shortOptionLabel);
+  it('an open question\'s buttons: the tap on a short option is answered with it whole; on one longer than a toast holds, with its start — the question message keeps the question and carries the whole answer, nothing is posted beside it, and the agent gets the whole label', async () => {
+    const answersBefore = readDeliveredAnswers().length;
+    const shortQuestion = await askQuestion('ASK-1');
+    assert.equal(await topic.tapAndAwaitAnswer(shortQuestion, topic.getKeyboardData(shortQuestion)[0][0]), fakeAskQuestion.shortOptionLabel, 'a label that fits is the toast, whole');
+    await waitForDeliveredAnswer(fakeAskQuestion.shortOptionLabel, answersBefore);
 
     assert.ok(fakeAskQuestion.longOptionLabel.length > 200, 'precondition: the long label is longer than a toast holds');
-    const longQuestion = await askQuestion(longAskPrompt);
-    const toast = await topic.tapAndAwaitAnswer(longQuestion, 'qa_0_1');
+    const longQuestion = await askQuestion('ASK-2');
+    const toast = await topic.tapAndAwaitAnswer(longQuestion, topic.getKeyboardData(longQuestion)[1][0]);
     assert.ok(toast.length <= 200 && toast.endsWith('…'), `the toast fits: ${toast.length} characters`);
     assert.ok(fakeAskQuestion.longOptionLabel.startsWith(toast.slice(0, -1)), 'it is the start of the label');
     await topic.waitForMessageText('the question message edited to carry the whole answer', longQuestion, (text) => text.endsWith(`\n\n${enDict['agent.question_answered_note'].replace('{answer}', fakeAskQuestion.longOptionLabel)}`));
     assert.ok(longQuestion.text.includes(fakeAskQuestion.question) && longQuestion.text.includes(fakeAskQuestion.shortOptionLabel), 'the question and its options stay above the answer');
     assert.equal(longQuestion.reply_markup, undefined, 'the answer stands in place of the buttons');
-    await getCharness().waitFor('the long answer to reach the agent', agentStartTimeoutMs, () => getAskOutcome(longAskPrompt) !== undefined);
-    assert.equal(getAskOutcome(longAskPrompt), fakeAskQuestion.longOptionLabel, 'the agent got the whole label, not the toast');
+    // The agent gets the whole label, not the toast.
+    await waitForDeliveredAnswer(fakeAskQuestion.longOptionLabel, answersBefore + 1);
     // The answer is in the topic once: the edited question message. The tap posted nothing beside it (a question message
     // lists every option, so the label alone is no sign of an answer).
     const longAnswerNote = enDict['agent.question_answered_note'].replace('{answer}', fakeAskQuestion.longOptionLabel);
@@ -1288,15 +1293,15 @@ describe('Telegram commands end to end: built charness, fake Bot API', () => {
   });
 
   it('a question whose message can no longer be edited to show the answer (it was deleted): a label longer than a toast is posted in full instead', async () => {
-    const askPrompt = 'ASK-3';
-    const question = await askQuestion(askPrompt);
+    const answersBefore = readDeliveredAnswers().length;
+    const question = await askQuestion('ASK-3');
+    const [, [longOptionData]] = topic.getKeyboardData(question);
     question.isDeleted = true; // gone from the topic; its buttons still reach the bot
-    const toast = await topic.tapAndAwaitAnswer(question, 'qa_0_1');
+    const toast = await topic.tapAndAwaitAnswer(question, longOptionData);
     assert.ok(toast.length <= 200 && toast.endsWith('…'), `the toast fits: ${toast.length} characters`);
     const posted = await topic.waitForMessage('the label posted in full', (message) => message.text === fakeAskQuestion.longOptionLabel);
     assert.ok(posted.message_id > question.message_id);
-    await getCharness().waitFor('the long answer to reach the agent', agentStartTimeoutMs, () => getAskOutcome(askPrompt) !== undefined);
-    assert.equal(getAskOutcome(askPrompt), fakeAskQuestion.longOptionLabel, 'the agent got the whole label');
+    await waitForDeliveredAnswer(fakeAskQuestion.longOptionLabel, answersBefore);
     assert.equal(topic.listMessages().filter((message) => message.text === fakeAskQuestion.longOptionLabel).length, 1, 'posted once');
   });
 

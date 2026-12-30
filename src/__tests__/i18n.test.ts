@@ -158,16 +158,6 @@ test('retired topic-creation keys are gone from both locales', () => {
   }
 });
 
-test('agent.question_cancelled_for_prompt exists in every locale (S2 wedged-question backstop)', () => {
-  assert.ok(
-    checkKeyInAllLangs('agent.question_cancelled_for_prompt'),
-    'agent.question_cancelled_for_prompt missing in some locale',
-  );
-  const out = t('agent.question_cancelled_for_prompt');
-  assert.ok(out.length > 0);
-  assert.ok(!out.includes('{'), `unexpected placeholder in "${out}"`);
-});
-
 test('reattach recap keys exist in every locale', () => {
   for (const code of ['recap.missedCountHeader', 'recap.restartedFallbackHeader', 'recap.stillWorkingLine']) {
     assert.ok(checkKeyInAllLangs(code), `${code} missing in some locale`);

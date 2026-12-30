@@ -293,22 +293,9 @@ export interface OpenCodePendingQuestion {
 }
 
 /**
- * @description The bot's per-thread record of an interactive question on screen:
- * the question {@link OpenCodePendingQuestion} plus the Telegram `messageId`
- * of the posted option-button message (`null` until `replyToThread` resolves).
- * All fields are serialisable, so the whole record is persisted to `state.json`
- * and restored at boot for threads whose session reattached — re-arming the
- * existing buttons so a restart no longer hangs the agent.
- *
- * Sequential multi-question: when the agent asks more than one question in a
- * turn, the bot shows them ONE AT A TIME and collects the answers locally,
- * replying to the agent only once EVERY question is answered (OpenCode's reply
- * API takes the whole answer matrix at once). The progress lives here so it
- * survives a restart:
- *  - `answers` — one slot per question (same order as `data.questions`), `null`
- *    until that question is answered, then the chosen labels/text;
- *  - `currentIndex` — which question is currently on screen;
- *  - `messageId` — the Telegram message id of the CURRENTLY shown question.
+ * @description A question an agent of an OLDER version of the bot stood on, as that version saved it: only the boot reads it, to turn it
+ * into an open question (`createRecordOfWaitingQuestion`). Such a version showed the questions of a call one at a time — `currentIndex`
+ * on screen, `messageId` its message, `answers` the slots given so far.
  */
 export interface PendingQuestionState {
   data: OpenCodePendingQuestion;
@@ -317,59 +304,39 @@ export interface PendingQuestionState {
   answers: (string[] | null)[];
   /** Index into `data.questions` of the question currently on screen. */
   currentIndex: number;
-  /**
-   * The message the question on screen (`currentIndex`) was FIRST asked in: the record that stays in the topic, with its text
-   * and «asked again below», however often the question is put at the bottom again — a copy an earlier re-post made is deleted
-   * when the next one lands, so a waiting question leaves the original and the live copy. Kept here, in the saved state, so a
-   * restart does not lose which message is the original. Empty until the question is posted, cleared when the question
-   * advances to the next one, and absent in a state that predates it (the message found then is taken for the original,
-   * which is never deleted).
-   */
+  /** The message the question on screen was first asked in, when that version put a copy at the bottom. */
   originalMessageId?: number | null;
-  /**
-   * When the agent asked the question, epoch ms: the moment its wait counts from (`utils/questionWaitPlan.ts`), kept here so a
-   * restart re-arms the set-aside timer for the original point and not a fresh wait. Absent in a state that predates it (the
-   * restore then counts from the boot).
-   */
+  /** When the agent asked it, epoch ms; absent in the oldest entries. */
   askedAt?: number;
 }
 
 /**
- * @description A question the idle compaction re-asked (D1), as it is kept across a bot restart: the id of the message
- * that carries its `reask_<i>` buttons and the question they answer. Kept so those buttons still work after a restart
- * while the conversation sleeps, and so a restart that finds the conversation released can close the message.
- *
- * It is saved from the moment the idle compaction starts, when the re-ask is not posted yet: `isPosted: false`, and
- * `messageId` is then the message the question waited in (its buttons are off, and it has no result yet). A restart that
- * finds such a record asks the question again when the conversation can still be resumed (the old message then says «asked
- * again below»), and closes that message as unanswered when it is gone.
+ * @description A question an OLDER version of the bot asked again after an idle compaction, as that version saved it: only the boot reads
+ * it, to turn it into an open question. `isPosted: false`: the copy was not posted yet, and `messageId` is the message the question
+ * waited in.
  */
 export interface ReAskedQuestionRecord {
   messageId: number;
   question: OpenCodeQuestion;
   /** `false` while the re-ask is not posted yet; absent once it is. */
   isPosted?: boolean;
-  /**
-   * Of a posted re-ask: the message the question waited in, which the copy replaces, and whether its result («asked again
-   * below») has LANDED. The post is saved before that edit is made, so a restart between the two finds the old message
-   * without a note and finishes it.
-   */
+  /** Of a posted copy: the message the question waited in, and whether its «asked again below» has landed. */
   predecessorMessageId?: number | null;
   isPredecessorClosed?: boolean;
 }
 
 /**
  * @description An OPEN QUESTION: the agent asked it, the bot told the agent at once to go on
- * without it (`utils/questionWaitPlan.ts`) and keeps the question open in the topic — its message, buttons and pin — so an
+ * without it (`utils/openQuestionPlan.ts`) and keeps the question open in the topic — its message, buttons and pin — so an
  * answer given later still reaches the agent, as a new message. Plain serialisable data, kept in `state.json`.
  */
-export interface SetAsideQuestionRecord {
+export interface OpenQuestionRecord {
   /**
    * Short id baked into the record's button data (`qs_<id>_<option>`), unique for the topic's whole LIFETIME and never reused:
    * a keyboard whose removal failed (the message is too old, a 429) stays live, and a later question that took its id would be
    * answered by a tap on it. Made from a per-topic counter that only goes up and that closing a record, an eviction or the end
-   * of a conversation never reset (`createSetAsideQuestionId`); a tap is also honoured only on a message of the record
-   * (`checkIsSetAsideRecordMessage`).
+   * of a conversation never reset (`createOpenQuestionId`); a tap is also honoured only on a message of the record
+   * (`checkIsOpenQuestionMessage`).
    */
   id: string;
   /** The Telegram message that shows the question (its buttons, its pin); `null` until its post is confirmed. */
@@ -992,7 +959,7 @@ export interface ClaudeAccountChange {
  * - 'status'   (key: SessionKey, text: string)   — transient status (tool calls, thinking); shown as editable message
  * - 'statusWithdrawn' (key: SessionKey) — OpenCode, both versions; the last status line no longer holds (a send tool's «❌» once a send delivered), so the bot takes it away
  * - 'question' (key: SessionKey, question: { requestId: string, questions: QuestionInfo[] }) — interactive question for user
- * - 'questionGone' (key: SessionKey) — Claude-only; the scraped TUI selector left the screen (answered / dismissed), so the bot removes its pin. Claude has no `pendingQuestions` entry, so it can't lean on the OpenCode `clearPendingQuestion` unpin path; this event is the normal-answer unpin trigger. Hard-teardown paths (stop / quit / unbind / closed / error) still route through `clearPendingQuestion` for BOTH backends.
+ * - 'questionGone' (key: SessionKey) — Claude-only; the scraped TUI selector left the screen (answered / dismissed), so the bot removes its pin. This event is the normal-answer unpin trigger; the hard-teardown paths (stop / quit / unbind / closed / error) unpin by themselves.
  * - 'toolRequest' (key: SessionKey, request: ToolServerRequest) — OpenCode 2: a tool server asks for input; the bot asks it in the topic
  * - 'webSearchConsent' (key: SessionKey, request: WebSearchConsentRequest) — OpenCode 2: the web search asks which provider to use
  * - 'requestClosed' (key: SessionKey, formId: string) — OpenCode 2: one of the two above can no longer be answered
@@ -1836,7 +1803,7 @@ export interface AgentAdapter extends EventEmitter {
   /**
    * @description Whether this session's turn is wedged behind an open
    * interactive question (the agent's `question` tool is blocking the turn and
-   * the bot has no `pendingQuestions` entry to break out with). OpenCode-only:
+   * the bot never saw it, so nobody told the agent to go on). OpenCode-only:
    * a queued `prompt_async` would sit behind the dead turn forever, so the bot
    * aborts the turn before forwarding a fresh prompt. The check is strict —
    * `true` only when the server reports an open question for THIS session, so a

@@ -6804,7 +6804,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * of «go on». The reply takes any text as an answer (the server does not check it against the options). Does nothing, and
    * says so (`false`), unless `requestId` is the question pending now; `true` once the reply is sent. The send's own outcome comes
    * later, through `onSettled` (`true`: the server took the reply; `false`: it did not — and the question stays open on the server,
-   * which the caller must not mistake for «the agent went on»). A failed set-aside reply does not surface through the `error` event:
+   * which the caller must not mistake for «the agent went on»). A failed «go on» reply does not surface through the `error` event:
    * the caller owns what to do about it.
    */
   setQuestionAside(key: SessionKey, requestId: string, text: string, givenAnswers: (string[] | null)[], onSettled?: (isSent: boolean) => void): boolean {
@@ -6850,7 +6850,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description Hand the question the server holds for this session to the bot as a `question` event (see {@link restoreOpenQuestion});
-   * nothing when it holds none. `exceptRequestId` leaves the question the bot has just set aside out — a sibling open at the same time
+   * nothing when it holds none. `exceptRequestId` leaves out the question whose agent the bot has just told to go on — a sibling open at the same time
    * (the model's parallel tool calls) is the one to show. Resolves `emitted`, `none` (also: no live session) or `readFailed`.
    */
   async surfaceOpenQuestion(key: SessionKey, exceptRequestId?: string): Promise<SurfaceOpenQuestionOutcome> {

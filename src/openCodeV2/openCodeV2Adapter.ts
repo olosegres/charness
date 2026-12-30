@@ -2433,7 +2433,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     this.closeQuestion(session, question, (client) => client.cancelForm(question.formSessionId, requestId, { message: text })).then(
       () => onSettled?.(true),
       (error: unknown) => {
-        console.error(`[OpenCode 2] the question ${requestId} could not be set aside:`, error instanceof Error ? error.message : error);
+        console.error(`[OpenCode 2] the question ${requestId} could not be given the word to go on:`, error instanceof Error ? error.message : error);
         onSettled?.(false);
       },
     );

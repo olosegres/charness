@@ -291,33 +291,11 @@ export function getContextBaselineAfterReading(input: { baselineContextTokens: n
 }
 
 /**
- * @description Whether the session is busy for a REAL running turn, as opposed
- * to merely idle-WAITING on an unanswered interactive question. Both states make
- * `checkIsBusy` report `true`, but D1 draws them apart: a pending question at idle
- * is a FIRE condition (reject + compact + re-ask), not a reason to hold off, while
- * a genuinely running turn still blocks the idle compaction. So the fire guard
- * treats "busy" as `checkIsBusy && !hasPendingQuestion`.
+ * @description What keeps the process WORKING at the idle fire (L-D2), by name: a running turn and the background signals (a background
+ * task, input not yet taken in, a compaction in flight). Empty when the process is idle.
  */
-export function checkIsBusyForRealTurn(input: {
-  isBusy: boolean;
-  hasPendingQuestion: boolean;
-}): boolean {
-  return input.isBusy && !input.hasPendingQuestion;
-}
-
-/**
- * @description What keeps the process WORKING at the idle fire (L-D2), by name: a real running turn
- * ({@link checkIsBusyForRealTurn} — a pending question excuses the turn, D1) and the background signals the question
- * never excuses (a background task, input not yet taken in, a compaction in flight). The two are read apart so a question
- * pending over a running background task still reads as working: the D1 reject-compact-re-ask would otherwise end in a
- * stop that kills the task. Empty when the process is idle.
- */
-export function getWorkingSignalsAtIdle(input: {
-  isBusy: boolean;
-  hasPendingQuestion: boolean;
-  backgroundSignals: readonly BackgroundWorkSignal[];
-}): WorkingSignal[] {
-  return checkIsBusyForRealTurn(input) ? [{ kind: 'turn' }, ...input.backgroundSignals] : [...input.backgroundSignals];
+export function getWorkingSignalsAtIdle(input: { isBusy: boolean; backgroundSignals: readonly BackgroundWorkSignal[] }): WorkingSignal[] {
+  return input.isBusy ? [{ kind: 'turn' }, ...input.backgroundSignals] : [...input.backgroundSignals];
 }
 
 /** Past the pending-work hold's end by this much, the re-check finds the hold spent rather than a few ms left. */
@@ -391,9 +369,8 @@ export interface IdleFireDecision {
 /**
  * @description The idle-fire decision, taken the moment the idle timer fires
  * (lifecycle plan L3). Nothing happens to a session that is not there or is
- * WORKING (L-D2: a real running turn, a background task, input not yet taken in,
- * a compaction in flight — a pending interactive question is NOT work, see
- * {@link checkIsBusyForRealTurn}; D1); the next activity re-arms the timer. The reasons name WHICH signals hold the
+ * WORKING (L-D2: a running turn, a background task, input not yet taken in,
+ * a compaction in flight); the next activity re-arms the timer. The reasons name WHICH signals hold the
  * process (`working (busy turn, unconsumed input 2)`).
  *
  * The compaction runs only when the feature is enabled for the thread, at least one agent turn has completed since the
@@ -560,8 +537,7 @@ export type UserIdleCompactionDecision =
  * wrote to the conversation (`personClockAt`, frozen: never the agent's own activity), and it is due `idleWindowMs` after it. It acts
  * only on a LIVE process whose prompt cache is still warm (its last model call less than {@link idleCompactMs} ago) — a sleeping one is
  * never woken for it —, at an idle moment (no working signal; a worker the agent detached is none, its watches live on the bot's side
- * and survive a compaction) at least {@link userIdleSettleMs} after its last turn ended, with no usage-limit wait armed and no question
- * waiting for the person, and at most once per `idleWindowMs`. It compacts when the context grew by the threshold since the last
+ * and survive a compaction) at least {@link userIdleSettleMs} after its last turn ended, with no usage-limit wait armed, and at most once per `idleWindowMs`. It compacts when the context grew by the threshold since the last
  * compaction, like the idle mark ({@link checkIsContextGrownEnough}). A process launched under another auto-compact window than the
  * one in force (`checkIsLaunchWindowStale`) is compacted even below the threshold and then stopped, so its next start reads the current
  * window — only stopped when it has had no turn since its last compaction. That check reads the user's settings files, so it is asked
@@ -583,7 +559,6 @@ export function getUserIdleCompactionDecision(input: {
   /** {@link userIdleSettleMs}, or a test's shorter one. */
   settleMs: number;
   workingSignals: readonly WorkingSignal[];
-  hasPendingQuestion: boolean;
   isLimitWaitArmed: boolean;
   /** Whether the process runs under another launch window than the one in force; asked last (it reads files). */
   checkIsLaunchWindowStale: () => boolean;
@@ -598,7 +573,6 @@ export function getUserIdleCompactionDecision(input: {
   if (input.now < dueAt) return { kind: 'waitUntil', atMs: dueAt, reasons: ['the mark is not due yet'] };
   if (!checkIsLastModelCallWarm(input.lastModelCallAt, input.now)) return { kind: 'none', reasons: ['the prompt cache is cold (no model call in the last 55 min)'] };
   if (input.isLimitWaitArmed) return { kind: 'none', reasons: ['a usage-limit wait is armed'] };
-  if (input.hasPendingQuestion) return { kind: 'none', reasons: ['a question waits for the person'] };
   if (input.workingSignals.length > 0) return { kind: 'none', reasons: [`working (${describeWorkingSignals(input.workingSignals)}): its turn end looks again`] };
   const settledAt = input.lastTurnEndAt + input.settleMs;
   if (input.now < settledAt) return { kind: 'waitUntil', atMs: settledAt, reasons: ['its last turn ended moments ago'] };
@@ -900,7 +874,7 @@ export function checkShouldPostCompactionSummary(input: {
  *
  * Otherwise yes: a compaction the bot issued with the summary hidden — on EVERY backend, a streaming one included: there the
  * stream is dropped, and the bot reads the section after the compaction, so it lands in order (the notice, then the
- * section, then a re-asked question) instead of whenever the last tail arrives — and a compaction the CLI ran by itself on
+ * section) instead of whenever the last tail arrives — and a compaction the CLI ran by itself on
  * a backend that does not stream: nobody posts that summary, whatever `/compact_summary` says.
  */
 export function checkShouldPostInstructionGaps(input: {
@@ -938,46 +912,4 @@ export function checkShouldAnnounceCompactionStart(input: {
   isSessionActive: boolean;
 }): boolean {
   return input.route === 'adapterCompact' && input.isSessionActive;
-}
-
-/** The three parts of an idle-compaction report, each its OWN topic message. */
-export interface IdleCompactionNoticeParts {
-  /** The short idle notice. */
-  notice: string | null;
-  /** The full summary, posted as its own message(s). */
-  summary: string | null;
-  /** The self-review section alone, posted when the full summary is not ({@link checkShouldPostInstructionGaps}). */
-  instructionGaps: string | null;
-  /** The re-asked pending question — always LAST, so its buttons stay reachable. */
-  question: string | null;
-}
-
-/**
- * @description Compose an idle-compaction report as SEPARATE parts in the §1.4
- * order: notice → summary → self-review section → re-asked question.
- *
- * Splitting what used to be one joined message is the point: the re-asked
- * question carries inline option buttons, and gluing it behind a full summary
- * would bury those buttons under a wall of text (and the summary alone can
- * outgrow a single Telegram message).
- *
- * The notice is the one short line on its own. It used to carry the summary's
- * "Where we stopped" block whenever the full summary was off, which still made
- * every idle compaction a paragraph; with the summary off the operator now gets
- * the line alone, and the block reaches the topic only inside the full summary.
- */
-export function buildIdleCompactionNoticeParts(input: {
-  /** The idle notice text, or `null` when the compaction FAILED (nothing to announce). */
-  noticeText: string | null;
-  summary: string | null;
-  instructionGaps: string | null;
-  /** The re-asked question's rendered text, or `null` when none was pending. */
-  questionText: string | null;
-}): IdleCompactionNoticeParts {
-  return {
-    notice: input.noticeText && input.noticeText.length > 0 ? input.noticeText : null,
-    summary: input.summary && input.summary.length > 0 ? input.summary : null,
-    instructionGaps: input.instructionGaps && input.instructionGaps.length > 0 ? input.instructionGaps : null,
-    question: input.questionText && input.questionText.length > 0 ? input.questionText : null,
-  };
 }

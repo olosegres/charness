@@ -27,7 +27,6 @@ import {
   checkIsContextGrownEnough,
   getAgentIdleMs,
   getIdleFireDecision,
-  checkIsBusyForRealTurn,
   getWorkingSignalsAtIdle,
   checkIsIdleMarkSpent,
   buildCompactionInstruction,
@@ -40,7 +39,6 @@ import {
   checkShouldPostCompactionSummary,
   checkShouldPostInstructionGaps,
   checkShouldAnnounceCompactionStart,
-  buildIdleCompactionNoticeParts,
   formatTokenCount,
   compactionClosingStartMarker,
   compactionClosingEndMarker,
@@ -472,39 +470,12 @@ test('getIdleFireDecision: a backend that cannot be suspended keeps its process 
   assert.deepEqual(decision.suspendSkipReasons, ['the backend is not suspended']);
 });
 
-test('checkIsBusyForRealTurn: a pending question is NOT a real-turn busy (D1 fires)', () => {
-  // The whole D1 pivot: a question-blocked (idle-waiting) session reports busy,
-  // but that must NOT block idle compaction — only a genuinely running turn does.
-  assert.equal(checkIsBusyForRealTurn({ isBusy: true, hasPendingQuestion: true }), false);
-  assert.equal(checkIsBusyForRealTurn({ isBusy: true, hasPendingQuestion: false }), true);
-  assert.equal(checkIsBusyForRealTurn({ isBusy: false, hasPendingQuestion: true }), false);
-  assert.equal(checkIsBusyForRealTurn({ isBusy: false, hasPendingQuestion: false }), false);
-});
-
-test('getWorkingSignalsAtIdle: a pending question excuses the turn alone — over a background task the process is working (L-D2)', () => {
-  // The L3 review case: question pending AND a background task running. The old probe masked the
-  // whole adapter "working" reading behind the question and would compact, re-ask, then stop — killing the task.
+test('getWorkingSignalsAtIdle: a running turn, and the background work the backend names (L-D2)', () => {
   const backgroundTask = [{ kind: 'backgroundTasks', count: 1 }] as const;
-  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: true, hasPendingQuestion: true, backgroundSignals: backgroundTask }), backgroundTask);
-  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: true, hasPendingQuestion: true, backgroundSignals: [] }), [], 'the question alone: idle-waiting (D1 fires)');
-  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: true, hasPendingQuestion: false, backgroundSignals: [] }), [{ kind: 'turn' }], 'a real turn');
-  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: false, hasPendingQuestion: false, backgroundSignals: backgroundTask }), backgroundTask, 'a background task between turns');
-  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: false, hasPendingQuestion: false, backgroundSignals: [] }), []);
-  assert.deepEqual(
-    getWorkingSignalsAtIdle({ isBusy: true, hasPendingQuestion: false, backgroundSignals: backgroundTask }),
-    [{ kind: 'turn' }, ...backgroundTask],
-    'a real turn and a task: both are named',
-  );
-  const decision = getIdleFireDecision({ ...fireBase, workingSignals: getWorkingSignalsAtIdle({ isBusy: true, hasPendingQuestion: true, backgroundSignals: backgroundTask }) });
-  assert.equal(decision.shouldCompact, false);
-  assert.equal(decision.shouldSuspend, false, 'never stopped: the stop would kill the task');
-});
-
-test('a pending question at idle still fires (D1): it is not "working"', () => {
-  // A question pending → no real turn among the signals → the decision fires so the
-  // watchdog can reject + compact + re-ask.
-  const workingSignals = getWorkingSignalsAtIdle({ isBusy: true, hasPendingQuestion: true, backgroundSignals: [] });
-  assert.equal(getIdleFireDecision({ ...fireBase, workingSignals }).shouldCompact, true);
+  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: true, backgroundSignals: [] }), [{ kind: 'turn' }]);
+  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: false, backgroundSignals: backgroundTask }), backgroundTask, 'a background task between turns');
+  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: false, backgroundSignals: [] }), []);
+  assert.deepEqual(getWorkingSignalsAtIdle({ isBusy: true, backgroundSignals: backgroundTask }), [{ kind: 'turn' }, ...backgroundTask], 'both are named');
 });
 
 test('buildCompactionInstruction: Claude backends get the D3 + resume guidance, closing last', () => {
@@ -1216,73 +1187,6 @@ test('checkShouldAnnounceCompactionStart: a route the bot does not await → sil
   }
 });
 
-// ── buildIdleCompactionNoticeParts (§1.4 order, the notice stays one short line) ──
-
-const reAskText = '❓ You still have a pending question.\n\nProceed?';
-
-test('buildIdleCompactionNoticeParts: the notice is the short line alone, with or without a summary', () => {
-  // The operator asked for an idle compaction to end in one short line: the notice
-  // used to grow the summary's "Where we stopped" block whenever the summary was off.
-  for (const summary of [null, '## Goals\n- finish the refactor']) {
-    const parts = buildIdleCompactionNoticeParts({ noticeText: '🧹 Auto compacted on idle.', summary, instructionGaps: null, questionText: null });
-    assert.equal(parts.notice, '🧹 Auto compacted on idle.');
-    assert.equal(parts.summary, summary);
-  }
-});
-
-test('buildIdleCompactionNoticeParts: the re-asked question is its OWN part, never folded into the others', () => {
-  // Load-bearing: the question carries inline option buttons. Joined behind a full
-  // summary they are buried under a wall of text, which is why it is a separate
-  // message and posted LAST.
-  const parts = buildIdleCompactionNoticeParts({
-    noticeText: '🧹 Auto compacted on idle.',
-    summary: 'a very long summary',
-    instructionGaps: null,
-    questionText: reAskText,
-  });
-
-  assert.equal(parts.question, reAskText);
-  assert.ok(!(parts.notice ?? '').includes('Proceed?'), 'the question must not be glued into the notice');
-  assert.ok(!(parts.summary ?? '').includes('Proceed?'), 'the question must not be glued into the summary');
-});
-
-test('buildIdleCompactionNoticeParts: a FAILED compaction yields the question only, no notice', () => {
-  const parts = buildIdleCompactionNoticeParts({
-    noticeText: null,
-    summary: null,
-    instructionGaps: null,
-    questionText: reAskText,
-  });
-
-  assert.equal(parts.notice, null, 'nothing was compacted, so nothing is announced');
-  assert.equal(parts.summary, null);
-  assert.equal(parts.question, reAskText, 'the question was already rejected — it must still be re-asked');
-});
-
-test('buildIdleCompactionNoticeParts: nothing to say → every part null (the caller posts no message)', () => {
-  const parts = buildIdleCompactionNoticeParts({
-    noticeText: null,
-    summary: null,
-    instructionGaps: null,
-    questionText: null,
-  });
-  assert.deepEqual(parts, { notice: null, summary: null, instructionGaps: null, question: null });
-});
-
-test('buildIdleCompactionNoticeParts: the self-review section is its OWN part, between the notice and the question', () => {
-  const parts = buildIdleCompactionNoticeParts({
-    noticeText: '🧹 Auto compacted on idle.',
-    summary: null,
-    instructionGaps: gapsText,
-    questionText: reAskText,
-  });
-  assert.equal(parts.instructionGaps, gapsText);
-  assert.equal(parts.summary, null, 'the full summary is hidden — only the section is posted');
-  assert.ok(!(parts.notice ?? '').includes('Mistake'), 'the section must not be glued into the notice');
-  assert.ok(!(parts.question ?? '').includes('Mistake'), 'the section must not be glued into the question');
-  assert.equal(buildIdleCompactionNoticeParts({ noticeText: null, summary: null, instructionGaps: '', questionText: null }).instructionGaps, null, 'an empty section is no part');
-});
-
 test('getPendingWorkRecheckDelayMs: the next idle window, or just past the pending-work hold if that ends first', () => {
   const idleWindowMs = 55 * 60_000;
   assert.equal(getPendingWorkRecheckDelayMs({ idleWindowMs, holdRemainingMs: null }), idleWindowMs, 'no hold (a turn on its way, input not yet taken in): the window');
@@ -1310,7 +1214,6 @@ function getUserIdleInput(overrides: Partial<Parameters<typeof getUserIdleCompac
     now,
     settleMs: userIdleSettleMs,
     workingSignals: [],
-    hasPendingQuestion: false,
     isLimitWaitArmed: false,
     checkIsLaunchWindowStale: () => false,
     contextGrowthTokens: 40_000,
@@ -1343,10 +1246,9 @@ test('getUserIdleCompactionDecision: a SLEEPING conversation is never woken for 
   assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ lastModelCallAt: now - idleCompactMs + 1 })).kind, 'compact', 'just inside the warm window');
 });
 
-test('getUserIdleCompactionDecision: a working process, a waiting question, a limit wait — not now (the turn end looks again); a running detached worker is no working signal', () => {
+test('getUserIdleCompactionDecision: a working process, a limit wait — not now (the turn end looks again); a running detached worker is no working signal', () => {
   assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ workingSignals: [{ kind: 'turn' }] })).kind, 'none');
   assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ workingSignals: [{ kind: 'backgroundTasks', count: 1 }] })).kind, 'none');
-  assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ hasPendingQuestion: true })).kind, 'none');
   assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ isLimitWaitArmed: true })).kind, 'none');
   // A `setsid` worker the agent launched is not one of the process's signals at all: with none, it compacts.
   assert.equal(getUserIdleCompactionDecision(getUserIdleInput({ workingSignals: [] })).kind, 'compact');

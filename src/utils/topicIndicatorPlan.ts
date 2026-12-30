@@ -85,7 +85,7 @@ export function createTopicStatusPrefsWith(isOn: boolean): TopicStatusPrefs {
 
 /** What the bot knows of a topic's agent, reduced to facts: the status is the first of the list that holds. */
 export interface TopicStatusInputs {
-  /** A question of the agent is open: waiting for the owner, or set aside (any number). */
+  /** A question of the agent is open (any number). */
   hasOpenQuestion: boolean;
   /** The agent cannot go on by itself: logged out, a usage-limit wait with no account to switch to, a crash or a lost conversation until the next turn. */
   isStuck: boolean;

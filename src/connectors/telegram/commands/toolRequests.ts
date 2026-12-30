@@ -1,23 +1,23 @@
 /**
  * A tool server's request for input (OpenCode 2 `toolRequest`), asked in the topic one field per message: buttons and typed
- * answers, a link with Done and Cancel. A topic shows ONE thing at a time — a request, or a question of the agent — and the
- * next once that one is over, first come first shown; a tool server is foreign code, so how much it may ask is limited. A
- * request waits as long as the question wait lets a question (it cannot be answered later, so «don't wait» gives it the
- * shortest wait offered), then is cancelled. Only a message written after the field was shown can answer it, and only while the
- * field's message is there; one that is no answer cancels what waits and goes to the agent as usual. A conversation that ends
- * takes its requests along. What is open is saved, so a restarted bot goes on with the same messages. Contracts:
+ * answers, a link with Done and Cancel. A topic shows ONE request at a time, and the next once that one is over, first come
+ * first shown; a tool server is foreign code, so how much it may ask is limited. The server itself waits for the answer, so
+ * nothing can be answered later: a request ends after {@link toolRequestLimitMs}. Only a message written after the field was
+ * shown can answer it, and only while the field's message is there; one that is no answer cancels what waits and goes to the
+ * agent as usual. A conversation that ends takes its requests along. What is open is saved, so a restarted bot goes on with
+ * the same messages. Contracts:
  * `openCodeV2/README.md`.
  */
 import type { InlineKeyboardMarkup } from 'telegraf/typings/core/types/typegram';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString, tryKeyFromString } from '../../../sessionKey';
-import { t } from '../../../i18n';
+import { getActiveLang, t } from '../../../i18n';
 import type { StateStore } from '../../../state';
-import type { AgentAdapter, OpenCodePendingQuestion, ToolRequestRecord, ToolServerRequest } from '../../../types';
+import type { AgentAdapter, ToolRequestRecord, ToolServerRequest } from '../../../types';
 import type { EntityText } from '../../../utils/entityText';
 import { applyFormInput, buildFormAnswer, createFormProgress, getCurrentFormField, getInitialFormDraft, type FormProgress, type FormStep } from '../../../utils/openCodeFormFlow';
-import { getQuestionSetAsideDelayMs } from '../../../utils/questionWaitPlan';
-import type { QuestionWaitChoice } from '../../../utils/questionWaitChoices';
+import { toolRequestLimitMs } from '../../../utils/questionTiming';
+import { formatMinutes } from '../../../utils/timeLengthText';
 import {
   buildAnsweredText,
   buildClosedToolRequestText,
@@ -35,10 +35,7 @@ import type { BotCore, ThreadMessageEdit } from './botCore';
 
 /** The session of a tool server's form: it names no conversation. */
 const toolServerSessionId = 'global';
-/** The shortest wait offered, which a request gets under «don't wait»: no time at all would leave nobody able to answer it. */
-const shortestRequestWait: QuestionWaitChoice = 'tenMinutes';
-
-/** How many requests of a topic wait behind the thing on screen; more are cancelled. */
+/** How many requests of a topic wait behind the one on screen; more are cancelled. */
 const maxWaitingRequests = 5;
 const msPerMinute = 60_000;
 /** How many requests a topic takes within a minute: a server that asks again after every cancel is stopped by it. */
@@ -56,28 +53,19 @@ export interface ToolRequestPorts extends Pick<BotCore, 'bot' | 'withThreadLocal
   getState: () => Pick<StateStore, 'getToolRequests' | 'setToolRequests' | 'takeNextRequestSequence'>;
   /** The OpenCode backend of the topic's account, which holds its requests: whatever the topic runs now, and before its session is taken up at boot. */
   getRequestAdapter: (key: SessionKey) => Pick<AgentAdapter, 'answerFormRequest' | 'cancelFormRequest' | 'holdToolRequest'>;
-  /** Does the topic run the backend that holds the requests? A question of any other agent never stands in line behind one. */
-  checkIsRequestBackend: (key: SessionKey) => boolean;
   /** Is the topic's conversation on that backend up? Asked at boot: nobody waits for the requests of one that did not come back. */
   checkIsConversationUp: (key: SessionKey) => boolean;
   /** Does the topic's platform have buttons? A request it cannot show is cancelled. */
   checkHasButtons: (key: SessionKey) => boolean;
   /** The serial queue of the topic's question messages. */
   runQuestionLifecycleOp: <TResult>(key: SessionKey, op: () => Promise<TResult>) => Promise<TResult>;
-  /** Is a question of the agent on screen? */
-  checkHasPendingQuestion: (key: SessionKey) => boolean;
-  /** Put a question of the agent that stood in line on screen; it is pending when this returns. */
-  postQuestion: (key: SessionKey, question: OpenCodePendingQuestion) => void;
-  /** A question the idle compaction asked again takes bare numbers too: it is closed when a request is shown. */
-  closeReAskedQuestion: (key: SessionKey) => void;
   /** What the agent said before the request lands first. */
   landStreamedOutput: (key: SessionKey) => Promise<void>;
   /** Pin: with a notification, as the topic is muted and the request waits for a person, unless `isSilent`. */
   pinMessage: (key: SessionKey, messageId: number, options: { isSilent: boolean }) => Promise<void>;
   unpinMessage: (key: SessionKey, messageId: number) => Promise<void>;
-  getQuestionWaitChoice: (key: SessionKey) => QuestionWaitChoice;
-  /** A test instance's shorter wait, `undefined` in production. */
-  shortenedWaitMs: number | undefined;
+  /** A test instance's shorter {@link toolRequestLimitMs}. */
+  limitMs?: number;
   /** A test's shorter pauses before a message that did not land is posted again. */
   postRetryDelaysMs?: readonly number[];
 }
@@ -100,30 +88,22 @@ export interface ToolRequestText {
 /**
  * What became of a text. `none`: no request is on screen, it is an ordinary message. `kept`: written before the request was shown,
  * or once its message was gone, so it goes to the agent and the request stays. `consumed`: the request took it. `dropped`: it is no answer, what waited is
- * cancelled and the text goes to the agent; `droppedWithQuestion`: a question of the agent waited too, never shown.
+ * cancelled and the text goes to the agent.
  */
-export type ToolRequestTextOutcome = 'none' | 'kept' | 'consumed' | 'dropped' | 'droppedWithQuestion';
-
-/** A question of the agent that waits for the request on screen. */
-interface HeldQuestion {
-  question: OpenCodePendingQuestion;
-  /** Its place in the line, from the counter the requests' ids come from. */
-  sequence: number;
-}
+export type ToolRequestTextOutcome = 'none' | 'kept' | 'consumed' | 'dropped';
 
 function buildKeyboard(buttons: ToolRequestButton[][]): InlineKeyboardMarkup {
   return { inline_keyboard: buttons.map((row) => row.map(({ label, data }) => ({ text: label, callback_data: data }))) };
 }
 
 const sequenceRadix = 36;
-const getRecordSequence = (record: ToolRequestRecord): number => Number.parseInt(record.id, sequenceRadix);
 
 /** @description Build the tool requests over their ports and register their buttons. */
 export function createToolRequests(ports: ToolRequestPorts) {
   const {
     bot, withThreadLocale, authoriseSpeaker, replyToThread, replyToThreadDetailed, editThreadMessageDetailed, editThreadKeyboard, getState, getRequestAdapter,
-    checkIsRequestBackend, checkIsConversationUp, checkHasButtons, runQuestionLifecycleOp, checkHasPendingQuestion, postQuestion, closeReAskedQuestion, landStreamedOutput, pinMessage, unpinMessage,
-    getQuestionWaitChoice, shortenedWaitMs, postRetryDelaysMs = defaultPostRetryDelaysMs,
+    checkIsConversationUp, checkHasButtons, runQuestionLifecycleOp, landStreamedOutput, pinMessage, unpinMessage,
+    limitMs = toolRequestLimitMs, postRetryDelaysMs = defaultPostRetryDelaysMs,
   } = ports;
 
   /** One wait per request that was shown, by conversation and record. */
@@ -132,7 +112,6 @@ export function createToolRequests(ports: ToolRequestPorts) {
   const notificationTimers = new Map<string, NodeJS.Timeout>();
   /** How often the message of a record's field did not land, by the same key. */
   const failedPostCounts = new Map<string, number>();
-  const heldQuestions = new Map<string, HeldQuestion>();
   /** When a topic took its last requests, was last notified, and was last told a line, all by conversation. */
   const recentRequestTimes = new Map<string, number[]>();
   const lastNotificationTimes = new Map<string, number>();
@@ -216,26 +195,19 @@ export function createToolRequests(ports: ToolRequestPorts) {
     await replyToThread(key, text, { entities });
   }
 
-  function getWaitChoice(key: SessionKey): QuestionWaitChoice {
-    const choice = getQuestionWaitChoice(key);
-    return choice === 'dontWait' ? shortestRequestWait : choice;
-  }
-
   function armTimer(key: SessionKey, record: ToolRequestRecord): void {
     stopTimer(key, record.id);
     if (record.askedAtMs === null) return;
-    const delayMs = getQuestionSetAsideDelayMs(record.askedAtMs, getWaitChoice(key), Date.now(), shortenedWaitMs);
-    if (delayMs === null) return;
     const timer = setTimeout(() => {
       runInLine(key, () => endByWait(key, record.id)).catch((error: unknown) => console.error('[toolRequest] ending the wait failed:', error));
-    }, delayMs);
+    }, Math.max(record.askedAtMs + limitMs - Date.now(), 0));
     timer.unref();
     timers.set(getRecordKey(key, record.id), timer);
   }
 
   async function endByWait(key: SessionKey, id: string): Promise<void> {
     const record = findRecord(key, id);
-    if (record) await cancelRequest(key, record, t('toolRequest.timedOut', { wait: t(`questionWait.${getWaitChoice(key)}`) }));
+    if (record) await cancelRequest(key, record, t('toolRequest.timedOut', { wait: formatMinutes(toolRequestLimitMs / msPerMinute, getActiveLang()) }));
   }
 
   /** Cancel the request on screen, `line` saying why, and show what waits next. */
@@ -256,7 +228,6 @@ export function createToolRequests(ports: ToolRequestPorts) {
 
   /** The conversation is over: what it asked is cancelled at once, the message on screen closed later, and nothing is shown next. */
   function endRequests(key: SessionKey): void {
-    heldQuestions.delete(keyToString(key));
     const records = getRecords(key);
     cancelRecords(key, records);
     const shown = records.find((record) => record.messageId !== null);
@@ -264,18 +235,10 @@ export function createToolRequests(ports: ToolRequestPorts) {
     runInLine(key, () => closeMessage(key, shown, t('toolRequest.closed'))).catch((error: unknown) => console.error('[toolRequest] closing the message of an ended request failed:', error));
   }
 
-  /** Runs in the topic's queue: with nothing on screen, show what came first of the requests and the agent's question. */
+  /** Runs in the topic's queue: with nothing on screen, show the request that came first. */
   async function showNext(key: SessionKey): Promise<void> {
-    if (checkHasPendingQuestion(key)) return;
     const [record] = getRecords(key);
     if (record && record.messageId !== null) return;
-    const held = heldQuestions.get(keyToString(key));
-    // A request that was shown goes on: its next field, or the one whose answer was not sent.
-    if (held && (!record || (record.askedAtMs === null && held.sequence < getRecordSequence(record)))) {
-      heldQuestions.delete(keyToString(key));
-      postQuestion(key, held.question);
-      return;
-    }
     if (record) await postField(key, record);
   }
 
@@ -324,10 +287,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
   async function postField(key: SessionKey, record: ToolRequestRecord): Promise<void> {
     const screen = buildToolRequestScreen(record);
     if (!screen) return refuseRequest(key, record);
-    if (record.askedAtMs === null) {
-      closeReAskedQuestion(key);
-      await landStreamedOutput(key);
-    }
+    if (record.askedAtMs === null) await landStreamedOutput(key);
     const outcome = await replyToThreadDetailed(key, screen.text.text, { entities: screen.text.entities, reply_markup: buildKeyboard(screen.buttons) });
     const current = findRecord(key, record.id);
     if (!current) {
@@ -404,8 +364,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
     const conversation = keyToString(key);
     const now = Date.now();
     const recentTimes = (recentRequestTimes.get(conversation) ?? []).filter((time) => now - time < msPerMinute);
-    const maxOpenRequests = maxWaitingRequests + (checkHasPendingQuestion(key) ? 0 : 1);
-    const isTaken = recentTimes.length < maxRequestsPerMinute && getRecords(key).length < maxOpenRequests;
+    const isTaken = recentTimes.length < maxRequestsPerMinute && getRecords(key).length <= maxWaitingRequests;
     recentRequestTimes.set(conversation, isTaken ? [...recentTimes, now] : recentTimes);
     return isTaken;
   }
@@ -450,13 +409,12 @@ export function createToolRequests(ports: ToolRequestPorts) {
 
   /** A person left what was asked: everything that waits is cancelled, the message on screen loses its buttons. */
   async function dropLine(key: SessionKey, shown: ToolRequestRecord): Promise<ToolRequestTextOutcome> {
-    const isQuestionHeld = heldQuestions.delete(keyToString(key));
     // Takes its place among the topic's messages now: the agent goes on as soon as the server has the cancel.
     const told = replyToThread(key, t('toolRequest.dropped'));
     cancelRecords(key, getRecords(key));
     await closeMessage(key, shown, t('toolRequest.cancelled'));
     await told;
-    return isQuestionHeld ? 'droppedWithQuestion' : 'dropped';
+    return 'dropped';
   }
 
   /** A message of the topic while a request is open. */
@@ -464,8 +422,7 @@ export function createToolRequests(ports: ToolRequestPorts) {
     if (getRecords(key).length === 0) return Promise.resolve('none');
     return runInLine(key, async () => {
       const [record] = getRecords(key);
-      // Behind a question of the agent: the message is that question's.
-      if (!record || checkHasPendingQuestion(key)) return 'none';
+      if (!record) return 'none';
       if (record.messageId === null || message.messageId < record.messageId) return 'kept';
       if (!await checkIsStillShown(key, record)) {
         showNextInBackground(key);
@@ -522,28 +479,6 @@ export function createToolRequests(ports: ToolRequestPorts) {
     handleRequestText,
     /** Is a request open in the topic? */
     checkHasToolRequest: (key: SessionKey) => getRecords(key).length > 0,
-    /** @description The agent asks a question: while a request is on screen it stands in line (`true`), else the caller asks it now. */
-    holdQuestion(key: SessionKey, question: OpenCodePendingQuestion): boolean {
-      if (getRecords(key).length === 0 || checkHasPendingQuestion(key) || !checkIsRequestBackend(key)) return false;
-      const conversation = keyToString(key);
-      heldQuestions.set(conversation, { question, sequence: heldQuestions.get(conversation)?.sequence ?? getState().takeNextRequestSequence() });
-      return true;
-    },
-    checkHasHeldQuestion: (key: SessionKey) => heldQuestions.has(keyToString(key)),
-    /** @description A question that stands in line can no longer be answered; `requestId` `null`: whichever it is. */
-    dropHeldQuestion(key: SessionKey, requestId: string | null): void {
-      const held = heldQuestions.get(keyToString(key));
-      if (held && (requestId === null || held.question.requestId === requestId)) heldQuestions.delete(keyToString(key));
-    },
-    /** @description The topic's question is over, however it ended: what waited behind it is shown. */
-    handleQuestionDropped(key: SessionKey): void {
-      heldQuestions.delete(keyToString(key));
-      if (getRecords(key).length > 0) showNextInBackground(key);
-    },
-    /** @description The person left the question these requests stand behind: they are cancelled, never shown. */
-    cancelWaitingRequests(key: SessionKey): void {
-      cancelRecords(key, getRecords(key).filter((record) => record.messageId === null));
-    },
     /** @description The conversation that asked is over, whether it still ran or not: its requests go, whoever the topic talks to next. */
     endRequests,
     /** @description Messages of the topic were deleted: a request whose message went with them is posted again. */
@@ -577,13 +512,6 @@ export function createToolRequests(ports: ToolRequestPorts) {
         const [record] = getRecords(key);
         if (record) await notifyOfShown(key, record.id);
       })));
-    },
-    /** The question wait changed: what waits is timed anew. */
-    rearmToolRequestTimers(): void {
-      for (const [keyString, records] of Object.entries(getState().getToolRequests())) {
-        const key = tryKeyFromString(keyString);
-        if (key) for (const record of records) armTimer(key, record);
-      }
     },
   };
 }

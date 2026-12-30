@@ -34,7 +34,7 @@ import * as path from 'path';
 import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
-import { setAsideRetryLimit } from '../connectors/telegram/commands/questionSetAside';
+import { tellRetryLimit } from '../connectors/telegram/commands/openQuestions';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -50,11 +50,11 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
-import { assertGoOnText, assertShownAsOpen } from './e2e/setAsideFlowKit';
+import { assertGoOnText, assertShownAsOpen } from './e2e/openQuestionFlowKit';
 import { enDict } from '../i18n/en';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 import { keyToString } from '../sessionKey';
-import type { SetAsideQuestionRecord } from '../types';
+import type { OpenQuestionRecord } from '../types';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -178,12 +178,12 @@ function waitForQuestion(text: string): Promise<FakeTelegramMessage> {
   return topic.waitForMessage(`the question «${text}»`, (message) => message.text.includes(text) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')));
 }
 
-function listOpenQuestions(): SetAsideQuestionRecord[] {
+function listOpenQuestions(): OpenQuestionRecord[] {
   return readPersistedState(getLayout()).setAsideQuestions?.[keyToString(makeTelegramKey(group.id, questionTopic.threadId))] ?? [];
 }
 
 /** The one open question of the topic, once it is saved with the message that shows it. */
-async function waitForOpenQuestion(message: FakeTelegramMessage): Promise<SetAsideQuestionRecord> {
+async function waitForOpenQuestion(message: FakeTelegramMessage): Promise<OpenQuestionRecord> {
   await getCharness().waitFor('the open question to be saved with its message', replyTimeoutMs, () => listOpenQuestions().some((record) => record.messageId === message.message_id));
   const [record, ...others] = listOpenQuestions();
   assert.deepEqual(others, [], 'one open question');
@@ -191,7 +191,7 @@ async function waitForOpenQuestion(message: FakeTelegramMessage): Promise<SetAsi
 }
 
 /** The one open question of the topic and the message that shows it. */
-function getOpenQuestion(): { record: SetAsideQuestionRecord; question: FakeTelegramMessage } {
+function getOpenQuestion(): { record: OpenQuestionRecord; question: FakeTelegramMessage } {
   const [record] = listOpenQuestions();
   assert.ok(record && record.messageId !== null, 'precondition: the question is open');
   const question = fakeTelegram.getMessage(record.messageId);
@@ -379,7 +379,7 @@ describe('The reply that tells the agent to go on is refused by the OpenCode ser
   const notTakenNote = enDict['agent.question_set_aside_not_taken_note'];
 
   before(async () => {
-    await setUpInstance('charness-ocask-refused-', getTelegramFlowTestTimingsEnv({ questionSetAsideRetryMs: retryPauseMs }));
+    await setUpInstance('charness-ocask-refused-', getTelegramFlowTestTimingsEnv({ questionTellRetryMs: retryPauseMs }));
   });
 
   after(tearDownInstance);
@@ -389,7 +389,7 @@ describe('The reply that tells the agent to go on is refused by the OpenCode ser
     const replyPath = `/question/${firstQuestion.requestId}/reply`;
     // The question stays open on the server although its reply is refused: it is what the server's registry lists.
     fakeOpenCode.setServedQuestions([{ id: firstQuestion.requestId, sessionID: sessionId, questions: [{ question: firstQuestion.question, header: firstQuestion.header, options: firstQuestion.labels.map((label) => ({ label })) }] }]);
-    const attempts = setAsideRetryLimit + 1;
+    const attempts = tellRetryLimit + 1;
     for (let attempt = 0; attempt < attempts; attempt += 1) fakeOpenCode.holdNextRequest('POST', new RegExp(`^${replyPath}$`), Promise.resolve(refusedReplyStatus));
     emitFirstQuestion(sessionId);
     const question = await waitForQuestion(firstQuestion.question);
@@ -399,7 +399,7 @@ describe('The reply that tells the agent to go on is refused by the OpenCode ser
     await refusedTopic.waitForMessage('the notice that the agent may still be waiting', (message) => message.text === enDict['agent.set_aside_reply_failed_notice']);
     assert.equal(fakeOpenCode.listRequests('POST', replyPath).length, attempts, 'the first try and one more after each pause — the chain did not stop early and did not go on');
     assert.deepEqual(fakeOpenCode.listRequests('POST', `/question/${firstQuestion.requestId}/reject`), [], 'the question is never rejected');
-    assert.ok(fakeOpenCode.listRequests('GET', '/question').length >= setAsideRetryLimit, 'the server was asked for its open question again after each refusal');
+    assert.ok(fakeOpenCode.listRequests('GET', '/question').length >= tellRetryLimit, 'the server was asked for its open question again after each refusal');
     assert.equal(topic.listMessages().filter((message) => message.text === enDict['agent.set_aside_reply_failed_notice']).length, 1, 'the notice is posted once');
 
     // Load-bearing: the pinned message says that the server did not confirm the go-on message, and stays answerable.

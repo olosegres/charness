@@ -211,7 +211,7 @@ plus `coi_sum_on` / `coi_sum_off` for the
 when a compaction finishes, so it needs no live session — and `/compact_on_idle`, whose threshold and toggles are read when the idle mark fires, needs none either: only a plain shell is refused), `/compact_self_review` (`csr_on` / `csr_off`; ON by default;
 read the same way; the one write path is `applyCompactSelfReview`), `noteSkillsGivenTwice` (the adapters' `skillsGivenTwice`: always logged, one silent
 line in a topic only while `compaction.skillsGivenTwiceAlert` is on, never pinned, nothing for a tracker issue), the compact-on-idle
-watchdog with its re-ask, the USER-IDLE mark (`armUserIdleTimer` / `onUserIdleTimerFired` over `getUserIdleCompactionDecision`: a live, warm,
+watchdog, the USER-IDLE mark (`armUserIdleTimer` / `onUserIdleTimerFired` over `getUserIdleCompactionDecision`: a live, warm,
 idle conversation is compacted `compaction.idleMinutes` after a PERSON's last message — `notePersonClock`, stamped by the bot's person routes, never
 by agent output, a scheduled run or a worker's wake; armed at a person's message, a session start or re-adopt (staggered when due), each turn end and
 a change of the setting; a process under a stale launch window is compacted and then stopped through `suspendThreadSession`; a sleeping one is never
@@ -264,8 +264,7 @@ General default; every boot) copy the resolved value into the files, only for th
 with `/new` / `/quit`, a topic that is gone); the shared OpenCode folder is never pruned, an id this instance knows is the only thing it touches there. The `compactSelfReviewFlagDirs` port names the
 two folders (the tests give temp ones — a test must never reach the real `DATA_DIR` or OpenCode config). The bot posts that section on its own, EVEN WITH `/compact_summary` OFF
 (`checkShouldPostInstructionGaps` is the one rule, also false when the setting is OFF; `extractCompactionInstructionGaps` lifts it out by its marker lines): from `runThreadCompaction`
-for the bot's own compactions on EVERY backend (the `/compact` seam, `compact_conversation`, the idle compaction — notice → section → the re-asked
-question; OpenCode's stream is dropped in hide mode, so the section is read after the compaction through `getLatestCompactionSummary`, in order),
+for the bot's own compactions on EVERY backend (the `/compact` seam, `compact_conversation`, the idle compaction — notice → section; OpenCode's stream is dropped in hide mode, so the section is read after the compaction through `getLatestCompactionSummary`, in order),
 from `postOwnCompactionInstructionGaps` when json-stream reports the CLI's OWN overflow compaction (`contextCompacted`; nobody posts that
 summary, so also with the setting ON), and, for the SERVER's own compaction on a backend that streams its summary (OpenCode), from the tails
 `handleAgentOutput` hands to `routeStreamedCompactionSummaryTail` (`utils/streamedCompactionSummary.ts`: a per-topic tracker keyed on the summary
@@ -283,100 +282,42 @@ the one line parser in `compactOnIdle.ts`. Not covered: the deprecated tmux Clau
 no completion to read a summary after).
 `bot.ts` calls the returned hooks from the prompt path (`noteThreadActivity`),
 the output path (`markThreadTurnProducedOutput`) and the session lifecycle (`rearmThreadIdleTimer`,
-`clearThreadCompaction`), and reads `threadsCompacting` (the typing loop, the request probe) and
-`reAskedQuestions` (the re-ask button's question, which a tap closes with its answer). The factory must be built BEFORE the module-scope objects that name
+`clearThreadCompaction`), and reads `threadsCompacting` (the typing loop, the request probe). The factory must be built BEFORE the module-scope objects that name
 its hooks (`routedCommandTriggerDeps`): a destructured `const` is not hoisted like the function it replaced.
-**Only for «Wait for my answer» (and when nothing could be set aside).** A question still waiting at the idle mark is first offered to the
-`setQuestionAsideAtIdle` port (`questionSetAside.ts` `setPendingQuestionAsideAtIdle`: the agent is told to go on, no rejection, no
-compaction, no stop, no re-ask — the idle fire is over, and the end of the agent's own turn re-arms the countdown); the flow below is what
-runs when the port answers `false` — the wait is «Wait for my answer», no question waits, or the agent's side could not set it aside.
-**A question's message is never deleted.** The idle fire clears the pending question through the `clearPendingQuestion` port
-(`bot.ts`: clears the state, which unpins), takes the old message's buttons off at once (`editThreadKeyboard`: the compaction can
-take minutes) and starts a `ReAskedQuestion` record for it (`startReAskedQuestion`, internal). The record lives from there to the end of the
-re-ask, in three phases — COMPACTING (nothing posted), SENDING (the re-ask's message exists, its id is not known) and POSTED — and
-is SAVED to `state.json` (`reAskedQuestions`) all along: unposted it names the message the question waited in (`isPosted: false`),
-so a restart during the compaction asks the question again at boot (`reAskInterruptedQuestion`: the very post the idle fire makes,
-then the old message says «asked again below») when the conversation can still be resumed — nobody had the chance to answer — and
-closes that message as unanswered when it is gone (`restoreReAskedQuestions`); posted it names the re-ask's message and the old
-message with whether its note has LANDED (`predecessorMessageId`, `isPredecessorClosed`: saved before that edit is made, set after it
-lands), so a restart while the conversation sleeps keeps its buttons working and finishes an old message left without its note
-(«asked again below» when the copy is restored, «not answered» when it is closed: `closeSavedReAskedQuestion`). Only after the re-ask is posted does the
-fire edit the old message, through the `closeQuestionMessage` port, to the question as asked plus a note in place of its buttons —
-«asked again below», or «not answered» when there is no re-ask (its send failed). Every other end (an answer, a message sent
-instead, `/esc`, the session gone, leaving the folder (`unbindThread`, before the stop: a json-stream stop is reported only
-after the process exits), a re-post to the bottom, a persisted question the boot drops) goes through the same
-`editQuestionMessageToClosed` edit. A re-post to the bottom edits the old message only after the new one is posted, and keeps
-the question's ORIGINAL message as its record («asked again below», never deleted); a copy an earlier re-post made is deleted when
-the next one lands, so a long stream of output under a waiting question leaves the original and the live copy, not a pile.
-**A question whose message `/clear_messages` deleted is posted again** (`bot.ts` `showDeletedRequestsAgain`: the waiting one and the re-asked
-copy, `showReAskedQuestionAgainWhenGone`), else the next number typed would answer a question nobody sees. A question the bot set aside is
-not: only a tap on its message or a reply to it answers it.
-Who reaches the record — the `reask_<i>` handler (`handleReAskedQuestionTap`) and the typed number (`answerReAskedQuestionByNumber`)
-live in this module, over the `deliverLabel`, `resumeSleepingSessionForPrompt`, `checkIsStarting`, `closeOrphanQuestionMessage`
-and `notePersonActivity` ports, so a test drives the orderings with a held send and a label whose delivery it settles
-(`reAskedQuestion.test.ts`): a `reask_<i>` tap takes the record (`takeReAskedQuestion`: out of memory AND of the saved state, before
-anything is awaited; `putBackReAskedQuestion` returns it if the label reaches no session) and writes the answer under the question — but only
-a tap on THE message of the record counts (a re-ask whose send has not returned has no id yet: a tap counts if its message is
-newer than the one the question waited in, `predecessorMessageId`): a button left on an older re-asked message answers nothing, and
-the message it sits on is closed with its own text and «not answered» (`closeOrphanQuestionMessage`) — also the copy a restart leaves
-when it lands after the boot has dropped the record (the one gap in «every end leaves a note»: such a copy keeps its buttons until
-somebody taps it). Only a message the bot knows NOTHING about is closed so: a message that already carries a result — an answer a
-first tap or a typed number is still delivering, a close that landed (`endedMessageIds`, per topic, bounded) — is left as it is,
-because a second tap from a stale view (the spinner the first one left) would otherwise write «not answered» over the answer (a
-close of an unknown message that did not land — `closeOrphanQuestionMessage` resolves `false`, or throws — takes its mark back,
-so the next tap tries again instead of leaving buttons that do nothing); and
-while neither the copy nor the old message has an id there is nothing to tell the tapped message from an older copy by, so no tap is
-taken then and none is rewritten. A bare option NUMBER typed (`answerReAskedQuestionByNumber`, in `deliverActivePrompt` and the startup buffer) takes the
-record (`takeReAskedQuestionForAnswer`) with `isAnswerPending` set and NO ending yet: the label may reach no session, and then the
-question is open again, so a result is written (`answerReAskedQuestion`: `{ answer }` on the re-ask's message — or, before it exists,
-on the predecessor) only once the delivery is known. Until then a re-ask that lands is left as it is, and the idle fire leaves the
-predecessor alone (`settleReAskedPredecessor` skips a pending answer); a label that reached no session puts the record back and
-finishes what the idle fire skipped (`finishReAskAfterNumberFoundNoSession`): the fire has not run — it asks the question itself;
-its send is in flight — it settles the old message when the copy lands; it ran and sent nothing (the record was taken) — the re-ask
-is posted now and the old message points at it, or ends «not answered» if that send fails. Updates that answer questions share the topic's normal serial queue (`updateDispatcher`), so two
-taps never interleave. Whatever else ends the record goes through `closeReAskedQuestion`, which sets the ending `unanswered`: the
-callers are `clearThreadCompaction` (the conversation ended), `notePersonActivity` (a person wrote something else, also into a
-starting or stopping session, and also while the compaction runs — the re-ask is then not posted — a tap or a number has taken its
-record already), `handleAgentQuestion` (the agent asks a newer question, which the old buttons would answer wrongly) and the two
-ways of leaving a conversation for another (`switchThreadAdapter` to another backend, `resumeSessionByIndex` for a `/sessions`
-pick). A sleeping conversation has no process whose stop would say so, so every release of its saved ids goes through
-`releaseConversationIds` (`/quit`, `/quitall`, `releaseThreadSession` for `/new`, `unbindThread`), which also calls
-`clearThreadCompaction`. At boot `restoreReAskedQuestions` (`bot.ts`, after the sessions reattached) looks at each saved record
-once: when the conversation can still be resumed and no question waits beside it, a posted record goes back to
-`restoreReAskedQuestion` and an unposted one is asked again (`reAskInterruptedQuestion`); else its message is closed as unanswered
-and the record dropped.
+**An open question has no part in any of it.** The agent went on right after it asked, so the idle mark compacts and stops such a conversation
+like any other and says nothing of the question: it stays in the topic as it is, and its answer wakes the conversation (§ `openQuestions.ts`).
 
-## `questionSetAside.ts`
+## `openQuestions.ts`
 
 **Scenarios.** The agent asks something: the question stands in the topic with its option buttons and its pin (one notification), and the agent
 goes on at once with whatever does not depend on the answer. Seconds or hours later the owner taps an option, or replies to the question with text or
 voice: «✅ Answer: …» comes under it, the pin goes, and the agent gets the answer as a new message; a sleeping conversation is woken by it. An open
 question looks the same from its first second to its end, and it survives a restart of the bot, a compaction and the idle stop.
 
-There is ONE state: a question is a `SetAsideQuestionRecord` of `state.json` `setAsideQuestions` from before it is posted until it is answered or
-closed (`utils/questionWaitPlan.ts` holds the pure rules and the agent-facing texts). Everything about a topic's questions runs in one queue
+There is ONE state: a question is an `OpenQuestionRecord` of `state.json` `setAsideQuestions` from before it is posted until it is answered or
+closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing texts). Everything about a topic's questions runs in one queue
 (`runQuestionLifecycleOp`), so an ask, an answer and a close never overlap. The pieces:
 
 - **The order of an ask** (`handleQuestionAsked` → `askQuestion`), so that the bot may die at any step: what the agent said before lands
   (`prepareQuestionPost`) → the record is saved with `messageId: null` → the question is posted, ONCE → its message id is saved → it is pinned, with the
   notification → the agent is told through `AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers)` → a sixth question closes the oldest
-  (`maxSetAsideQuestions`; the agent reads that in the text of the sixth) → the server's OTHER question of the session is surfaced
+  (`maxOpenQuestions`; the agent reads that in the text of the sixth) → the server's OTHER question of the session is surfaced
   (`surfaceOpenQuestion`). After a death in between the agent still stands on its question, the adapter raises it again at boot, and it is found as
   «asked again»; a record that never reached the topic is posted then (`postUnpostedQuestions` does it when the agent no longer stands on it).
 - **The post** ends in one of three ways. `failed`: the agent reads that nobody saw the question, and the record goes. `unknown` (Telegram gave no answer,
   the message may be there): `isPostUnconfirmed` is saved and it is NEVER posted twice; the first tap that carries the record's id tells which message
   it is (`adoptTappedMessage`). `sent`: the usual way.
-- **Asked again** (`getSetAsideRecordAskedAgain`: the same question texts AND option labels, in order — the header does not count — as a record's whole
+- **Asked again** (`getOpenQuestionAskedAgain`: the same question texts AND option labels, in order — the header does not count — as a record's whole
   call or as the questions it still has open): no second message, no pin, no record; the agent is told that it is in the topic already.
 - **What the agent reads** closes with the question's message id, so that a later reminder can name it as `reply_to`. The id goes on the topic's record of
   the agent's messages (`recordAgentMessageIds`; the send service links only ids on it, `src/scheduler/README.md`). A record that cannot be written costs
   only that link.
 - **Telling the agent failed** (OpenCode: the reply is sent, its outcome comes through `onSettled`; or the adapter holds no such question and the server,
   asked through `resyncOpenQuestion`, cannot say): the agent still stands. After `retryDelayMs` the server's own question is handed to the bot again and is
-  told once more; a read that fails counts as one more failure, so the chain never ends silently. After `setAsideRetryLimit` tries the topic is told
+  told once more; a read that fails counts as one more failure, so the chain never ends silently. After `tellRetryLimit` tries the topic is told
   (`agent.set_aside_reply_failed_notice`) and the question gets a note (`agent.question_set_aside_not_taken_note`: the server did not CONFIRM the message —
   never a claim that the agent waits now, which no signal could take back reliably). A later telling that is taken removes the note.
-  `questionSetAsideRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow.
+  `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow.
 - **While a question is in work** (`checkIsQuestionInWork`: from the ask to the outcome of the telling) nothing needs to free the agent's turn.
 - **Buttons**: `qs_<record id>_<option>`, and `_<question index>` behind it for a later question of a call. Record ids come from a per-topic counter that
   only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question.
@@ -385,7 +326,7 @@ closed (`utils/questionWaitPlan.ts` holds the pure rules and the agent-facing te
   option's own label, or — for the operator only (`canAnswerWithFreeText`) — any words. A topic member's other words, a forward and a slash command are no
   answer; plain text that replies to nothing goes to the agent as an ordinary message and leaves the question open. The reply target is always
   `getTelegramReplyTargetId`: a client attaches the topic's root message to a plain message typed in a topic, and that is no reply.
-- **Giving it** (`giveSetAsideAnswer`): the questions of one call are answered in order. While another one is open the answer is kept, the next question is
+- **Giving it** (`giveOpenAnswer`): the questions of one call are answered in order. While another one is open the answer is kept, the next question is
   posted first and only then the answered one closes; a post that fails takes nothing (the owner is told to try again). The last answer sends ONE message
   (`buildAnswerPrompt`) through `deliverLateAnswerPrompt` (`bot.ts`: written to the live session, buffered behind a start, or waking a sleeping one; it
   cancels an armed usage-limit wait first), and only once a session took it is the record over. With no session it stays open: a tap lost nothing, while
@@ -399,7 +340,7 @@ closed (`utils/questionWaitPlan.ts` holds the pure rules and the agent-facing te
   `showConvertedQuestions` gives their messages the buttons and the pin of an open question. An agent that stood on one is told to go on by the way of
   «asked again». Its old buttons (`qa_<question>_<option>`, `reask_<option>`) answer the question whose message they are on (`handleOldButtonTap`).
 - **Ends**: the release of a conversation's ids (`/new`, `/quit`, `/quitall`, leaving the folder), a switch to another backend or conversation, and a
-  boot that finds the conversation released close every open question as «not answered» and release the pins (`closeSetAsideQuestions`: the list is emptied
+  boot that finds the conversation released close every open question as «not answered» and release the pins (`closeOpenQuestions`: the list is emptied
   first, so a late tap finds nothing). Esc, the idle stop, a suspend, an unexpected exit and an AUTOMATIC usage-limit move across backends
   (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it.
 
@@ -447,18 +388,11 @@ skips the settle time and the gap, like the edges of ❓. Not gated on an adapte
 
 ## `questionWait.ts`
 
-`/question_wait` and the buttons `qw_<choice>` / `qw_same`: how long the agent's unanswered question waits before it is set aside
-(`utils/questionWaitPlan.ts` holds the choices — «Don't wait», 10 min, 30 min (default), 1 h, «Wait for my answer» — and `resolveQuestionWait`;
-`questionSetAside.ts` acts on the result). In General the picker is the instance default, written to `settings.json` `questionWait`
-(`saveInstanceSettingsChange`; a file that cannot be written is told in the toast and changes nothing); in a topic it is that topic's own
-choice (`state.json` `questionWaitOverrides`, `setQuestionWaitOverride`, `null` drops it) with «As in General (value)» — the ✓ on the topic's own
-choice or on «As in General». A REPEATED-USE picker: a tap answers with the value now in force (`✅ …`) and RE-RENDERS the message in place
-(`editThreadMessage`), the ✓ following. The choice is the button's own data, so a keyboard that has gone stale still means exactly what it
-says (there is no index or revision to misfire); `qw_same` means nothing in General. Not gated on an adapter or a session, and admin-only (a
-talker never reaches it). After a write the port `noteQuestionWaitChanged` tells `bot.ts`, which sets the timers of the questions that wait
-NOW again (`rearmQuestionSetAsideTimers`: one topic's, or every waiting one when General's value changed), counted from each question's own
-`askedAt` — a wait that is already over sets the question aside at once, «Wait for my answer» takes its timer off. The wait a topic has is
-`resolveQuestionWait(its own choice, the instance value)`; the screen's text names no slash command (Telegram auto-links one, and a tap would run it).
+`/question_wait` and the buttons `qw_<choice>` / `qw_same`. **Nothing reads the choice any more**: an agent never waits on its question, and a tool
+server's request has a limit of its own. The command, `utils/questionWaitChoices.ts` (the choices and `resolveQuestionWait`), `settings.json`
+`questionWait` and `state.json` `questionWaitOverrides` stand until the setting of an unanswered question takes their place. A REPEATED-USE picker:
+a tap answers with the value now in force and re-renders the message; the choice is the button's own data, so a stale keyboard means what it says.
+In General it writes the instance default, in a topic that topic's own choice (`qw_same` drops it). Admin-only.
 
 ## `taskAgents.ts`
 

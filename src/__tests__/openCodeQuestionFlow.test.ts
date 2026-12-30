@@ -1,20 +1,7 @@
 /**
- * @description Pure logic for the OpenCode question UX (plan
- * `2026-06-09-question-ux.md`). These tests are the PRIMARY safety net for the
- * question-answer path: every save auto-deploys to the live bot and OpenCode
- * questions can't be force-triggered on demand, so a regression here would
- * silently break question answering for real users.
- *
- * Coverage:
- *  - S1: option descriptions rendered under each numbered label (and NOT on the
- *    button — that is asserted in the body line shape; buttons are bot-side).
- *  - A description that only repeats its option's label is not printed (the option would show twice); a different one stays.
- *  - S2: the sequential answer state machine — answering a non-final question
- *    advances WITHOUT submitting; answering the last builds the full matrix with
- *    the REAL collected answers and signals exactly one submit.
- *  - S2 restore-compat: an OLD persisted entry (no `answers`/`currentIndex`) is
- *    migrated to the new shape instead of crashing.
- *  - A question that ends keeps its text: the closed text is the posted body plus a note.
+ * @description The pure logic of a question's message (`openCodeQuestionFlow.ts`): the options with their descriptions under the label
+ * (a description that only repeats its label is left out), the text a question ends with, the option a number names, and an entry an
+ * older version saved, brought to its last shape.
  */
 
 import { test } from 'node:test';
@@ -27,9 +14,8 @@ import {
   buildQuestionBodyLines,
   buildQuestionBodyLinesPlain,
   getOptionDescriptionToShow,
-  recordAnswerAndAdvance,
   migratePendingQuestionState,
-  getQuestionReplyRoute,
+  getOptionLabelByNumber,
 } from '../openCodeQuestionFlow';
 import { renderAgentEmphasisHtml } from '../connectors/telegram/renderAgentHtml';
 import type {
@@ -260,153 +246,22 @@ test('the text a closed question is edited to leaves the repeat out too, as the 
   assert.deepEqual(buildClosedQuestionPlainText(question, '✅ Answer: Red').split('\n'), ['❓ Q?', '1. Red', '2. Blue', '   Cold', '', '✅ Answer: Red']);
 });
 
-// ── S2: sequential answer state machine ─────────────────────────────────────
+// ── A number as the pick of an option ───────────────────────────────────────
 
-test('S2: answering the first of three advances to Q2 and does NOT submit', () => {
-  const questions = [
-    makeQuestion({ header: 'Q1' }),
-    makeQuestion({ header: 'Q2' }),
-    makeQuestion({ header: 'Q3' }),
-  ];
-  const pending = makePending(questions, [null, null, null], 0);
-
-  const { nextState, action } = recordAnswerAndAdvance(pending, ['ans1']);
-
-  assert.equal(action.kind, 'showQuestion');
-  assert.equal(action.kind === 'showQuestion' && action.index, 1);
-  assert.equal(nextState.currentIndex, 1);
-  // The answer was recorded; the rest stay unanswered (NOT blanked).
-  assert.deepEqual(nextState.answers, [['ans1'], null, null]);
+test('a bare 1-based number in range names an option, with or without whitespace around it', () => {
+  const question = makeQuestion({ options: [{ label: 'Red' }, { label: 'Blue' }] });
+  assert.equal(getOptionLabelByNumber('2', question), 'Blue');
+  assert.equal(getOptionLabelByNumber('  1 \n', question), 'Red');
 });
 
-test('S2: answering the second advances to Q3 and does NOT submit', () => {
-  const questions = [
-    makeQuestion({ header: 'Q1' }),
-    makeQuestion({ header: 'Q2' }),
-    makeQuestion({ header: 'Q3' }),
-  ];
-  const pending = makePending(questions, [['ans1'], null, null], 1);
-
-  const { nextState, action } = recordAnswerAndAdvance(pending, ['ans2']);
-
-  assert.equal(action.kind, 'showQuestion');
-  assert.equal(action.kind === 'showQuestion' && action.index, 2);
-  assert.equal(nextState.currentIndex, 2);
-  assert.deepEqual(nextState.answers, [['ans1'], ['ans2'], null]);
+test('a number out of range, prose, a number inside a text and an empty text name none', () => {
+  const question = makeQuestion({ options: [{ label: 'Red' }, { label: 'Blue' }] });
+  for (const text of ['3', '0', 'use a different approach', '1 please', '1.', '', '  ']) assert.equal(getOptionLabelByNumber(text, question), undefined, JSON.stringify(text));
 });
 
-test('S2: answering the LAST builds the full matrix with the REAL answers and submits once', () => {
-  const questions = [
-    makeQuestion({ header: 'Q1' }),
-    makeQuestion({ header: 'Q2' }),
-    makeQuestion({ header: 'Q3' }),
-  ];
-  const pending = makePending(questions, [['ans1'], ['ans2'], null], 2);
+// ── An entry an older version saved ─────────────────────────────────────────
 
-  const { action } = recordAnswerAndAdvance(pending, ['ans3']);
-
-  assert.equal(action.kind, 'submit');
-  // Load-bearing: the matrix carries every REAL answer, not empties — the exact
-  // bug the plan targets (answering Q1 used to close with '' for Q2/Q3).
-  assert.deepEqual(
-    action.kind === 'submit' ? action.matrix : null,
-    [['ans1'], ['ans2'], ['ans3']],
-  );
-});
-
-test('S2: a single-question set submits immediately on the first answer', () => {
-  const questions = [makeQuestion({ header: 'Only' })];
-  const pending = makePending(questions, [null], 0);
-
-  const { action } = recordAnswerAndAdvance(pending, ['theAnswer']);
-
-  assert.equal(action.kind, 'submit');
-  assert.deepEqual(action.kind === 'submit' ? action.matrix : null, [['theAnswer']]);
-});
-
-test('S2: answering out of order fills the answered slot and advances to the FIRST still-unanswered', () => {
-  // currentIndex points at Q3 (e.g. after a restore), Q1 already answered.
-  const questions = [
-    makeQuestion({ header: 'Q1' }),
-    makeQuestion({ header: 'Q2' }),
-    makeQuestion({ header: 'Q3' }),
-  ];
-  const pending = makePending(questions, [['ans1'], null, null], 2);
-
-  const { nextState, action } = recordAnswerAndAdvance(pending, ['ans3']);
-
-  // Q3 recorded; the next unanswered is Q2 (index 1), so we go back to it.
-  assert.equal(action.kind, 'showQuestion');
-  assert.equal(action.kind === 'showQuestion' && action.index, 1);
-  assert.deepEqual(nextState.answers, [['ans1'], null, ['ans3']]);
-});
-
-test('S2: answering the last hole when an earlier one is already filled submits with both answers', () => {
-  const questions = [makeQuestion({ header: 'Q1' }), makeQuestion({ header: 'Q2' })];
-  // Q2 already answered, Q1 is the only hole and is current.
-  const pending = makePending(questions, [null, ['ans2']], 0);
-
-  const { action } = recordAnswerAndAdvance(pending, ['ans1']);
-
-  assert.equal(action.kind, 'submit');
-  assert.deepEqual(action.kind === 'submit' ? action.matrix : null, [['ans1'], ['ans2']]);
-});
-
-// ── S1 (cancel-on-free-form): reply routing ─────────────────────────────────
-
-test('route: a bare digit in range answers with that option label', () => {
-  const question = makeQuestion({
-    options: [{ label: 'first' }, { label: 'second' }],
-  });
-
-  const route = getQuestionReplyRoute('2', question);
-
-  assert.equal(route.kind, 'answer');
-  assert.deepEqual(route.kind === 'answer' ? route.labels : null, ['second']);
-});
-
-test('route: a digit with surrounding whitespace still answers', () => {
-  const question = makeQuestion({ options: [{ label: 'first' }, { label: 'second' }] });
-
-  const route = getQuestionReplyRoute('  1  ', question);
-
-  assert.equal(route.kind, 'answer');
-  assert.deepEqual(route.kind === 'answer' ? route.labels : null, ['first']);
-});
-
-test('route: a digit OUT of range cancels (no such option)', () => {
-  const question = makeQuestion({ options: [{ label: 'first' }, { label: 'second' }] });
-
-  assert.equal(getQuestionReplyRoute('3', question).kind, 'cancel');
-  assert.equal(getQuestionReplyRoute('0', question).kind, 'cancel');
-});
-
-test('route: free-form prose cancels (a real message means move on)', () => {
-  const question = makeQuestion({ options: [{ label: 'first' }, { label: 'second' }] });
-
-  assert.equal(getQuestionReplyRoute('forget it, let us do something else', question).kind, 'cancel');
-});
-
-test('route: empty / whitespace text cancels', () => {
-  const question = makeQuestion({ options: [{ label: 'first' }] });
-
-  assert.equal(getQuestionReplyRoute('', question).kind, 'cancel');
-  assert.equal(getQuestionReplyRoute('   ', question).kind, 'cancel');
-});
-
-test('route: a digit mixed with text is NOT a bare digit → cancels', () => {
-  const question = makeQuestion({ options: [{ label: 'first' }, { label: 'second' }] });
-
-  assert.equal(getQuestionReplyRoute('1 please', question).kind, 'cancel');
-});
-
-test('route: with no current question, any text cancels', () => {
-  assert.equal(getQuestionReplyRoute('1', undefined).kind, 'cancel');
-});
-
-// ── S2: restore-compat migration ────────────────────────────────────────────
-
-test('S2 restore: an OLD entry (no answers/currentIndex) is migrated, not left to crash', () => {
+test('an OLD entry (no answers/currentIndex) is migrated, not left to crash', () => {
   const questions = [makeQuestion({ header: 'Q1' }), makeQuestion({ header: 'Q2' })];
   // Simulate an entry persisted before the shape change: only data + messageId.
   const oldEntry = {

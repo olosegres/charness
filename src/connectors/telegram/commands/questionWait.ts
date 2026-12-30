@@ -1,6 +1,6 @@
 /**
- * `/question_wait` — how long the agent's unanswered question waits before the agent is told to go on without it
- * (`utils/questionWaitPlan.ts`; the set-aside itself is `questionSetAside.ts`). In General it sets the instance default
+ * `/question_wait` — the choice of how long an unanswered question of the agent is kept (`utils/questionWaitChoices.ts`). Nothing reads
+ * it now: an agent never waits on its question (`openQuestions.ts`). In General it sets the instance default
  * (`settings.json` `questionWait`), in a topic that topic's own choice or «as in General» (`state.json`). One message, re-rendered in
  * place on every tap (the choice is the button's own data, so a keyboard that has gone stale still means exactly what it says). See
  * README.md in this folder.
@@ -9,8 +9,7 @@ import { Markup, type Context } from 'telegraf';
 import type { SessionKey } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import { saveInstanceSettingsChange } from '../../../instanceSettings';
-import { questionWaitChoices, type QuestionWaitChoice } from '../../../utils/questionWaitChoices';
-import { resolveQuestionWait } from '../../../utils/questionWaitPlan';
+import { questionWaitChoices, resolveQuestionWait, type QuestionWaitChoice } from '../../../utils/questionWaitChoices';
 import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import type { BotCore } from './botCore';
 import { getCallbackMessageId } from './callbackMessage';
@@ -30,8 +29,6 @@ export interface QuestionWaitPorts extends Pick<BotCore, 'bot' | 'command' | 'ge
   readInstanceQuestionWait: () => QuestionWaitChoice | null;
   /** Where `settings.json` lives (the config directory of the instance's real env file). */
   getSettingsPath: () => string;
-  /** The wait of one topic (`key`), or of every topic that follows the instance (`null`), changed: the questions that wait now are timed again. */
-  noteQuestionWaitChanged: (key: SessionKey | null) => void;
 }
 
 /**
@@ -39,7 +36,7 @@ export interface QuestionWaitPorts extends Pick<BotCore, 'bot' | 'command' | 'ge
  * the picker (a repeated-use one, like `/compact_summary`), the ✓ following the value in force.
  */
 export function createQuestionWait(ports: QuestionWaitPorts) {
-  const { bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, readInstanceQuestionWait, getSettingsPath, noteQuestionWaitChanged } = ports;
+  const { bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, readInstanceQuestionWait, getSettingsPath } = ports;
 
   const getChoiceName = (choice: QuestionWaitChoice): string => t(`questionWait.${choice}`);
 
@@ -79,12 +76,9 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
   async function applyChoice(key: SessionKey, isGeneral: boolean, choice: QuestionWaitChoice | null): Promise<string | null> {
     if (isGeneral) {
       if (choice === null) return null;
-      const code = saveInstanceSettingsChange(getSettingsPath(), { questionWait: choice });
-      if (code === null) noteQuestionWaitChanged(null);
-      return code;
+      return saveInstanceSettingsChange(getSettingsPath(), { questionWait: choice });
     }
     await getState().setQuestionWaitOverride(key, choice);
-    noteQuestionWaitChanged(key);
     return null;
   }
 
@@ -106,8 +100,7 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
   }
 
   function registerQuestionWaitCommands(): void {
-    // `/question_wait` — in General the instance default, in a topic that topic's own choice. Not gated on an adapter or a session: the
-    // choice is read when the agent next asks a question, and applied to a question that waits now. Bare opens the picker.
+    // `/question_wait` — in General the instance default, in a topic that topic's own choice. Not gated on an adapter or a session.
     command('question_wait', async (_ctx, key) => {
       const screen = buildScreen(key, checkIsGeneral(key));
       await replyToThread(key, screen.text, screen.extra);

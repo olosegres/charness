@@ -36,7 +36,7 @@ import { ClaudeJsonStreamAdapter } from '../adapters/claudeJsonStreamAdapter';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { sendEndTurnConfirmation } from '../scheduler/sentReplyRule';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../adapters/adapterNames';
-import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
+import type { AgentAdapter, AgentSession, CompactionResult } from '../types';
 import type { ThreadContextReading } from '../connectors/telegram/commands/compaction';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { contextSampleDebounceMs, defaultCompactGrowthTokens } from '../utils/compactOnIdle';
@@ -148,7 +148,6 @@ describe('the idle compaction waits for the context to grow, through the compact
     return sleepingReading === null ? null : { lastContextTokens: sleepingReading.lastContextTokens, firstCallContextTokens: isBaselineNeeded ? sleepingReading.firstCallContextTokens : null };
   };
   const modules: Array<ReturnType<typeof createCompaction>> = [];
-  const pendingQuestions = new Map<string, PendingQuestionState>();
   const originalLog = console.log;
   const originalWarn = console.warn;
 
@@ -160,10 +159,6 @@ describe('the idle compaction waits for the context to grow, through the compact
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async (_key, _adapter, text) => { forwardedPrompts.push(text); },
-      pendingQuestions,
-      clearPendingQuestion: (clearedKey) => { pendingQuestions.delete(keyToString(clearedKey)); },
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
       checkIsLimitWaitArmed: () => options.isLimitWait ?? false,
       checkIsTopicServed: () => options.isServed ?? true,
@@ -181,11 +176,7 @@ describe('the idle compaction waits for the context to grow, through the compact
         return true;
       },
       getThreadAdapter: () => adapter,
-      deliverLabel: async () => null,
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => options.isStarting ?? false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: () => {},
     });
     modules.push(module);
     return module;

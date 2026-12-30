@@ -200,7 +200,7 @@ describe('the bot\'s list of what is on its way', () => {
     const echo = voiceJob.indexOf("t('voice.transcribed'");
     const firstCheck = voiceJob.indexOf('if (arrival.checkIsLost()) return;');
     assert.ok(firstCheck !== -1 && firstCheck < echo, 'after the recognition, before its text is shown');
-    assert.match(voiceJob, /if \(await answerSetAsideQuestionByReply\([^\n]*, reply\.role, arrival\)\) return;/);
+    assert.match(voiceJob, /if \(await answerOpenQuestionByReply\([^\n]*, reply\.role, arrival\)\) return;/);
     assert.match(voiceJob, /if \(!arrival\.claimHandOver\(\)\) return;\n\s*await finishReminderWizard\(key, transcript\);/);
     assert.match(voiceJob, /await deliverPromptDuringStartup\(key, transcript, \{ source: 'voice', requesterId \}, messageContext, arrival\);/);
     assert.match(voiceJob, /await deliverActivePrompt\(key, getThreadAdapter\(key\), transcript, [^]*?\barrival,\n\s*\}\);/);

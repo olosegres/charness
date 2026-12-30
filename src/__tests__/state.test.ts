@@ -671,8 +671,8 @@ test('setAsideQuestions: the status listener hears of a conversation whose set-a
   await store.init();
   const changed: string[] = [];
   store.setStatusSourceChangeListener((key) => changed.push(keyToString(key)));
-  await store.setSetAsideQuestions(key1, []);
-  await store.setSetAsideQuestions(key2, []);
+  await store.setOpenQuestions(key1, []);
+  await store.setOpenQuestions(key2, []);
   assert.deepEqual(changed, [keyToString(key1), keyToString(key2)]);
 });
 

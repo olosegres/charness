@@ -1,8 +1,7 @@
 /**
  * @description What keeps an agent process "working" (lifecycle plan L-D2), as NAMED signals instead of one boolean: the idle fire
  * logs which of them held a process, and tells the person in plain words why the compaction it would have made was skipped.
- * "Working" is a running turn plus the signals the backend reports apart from it — a pending interactive question excuses the
- * turn alone, never one of these.
+ * "Working" is a running turn plus the signals the backend reports apart from it.
  */
 
 /** The parts of "working" that are not a running turn. */

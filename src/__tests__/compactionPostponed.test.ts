@@ -21,7 +21,7 @@ import { surfacePinnedNotice, type PinnedNoticeSlots } from '../connectors/teleg
 import { enDict } from '../i18n/en';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
-import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
+import type { AgentAdapter, AgentSession, CompactionResult } from '../types';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '111' };
@@ -52,7 +52,6 @@ describe('a compaction the backend put off', () => {
   let harness: CommandHarness;
   let compaction: ReturnType<typeof createCompaction>;
   const adapter = new StubAdapter();
-  const pendingQuestions = new Map<string, PendingQuestionState>();
   /** The bot's own pinned notice, on its real slot. */
   const noticeSlots: PinnedNoticeSlots = new Map();
   const signInNotices: string[] = [];
@@ -67,10 +66,6 @@ describe('a compaction the backend put off', () => {
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
-      pendingQuestions,
-      clearPendingQuestion: (clearedKey) => { pendingQuestions.delete(keyToString(clearedKey)); },
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs: 60_000,
       checkIsLimitWaitArmed: () => false,
       surfaceOpenCodeSignInNeeded: async (noticeKey, provider) => {
@@ -88,11 +83,7 @@ describe('a compaction the backend put off', () => {
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
-      deliverLabel: async () => 'forwarded',
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: () => {},
     });
     compaction.registerCompactionCommands();
   });

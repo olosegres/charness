@@ -8,9 +8,8 @@
  *
  * Load-bearing intent (per `.claude/rules/tests.md`): the watchdog fires ONLY on
  * genuine silence-with-nothing-in-flight, and EVERY in-flight signal (tool /
- * sub-agent / question / batched answer) vetoes it, so a legitimately long turn
- * (a long silent Bash, a long delegation, extended thinking, an unanswered
- * question) is never truncated. Silence — not wall-clock since turn start — is
+ * sub-agent / batched answer) vetoes it, so a legitimately long turn
+ * (a long silent Bash, a long delegation, extended thinking) is never truncated. Silence — not wall-clock since turn start — is
  * the trigger.
  *
  * Test case: N/A — Charness has no Jira tracker.
@@ -36,7 +35,6 @@ function stuck(overrides: Partial<BusyIdleWatchdogInput> = {}): BusyIdleWatchdog
     idleTimeoutMs: busyIdleWatchdogMs,
     outstandingToolCount: 0,
     subagentActive: false,
-    hasPendingQuestion: false,
     hasUnflushedAnswer: false,
     ...overrides,
   };
@@ -60,10 +58,6 @@ test('VETO: an outstanding tool (long silent Bash) keeps the turn alive', () => 
 
 test('VETO: an active sub-agent delegation keeps the turn alive', () => {
   assert.equal(checkShouldClearBusyOnIdle(stuck({ subagentActive: true })), false);
-});
-
-test('VETO: a pending user question keeps the turn alive (user just hasn\'t answered yet)', () => {
-  assert.equal(checkShouldClearBusyOnIdle(stuck({ hasPendingQuestion: true })), false);
 });
 
 test('VETO: answer text still un-emitted in the batch is not "idle"', () => {

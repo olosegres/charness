@@ -9,7 +9,7 @@ import {
   type LimitEpisodeMarker,
   type PendingQuestionState,
   type ReAskedQuestionRecord,
-  type SetAsideQuestionRecord,
+  type OpenQuestionRecord,
   type ToolRequestRecord,
   type WebSearchConsentRecord,
   type ResolvedThreadDisplayPrefs,
@@ -875,35 +875,22 @@ export interface StateV1 {
    */
   schedulerMcpPort?: number;
   /**
-   * In-flight interactive agent questions, keyed by {@link SessionKey} string.
-   * Persisted so a pending question survives a bot restart / hot reload: the
-   * in-memory `pendingQuestions` map (see `bot.ts`) is otherwise lost, leaving
-   * the agent's question tool blocked forever and the posted Telegram option
-   * buttons dead ("no pending question"). The persisted `messageId` lets the
-   * OLD buttons resolve once the map is re-armed at boot, so no question is
-   * re-posted. Optional so older state files stay valid — a missing value is
-   * an empty set. Restored at boot only for threads whose session reattached
-   * and is active; otherwise dropped (the question is unreachable).
+   * Questions an agent of an OLDER version of the bot stood on, keyed by {@link SessionKey} string. This version never writes them:
+   * the first start turns each into an open question (`openQuestions.ts` `convertSavedQuestions`) and clears it.
    */
   pendingQuestions?: Record<string, PendingQuestionState>;
-  /**
-   * The question the idle compaction re-asked for each thread (message id + question), keyed by {@link SessionKey}
-   * string. Persisted so the re-asked buttons survive a bot restart while the conversation sleeps (the in-memory record
-   * is otherwise lost and they go dead), and so a restart that finds the conversation released can close the message
-   * instead of leaving them. Optional so older state files stay valid — a missing value is an empty set.
-   */
+  /** The questions an older version asked again after an idle compaction: turned into open questions like {@link pendingQuestions}. */
   reAskedQuestions?: Record<string, ReAskedQuestionRecord>;
   /**
-   * The questions the agent asked that nobody answered within the question wait, per conversation, oldest first (at most
-   * `maxSetAsideQuestions`): the bot told the agent to go on without them, and keeps each open in the topic — message, buttons,
-   * pin — so an answer given later still reaches the agent. Persisted so those buttons survive a restart. Optional so older
-   * state files stay valid — a missing value is an empty set.
+   * The open questions of each conversation, oldest first (at most `maxOpenQuestions`): the agent was told to go on without the answer,
+   * and each keeps its message, buttons and pin, so an answer given later still reaches the agent. Kept over a restart. The fields keep
+   * the names they had when only a question nobody answered in time was put here: a rename would drop what is saved.
    */
-  setAsideQuestions?: Record<string, SetAsideQuestionRecord[]>;
+  setAsideQuestions?: Record<string, OpenQuestionRecord[]>;
   /**
-   * How many questions of a conversation were ever set aside: the counter their record ids come from. Only goes up and is
+   * How many open questions a conversation ever had: the counter their record ids come from. Only goes up and is
    * never reset — not by closing a record, an eviction or the end of a conversation — so an id is never reused and an old
-   * keyboard that stayed live can never answer a newer question (`createSetAsideQuestionId`).
+   * keyboard that stayed live can never answer a newer question (`createOpenQuestionId`).
    */
   setAsideQuestionSequences?: Record<string, number>;
   /** The open requests of tool servers (OpenCode 2) per conversation, oldest first: their messages go on after a restart. */
@@ -913,8 +900,8 @@ export interface StateV1 {
   /** The counter behind the ids of tool requests and web search questions: never reset, so an old keyboard acts on nothing newer. */
   requestSequence?: number;
   /**
-   * The question wait (`/question_wait`, `utils/questionWaitPlan.ts`) a topic chose for itself, keyed by {@link SessionKey} string:
-   * how long the agent's unanswered question waits before it is set aside. A topic with no entry follows the instance value
+   * The question wait (`/question_wait`, `utils/questionWaitChoices.ts`) a topic chose for itself, keyed by {@link SessionKey}
+   * string; nothing acts on it now (`commands/questionWait.ts`). A topic with no entry follows the instance value
    * (`settings.json` `questionWait`, else the built-in default). Optional so older state files stay valid.
    */
   questionWaitOverrides?: Record<string, QuestionWaitChoice>;
@@ -1390,7 +1377,7 @@ export class StateStore {
   private readonly saveDebounceMs: number;
 
   private state: StateV1 = emptyState();
-  /** Told which conversation's schedules or set-aside questions just changed (the status mark of a topic's name is built from them). */
+  /** Told which conversation's schedules or open questions just changed (the status mark of a topic's name is built from them). */
   private statusSourceChangeListener: ((key: SessionKey) => void) | null = null;
   /** True if the previous on-disk state file was unreadable / corrupt. */
   private corruptedOnLoad = false;
@@ -1549,7 +1536,7 @@ export class StateStore {
 
   /**
    * @description Register the one listener told when a conversation's schedules (a watched worker created, cancelled, paused, its check
-   * failing) or set-aside questions change. It runs after the change is made, outside the conversation's lock, and must not throw.
+   * failing) or open questions change. It runs after the change is made, outside the conversation's lock, and must not throw.
    */
   setStatusSourceChangeListener(listener: ((key: SessionKey) => void) | null): void {
     this.statusSourceChangeListener = listener;
@@ -4355,101 +4342,55 @@ export class StateStore {
     await this.flush();
   }
 
-  // ── pending interactive questions (restart survival) ──
+  // ── what an older version of the bot saved of a question (read and cleared at boot, never written) ──
 
-  /**
-   * @description Every persisted pending question across all threads, keyed by
-   * {@link SessionKey} string. Read at boot to re-arm the in-memory map for
-   * threads whose session reattached. Returns a shallow copy so callers can't
-   * mutate the live state object.
-   */
+  /** @description Every question an agent stood on in an older version, keyed by {@link SessionKey} string (a copy of the map). */
   getPendingQuestions(): Record<string, PendingQuestionState> {
     return { ...(this.state.pendingQuestions ?? {}) };
   }
 
-  /**
-   * @description Persist (upsert) the pending question for `key`, mirroring the
-   * in-memory `pendingQuestions.set(...)` in `bot.ts` so memory and disk never
-   * drift. Crash-window is acceptable on the debounced save: the worst case
-   * (process dies in the <=500ms before the flush) just falls back to the
-   * pre-fix behaviour for that one question. The `messageId` patch goes through
-   * here too, so the persisted record always carries the live button message.
-   */
-  async setPendingQuestion(key: SessionKey, value: PendingQuestionState): Promise<void> {
-    const k = keyToString(key);
-    await this.withLock(key, async () => {
-      (this.state.pendingQuestions ??= {})[k] = value;
-      this.scheduleSave();
-    });
-  }
-
-  /**
-   * @description Remove the pending question for `key`. Mirrors every in-memory
-   * `pendingQuestions.delete(...)` in `bot.ts`. No-op (no save) when absent. The
-   * whole map is dropped once empty so an idle bot leaves a clean `state.json`.
-   */
+  /** @description Remove the saved waiting question of `key`; the map goes once empty, so an idle bot leaves a clean `state.json`. */
   async clearPendingQuestion(key: SessionKey): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
       if (!this.state.pendingQuestions?.[k]) return;
       delete this.state.pendingQuestions[k];
-      if (Object.keys(this.state.pendingQuestions).length === 0) {
-        delete this.state.pendingQuestions;
-      }
+      if (Object.keys(this.state.pendingQuestions).length === 0) delete this.state.pendingQuestions;
       this.scheduleSave();
     });
   }
 
-  // ── questions the idle compaction re-asked (restart survival) ──
-
-  /**
-   * @description Every persisted re-asked question across all threads, keyed by {@link SessionKey} string. Read at boot.
-   * Returns a shallow copy so callers can't mutate the live state object.
-   */
+  /** @description Every question an older version asked again after an idle compaction, keyed by {@link SessionKey} string (a copy of the map). */
   getReAskedQuestions(): Record<string, ReAskedQuestionRecord> {
     return { ...(this.state.reAskedQuestions ?? {}) };
   }
 
-  /** @description Persist (upsert) the question the idle compaction re-asked for `key`, mirroring the in-memory record. */
-  async setReAskedQuestion(key: SessionKey, value: ReAskedQuestionRecord): Promise<void> {
-    const k = keyToString(key);
-    await this.withLock(key, async () => {
-      (this.state.reAskedQuestions ??= {})[k] = value;
-      this.scheduleSave();
-    });
-  }
-
-  /**
-   * @description Remove the re-asked question for `key` (it was used, closed or released). No-op (no save) when absent.
-   * The whole map is dropped once empty so an idle bot leaves a clean `state.json`.
-   */
+  /** @description Remove the saved question asked again of `key`; the map goes once empty. */
   async clearReAskedQuestion(key: SessionKey): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
       if (!this.state.reAskedQuestions?.[k]) return;
       delete this.state.reAskedQuestions[k];
-      if (Object.keys(this.state.reAskedQuestions).length === 0) {
-        delete this.state.reAskedQuestions;
-      }
+      if (Object.keys(this.state.reAskedQuestions).length === 0) delete this.state.reAskedQuestions;
       this.scheduleSave();
     });
   }
 
-  // ── questions set aside after the question wait (restart survival) ──
+  // ── open questions (restart survival) ──
 
   /**
-   * @description Every conversation's set-aside questions, oldest first, keyed by {@link SessionKey} string. Read at boot and
+   * @description Every conversation's open questions, oldest first, keyed by {@link SessionKey} string. Read at boot and
    * by the answer routes. Returns a copy of the map so callers can't mutate the live state object.
    */
-  getSetAsideQuestions(): Record<string, SetAsideQuestionRecord[]> {
+  getOpenQuestions(): Record<string, OpenQuestionRecord[]> {
     return { ...(this.state.setAsideQuestions ?? {}) };
   }
 
   /**
-   * @description Replace the set-aside questions of `key` with `records` (oldest first); an empty list removes the entry, and
+   * @description Replace the open questions of `key` with `records` (oldest first); an empty list removes the entry, and
    * the map once empty, so an idle bot leaves a clean `state.json`.
    */
-  async setSetAsideQuestions(key: SessionKey, records: readonly SetAsideQuestionRecord[]): Promise<void> {
+  async setOpenQuestions(key: SessionKey, records: readonly OpenQuestionRecord[]): Promise<void> {
     const k = keyToString(key);
     await this.withLock(key, async () => {
       if (records.length === 0) {
@@ -4465,11 +4406,11 @@ export class StateStore {
   }
 
   /**
-   * @description The next number of the conversation's set-aside counter (1, 2, 3 …), saved at once in memory so two calls
+   * @description The next number of the conversation's open-question counter (1, 2, 3 …), saved at once in memory so two calls
    * never get the same one. See {@link StateV1.setAsideQuestionSequences}: never reset, so a record id made from it is never
    * reused.
    */
-  async takeNextSetAsideQuestionSequence(key: SessionKey): Promise<number> {
+  async takeNextOpenQuestionSequence(key: SessionKey): Promise<number> {
     const k = keyToString(key);
     return this.withLock(key, async () => {
       const sequences = (this.state.setAsideQuestionSequences ??= {});

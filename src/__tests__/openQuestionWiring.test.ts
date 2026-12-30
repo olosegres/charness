@@ -10,7 +10,7 @@
  *     wakes the conversation;
  *   • a message of a person's own words ends no question: it stops only a turn that still stands on one after the bot told it to go on;
  *   • a reply to a question's message is taken before the talker branch, so an operator and a topic member alike answer;
- *   • the buttons are registered once, ahead of the compaction's: a button an older bot left (`qa_`, `reask_`) is the module's.
+ *   • the buttons are registered once; a button an older bot left (`qa_`, `reask_`) is the module's too.
  * The real flows are `questionSetAsideE2e.test.ts` (the release, `/new`, a restart) and `openCodeQuestionE2e.test.ts`.
  */
 
@@ -20,18 +20,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { botSource, getFunctionBody, getSourceSlice } from './botSource';
 
-const closeCall = /closeSetAsideQuestionsInBackground\(\s*key\s*\)/;
+const closeCall = /closeOpenQuestionsInBackground\(\s*key\s*\)/;
 
-test('the conversations that end or are replaced close their set-aside questions', () => {
+test('the conversations that end or are replaced close their open questions', () => {
   assert.match(getFunctionBody('releaseConversationIds'), closeCall, '/new, /quit, /quitall, leaving the folder');
+  const quit = getSourceSlice("command(['quit', 'q'], async (_ctx, key) => {", '── /sleep — put the topic to sleep now');
+  assert.equal(quit.match(/await state\.clearAgentSessionIds\(key\);\n\s*closeOpenQuestionsInBackground\(key\);/g)?.length, 2, '/quit of a running agent, on both of its ways out');
   assert.match(getFunctionBody('switchThreadAdapter'), closeCall, 'another backend');
   assert.match(getFunctionBody('resumePickedSession'), closeCall, 'another conversation');
-  assert.match(getFunctionBody('closeSetAsideQuestionsInBackground'), /closeSetAsideQuestions\(\s*key\s*\)\.catch\(/, 'not awaited, a failure is logged');
+  assert.match(getFunctionBody('closeOpenQuestionsInBackground'), /closeOpenQuestions\(\s*key\s*\)\.catch\(/, 'not awaited, a failure is logged');
 });
 
-test('a conversation that only sleeps or died keeps its set-aside questions: no stop, suspend or unexpected exit closes them', () => {
+test('a conversation that only sleeps or died keeps its open questions: no stop, suspend or unexpected exit closes them', () => {
   for (const name of ['handleAgentSuspended', 'handleAgentStopped', 'handleAgentClosed', 'clearGoneProcessFrames', 'notePersonActivity', 'deliverActivePrompt']) {
-    assert.doesNotMatch(getFunctionBody(name), /closeSetAsideQuestions/, name);
+    assert.doesNotMatch(getFunctionBody(name), /closeOpenQuestions/, name);
   }
 });
 
@@ -44,17 +46,16 @@ test('the boot: what an older bot saved is converted ahead of the reattach, whic
   assert.match(getSourceSlice('restoreAfterReattach: () => {', 'recoverLimitEpisodesFromDisk();'), /restoreOpenQuestions\(\);/, 'the step runs in the restore that follows the reattach');
 });
 
-test('a reply to a set-aside question\'s message is taken before the talker branch of the text handler', () => {
+test('a reply to an open question\'s message is taken before the talker branch of the text handler', () => {
   const handler = getSourceSlice("bot.on(message('text'), async (ctx) => {", "//  Voice message handler");
-  const replyAt = handler.indexOf('answerSetAsideQuestionByReply(ctx.from, key,');
+  const replyAt = handler.indexOf('answerOpenQuestionByReply(ctx.from, key,');
   assert.notEqual(replyAt, -1);
   assert.ok(replyAt < handler.indexOf("speaker.role === 'talker'"), 'before an admin or a topic member is routed on');
-  assert.match(handler, /answerSetAsideQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*isForwarded:\s*checkIsTelegramForward\(ctx\.message\)[^}]*\},\s*speaker\.role,\s*arrival\s*\)/, 'a forward is told apart, and the role rides along');
+  assert.match(handler, /answerOpenQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*isForwarded:\s*checkIsTelegramForward\(ctx\.message\)[^}]*\},\s*speaker\.role,\s*arrival\s*\)/, 'a forward is told apart, and the role rides along');
 });
 
-test('the buttons of a set-aside question are registered once, ahead of the compaction\'s, which answers the `reask_` ones an older bot left', () => {
-  assert.equal(botSource.match(/registerQuestionSetAsideCallbacks\(bot\);/g)?.length, 1);
-  assert.ok(botSource.indexOf('registerQuestionSetAsideCallbacks(bot);') < botSource.indexOf('registerCompactionCallbacks();'));
+test('the buttons of an open question are registered once', () => {
+  assert.equal(botSource.match(/registerOpenQuestionCallbacks\(bot\);/g)?.length, 1);
 });
 
 test('an answer is delivered past the route of a person\'s own words: it stops no turn', () => {
@@ -66,7 +67,7 @@ test('an answer is delivered past the route of a person\'s own words: it stops n
 test('a person\'s own words stop a turn only when the agent stands on a question the bot is not about to tell it to leave', () => {
   const active = getFunctionBody('deliverActivePrompt');
   assert.match(active, /else if \(requestOutcome !== 'kept' && await checkIsStuckOnQuestion\(key, adapter\)\) \{/);
-  assert.doesNotMatch(active, /rejectQuestion|closeSetAsideQuestions/, 'the question in the topic stays open');
+  assert.doesNotMatch(active, /rejectQuestion|closeOpenQuestions/, 'the question in the topic stays open');
   const stuck = getFunctionBody('checkIsStuckOnQuestion');
   assert.equal(stuck.match(/checkIsQuestionInWork\(key\)/g)?.length, 2, 'asked again after the server was read');
 });
@@ -76,20 +77,20 @@ test('a late answer cancels an armed usage-limit wait first, like typed text —
   assert.ok(late.indexOf('cancelApiRetry(key)') !== -1 && late.indexOf('cancelApiRetry(key)') < late.indexOf('deliverPromptByState('), 'the wait is cancelled before the answer is delivered');
 });
 
-test('a VOICE reply to a set-aside question is a late answer: its transcript goes through the same function as a typed reply, before the other voice routes', () => {
+test('a VOICE reply to an open question is a late answer: its transcript goes through the same function as a typed reply, before the other voice routes', () => {
   const handler = getSourceSlice("bot.on(message('voice'), async (ctx) => {", "/**\n * @description Background worker for a single voice note");
   assert.match(handler, /reply:\s*VoiceReply\s*=\s*\{[^}]*role:\s*speaker\.role[^}]*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)[^}]*\}/, 'the genuine reply target and the role ride to the job');
   assert.match(handler, /processVoiceJob\([^;]*progressNote,\s*arrival,\s*reply,/);
   const job = getFunctionBody('processVoiceJob');
-  const routeAt = job.indexOf('answerSetAsideQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId');
+  const routeAt = job.indexOf('answerOpenQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId');
   assert.notEqual(routeAt, -1);
   assert.match(job, /isForwarded:\s*messageContext\?\.isForwarded\s*===\s*true\s*\},\s*reply\.role,\s*arrival\)\)\s*return;/, 'a forward is told apart, the role rides along, and a taken reply ends the job');
   assert.ok(routeAt > job.indexOf("t('voice.transcribed'") && routeAt < job.indexOf('claimReminderTextCapture'), 'after the echo, before the reminder step and the startup buffer');
   assert.ok(routeAt < job.indexOf('deliverActivePrompt('), 'and before the transcript is delivered as a prompt');
 });
 
-test('a backend switch closes the set-aside questions only when the operator chose it: an AUTOMATIC usage-limit fallback keeps the conversation, parked and bridged', () => {
-  assert.match(getFunctionBody('switchThreadAdapter'), /if\s*\(options\.isConversationKept\s*!==\s*true\)\s*closeSetAsideQuestionsInBackground\(key\)/);
+test('a backend switch closes the open questions only when the operator chose it: an AUTOMATIC usage-limit fallback keeps the conversation, parked and bridged', () => {
+  assert.match(getFunctionBody('switchThreadAdapter'), /if\s*\(options\.isConversationKept\s*!==\s*true\)\s*closeOpenQuestionsInBackground\(key\)/);
   assert.match(getFunctionBody('moveTopicToOtherBackend'), /switchThreadAdapter\([^;]*,\s*options\)/, 'the flag is handed on');
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /moveTopicToOtherBackend\([^;]*\{\s*isConversationKept:\s*isAutomatic,\s*endReading,\s*openCodeAccount:[^}]*\}\)/);
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const isAutomatic = options\.isAutomatic === true;/);
@@ -108,7 +109,7 @@ test('a backend switch closes the set-aside questions only when the operator cho
 });
 
 test('/question_wait is a registered, listed command wired to the one reader of the instance value', () => {
-  assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWait,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),(?:\s*\/\/[^\n]*)*\s*noteQuestionWaitChanged:\s*\(\)\s*=>\s*rearmQuestionSetAsideTimers\(\)/, 'a changed wait sets the timers of the tool requests again');
+  assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWait,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),\s*\}\)/);
   assert.equal(botSource.match(/registerQuestionWaitCommands\(\);/g)?.length, 1);
   assert.equal(botSource.match(/registerQuestionWaitCallbacks\(\);/g)?.length, 1);
   assert.match(botSource, /const botCommands = new Set\([^;]*'question_wait'/s, 'a stray /question_wait is never forwarded to the agent as text');

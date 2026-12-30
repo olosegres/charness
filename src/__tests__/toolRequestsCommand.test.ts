@@ -6,14 +6,13 @@
  * Test case: N/A — Charness has no Jira tracker.
  */
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createToolRequests, type ToolRequestPorts, type ToolRequestText } from '../connectors/telegram/commands/toolRequests';
 import { t } from '../i18n';
 import type { SessionKey } from '../sessionKey';
-import type { FormRequestAnswerOutcome, OpenCodePendingQuestion, ToolServerRequest } from '../types';
+import type { FormRequestAnswerOutcome, ToolServerRequest } from '../types';
 import type { FormField, FormValue } from '../utils/openCodeFormFlow';
-import type { QuestionWaitChoice } from '../utils/questionWaitChoices';
 import { createSerialQueue } from '../utils/serialQueue';
 import { createCommandHarness, type CommandHarness, type RecordedSend } from './commandModuleHarness';
 
@@ -28,16 +27,10 @@ let pins: number[] = [];
 let silentPins: number[] = [];
 let unpins: number[] = [];
 let hasButtons = true;
-let waitChoice: QuestionWaitChoice = 'thirtyMinutes';
-let shortenedWaitMs: number | undefined;
 let answerOutcome: () => Promise<FormRequestAnswerOutcome> = async () => 'sent';
 
-/** The agent's own question on screen, and the ones the module put there. */
-let pendingQuestion: OpenCodePendingQuestion | null = null;
-let postedQuestions: string[] = [];
 let speakerRole: 'admin' | 'talker' = 'admin';
-/** Does the topic run the backend that holds the requests, and is its conversation up? */
-let isRequestBackend = true;
+/** Is the topic's conversation up on the backend that holds the requests? */
 let isConversationUp = true;
 
 const queue = createSerialQueue();
@@ -69,15 +62,6 @@ function createModule(over: Partial<ToolRequestPorts> = {}) {
     unpinMessage: async (_key, messageId) => {
       unpins.push(messageId);
     },
-    getQuestionWaitChoice: () => waitChoice,
-    shortenedWaitMs,
-    checkHasPendingQuestion: () => pendingQuestion !== null,
-    postQuestion: (_key, question) => {
-      pendingQuestion = question;
-      postedQuestions.push(question.requestId);
-    },
-    closeReAskedQuestion: () => {},
-    checkIsRequestBackend: () => isRequestBackend,
     checkIsConversationUp: () => isConversationUp,
     ...over,
   };
@@ -121,13 +105,6 @@ const newMessageId = 1_000_000;
 const say = (text: string, over: Partial<ToolRequestText> = {}) =>
   toolRequests.handleRequestText(harness.key, { text, messageId: newMessageId, replyToMessageId: null, isForwarded: false, isStartText: false, talkerName: null, ...over });
 
-/** The agent's question is answered, set aside or lost: the topic is free for what waits. */
-async function closeQuestion(): Promise<void> {
-  pendingQuestion = null;
-  toolRequests.handleQuestionDropped(harness.key);
-  await queue.run(async () => {});
-}
-
 /** The words of a message that Telegram looks for no address, command or mention in. */
 function getInertWords(sent: RecordedSend): string[] {
   const { entities } = sent.extra as { entities?: Array<{ type: string; offset: number; length: number }> };
@@ -158,15 +135,10 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     holds = [];
     pins = [];
     silentPins = [];
-    pendingQuestion = null;
-    postedQuestions = [];
     speakerRole = 'admin';
-    isRequestBackend = true;
     isConversationUp = true;
     unpins = [];
     hasButtons = true;
-    waitChoice = 'thirtyMinutes';
-    shortenedWaitMs = undefined;
     answerOutcome = async () => 'sent';
     toolRequests = createModule();
   });
@@ -282,32 +254,24 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.deepEqual(answers, [{ formId: 'frm_2', answer: { target: 'prod' } }]);
   });
 
-  it('cancels a request nobody answered within the wait, and says so on its message', async () => {
-    shortenedWaitMs = 30;
-    await createModule().handleToolRequest(harness.key, buildRequest([targetField]));
-    await waitFor(() => cancels.length === 1, 'the cancel');
-    await waitFor(() => harness.edits.length === 1, 'the closed message');
+  it('cancels a request nobody answered for 30 minutes, whatever the topic chose for the agent\'s questions, and says so on its message', async () => {
+    await harness.state.setQuestionWaitOverride(harness.key, 'untilAnswered');
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    try {
+      await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
+      mock.timers.tick(30 * 60_000 - 1);
+      await queue.run(async () => {});
+      assert.deepEqual(cancels, [], 'a moment before');
+      mock.timers.tick(1);
+      await queue.run(async () => {});
+    } finally {
+      mock.timers.reset();
+    }
+    assert.deepEqual(cancels, ['frm_1']);
     assert.match(harness.edits[0].text, /No answer within 30 min — the request was cancelled, the agent goes on\.$/);
     assert.deepEqual(harness.getKeyboardData(harness.edits[0]), []);
     assert.deepEqual(readRecords(), []);
     assert.equal(unpins.length, 1);
-  });
-
-  it('gives a request the shortest wait under «don\'t wait»: it cannot be answered later', async () => {
-    waitChoice = 'dontWait';
-    shortenedWaitMs = 30;
-    await createModule().handleToolRequest(harness.key, buildRequest([targetField]));
-    await waitFor(() => harness.edits.length === 1, 'the closed message');
-    assert.match(harness.edits[0].text, /No answer within 10 min/);
-  });
-
-  it('waits as long as the person wants under «Wait for my answer»', async () => {
-    waitChoice = 'untilAnswered';
-    shortenedWaitMs = 10;
-    await createModule().handleToolRequest(harness.key, buildRequest([targetField]));
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.deepEqual(cancels, []);
-    assert.equal(readRecords().length, 1);
   });
 
   it('closes the message of a request the server closed, and an old button says so', async () => {
@@ -540,25 +504,16 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
   it('ends what the topic\'s conversation left: cancelled, its message closed, nothing shown next', async () => {
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
-    toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] });
     toolRequests.endRequests(harness.key);
     assert.deepEqual(readRecords(), [], 'at once: the next agent finds none');
-    assert.equal(toolRequests.checkHasHeldQuestion(harness.key), false);
     await queue.run(async () => {});
     assert.deepEqual(cancels, ['frm_1', 'frm_2']);
     assert.match(harness.edits.at(-1)?.text ?? '', /This request is closed\.$/);
     assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), []);
-    assert.deepEqual([harness.replies.length, postedQuestions], [1, []]);
-  });
-
-  it('holds back no question of an agent that is not the requests\' own', async () => {
-    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
-    isRequestBackend = false;
-    assert.equal(toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] }), false);
+    assert.equal(harness.replies.length, 1);
   });
 
   it('at boot ends the requests of a conversation that did not come back', async () => {
-    waitChoice = 'untilAnswered';
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
     const restarted = createModule();
@@ -587,66 +542,26 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.deepEqual(answers.at(-1), { formId: 'frm_b', answer: { token: 'for beta' } });
   });
 
-  it('a request waits while a question of the agent is open, and takes nothing meant for it', async () => {
-    pendingQuestion = { requestId: 'q1', questions: [] };
+  it('a message instead of an answer ends the whole line, told once', async () => {
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
-    assert.equal(harness.replies.length, 0);
-    assert.equal(await say('1'), 'none', 'the number is the question\'s');
-    assert.equal(await say('2', { replyToMessageId: 77 }), 'none', 'and so is a reply to it');
-    assert.deepEqual([answers, cancels], [[], []]);
-    await closeQuestion();
-    assert.match(lastReply().text, /^deployer asks/);
-    assert.equal(await say('2'), 'consumed');
-    assert.deepEqual(answers, [{ formId: 'frm_1', answer: { target: 'prod' } }]);
-  });
-
-  it('a question asked while a request is open waits its turn, before a request that came later', async () => {
-    assert.equal(toolRequests.holdQuestion(harness.key, { requestId: 'q0', questions: [] }), false, 'with nothing open it is asked at once');
-    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
-    assert.equal(toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] }), true);
-    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
-    await tap('Staging');
-    assert.deepEqual(postedQuestions, ['q1']);
-    assert.equal(harness.replies.length, 1, 'the later request waits');
-    await closeQuestion();
-    assert.equal(harness.replies.length, 2);
-  });
-
-  it('a question that is lost while it waits is not asked; a message instead of an answer ends the whole line', async () => {
-    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
-    toolRequests.holdQuestion(harness.key, { requestId: 'q1', questions: [] });
-    toolRequests.dropHeldQuestion(harness.key, 'another');
-    assert.equal(toolRequests.checkHasHeldQuestion(harness.key), true);
-    toolRequests.dropHeldQuestion(harness.key, 'q1');
-    assert.equal(toolRequests.checkHasHeldQuestion(harness.key), false);
-
-    toolRequests.holdQuestion(harness.key, { requestId: 'q2', questions: [] });
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
     const repliesBefore = harness.replies.length;
-    assert.equal(await say('stop that'), 'droppedWithQuestion');
+    assert.equal(await say('stop that'), 'dropped');
     assert.deepEqual(cancels, ['frm_1', 'frm_2']);
-    assert.deepEqual(postedQuestions, []);
     assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [t('toolRequest.dropped')], 'told once');
     assert.deepEqual(readRecords(), []);
   });
 
-  it('the requests behind a question that is left are cancelled without being shown', async () => {
-    pendingQuestion = { requestId: 'q1', questions: [] };
-    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
-    toolRequests.cancelWaitingRequests(harness.key);
-    await closeQuestion();
-    assert.deepEqual(cancels, ['frm_1']);
-    assert.equal(harness.replies.length, 0);
-  });
-
   it('starts the wait of a request when it is shown, not while it stands in line', async () => {
-    toolRequests = createModule({ shortenedWaitMs: 60 });
-    pendingQuestion = { requestId: 'q1', questions: [] };
+    toolRequests = createModule({ limitMs: 60 });
     await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    assert.deepEqual(cancels, []);
-    await closeQuestion();
-    await waitFor(() => cancels.length === 1, 'the end of its wait');
+    await toolRequests.handleToolRequest(harness.key, buildRequest([targetField], { formId: 'frm_2' }));
+    const waitingRecord = readRecords()[1];
+    assert.equal(waitingRecord?.askedAtMs, null, 'nobody has seen it: no time runs');
+    await waitFor(() => cancels.length === 1, 'the end of the first one\'s wait');
+    assert.deepEqual(cancels, ['frm_1']);
+    await waitFor(() => readRecords()[0]?.askedAtMs != null, 'the second is shown');
+    await waitFor(() => cancels.length === 2, 'the end of its own wait');
   });
 
   // — How much a tool server may ask —

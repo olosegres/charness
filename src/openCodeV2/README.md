@@ -254,8 +254,8 @@ Built, on an instance with the activation file:
   default marked there too; so does a suggested text.
 - The requests of tool servers wait for a person one at a time, first come first shown, the next once the one on screen is over. A
   message that is no answer cancels them all. A question of the agent stands beside them.
-- A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within the question wait (under
-  «don't wait» after 10 minutes, as it cannot be answered later; counted from when it was shown), a message is written instead
+- A tool server's request is cancelled, and its server reads it as cancelled: nobody answered within 30 minutes
+  (counted from when it was shown; it cannot be answered later), a message is written instead
   (which then reaches the agent as usual), Esc, `/quit`, `/new`, a change of the backend or the folder: whatever ends the
   conversation, one that did not come back after a restart included. It stays answerable over a restart of the bot, and one not shown yet is
   shown then. When the server cannot be started again, its buttons are closed.
@@ -400,15 +400,15 @@ Built, on an instance with the activation file:
   in its inbox (3 s at most), then interrupts it, and once more if a report started it meanwhile. The other order would let a
   report start it again.
 - **A question is a form** (`metadata.kind: "question"`): it takes today's `question` event and `rejectQuestion` /
-  `setQuestionAside`. A rejected one is cancelled with no message (its turn ends), a set-aside one with the
-  bot's text (the agent reads it). The forms are read with every other check after a gap: one the
+  `setQuestionAside`. A rejected one is cancelled with no message (its turn ends), one the bot answers with «go on» with its
+  text (the agent reads it). The forms are read with every other check after a gap: one the
   bot has not heard of is raised; one the server no longer holds is only forgotten, as the topic's question stays open and its answer
   comes as a message. A question the bot closed is skipped by
   later readings, its close maybe still on the way. Reading the questions waits behind no other call: a person's message waits
   for that read (`checkIsWedgedOnQuestion`), which counts only a question of the conversation's own session: stopping its turn would
   not close a sub-agent's.
 - **Closing a form that failed.** An answer (of a tool server's form) or a cancel goes again after a connection error; a repeat of an
-  answer that was taken reads the form's state and is no failure. A question that could not be set aside is told to the caller alone,
+  answer that was taken reads the form's state and is no failure. A «go on» the server did not take is told to the caller alone,
   who has it raised again. Any other cancel is made
   again after 1 s, 2 s, … 60 s until the server has the form closed, its line posted once: the asker waits for it.
 - **Two questions open at once**, the agent's and a sub-agent's: the bot is given the newest, and the other as soon as the first asker was told to go on; while

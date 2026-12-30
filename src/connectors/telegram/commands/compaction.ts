@@ -3,7 +3,7 @@ import { Markup, type Context } from 'telegraf';
 // compaction prompt (covering auto/overflow compaction too), the Claude backends need it every time.
 import { checkIsJsonStreamBackend, claudeJsonStreamAdapterName, claudePerTurnAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
 import { syncCompactSelfReviewOfLiveSessions } from '../../../adapters/createAdapter';
-import type { AgentAdapter, CompactionResult, PendingQuestionState, OpenCodeQuestion, ReAskedQuestionRecord, TurnEndedEvent } from '../../../types';
+import type { AgentAdapter, CompactionResult, TurnEndedEvent } from '../../../types';
 import type { SessionKey } from '../../../sessionKey';
 import { keyToString } from '../../../sessionKey';
 import { checkIsTelegramKey } from '../sessionKeyCodec';
@@ -19,7 +19,6 @@ import {
   checkShouldPostCompactionSummary,
   checkShouldPostInstructionGaps,
   checkShouldAnnounceCompactionStart,
-  buildIdleCompactionNoticeParts,
   formatTokenCount,
   type IdleCompactionArmKind,
   getIdleCompactionArmDecision,
@@ -34,7 +33,6 @@ import {
   getContextGrowthTokens,
   maxCompactGrowthTokens,
   parseCompactGrowthTokens,
-  checkIsBusyForRealTurn,
   contextCapPresetTokens,
   maxContextCapTokens,
   getLastModelCallAt,
@@ -52,18 +50,11 @@ import { createStreamedSummaryTracker } from '../../../utils/streamedCompactionS
 import { getSelfReviewPostPlan } from '../../../utils/selfReviewPost';
 import { pruneStaleClaudeCompactSelfReviewFlags, syncCompactSelfReviewFlags, type CompactSelfReviewFlagDirs } from '../../../utils/compactSelfReviewFlags';
 import type { OutboundHints } from '../../../platform/outbound';
-import { buildQuestionOptionsKeyboard, buildKeyboardExtra } from '../questionKeyboards';
 import { splitMessage, MAX_MESSAGE_LEN } from '../messageSplit';
 import type { BotCore } from './botCore';
-import { getTelegramTalkerContext } from '../inbound';
-import type { MessageContext } from '../../../utils/messageContext';
-import { getQuestionReplyRoute, type QuestionEnd } from '../../../openCodeQuestionFlow';
-import type { LatePromptOutcome } from '../../../utils/promptDelivery';
-import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
 import { waitForAdoptedReplay } from '../../../utils/adoptReplayGate';
-import { getCallbackMessageId, getCallbackMessageText } from './callbackMessage';
+import { getCallbackMessageId } from './callbackMessage';
 import { getSkillsGivenTwiceTokens, type SkillGivenTwice } from '../../../utils/skillsGivenTwice';
-import { answerCallbackWithFittedText } from './callbackToast';
 import type { SignInNoticeOutcome } from '../pinnedNoticeSlot';
 
 /** The literal slash command forwarded to backends whose own CLI parses it. */
@@ -169,37 +160,6 @@ interface ThreadCompactionState {
   isIdleMarkMissed: boolean;
 }
 
-/**
- * @description The question the idle compaction asks again (D1), from the moment the compaction starts to the moment the
- * re-ask is used or closed. It goes through three phases, and the one record serves them all:
- *  - COMPACTING — the question was cleared and its old message lost its buttons; nothing is posted yet (`messageId: null`);
- *  - SENDING — the re-ask is being sent: its message exists, the bot has no id for it yet (`messageId: null`);
- *  - POSTED — the re-ask's message is known (`messageId`), its `reask_<i>` buttons live.
- * `predecessorMessageId` is the message the question waited in before: the re-ask is always newer than it, and until the
- * re-ask is posted the predecessor is where the question's result is written. `ending` is set when the record leaves the map
- * as closed or answered — a re-ask that lands later ends the same way.
- */
-export interface ReAskedQuestion {
-  question: OpenCodeQuestion;
-  messageId: number | null;
-  predecessorMessageId: number | null;
-  /** Whether the predecessor's result («asked again below», or the ending) is written or on its way — nothing else writes it. */
-  isPredecessorClosed: boolean;
-  /** Whether the edit that gave the predecessor its result has LANDED: what the saved state says, so a restart finishes a lost edit. */
-  isPredecessorEditLanded: boolean;
-  ending: QuestionEnd | null;
-  /** Where the re-ask's own send is: not begun, in flight (the message exists, its id is not known), or over (landed, or failed). */
-  sendPhase: 'notStarted' | 'inFlight' | 'finished';
-  /** Whether the idle fire has decided about the re-ask (posted it, or found the record taken and left it): its result has run. */
-  hasIdleResultRun: boolean;
-  /**
-   * A typed number answered the question and its label is still on its way to the agent. The record is out of the map, but no
-   * result is written on its messages until the delivery is known (it may reach no session, and then the question is open
-   * again): a re-ask that lands meanwhile is left as it is, and the idle compaction leaves the predecessor alone.
-   */
-  isAnswerPending: boolean;
-}
-
 /** What a conversation weighs: the context after its newest model call and the one its epoch's first call saw, each `null` when it cannot be told. */
 export interface ThreadContextReading {
   lastContextTokens: number | null;
@@ -299,12 +259,12 @@ function buildCompactOnIdleKeyboard(picker: CompactOnIdlePickerState, isGeneral:
 
 /**
  * What the compaction flow needs from the bot: the shared core, the typing indicator, the prompt path the
- * compaction instruction goes through, and the pending-question state the idle re-ask reads and clears.
+ * compaction instruction goes through.
  */
 export interface CompactionPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'replyToThreadDetailed' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadMessageDetailed' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'replyToThreadDetailed' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
   > {
   startTypingLoader: (key: SessionKey) => void;
   /**
@@ -314,27 +274,13 @@ export interface CompactionPorts
    */
   readSleepingContext: (key: SessionKey, isBaselineNeeded: boolean) => Promise<ThreadContextReading | null>;
   forwardPromptToAgent: (key: SessionKey, adapter: AgentAdapter, text: string) => Promise<void>;
-  pendingQuestions: Map<string, PendingQuestionState>;
-  /** Clear the topic's pending question and unpin it; its message is left as it is (the idle re-ask closes it once the re-ask is posted). */
-  clearPendingQuestion: (key: SessionKey) => void;
-  /**
-   * Edit a question's message to the question as asked plus a note in place of its buttons (the text stays, the message
-   * is never deleted); resolves whether it was edited. The re-asked copy uses it with `unanswered` when its conversation ends.
-   */
-  closeQuestionMessage: (key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd) => Promise<boolean>;
-  /**
-   * Set the topic's WAITING question aside now, because the idle mark came (`questionSetAside.ts`): the agent is told to go on without
-   * it and the question stays open in the topic. Resolves whether it was — `false` for a wait of «Wait for my answer», for no waiting
-   * question, or when nothing could be set aside; the idle fire then keeps its own flow (reject, compact, stop, ask again).
-   */
-  setQuestionAsideAtIdle: (key: SessionKey) => Promise<boolean>;
   /** The idle window in force (`AGENT_IDLE_MINUTES` or the 55-minute default; L-D9). */
   idleWindowMs: number;
   /** Whether a usage-limit wait is armed for the topic — no compaction turn then (L-D6). */
   checkIsLimitWaitArmed: (key: SessionKey) => boolean;
   /**
    * Whether this instance serves the topic now (`utils/topicIsolation.ts`): in one it does not, neither idle mark compacts, wakes the
-   * agent or sets its question aside — an idle process only stops. Absent: every topic is served.
+   * agent — an idle process only stops. Absent: every topic is served.
    */
   checkIsTopicServed?: (key: SessionKey) => boolean;
   /**
@@ -353,29 +299,8 @@ export interface CompactionPorts
   checkIsPutToSleep: (key: SessionKey) => boolean;
   /** The adapter that runs the topic's conversation (the one a topic with no pick of its own answers to). */
   getThreadAdapter: (key: SessionKey) => AgentAdapter;
-  /**
-   * Hand the label of an option a person chose on a re-asked question to the conversation as a fresh prompt, routed the way
-   * a typed message is (a live session gets it, a stopping one buffers it, a sleeping one is woken). Resolves where it went:
-   * `noSession` — nowhere, and the topic was told why.
-   */
-  /**
-   * Deliver the chosen label of a re-asked question as a prompt; `isTapped`: a button gave it (it comes back when no session takes the
-   * label, so nothing is lost), not a typed number; `messageContext` carries who chose it when that is not the operator; `arrival` is the
-   * ticket of the voice note a number was spoken in (`utils/arrivingInputs.ts`).
-   */
-  deliverLabel: (key: SessionKey, label: string, isTapped: boolean, messageContext?: MessageContext, arrival?: ArrivingInputTicket) => Promise<LatePromptOutcome | null>;
-  /** Wake the topic's SLEEPING conversation for a prompt of its own; `true` when it is live (a start that failed has told the topic why). */
-  resumeSleepingSessionForPrompt: (key: SessionKey) => Promise<boolean>;
   /** Whether a session of the topic is starting (or stopping), so a prompt is buffered for the one to come. */
   checkIsStarting: (key: SessionKey) => boolean;
-  /**
-   * End a question message the bot holds no record of, when its buttons are tapped: its own text (`messageText`) stays and
-   * «not answered» takes the place of the buttons. Resolves whether the message was changed at all (the text edit or the
-   * removal of the buttons landed); when not, its buttons are still there and the next tap tries again.
-   */
-  closeOrphanQuestionMessage: (key: SessionKey, messageId: number, messageText: string | null) => Promise<boolean>;
-  /** A person wrote in the topic: the bot-wide effects of that (the idle countdown, the todo registry) — and the re-asked question's own end. */
-  notePersonActivity: (key: SessionKey) => void;
   /** Where the flags of `/compact_self_review` live, for the compactions the agent's own process runs (`utils/compactSelfReviewFlags.ts`). */
   compactSelfReviewFlagDirs: CompactSelfReviewFlagDirs;
   /** `settings.json` `compaction` in force (the user-idle wait, the context cap), re-read when the file changes. */
@@ -396,7 +321,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, surfaceOpenCodeSignInNeeded, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, surfaceOpenCodeSignInNeeded, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, checkIsStarting, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -1028,7 +953,6 @@ export function createCompaction(ports: CompactionPorts) {
     const pollTimer = deferredCompactionPollTimers.get(kStr);
     if (pollTimer) clearTimeout(pollTimer);
     deferredCompactionPollTimers.delete(kStr);
-    closeReAskedQuestion(key);
   }
 
   /**
@@ -1057,14 +981,14 @@ export function createCompaction(ports: CompactionPorts) {
   /**
    * @description `/sleep` on a json-stream conversation: the compaction its idle mark would run, run NOW, while the prompt cache is
    * warmest — only when the mark would (enabled, a turn since the last compaction, the context grown by the threshold:
-   * {@link checkIsCompactionDue}) and the process is idle: a turn, a waiting question or the agent's own background work keeps it
+   * {@link checkIsCompactionDue}) and the process is idle: a turn or the agent's own background work keeps it
    * out (the stop that follows ends that work, and a compaction beside it could interleave a task's turn). Never the per-turn
    * backend (its process is down between turns) nor OpenCode (no idle stop). Resolves whether it compacted.
    */
   async function compactBeforeSleep(key: SessionKey): Promise<boolean> {
     const kStr = keyToString(key);
     const adapter = getThreadAdapter(key);
-    if (adapter.name !== claudeJsonStreamAdapterName || !adapter.checkIsActive(key) || threadsCompacting.has(kStr) || pendingQuestions.has(kStr)) return false;
+    if (adapter.name !== claudeJsonStreamAdapterName || !adapter.checkIsActive(key) || threadsCompacting.has(kStr)) return false;
     if (getThreadWorkingSignals(key, adapter).length > 0 || !checkIsCompactionPending(key)) return false;
     await sampleThreadContext(key);
     if (!checkIsCompactionDue(key)) {
@@ -1073,7 +997,7 @@ export function createCompaction(ports: CompactionPorts) {
     }
     clearIdleFireTimer(kStr);
     console.log(`[sleep] ${kStr} compacting before the stop`);
-    await runIdleCompaction(key, adapter, { isForSleep: true });
+    await runIdleCompaction(key, { isForSleep: true });
     return true;
   }
 
@@ -1106,7 +1030,7 @@ export function createCompaction(ports: CompactionPorts) {
       if (threadsCompacting.has(kStr)) return;
       clearIdleFireTimer(kStr);
       console.log(`[tasks] ${kStr} paused: compacting its ${readContextTokens()}-token context before the stop`);
-      const isCompacted = await runIdleCompaction(key, getThreadAdapter(key), { isForSleep: true }).catch((error: unknown) => {
+      const isCompacted = await runIdleCompaction(key, { isForSleep: true }).catch((error: unknown) => {
         console.warn(`[tasks] ${kStr} paused: the compaction failed (${error instanceof Error ? error.message : String(error)}); stopping all the same`);
         return false;
       });
@@ -1137,21 +1061,9 @@ export function createCompaction(ports: CompactionPorts) {
     return true;
   }
 
-  /**
-   * @description What keeps the topic's process WORKING right now (L-D2), by name; empty when it is idle. The
-   * turn and the background work are read APART: a pending interactive question
-   * makes the session report busy, but it is idle-WAITING, not running a turn —
-   * D1 treats that as a FIRE condition (reject + compact + re-ask), so the
-   * question excuses the turn alone. It never excuses a background task, input
-   * not yet taken in or a compaction in flight: with those the process is working
-   * whatever the question says, and is neither compacted nor stopped.
-   */
+  /** What keeps the topic's process WORKING right now (L-D2), by name; empty when it is idle. A question that waits for a person holds nothing: its agent went on. */
   function getThreadWorkingSignals(key: SessionKey, adapter: AgentAdapter): WorkingSignal[] {
-    return getWorkingSignalsAtIdle({
-      isBusy: adapter.checkIsBusy?.(key) ?? false,
-      hasPendingQuestion: pendingQuestions.has(keyToString(key)),
-      backgroundSignals: adapter.getBackgroundWorkSignals?.(key) ?? [],
-    });
+    return getWorkingSignalsAtIdle({ isBusy: adapter.checkIsBusy?.(key) ?? false, backgroundSignals: adapter.getBackgroundWorkSignals?.(key) ?? [] });
   }
 
   /**
@@ -1221,13 +1133,6 @@ export function createCompaction(ports: CompactionPorts) {
       }
       console.log(`[compact-on-idle] ${kStr} sleeping per-turn session resumed for its compaction`);
     }
-    // A question that still waits at the idle mark is SET ASIDE, not rejected: the agent goes on (its turn ends the way any turn does,
-    // and that end re-arms the countdown), the question stays open in the topic, and there is no compaction, no stop and no asking
-    // again — those stay only for the «Wait for my answer» choice, or when nothing could be set aside.
-    if (isServed && pendingQuestions.has(kStr) && adapter.checkIsActive(key) && await setQuestionAsideAtIdle(key)) {
-      console.log(`[compact-on-idle] ${kStr} set the waiting question aside instead of compacting: the agent goes on`);
-      return;
-    }
     // Both instants come from the store, so a restart no longer erases the evidence
     // that this session has an un-compacted turn (the bug: two in-memory zeros made
     // `0 > 0` false, and D2's no-reschedule rule then left the feature dead).
@@ -1249,7 +1154,7 @@ export function createCompaction(ports: CompactionPorts) {
     if (decision.isIdleMarkHeld) await noteIdleMarkHeld(key, decision.heldNoticeReason);
     let isCompacted = false;
     if (decision.shouldCompact) {
-      isCompacted = await runIdleCompaction(key, adapter);
+      isCompacted = await runIdleCompaction(key);
     } else {
       // Log WHICH condition blocked it: this branch was the feature's blind spot —
       // it returned silently, which is why nothing in any log showed the watchdog
@@ -1273,13 +1178,6 @@ export function createCompaction(ports: CompactionPorts) {
     if (signalsAfterFire.length > 0) {
       console.log(`[compact-on-idle] ${kStr} process kept: it started working during the idle fire (${describeWorkingSignals(signalsAfterFire)})`);
       armPendingWorkRecheck(key, adapter);
-      return;
-    }
-    // A turn that only a pending question holds (D1) is blocked on it. Nothing was compacted here (compaction would have cleared the
-    // question), so the stop would find the process busy and do nothing, and its re-arm would fire this again every few minutes for
-    // as long as the question waits. Keep the process and do not re-arm: the answer is activity, and re-arms the countdown (D2).
-    if (pendingQuestions.has(kStr) && (adapter.checkIsBusy?.(key) ?? false)) {
-      console.log(`[compact-on-idle] ${kStr} process kept: its turn waits on a pending question; the answer re-arms the countdown`);
       return;
     }
     await suspendAtIdle(key, adapter, { isCompacted, isIdleMarkMissed });
@@ -1375,7 +1273,6 @@ export function createCompaction(ports: CompactionPorts) {
   function decideUserIdleCompaction(key: SessionKey, adapter: AgentAdapter): UserIdleCompactionDecision {
     const now = Date.now();
     const { lastPersonActivityAt, lastTurnEndAt, lastCompactionAt, baselineContextTokens, lastContextTokens } = getState().getCompactIdleTracking(key);
-    const hasPendingQuestion = pendingQuestions.has(keyToString(key));
     return getUserIdleCompactionDecision({
       idleWindowMs: getUserIdleWindowMs(key),
       isEnabled: getState().checkIsCompactOnIdleEnabled(key),
@@ -1383,7 +1280,7 @@ export function createCompaction(ports: CompactionPorts) {
       isLive: adapter.checkIsActive(key),
       // A live process: its last model call is now while a turn runs, else the later of its turn's end and its compaction.
       lastModelCallAt: getLastModelCallAt({
-        isTurnRunning: checkIsBusyForRealTurn({ isBusy: adapter.checkIsBusy?.(key) ?? false, hasPendingQuestion }),
+        isTurnRunning: adapter.checkIsBusy?.(key) ?? false,
         lastTurnEndAt,
         lastCompactionAt,
         transcriptLastAssistantAt: null,
@@ -1394,7 +1291,6 @@ export function createCompaction(ports: CompactionPorts) {
       now,
       settleMs: userIdleSettleMs,
       workingSignals: getThreadWorkingSignals(key, adapter),
-      hasPendingQuestion,
       isLimitWaitArmed: checkIsLimitWaitArmed(key),
       checkIsLaunchWindowStale: () => adapter.checkIsLaunchWindowStale?.(key) ?? false,
       contextGrowthTokens: getContextGrowthTokens({ baselineContextTokens, lastContextTokens }),
@@ -1469,7 +1365,7 @@ export function createCompaction(ports: CompactionPorts) {
     }
     console.log(`[compact-on-idle] ${kStr} user-idle mark (${getUserIdleWindowMs(key) / msPerMinute} min after a person's last message): ${decision.kind}${decision.reasons.length > 0 ? ` — ${decision.reasons.join(', ')}` : ''}`);
     if (decision.kind === 'none') return;
-    const isCompacted = decision.kind !== 'stop' && await runIdleCompaction(key, adapter);
+    const isCompacted = decision.kind !== 'stop' && await runIdleCompaction(key);
     if (decision.kind === 'compact') {
       armUserIdleTimer(key, { isStaggered: false });
       return;
@@ -1482,8 +1378,8 @@ export function createCompaction(ports: CompactionPorts) {
     const kStr = keyToString(key);
     if (!adapter.checkIsActive(key) || typeof adapter.suspendSession !== 'function') return;
     const workingSignals = getThreadWorkingSignals(key, adapter);
-    if (workingSignals.length > 0 || pendingQuestions.has(kStr)) {
-      console.log(`[compact-on-idle] ${kStr} process kept after the user-idle mark: ${workingSignals.length > 0 ? `working (${describeWorkingSignals(workingSignals)})` : 'a question waits'}; its turn end looks again`);
+    if (workingSignals.length > 0) {
+      console.log(`[compact-on-idle] ${kStr} process kept after the user-idle mark: working (${describeWorkingSignals(workingSignals)}); its turn end looks again`);
       return;
     }
     console.log(`[compact-on-idle] ${kStr} stopping the process: its next start takes the launch window in force`);
@@ -1491,12 +1387,11 @@ export function createCompaction(ports: CompactionPorts) {
   }
 
   /**
-   * The idle compaction itself (D1): stamp, re-ask a pending question after it, post the outcome. `isForSleep`: the compaction `/sleep` runs
+   * The idle compaction itself: stamp, compact, post the outcome. `isForSleep`: the compaction `/sleep` runs
    * before its stop ({@link compactBeforeSleep}) — the same compaction, its notice told as `/sleep`'s, not as the idle mark's.
    */
-  async function runIdleCompaction(key: SessionKey, adapter: AgentAdapter, options: { isForSleep?: boolean } = {}): Promise<boolean> {
+  async function runIdleCompaction(key: SessionKey, options: { isForSleep?: boolean } = {}): Promise<boolean> {
     const kStr = keyToString(key);
-    const hasPendingQuestion = pendingQuestions.has(kStr);
 
     // Stamp `lastCompactionAt` the instant the fire is decided (BEFORE any output), persisted, so a bot restart or a compaction
     // that runs long can't fire a second one: the stamp closes the «has an un-compacted turn» guard, and clears the growth
@@ -1504,38 +1399,10 @@ export function createCompaction(ports: CompactionPorts) {
     const attemptedAt = Date.now();
     await getState().setCompactIdleCompactedAt(key, attemptedAt);
 
-    // D1: a pending question at idle → reject it server-side to UNBLOCK the turn
-    // (reusing each backend's abort-error swallow via rejectQuestion + SIGINT),
-    // remember it, drop the bot-side pending state (and its pin), then RE-ASK it after the compaction with real buttons
-    // that feed a fresh prompt. The old message stays as the record, but is edited only once the re-ask is there
-    // ({@link postIdleCompactionResult}): the compaction can take minutes, and «asked again below» would be untrue.
-    let reAsked: ReAskedQuestion | null = null;
-    if (hasPendingQuestion) {
-      const savedQuestion = pendingQuestions.get(kStr) ?? null;
-      adapter.rejectQuestion?.(key);
-      adapter.sendSignal(key, 'SIGINT');
-      clearPendingQuestion(key);
-      const question = savedQuestion?.data.questions[savedQuestion.currentIndex];
-      if (savedQuestion && question) {
-        // From here the question lives in a record of its own, SAVED (a restart during the compaction asks it again at boot,
-        // or ends the old message as unanswered when the conversation is gone, instead of forgetting it), and a person who
-        // writes, a conversation that ends or a number typed
-        // reach it like they reach any re-asked question — so someone who writes meanwhile also stops the re-ask.
-        reAsked = startReAskedQuestion(key, question, savedQuestion.messageId);
-        // Its buttons are dead from here (the question is no longer pending) and the compaction can take minutes: they come
-        // off at once. The text waits for the re-ask's outcome.
-        if (savedQuestion.messageId !== null) void editThreadKeyboard(key, savedQuestion.messageId, null, 'idleReask');
-      }
-    }
-
     const result = await runThreadCompaction(key, { withClosingSection: true });
     if (!result.ok) {
       getState().noteCompactIdleFailure(key, attemptedAt);
       console.warn(`[compact-on-idle] ${kStr} compaction failed: ${result.error ?? 'unknown'}`);
-      // The compaction failed but the question is already rejected — re-ask it so
-      // the user isn't left without the pending decision (no notice: nothing was
-      // compacted).
-      await postIdleCompactionResult(key, { noticeText: null, summary: null, instructionGaps: null }, reAsked);
       return false;
     }
     await postIdleCompactionResult(
@@ -1545,500 +1412,20 @@ export function createCompaction(ports: CompactionPorts) {
         summary: result.summary ?? null,
         instructionGaps: result.instructionGaps ?? null,
       },
-      reAsked,
     );
     return true;
   }
 
   /**
-   * @description Per-thread idle-compaction RE-ASKED question (D1), keyed by {@link SessionKey} string — the record of
-   * {@link ReAskedQuestion}, from the start of the compaction on. A `reask_<idx>` tap, or an option NUMBER typed, forwards the
-   * label of its option to the (now compacted) session as a FRESH prompt — the original question request was rejected
-   * server-side, so it cannot be answered any more — and writes the answer under the question. When the conversation ends
-   * instead ({@link closeReAskedQuestion}), or a person writes something else, the message is closed as unanswered, so its
-   * buttons never sit there dead nor get tapped later onto whatever the agent asks next. The record is also kept in the saved
-   * state, so a restart finds it: its buttons keep working while the conversation sleeps ({@link restoreReAskedQuestion}),
-   * and a restart during the compaction asks the question again ({@link reAskInterruptedQuestion}) while the conversation can
-   * still be resumed, or closes the old message as unanswered when it is gone.
+   * @description Post the idle-compaction outcome (D1/D2) as SEPARATE messages in the §1.4 order: the short notice → the full summary
+   * (when `/compact_summary` is on) or else the self-review section alone.
    */
-  const reAskedQuestions = new Map<string, ReAskedQuestion>();
-
-  /**
-   * The record as the saved state keeps it: the posted re-ask's message, or — before it is posted — the message the question
-   * waited in, flagged as such. `null` when there is no message to remember.
-   */
-  function buildSavedReAskedQuestion(reAsked: ReAskedQuestion): ReAskedQuestionRecord | null {
-    if (reAsked.messageId !== null) {
-      // The old message goes with it, and whether its result has landed: a restart between the post and that edit finishes it.
-      return reAsked.predecessorMessageId === null
-        ? { messageId: reAsked.messageId, question: reAsked.question }
-        : { messageId: reAsked.messageId, question: reAsked.question, predecessorMessageId: reAsked.predecessorMessageId, isPredecessorClosed: reAsked.isPredecessorEditLanded };
-    }
-    if (reAsked.predecessorMessageId !== null) return { messageId: reAsked.predecessorMessageId, question: reAsked.question, isPosted: false };
-    return null;
-  }
-
-  /**
-   * The messages of a topic that already carry a result of a re-asked question — an answer a tap or a number took, or a close that
-   * landed — most recent last. A button can still be tapped on such a message from a stale view (a second tap on the spinner the first
-   * one left): it must not be taken for a message the bot knows nothing about, whose own text would be rewritten over the result.
-   */
-  const endedMessageIds = new Map<string, Set<number>>();
-  const endedMessageLimit = 100;
-
-  function rememberEndedMessage(key: SessionKey, messageId: number | null): void {
-    if (messageId === null) return;
-    const kStr = keyToString(key);
-    const messageIds = endedMessageIds.get(kStr) ?? new Set<number>();
-    messageIds.delete(messageId);
-    messageIds.add(messageId);
-    if (messageIds.size > endedMessageLimit) {
-      const oldest = messageIds.values().next().value;
-      if (oldest !== undefined) messageIds.delete(oldest);
-    }
-    endedMessageIds.set(kStr, messageIds);
-  }
-
-  function forgetEndedMessage(key: SessionKey, messageId: number | null): void {
-    if (messageId !== null) endedMessageIds.get(keyToString(key))?.delete(messageId);
-  }
-
-  function checkIsEndedMessage(key: SessionKey, messageId: number): boolean {
-    return endedMessageIds.get(keyToString(key))?.has(messageId) ?? false;
-  }
-
-  /** Give a message of the re-asked question its result through the bot's close; one that landed is remembered as ended. */
-  async function closeReAskedMessage(key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd): Promise<boolean> {
-    const isEdited = await closeQuestionMessage(key, messageId, question, ending);
-    if (isEdited) rememberEndedMessage(key, messageId);
-    return isEdited;
-  }
-
-  /** Keep the record in the saved state; a failed write is logged, the in-memory record is what a tap reads. */
-  function saveReAskedQuestion(key: SessionKey, reAsked: ReAskedQuestion): void {
-    const record = buildSavedReAskedQuestion(reAsked);
-    if (record === null) return;
-    getState().setReAskedQuestion(key, record).catch((e) => console.error('[reAskedQuestion] persist failed:', e));
-  }
-
-  /** Drop the re-asked question from the saved state; a failed write is logged. */
-  function forgetSavedReAskedQuestion(key: SessionKey): void {
-    getState().clearReAskedQuestion(key).catch((e) => console.error('[reAskedQuestion] clear failed:', e));
-  }
-
-  /**
-   * The idle compaction takes a pending question over: the record starts in its COMPACTING phase, saved at once. The old
-   * message is the predecessor (`null` when it never got an id).
-   */
-  function startReAskedQuestion(key: SessionKey, question: OpenCodeQuestion, predecessorMessageId: number | null): ReAskedQuestion {
-    const reAsked: ReAskedQuestion = {
-      question,
-      messageId: null,
-      predecessorMessageId,
-      isPredecessorClosed: false,
-      isPredecessorEditLanded: false,
-      ending: null,
-      isAnswerPending: false,
-      sendPhase: 'notStarted',
-      hasIdleResultRun: false,
-    };
-    reAskedQuestions.set(keyToString(key), reAsked);
-    saveReAskedQuestion(key, reAsked);
-    return reAsked;
-  }
-
-  /** The record is over without a result to write (its send failed): out of memory and of the saved state. */
-  function dropReAskedQuestion(key: SessionKey): void {
-    reAskedQuestions.delete(keyToString(key));
-    forgetSavedReAskedQuestion(key);
-  }
-
-  /** The re-asked question a `reask_<idx>` tap or a typed number works on, still kept. */
-  function peekReAskedQuestion(key: SessionKey): ReAskedQuestion | undefined {
-    return reAskedQuestions.get(keyToString(key));
-  }
-
-  /**
-   * @description A tap takes the re-asked question out of memory and of the saved state: it is used now, so nothing closes
-   * its message as unanswered any more (the tap writes the answer there), and a restart does not bring it back. An `ending`
-   * is what a re-ask still being sent writes on its message when it lands (the end of the conversation).
-   */
-  function takeReAskedQuestion(key: SessionKey, ending: QuestionEnd | null = null): ReAskedQuestion | undefined {
-    const kStr = keyToString(key);
-    const reAsked = reAskedQuestions.get(kStr);
-    if (!reAsked) return undefined;
-    reAskedQuestions.delete(kStr);
-    reAsked.ending = ending;
-    forgetSavedReAskedQuestion(key);
-    return reAsked;
-  }
-
-  /**
-   * @description A number typed answers the question: the record is taken like a tap's, with no ending yet and
-   * {@link ReAskedQuestion.isAnswerPending} set. The label may still reach no session, and then the question is open again, so
-   * the answer is written by {@link answerReAskedQuestion} once the delivery is known.
-   */
-  function takeReAskedQuestionForAnswer(key: SessionKey): ReAskedQuestion | undefined {
-    const reAsked = takeReAskedQuestion(key);
-    if (!reAsked) return undefined;
-    reAsked.isAnswerPending = true;
-    rememberAnsweredMessages(key, reAsked, reAsked.messageId);
-    return reAsked;
-  }
-
-  /**
-   * A tap or a number took the question to answer it: the copy (`copyMessageId`, which a tap may know before the record does) and
-   * the old message are going to carry that answer, so a second tap on either — from a stale view, while the first is still being
-   * delivered — answers nothing and rewrites nothing.
-   */
-  function rememberAnsweredMessages(key: SessionKey, reAsked: ReAskedQuestion, copyMessageId: number | null): void {
-    rememberEndedMessage(key, copyMessageId);
-    rememberEndedMessage(key, reAsked.predecessorMessageId);
-  }
-
-  /**
-   * @description The label of a taken question reached the agent: write `answer` as its result on its messages — the re-ask's
-   * own if it is known (one that lands later ends the same way), and the predecessor if it has no result yet.
-   */
-  async function answerReAskedQuestion(key: SessionKey, reAsked: ReAskedQuestion, answer: string): Promise<void> {
-    reAsked.isAnswerPending = false;
-    reAsked.ending = { answer };
-    await endReAskedQuestion(key, reAsked);
-  }
-
-  /**
-   * A tap whose label reached no session leaves the question open: the record goes back, unless a newer one took its place.
-   * Resolves whether it went back — when not, the tapped message is no longer the question that waits.
-   */
-  function putBackReAskedQuestion(key: SessionKey, reAsked: ReAskedQuestion): boolean {
-    if (reAskedQuestions.has(keyToString(key))) return false;
-    reAsked.ending = null;
-    reAsked.isAnswerPending = false;
-    reAskedQuestions.set(keyToString(key), reAsked);
-    saveReAskedQuestion(key, reAsked);
-    return true;
-  }
-
-  /**
-   * Boot: a saved re-asked question whose conversation can still be resumed gets its buttons back (memory only, it is saved already).
-   * A restart between the post of the copy and the edit of the old message leaves the old message without a note: it gets it now.
-   */
-  function restoreReAskedQuestion(key: SessionKey, saved: ReAskedQuestionRecord): void {
-    const isPredecessorSettled = saved.predecessorMessageId === undefined || saved.predecessorMessageId === null || saved.isPredecessorClosed !== false;
-    const reAsked: ReAskedQuestion = {
-      question: saved.question,
-      messageId: saved.messageId,
-      predecessorMessageId: saved.predecessorMessageId ?? null,
-      isPredecessorClosed: isPredecessorSettled,
-      isPredecessorEditLanded: isPredecessorSettled,
-      ending: null,
-      isAnswerPending: false,
-      sendPhase: 'finished',
-      hasIdleResultRun: true,
-    };
-    reAskedQuestions.set(keyToString(key), reAsked);
-    settleReAskedPredecessor(key, reAsked).catch((e) => console.error('[reAskedQuestion] settling the old message at boot failed:', e));
-  }
-
-  /**
-   * Boot: a saved re-asked question that cannot be brought back (its conversation is gone, or a question waits beside it) ends:
-   * its message — and the old message, if the restart left that without a note — is closed as unanswered, never left with buttons that
-   * do nothing or would answer the wrong question, and the saved record is dropped. An unposted record names the old message itself.
-   */
-  function closeSavedReAskedQuestion(key: SessionKey, saved: ReAskedQuestionRecord): void {
-    forgetSavedReAskedQuestion(key);
-    const messageIds = [saved.messageId];
-    if (saved.isPosted !== false && saved.predecessorMessageId != null && saved.isPredecessorClosed === false) messageIds.push(saved.predecessorMessageId);
-    for (const messageId of messageIds) {
-      closeReAskedMessage(key, messageId, saved.question, 'unanswered')
-        .catch((e) => console.error('[reAskedQuestion] closing the saved question failed:', e));
-    }
-  }
-
-  /**
-   * @description Write the record's `ending` on its messages: the re-ask's own, if it is known, and the predecessor, if it has
-   * no result yet (a re-ask that ends before it is posted ends the question where it waited). A copy that lands later is closed
-   * by {@link postReAskedQuestion} with the same ending.
-   */
-  async function endReAskedQuestion(key: SessionKey, reAsked: ReAskedQuestion): Promise<void> {
-    const ending = reAsked.ending;
-    if (ending === null) return;
-    if (reAsked.messageId !== null) await closeReAskedMessage(key, reAsked.messageId, reAsked.question, ending);
-    if (reAsked.predecessorMessageId !== null && !reAsked.isPredecessorClosed) {
-      reAsked.isPredecessorClosed = true;
-      await closeReAskedMessage(key, reAsked.predecessorMessageId, reAsked.question, ending);
-    }
-  }
-
-  /**
-   * @description The re-asked question will not be tapped any more — its conversation ended (session closed or stopped,
-   * `/quit`, `/quitall`, `/new`, leaving the folder, another conversation picked), a person wrote something else, or the
-   * agent asked a newer question: forget it and close its message as unanswered — the question stays, the buttons go. In
-   * the compaction's own phase the message that closes is the one the question waited in. A re-ask whose send is still in
-   * flight has no message id yet: its ending is set, and the send closes the message when it lands. A question used by a
-   * tap is no longer here, so its answer is never overwritten.
-   */
-  function closeReAskedQuestion(key: SessionKey): void {
-    const reAsked = takeReAskedQuestion(key, 'unanswered');
-    if (!reAsked) return;
-    endReAskedQuestion(key, reAsked).catch((e) => console.error('[reAskedQuestion] close failed:', e));
-  }
-
-  /**
-   * @description Post the RE-ASKED question (D1) with its option buttons — the record is in the map already, in its COMPACTING
-   * phase, so a `reask_<idx>` tap that lands right after the send finds it and can forward the chosen label as a fresh
-   * prompt. Its message id is recorded once the send resolves (and the record saved, unless a tap or an ending took it
-   * meanwhile). Resolves that id — `null` when the send failed, and then there is no record either: nothing was posted that
-   * a tap could be on.
-   */
-  async function postReAskedQuestion(key: SessionKey, text: string, reAsked: ReAskedQuestion): Promise<number | null> {
-    reAsked.sendPhase = 'inFlight';
-    const sentMessageId = await replyToThread(key, text, buildKeyboardExtra(buildReAskedQuestionKeyboard(reAsked.question)));
-    reAsked.sendPhase = 'finished';
-    const isStillKept = reAskedQuestions.get(keyToString(key)) === reAsked;
-    if (sentMessageId === null) {
-      if (isStillKept) dropReAskedQuestion(key);
-      return null;
-    }
-    reAsked.messageId = sentMessageId;
-    // The conversation ended (or a number answered) while the send was in flight: the message that landed ends the same way.
-    if (reAsked.ending !== null) await endReAskedQuestion(key, reAsked);
-    else if (isStillKept) saveReAskedQuestion(key, reAsked);
-    // Taken to be answered (a tap or a number): the copy that landed is going to carry the answer.
-    else rememberEndedMessage(key, sentMessageId);
-    return sentMessageId;
-  }
-
-  /**
-   * @description The topic's messages were deleted: the re-asked copy that went with them is posted again, or the next number typed would
-   * answer a question nobody sees (TGC-108). A copy not posted yet needs nothing: the idle fire posts it.
-   */
-  async function showReAskedQuestionAgainWhenGone(key: SessionKey): Promise<void> {
-    const reAsked = peekReAskedQuestion(key);
-    if (!reAsked || reAsked.messageId === null) return;
-    const text = buildReAskedQuestionText(reAsked.question);
-    // Telegram has no call that asks for a message: an edit that changes nothing tells whether it is there.
-    const probe = await editThreadMessageDetailed(key, reAsked.messageId, text, buildKeyboardExtra(buildReAskedQuestionKeyboard(reAsked.question)));
-    // Answered or closed during the check (a voice note is worked on beside the topic's queue): nothing is left to ask.
-    if (probe !== 'gone' || peekReAskedQuestion(key) !== reAsked) return;
-    reAsked.messageId = null;
-    await postReAskedQuestion(key, text, reAsked);
-  }
-
-  function buildReAskedQuestionKeyboard(question: OpenCodeQuestion): ReturnType<typeof buildQuestionOptionsKeyboard> {
-    return buildQuestionOptionsKeyboard(question, (optionIndex) => `reask_${optionIndex}`);
-  }
-
-  /** The text of the re-asked question's message: the sentence that says it is asked again, then the question (its options are the buttons). */
-  function buildReAskedQuestionText(question: OpenCodeQuestion): string {
-    return [
-      t('compactOnIdle.pendingQuestionReask'),
-      question.header ? `${question.header}\n${question.question}` : question.question,
-    ].join('\n\n');
-  }
-
-  /**
-   * @description Boot: the bot stopped between the start of an idle compaction and the re-ask of its question, so `saved` names
-   * the message the question waited in (its buttons off, no result yet). The question was rejected on the agent's side, and
-   * nobody has had the chance to answer it — so, when the conversation can still be resumed, it is asked again NOW, by the very
-   * post the idle fire makes, and the old message says so. A re-ask that cannot be sent ends the old message as unanswered, as
-   * in the idle fire.
-   */
-  async function reAskInterruptedQuestion(key: SessionKey, saved: ReAskedQuestionRecord): Promise<void> {
-    await withThreadLocale(key, async () => {
-      const reAsked = startReAskedQuestion(key, saved.question, saved.messageId);
-      reAsked.hasIdleResultRun = true;
-      await postReAskedQuestion(key, buildReAskedQuestionText(saved.question), reAsked);
-      await settleReAskedPredecessor(key, reAsked);
-    });
-  }
-
-  /**
-   * @description Post the idle-compaction outcome (D1/D2) as SEPARATE messages in
-   * the §1.4 order: the short notice → the full summary (when `/compact_summary` is
-   * on) or else the self-review section alone → the RE-ASKED question with its option buttons, LAST.
-   *
-   * The three used to be one joined message. They are split because the re-asked
-   * question carries inline buttons the operator must be able to reach: glued behind
-   * a full summary they end up buried under a wall of text, and a long summary does
-   * not fit one Telegram message at all. The ORDER is what keeps the buttons the last
-   * thing in the topic.
-   *
-   * `parts.noticeText` is `null` on a compaction failure (re-ask only, no notice).
-   * No-op when there is nothing at all to say.
-   *
-   * The re-ask is posted only if its record is still kept: someone who wrote while the compaction ran, a conversation that
-   * ended, or a number typed has ended it already, and then the old message has its result.
-   */
-  async function postIdleCompactionResult(
-    key: SessionKey,
-    parts: { noticeText: string | null; summary: string | null; instructionGaps: string | null },
-    reAsked: ReAskedQuestion | null,
-  ): Promise<void> {
-    const questionText = reAsked ? buildReAskedQuestionText(reAsked.question) : null;
-
+  async function postIdleCompactionResult(key: SessionKey, parts: { noticeText: string; summary: string | null; instructionGaps: string | null }): Promise<void> {
     // A tracker issue has no topic to narrate into (R6): the compaction and the stop stay silent there.
     if (!checkIsTelegramKey(key)) return;
-    const plan = buildIdleCompactionNoticeParts({ ...parts, questionText });
-    if (plan.notice) await replyToThread(key, plan.notice);
-    if (plan.summary) await postCompactionSummary(key, plan.summary);
-    if (plan.instructionGaps) await postCompactionInstructionGaps(key, plan.instructionGaps);
-    if (!reAsked) return;
-    // From here the re-ask is decided: a record taken meanwhile (a number typed) is not posted, and whoever puts it back finishes it.
-    reAsked.hasIdleResultRun = true;
-    if (plan.question && peekReAskedQuestion(key) === reAsked) await postReAskedQuestion(key, plan.question, reAsked);
-    await settleReAskedPredecessor(key, reAsked);
-  }
-
-  /**
-   * @description The old question message stays as the record. It says "asked again below" only once there IS a copy below — if
-   * the re-ask could not be sent, nobody answered it and nobody will be asked again. An ending written on it already (a person
-   * wrote, the conversation ended) stands, and so does the result of a number whose delivery is under way: that answer
-   * writes it, or puts the question back and settles the predecessor again.
-   */
-  async function settleReAskedPredecessor(key: SessionKey, reAsked: ReAskedQuestion): Promise<void> {
-    if (reAsked.ending !== null || reAsked.isAnswerPending || reAsked.predecessorMessageId === null || reAsked.isPredecessorClosed) return;
-    reAsked.isPredecessorClosed = true;
-    const isEdited = await closeReAskedMessage(key, reAsked.predecessorMessageId, reAsked.question, reAsked.messageId !== null ? 'askedAgain' : 'unanswered');
-    if (!isEdited) return;
-    // Saved only now, so a restart before the edit landed finds the old message unsettled and finishes it.
-    reAsked.isPredecessorEditLanded = true;
-    if (reAskedQuestions.get(keyToString(key)) === reAsked) saveReAskedQuestion(key, reAsked);
-  }
-
-  /**
-   * @description A tap on a button of the question the idle compaction asked again (D1). The original request was rejected
-   * on the agent's side during the compaction, so the chosen option's label is delivered to the (now compacted) conversation
-   * as a FRESH prompt, not answered. Once it is delivered the re-asked message stays as the record: the question as asked,
-   * the chosen answer in place of the buttons.
-   */
-  async function handleReAskedQuestionTap(ctx: Context, optionIndex: number): Promise<void> {
-    // A topic member may answer the agent's question: this tap is one of the few they may make (the speaker gate, not the admin one).
-    const speaker = await authoriseSpeaker(ctx);
-    if (!speaker) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-    const { key } = speaker;
-    const tappedMessageId = getCallbackMessageId(ctx);
-    const reAsked = peekReAskedQuestion(key);
-    // A re-ask whose send has not returned has no message id, and when the old message has none either there is nothing to tell
-    // the tapped message from an older copy by: no tap is taken until the id is known, and none is rewritten.
-    if (reAsked !== undefined && reAsked.messageId === null && reAsked.predecessorMessageId === null) {
-      await ctx.answerCbQuery(t('cb.no_pending_question'));
-      return;
-    }
-    // The tap must be on the message of the question that waits now. A button left on an OLDER re-asked message (its close
-    // failed, or it predates a restart) would answer the newer question with that question's own label: it answers nothing,
-    // and its buttons come off. A re-ask whose send has not returned has no message id yet — the tap is on that message if
-    // it is NEWER than the one the question waited in before (the re-ask is always posted after it); older ones are the stale ones.
-    const isTappedMessageCurrent = reAsked !== undefined && (reAsked.messageId !== null
-      ? reAsked.messageId === tappedMessageId
-      : tappedMessageId !== null && reAsked.predecessorMessageId !== null && tappedMessageId > reAsked.predecessorMessageId);
-    if (!isTappedMessageCurrent) {
-      await ctx.answerCbQuery(t('cb.no_pending_question'));
-      // A message that already carries a result (an answer a first tap is still delivering, a close that landed) is left as it is:
-      // a second tap from a stale view must not rewrite it. Only a message the bot knows nothing about is closed here.
-      if (tappedMessageId === null || checkIsEndedMessage(key, tappedMessageId)) return;
-      rememberEndedMessage(key, tappedMessageId);
-      // Not awaited: the edit waits its turn in the send pacer, and the next update of the topic waits for this handler. Marked
-      // first, so two quick taps do not both close it; a close that did not land leaves live buttons that do nothing, so the
-      // mark is taken back and the next tap tries again.
-      closeOrphanQuestionMessage(key, tappedMessageId, getCallbackMessageText(ctx))
-        .then((isClosed) => { if (!isClosed) forgetEndedMessage(key, tappedMessageId); })
-        .catch((e) => {
-          forgetEndedMessage(key, tappedMessageId);
-          console.error('[reask] closing the tapped orphan failed:', e);
-        });
-      return;
-    }
-    const label = reAsked.question.options[optionIndex]?.label;
-    if (!label) { await ctx.answerCbQuery(t('cb.invalid_option')); return; }
-    // The question is taken before anything is awaited and put back if the label reaches no one: from here on it is this
-    // tap's, so no other path can use it or close it under the answer.
-    takeReAskedQuestion(key);
-    const reAskedMessageId = reAsked.messageId ?? tappedMessageId;
-    rememberAnsweredMessages(key, reAsked, reAskedMessageId);
-    // The idle fire posts the re-asked question just BEFORE it stops the process, and a stopping process still reads as
-    // active: a tap inside that window (or inside a start) is buffered like a typed prompt and replayed once a session is up.
-    // The answer to a re-asked question wakes a sleeping conversation (L-D4) — the question is its own.
-    if (!checkIsStarting(key) && !getThreadAdapter(key).checkIsActive(key) && !(await resumeSleepingSessionForPrompt(key))) {
-      await returnReAskedQuestionAfterTap(key, reAsked, reAskedMessageId);
-      await ctx.answerCbQuery(t('agent.no_session'));
-      return;
-    }
-    // The closed question carries the whole label, so the toast may cut it; it is posted whole only if that close fails.
-    const isLabelCut = await answerCallbackWithFittedText(ctx, label);
-    // An answer to the agent's own question is never a request (S7), even delivered as a prompt. Routed at delivery,
-    // not on the `checkIsStarting` read above: the stop may have ended during the toast, and a label buffered into its closed
-    // window was never replayed.
-    const outcome = await deliverLabel(key, label, true, speaker.role === 'talker' && ctx.from ? getTelegramTalkerContext(ctx.from) : undefined);
-    // The label reached no session (the topic was told why): the question is still open, so are its buttons.
-    if (outcome === 'noSession') {
-      await returnReAskedQuestionAfterTap(key, reAsked, reAskedMessageId);
-      return;
-    }
-    const isAnswerShown = reAskedMessageId !== null && await closeReAskedMessage(key, reAskedMessageId, reAsked.question, { answer: label });
-    if (!isAnswerShown && isLabelCut) await replyToThread(key, label);
-  }
-
-  /**
-   * @description A bare option NUMBER typed while the question the idle compaction asks again waits — for its re-ask (the
-   * compaction runs: the buttons are off, the numbered options are still on screen) or for a tap — answers it, like a tap on
-   * that option: the label goes to the agent as a fresh prompt and the answer is written under the question. Without this the
-   * number would count as the person writing something else: the question would end «not answered» and the agent would get a
-   * bare «2». Resolves whether the text was such a number (and was handled).
-   */
-  async function answerReAskedQuestionByNumber(key: SessionKey, text: string, messageContext?: MessageContext, arrival?: ArrivingInputTicket): Promise<boolean> {
-    const reAsked = peekReAskedQuestion(key);
-    if (!reAsked) return false;
-    const route = getQuestionReplyRoute(text, reAsked.question);
-    if (route.kind !== 'answer') return false;
-    const label = route.labels[0];
-    // Taken before anything is awaited, so no other path uses or closes it, but with no result written yet: the label may reach no
-    // session, and a re-ask that lands meanwhile is left as it is until that is known.
-    takeReAskedQuestionForAnswer(key);
-    // A person wrote — the record is gone, so nothing is closed as «not answered».
-    notePersonActivity(key);
-    const outcome = await deliverLabel(key, label, false, messageContext, arrival);
-    if (outcome === 'noSession') {
-      const isPutBack = await returnReAskedQuestionAfterTap(key, reAsked, reAsked.messageId ?? reAsked.predecessorMessageId);
-      if (isPutBack) await finishReAskAfterNumberFoundNoSession(key, reAsked);
-      return true;
-    }
-    await answerReAskedQuestion(key, reAsked, label);
-    return true;
-  }
-
-  /**
-   * @description A typed number found no session and the question is open again. The idle fire decides about the re-ask once, and
-   * it skips a record a number has taken (an answer was on its way): so what the fire left undone is done here, once it has run.
-   *  - the fire has not run yet — it will post the re-ask itself, now that the record is back;
-   *  - its send is in flight — the fire settles the old message when the copy lands;
-   *  - the fire ran and sent nothing — the re-ask is posted now, and the old message points at it (or ends «not answered» if the
-   *    send fails);
-   *  - the copy is there already, the old message waiting for the answer's outcome — it says where the question went.
-   */
-  async function finishReAskAfterNumberFoundNoSession(key: SessionKey, reAsked: ReAskedQuestion): Promise<void> {
-    if (!reAsked.hasIdleResultRun || reAsked.sendPhase === 'inFlight') return;
-    if (reAsked.sendPhase === 'notStarted') {
-      await withThreadLocale(key, () => postReAskedQuestion(key, buildReAskedQuestionText(reAsked.question), reAsked));
-    }
-    await settleReAskedPredecessor(key, reAsked);
-    // A send that failed leaves nothing to answer: the question ended on the old message.
-    if (reAsked.messageId === null && peekReAskedQuestion(key) === reAsked) dropReAskedQuestion(key);
-  }
-
-  /**
-   * @description A tap on a re-asked question whose label reached no session leaves the question open: its record goes back.
-   * Not when a newer re-ask has taken its place meanwhile — the tapped message is not the question that waits any more,
-   * so it is closed as unanswered instead of keeping buttons that would answer the wrong question. Resolves whether it went back.
-   */
-  async function returnReAskedQuestionAfterTap(key: SessionKey, reAsked: ReAskedQuestion, messageId: number | null): Promise<boolean> {
-    if (putBackReAskedQuestion(key, reAsked)) {
-      // The answer did not happen: the message is an open question again, not one that carries a result.
-      forgetEndedMessage(key, messageId);
-      return true;
-    }
-    if (messageId !== null) await closeReAskedMessage(key, messageId, reAsked.question, 'unanswered');
-    return false;
+    await replyToThread(key, parts.noticeText);
+    if (parts.summary) await postCompactionSummary(key, parts.summary);
+    if (parts.instructionGaps) await postCompactionInstructionGaps(key, parts.instructionGaps);
   }
 
   /**
@@ -2587,8 +1974,6 @@ export function createCompaction(ports: CompactionPorts) {
     bot.action('csr_on', (ctx) => handleCompactSelfReviewCallback(ctx, true));
 
     bot.action('csr_off', (ctx) => handleCompactSelfReviewCallback(ctx, false));
-
-    bot.action(/^reask_(\d+)$/, (ctx) => handleReAskedQuestionTap(ctx, parseInt(ctx.match[1], 10)));
   }
 
   return {
@@ -2614,12 +1999,6 @@ export function createCompaction(ports: CompactionPorts) {
     armDeferredCompaction,
     checkIsDeferredCompactionArmed,
     threadsCompacting,
-    answerReAskedQuestionByNumber,
-    reAskInterruptedQuestion,
-    restoreReAskedQuestion,
-    closeSavedReAskedQuestion,
-    closeReAskedQuestion,
-    showReAskedQuestionAgainWhenGone,
     registerCompactionCommands,
     registerCompactionCallbacks,
   };

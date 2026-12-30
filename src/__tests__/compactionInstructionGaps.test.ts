@@ -7,7 +7,7 @@
  *   • `/compact` (the same seam the agent's `compact_conversation` runs): hide mode posts the section ALONE, show mode only
  *     the full summary (the section is inside it, never twice), an empty or «none» section posts nothing, a backend that
  *     streams its own summary is not read at all;
- *   • the idle compaction: notice → section → the re-asked question, LAST, in hide mode;
+ *   • the idle compaction: notice → section in hide mode; an open question of the topic is left alone;
  *   • the CLI's own overflow compaction (`postOwnCompactionInstructionGaps`): posted in both modes, a compaction the bot is
  *     running itself is left to its caller;
  *   • a backend that streams its own summary (OpenCode) with the summary hidden: the section is taken out of the tails the
@@ -30,7 +30,7 @@ import { after, before, beforeEach, afterEach, describe, it, mock } from 'node:t
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
 import { MAX_MESSAGE_LEN } from '../connectors/telegram/messageSplit';
-import type { AgentAdapter, AgentSession, CompactionResult, OpenCodeQuestion, PendingQuestionState } from '../types';
+import type { AgentAdapter, AgentSession, CompactionResult, OpenCodeQuestion, OpenQuestionRecord } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -135,7 +135,6 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
 let harness: CommandHarness;
 let compaction: ReturnType<typeof createCompaction>;
 const adapter = new StubAdapter();
-const pendingQuestions = new Map<string, PendingQuestionState>();
 /** Set by a test: Telegram refuses every self-review message. */
 let isSelfReviewRefused = false;
 /** Set by a test: a message of the topic is recorded at once, but its send is over only when this settles (the send queue's wait). */
@@ -181,10 +180,6 @@ describe('the self-review section of a compaction summary, through the compactio
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
-      pendingQuestions,
-      clearPendingQuestion: (clearedKey) => { pendingQuestions.delete(keyToString(clearedKey)); },
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
       openCodeCompactHoldMs,
       checkIsLimitWaitArmed: () => false,
@@ -195,11 +190,7 @@ describe('the self-review section of a compaction summary, through the compactio
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
-      deliverLabel: async () => 'forwarded',
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: (activeKey) => { compaction.noteThreadActivity(activeKey); },
     });
     compaction.registerCompactionCommands();
     compaction.registerCompactionCallbacks();
@@ -223,7 +214,6 @@ describe('the self-review section of a compaction summary, through the compactio
     adapter.summaryReads = 0;
     adapter.lastInstruction = undefined;
     idleFireFinished = createDeferredFlag();
-    pendingQuestions.clear();
     harness.replies.length = 0;
     await harness.state.setCompactSummaryOverride(key, false);
     await harness.state.setCompactSelfReviewOverride(key, true);
@@ -235,7 +225,7 @@ describe('the self-review section of a compaction summary, through the compactio
 
   afterEach(async () => {
     compaction.clearThreadCompaction(key);
-    await harness.state.clearReAskedQuestion(key);
+    await harness.state.setOpenQuestions(key, []);
   });
 
   describe('how long `/compact` keeps the topic\'s next messages waiting', () => {
@@ -672,34 +662,35 @@ describe('the self-review section of a compaction summary, through the compactio
       assert.equal(countRepliesWith(instructionGapsText), 1);
     });
 
-    it('with a question to ask again: notice → section → the re-asked question, which stays LAST with its buttons', async () => {
+    it('an open question neither holds the compaction back nor is asked again: its record and its message stay as they are (TGC-180)', async () => {
       adapter.summary = buildSummary(instructionGapsText);
-      pendingQuestions.set(keyString, { data: { requestId: 'que_1', questions: [question] }, messageId: 77, answers: [null], currentIndex: 0 });
+      const openQuestion: OpenQuestionRecord = { id: '1', messageId: 77, questions: [question], answers: [null], lateFromIndex: 0, askedAt: 1, setAsideAt: 1 };
+      await harness.state.setOpenQuestions(key, [openQuestion]);
+      const editsBefore = harness.edits.length;
 
       await runIdleCompaction();
 
       const texts = getReplyTexts();
-      assert.equal(texts.length, 3, JSON.stringify(texts));
+      assert.equal(texts.length, 2, JSON.stringify(texts));
       assert.equal(texts[0], enDict['compactOnIdle.notice']);
       assert.ok(texts[1].startsWith(enDict['compact.selfReviewHeader']));
-      assert.ok(harness.getKeyboardData(harness.replies[2]).flat().some((data) => data.startsWith('reask_')), 'the re-asked question is the last message and carries its buttons');
+      assert.deepEqual(harness.state.getOpenQuestions()[keyString], [openQuestion]);
+      assert.equal(harness.edits.length, editsBefore, 'its message is not touched');
     });
   });
 
   describe('the idle compaction of a backend that streams its own summary (OpenCode), the summary hidden', () => {
-    it('notice → section → the re-asked question, which stays LAST — the section is read after the compaction, not taken from a stream that may still be arriving', async () => {
+    it('notice → section — the section is read after the compaction, not taken from a stream that may still be arriving', async () => {
       adapter.streamsCompactionSummary = true;
       adapter.summary = buildSummary(instructionGapsText);
-      pendingQuestions.set(keyString, { data: { requestId: 'que_1', questions: [question] }, messageId: 77, answers: [null], currentIndex: 0 });
       compaction.markThreadTurnProducedOutput(key);
       compaction.noteThreadActivity(key);
       await idleFireFinished.promise;
 
       const texts = getReplyTexts();
-      assert.equal(texts.length, 3, JSON.stringify(texts));
+      assert.equal(texts.length, 2, JSON.stringify(texts));
       assert.equal(texts[0], enDict['compactOnIdle.notice']);
       assert.ok(texts[1].startsWith(enDict['compact.selfReviewHeader']));
-      assert.ok(harness.getKeyboardData(harness.replies[2]).flat().some((data) => data.startsWith('reask_')), 'the re-asked question is the last message and carries its buttons');
     });
   });
 

@@ -255,13 +255,13 @@ describe('a json-stream session adopted at a restart is read only from the boot\
     });
     const compaction = createCompaction({
       ...harness.core, ...harness.compactionSettingsPorts, compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
-      getThreadAdapter: () => adapter, idleWindowMs: distantFirstReadMs, pendingQuestions: new Map(),
-      startTypingLoader: () => {}, forwardPromptToAgent: async () => {}, clearPendingQuestion: () => {},
-      closeQuestionMessage: async () => true, setQuestionAsideAtIdle: async () => false, checkIsLimitWaitArmed: () => false,
+      getThreadAdapter: () => adapter, idleWindowMs: distantFirstReadMs,
+      startTypingLoader: () => {}, forwardPromptToAgent: async () => {},
+      checkIsLimitWaitArmed: () => false,
       surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
       suspendThreadSession: async () => {}, readSleepingContext: async () => null, checkIsPutToSleep: () => false,
-      resumeSleepingSessionForCompaction: async () => false, deliverLabel: async () => null, resumeSleepingSessionForPrompt: async () => false,
-      checkIsStarting: () => false, closeOrphanQuestionMessage: async () => true, notePersonActivity: () => {},
+      resumeSleepingSessionForCompaction: async () => false,
+      checkIsStarting: () => false,
     });
     t.after(() => compaction.clearThreadIdleWork(key));
     const written = new Date(Date.now() - distantFirstReadMs);

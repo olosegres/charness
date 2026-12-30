@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
 import { fakeAskQuestion, type FakeClaudeControlResponse } from '../jiraE2e/fakeClaudeContract';
-import type { SetAsideQuestionRecord } from '../../types';
+import type { OpenQuestionRecord } from '../../types';
 
 /** The question of the fake agent's `ask` mode as the topic shows it: its header, its text and its option labels. */
 export interface ShownQuestion {
@@ -42,7 +42,7 @@ export function assertShownAsOpen(
   fakeTelegram: FakeTelegram,
   topic: TopicDriver,
   message: FakeTelegramMessage,
-  record: SetAsideQuestionRecord,
+  record: OpenQuestionRecord,
   question: ShownQuestion,
   questionIndex = 0,
 ): void {

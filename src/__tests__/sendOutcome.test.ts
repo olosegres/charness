@@ -9,7 +9,7 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import type { QuestionPostOutcome } from '../connectors/telegram/commands/questionSetAside';
+import type { QuestionPostOutcome } from '../connectors/telegram/commands/openQuestions';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_MESSAGE_LEN, RENDERED_CHUNK_CAP } from '../connectors/telegram/messageSplit';

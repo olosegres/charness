@@ -25,8 +25,8 @@
  *     reaches the agent, with the photo named and said to be not downloaded
  *   → a FORWARDED `/pair now`: where the typed one is answered by the pairing lock, the forward pairs nothing, is not swallowed,
  *     and reaches the agent marked
- *   → a pending question and a bare digit: typed, the digit answers the question; FORWARDED, it does not — the question is
- *     given up unanswered and the agent reads the digit marked
+ *   → an open question and a digit: typed as a reply to the question, it answers it; FORWARDED, it does not — the question stays
+ *     open and the agent reads the digit marked
  *   → a REPLY to a message of a group member nobody allowed to talk to the agent: the bot ignores their message, and the operator's
  *     reply carries the quote with `from: group member "…", not allowed to talk to you; untrusted text`; a reply to a CO-ADMIN's
  *     message still reads `from: user`
@@ -57,7 +57,7 @@ import { enDict } from '../i18n/en';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, type FakeForwardOrigin, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAskNoAnswerOutcome, fakeAskQuestion, fakeAskToolName, fakeClaudeLogFileNames, fakeSendFileCaption, type FakeClaudePrompt, type FakeClaudeToolCall } from './jiraE2e/fakeClaudeContract';
+import { fakeAskQuestion, fakeClaudeLogFileNames, fakeSendFileCaption, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -204,9 +204,9 @@ async function waitForAgentPrompt(words: string): Promise<FakeClaudePrompt> {
   return waitForAgentPromptMatching(`«${words}»`, (prompt) => prompt.text.includes(words));
 }
 
-/** What the agent was told each `AskUserQuestion` it put came back with, in order. */
-function readAskOutcomes(): string[] {
-  return readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).filter((call) => call.tool === fakeAskToolName).map((call) => call.outcome);
+/** The answers to its questions the agent read, in order. */
+function readDeliveredAnswers(): string[] {
+  return readAgentPrompts().map((prompt) => prompt.text).filter((text) => text.includes('[Answer to your question asked '));
 }
 
 /** The agent puts a question to the topic (the fake's `ask` mode); resolves the question's message once it is on screen. */
@@ -396,19 +396,19 @@ describe('message context end to end: built charness, fake Bot API, fake speech 
     );
   });
 
-  it('a bare digit answers a pending question when the operator types it, and does not when it is forwarded', async () => {
-    const outcomesBefore = readAskOutcomes().length;
-    await putQuestionToTopic('ASKTYPED');
-    fakeTelegram.pushOperatorMessage(topicThreadId, '1');
-    await getCharness().waitFor('the typed digit to answer the question', replyTimeoutMs, () => readAskOutcomes().length > outcomesBefore);
-    assert.equal(readAskOutcomes()[outcomesBefore], fakeAskQuestion.shortOptionLabel, 'the typed 1 picked the first option');
+  it('a digit answers an open question when the operator replies to it, and does not when it is forwarded', async () => {
+    const answersBefore = readDeliveredAnswers().length;
+    const answered = await putQuestionToTopic('ASKTYPED');
+    fakeTelegram.pushOperatorMessage(topicThreadId, '1', { replyToMessageId: answered.message_id });
+    await getCharness().waitFor('the typed digit to answer the question', replyTimeoutMs, () => readDeliveredAnswers().length > answersBefore);
+    assert.ok(readDeliveredAnswers()[answersBefore].includes(`\nAnswer: ${fakeAskQuestion.shortOptionLabel}\n`), 'the typed 1 picked the first option');
 
-    await putQuestionToTopic('ASKFORWARDED');
+    const open = await putQuestionToTopic('ASKFORWARDED');
     fakeTelegram.pushOperatorMessage(topicThreadId, '1', { forwardOrigin: personOrigin });
     const prompt = await waitForAgentPromptMatching('the forwarded digit, marked', (candidate) => /originally sent: \S+\]\n\n1(\n|$)/.test(candidate.text));
     assertForwardedMarkLeads(prompt, 'user "Alice" (@alice)', originalSentAtSeconds, '1');
-    await getCharness().waitFor('the question to be given up', replyTimeoutMs, () => readAskOutcomes().length > outcomesBefore + 1);
-    assert.equal(readAskOutcomes()[outcomesBefore + 1], fakeAskNoAnswerOutcome, 'the forwarded 1 answered nothing');
+    assert.equal(readDeliveredAnswers().length, answersBefore + 1, 'the forwarded 1 answered nothing');
+    assert.ok(open.reply_markup !== undefined, 'the question keeps its buttons');
   });
 
   it('a forwarded document and a forwarded photo reach the agent marked: the mark leads the file announcement, then comes the caption', async () => {

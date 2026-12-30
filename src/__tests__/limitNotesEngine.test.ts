@@ -323,8 +323,8 @@ describe('the engine over fakes: which session is offered a due reminder, and wh
 });
 
 describe('L7: every cause that holds a turn open skips the engine and withdraws a waiting section', () => {
-  type Cause = 'pendingQuestion' | 'questionPin' | 'adapterQuestion' | 'loginPaste' | 'compacting' | 'armedRetry' | 'wedgeRecovery' | 'retryKick' | 'apiErrorInHandling' | 'sessionStarting';
-  const causes: Cause[] = ['pendingQuestion', 'questionPin', 'adapterQuestion', 'loginPaste', 'compacting', 'armedRetry', 'wedgeRecovery', 'retryKick', 'apiErrorInHandling', 'sessionStarting'];
+  type Cause = 'questionPin' | 'adapterQuestion' | 'loginPaste' | 'compacting' | 'armedRetry' | 'wedgeRecovery' | 'retryKick' | 'apiErrorInHandling' | 'sessionStarting';
+  const causes: Cause[] = ['questionPin', 'adapterQuestion', 'loginPaste', 'compacting', 'armedRetry', 'wedgeRecovery', 'retryKick', 'apiErrorInHandling', 'sessionStarting'];
   let dataDir: string;
   let activeCauses: Set<Cause>;
   let armedTimer: NodeJS.Timeout;
@@ -350,7 +350,6 @@ describe('L7: every cause that holds a turn open skips the engine and withdraws 
         isQuestionPending: () => activeCauses.has('adapterQuestion'),
         isLoginPastePending: () => activeCauses.has('loginPaste'),
       }),
-      checkHasPendingQuestion: () => activeCauses.has('pendingQuestion'),
       checkHasQuestionPin: () => activeCauses.has('questionPin'),
       checkIsCompacting: () => activeCauses.has('compacting'),
       getApiRetryTimer: () => (activeCauses.has('armedRetry') ? armedTimer : undefined),
@@ -437,7 +436,6 @@ describe('on the real json-stream adapter, a real StateStore and the real hook',
   function buildEngine(): LimitNotesEngine {
     const probeDeps: SessionTurnProbeDeps = {
       getAdapter: () => adapter,
-      checkHasPendingQuestion: () => false,
       checkHasQuestionPin: () => false,
       checkIsCompacting: () => false,
       getApiRetryTimer: () => undefined,

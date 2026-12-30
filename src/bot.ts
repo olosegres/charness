@@ -76,10 +76,9 @@ import {
   type QuestionClosing,
   type QuestionEnd,
 } from './openCodeQuestionFlow';
-import { createQuestionSetAside, type QuestionPostOutcome } from './connectors/telegram/commands/questionSetAside';
+import { createOpenQuestions, type QuestionPostOutcome } from './connectors/telegram/commands/openQuestions';
 import { createToolRequests, type ToolRequestTextOutcome } from './connectors/telegram/commands/toolRequests';
 import { createWebSearchConsent } from './connectors/telegram/commands/webSearchConsent';
-import { resolveQuestionWait } from './utils/questionWaitPlan';
 import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs, resolveTopicStatusPrefs, type TopicStatusInputs } from './utils/topicIndicatorPlan';
 import { createTopicIndicator } from './connectors/telegram/topicIndicator';
 import { installFirstUpdateBatchNote } from './connectors/telegram/firstUpdateBatchNote';
@@ -2499,7 +2498,7 @@ const questionClosingNoteKeys: Record<QuestionClosing, string> = {
  * @description Put a note under a question's message in the topic WITHOUT deleting it or re-posting it: the header, the question
  * and its options stay, so what the agent asked can still be read, and `note` says what became of it. Without `keyboard` the
  * buttons are taken off (a question that ended — every way one ends goes through this, a delete would take the record away);
- * with `keyboard` they are replaced by it (a question the bot set aside keeps option buttons, which now name its record).
+ * with `keyboard` they are replaced by it (an open question keeps its option buttons).
  * Resolves whether the text edit landed.
  *
  * Telegram that cannot parse the HTML render gets the plain one (no tags shown), and a question too long for
@@ -5084,7 +5083,7 @@ function getTopicIndicatorInputs(key: SessionKey): TopicStatusInputs {
     isTurnRunning: agent?.isTurnRunning ?? false,
     isPerTurnBackend: agent?.adapterName === claudePerTurnAdapterName,
     watchedWorkerCount: getTopicWorkers(key).count,
-    hasOpenQuestion: (state.getSetAsideQuestions()[k]?.length ?? 0) > 0 || toolRequests.checkHasToolRequest(key),
+    hasOpenQuestion: (state.getOpenQuestions()[k]?.length ?? 0) > 0 || toolRequests.checkHasToolRequest(key),
     isStuck: checkIsTopicStuck(key),
     hasResumableSession: checkHasConversationToGoOnWith(key),
   });
@@ -5274,21 +5273,18 @@ async function clearPinnedStatus(key: SessionKey): Promise<void> {
 }
 
 /**
- * @description Pin the pending question's message so the topic — which the
+ * @description Pin the question the tmux Claude waits on (its own picker, scraped from the screen) so the topic — which the
  * operator keeps muted — fires a Telegram notification (a pin pierces a muted
  * topic). Mirrors the {@link updatePinnedStatus} pin pattern: routed through
  * `enqueueSend`, errors swallowed + logged (missing `can_pin_messages`, closed
  * topic, network) — the pin is convenience UI and must never fail the question
  * flow. A DIFFERENT question already pinned for this thread is unpinned first, so
- * the topic never keeps a stale pinned question (Q1→Q2 advance, or an S3
- * re-post-to-bottom that replaced the message id).
+ * the topic never keeps a stale pinned question.
  *
- * Notifies ONLY on the FIRST pin of a thread's pending question; every RE-pin is
- * SILENT (`disable_notification: true`) so one question = one notification. The
- * first-vs-repin signal is the in-memory map: `existingId === undefined` ⇒ nothing
- * pinned yet ⇒ first pin ⇒ notify; an `existingId` ⇒ a repin from the S3 repost /
- * Q1→Q2 advance ⇒ silent (the entry only clears on resolve via
- * {@link unpinThreadQuestion}, so it survives reposts). Unpinning is per-message-id,
+ * Notifies ONLY on the FIRST pin; every RE-pin is SILENT (`disable_notification: true`)
+ * so one question = one notification. The first-vs-repin signal is the in-memory map:
+ * `existingId === undefined` ⇒ nothing pinned yet ⇒ notify; an `existingId` ⇒ a repin ⇒
+ * silent (the entry only clears on resolve via {@link unpinThreadQuestion}). Unpinning is per-message-id,
  * so the banner's own (silent) pin is never disturbed.
  */
 async function pinThreadQuestion(key: SessionKey, messageId: number): Promise<void> {
@@ -5320,11 +5316,7 @@ async function pinThreadQuestion(key: SessionKey, messageId: number): Promise<vo
 /**
  * @description Remove the thread's pinned question once it resolves (answered /
  * cancelled / session torn down / binding left). Fire-and-forget, errors
- * swallowed. Purely map-driven under {@link questionPinLock}; the post-restart
- * OpenCode case (in-memory map lost but the message still pinned on Telegram) is
- * handled by {@link clearPendingQuestion} seeding the map from the persisted
- * `pendingQuestions` entry BEFORE calling this, so there is no cross-map timing
- * dependency.
+ * swallowed. Purely map-driven under {@link questionPinLock}.
  */
 async function unpinThreadQuestion(key: SessionKey): Promise<void> {
   const kStr = keyToString(key);
@@ -6676,8 +6668,8 @@ async function releaseThreadSession(key: SessionKey): Promise<ReturnType<typeof 
 }
 
 /**
- * @description Release a conversation for good: its saved session ids go, so nothing resumes it, and the question the idle
- * compaction re-asked for it is closed (its message stays, without its buttons). A conversation that is asleep has no process
+ * @description Release a conversation for good: its saved session ids go, so nothing resumes it, and its open questions
+ * are closed (their messages stay, without the buttons). A conversation that is asleep has no process
  * whose stop would say so, so the release itself has to — every release of a conversation that may be asleep goes through here.
  */
 async function releaseConversationIds(key: SessionKey): Promise<void> {
@@ -6696,17 +6688,17 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   // Stopping a session cancels what it asked; one that is not up has nobody else to do it, and its requests would stand in the way
   // of the next agent's questions.
   toolRequests.endRequests(key);
-  closeSetAsideQuestionsInBackground(key);
+  closeOpenQuestionsInBackground(key);
 }
 
 /**
  * @description The conversation ended or was replaced (released for good, another conversation or backend picked): every question
- * the bot had set aside for it ends as «not answered», its pin released — its buttons would send an answer into a conversation that
+ * open in it ends as «not answered», its pin released — its buttons would send an answer into a conversation that
  * is not the one that asked. NOT the idle stop, the sleep or a crash: the conversation is still there, and a late answer wakes it.
  * Not awaited (the edits go through the send pacer); a failure is logged.
  */
-function closeSetAsideQuestionsInBackground(key: SessionKey): void {
-  closeSetAsideQuestions(key).catch((e) => console.error('[questionSetAside] closing the set-aside questions failed:', e));
+function closeOpenQuestionsInBackground(key: SessionKey): void {
+  closeOpenQuestions(key).catch((e) => console.error('[openQuestions] closing the open questions failed:', e));
 }
 
 /**
@@ -6728,7 +6720,7 @@ function closeSetAsideQuestionsInBackground(key: SessionKey): void {
  *
  * Onto another agent or a shell it closes the conversation's requests (`cancelEndingConversationRequests`), telling a person whose words
  * the agent never took in; `options.endReading` is what a bridged move read of them ahead of its bridge (absent: read
- * here, before the old process is stopped). `options.isConversationKept` keeps the set-aside questions (an automatic move).
+ * here, before the old process is stopped). `options.isConversationKept` keeps the open questions (an automatic move).
  * `options.openCodeAccount` names the OpenCode login the topic moves onto (`null`: the provider's own store login); absent, a topic that stays
  * on OpenCode keeps its login and one that comes back to a parked OpenCode session gets that session's login (`getAdapterSwitchSessionIds`).
  */
@@ -6748,7 +6740,7 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
     toolRequests.endRequests(key);
     // The same for its open questions — unless the bot moved the conversation itself (an automatic usage-limit
     // fallback): it parks the conversation and bridges its context, so a late answer goes to the one now running.
-    if (options.isConversationKept !== true) closeSetAsideQuestionsInBackground(key);
+    if (options.isConversationKept !== true) closeOpenQuestionsInBackground(key);
   }
   let switchCutOffWork: LostWork | null = null;
   if (prevName && prevName !== newName) {
@@ -7687,7 +7679,7 @@ function settleEndedTurnsAndHandOver(key: SessionKey): void {
 const deliverNoSettledWakes = async (): Promise<void> => {};
 
 /**
- * @description A prompt (text, voice, file, a re-asked question's answer) arrives
+ * @description A prompt (text, voice, file, an answer to a question) arrives
  * in a topic whose conversation sleeps: resume it so the prompt continues it.
  * `isAwake`: a live session now takes the prompt; `false` when there was
  * nothing to wake or the topic has no stored folder (the caller's idle-topic
@@ -8532,10 +8524,6 @@ const {
   ...botCore,
   startTypingLoader,
   forwardPromptToAgent: async (key, adapter, text) => { await forwardPromptToAgent(key, adapter, text); },
-  pendingQuestions: new Map(),
-  clearPendingQuestion: () => {},
-  closeQuestionMessage,
-  setQuestionAsideAtIdle: async () => false,
   idleWindowMs: getAgentIdleMs(process.env.AGENT_IDLE_MINUTES),
   checkIsLimitWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
   checkIsTopicServed,
@@ -8547,14 +8535,7 @@ const {
   checkIsPutToSleep: (key) => state.getSleepNote(key) !== undefined,
   readSleepingContext: readSleepingConversationContext,
   getThreadAdapter,
-  // An answer to the agent's own question is never a request (S7), even delivered as a prompt.
-  // The label of a re-asked question reaches the agent as a prompt; a topic member's carries their mark, the operator's stays bare.
-  deliverLabel: (key, label, isTapped, messageContext, arrival) => withThreadLocale(key, () => deliverActivePrompt(key, getThreadAdapter(key), label, null, undefined, messageContext, { isTapped, arrival })),
-  // The tap on a re-asked question: a wake that fails gives its buttons back, so no message is lost.
-  resumeSleepingSessionForPrompt: async (key) => (await wakeSleepingSessionForPrompt(key, undefined, 'person', false)).isAwake,
   checkIsStarting: (key) => startupPromptBuffer.checkIsStarting(keyToString(key)),
-  closeOrphanQuestionMessage: async () => false,
-  notePersonActivity,
   compactSelfReviewFlagDirs: getCompactSelfReviewFlagDirs(resolveDataDir(), resolveOpenCodeGlobalPluginDir(process.env)),
   readCompactionSettings,
   getSettingsPath: () => getInstanceSettingsPath(),
@@ -8569,14 +8550,14 @@ const readInstanceQuestionWait = createQuestionWaitSettingsReader(() => getInsta
 const {
   handleQuestionAsked,
   checkIsQuestionInWork,
-  registerQuestionSetAsideCallbacks,
-  answerSetAsideQuestionByReply,
+  registerOpenQuestionCallbacks,
+  answerOpenQuestionByReply,
   showOpenQuestionsAgainWhenGone,
   convertSavedQuestions,
   showConvertedQuestions,
   postUnpostedQuestions,
-  closeSetAsideQuestions,
-} = createQuestionSetAside({
+  closeOpenQuestions,
+} = createOpenQuestions({
   ...botCore,
   getThreadAdapter,
   runQuestionLifecycleOp,
@@ -8597,7 +8578,7 @@ const {
   noteOpenQuestionsChanged: (key) => topicIndicator.requestRefresh(key),
   getRequestWorkedOn,
   noteAskedUnderRequest,
-  retryDelayMs: ENV.testTimings.questionSetAsideRetryMs,
+  retryDelayMs: ENV.testTimings.questionTellRetryMs,
 });
 
 /** What a tool server's request and the web search question (OpenCode 2) take from this file. */
@@ -8624,13 +8605,8 @@ function checkIsRequestBackend(key: SessionKey): boolean {
 const toolRequests = createToolRequests({
   ...agentRequestPorts,
   runQuestionLifecycleOp,
-  checkIsRequestBackend,
   checkIsConversationUp: (key) => checkIsRequestBackend(key) && getThreadAdapter(key).checkIsActive(key),
-  checkHasPendingQuestion: () => false,
-  postQuestion: () => {},
-  closeReAskedQuestion: () => {},
-  getQuestionWaitChoice: (key) => resolveQuestionWait(state.getQuestionWaitOverride(key), readInstanceQuestionWait() ?? undefined),
-  shortenedWaitMs: ENV.testTimings.questionSetAsideWaitMs,
+  limitMs: ENV.testTimings.toolRequestLimitMs,
 });
 
 const webSearchConsent = createWebSearchConsent({
@@ -10729,13 +10705,11 @@ const { registerBotSkillsCommands, registerBotSkillsCallbacks } = createBotSkill
 
 registerBotSkillsCommands();
 
-// ── The question wait (`/question_wait`): `connectors/telegram/commands/questionWait.ts`, `utils/questionWaitPlan.ts` ──
+// ── The question wait (`/question_wait`): `connectors/telegram/commands/questionWait.ts`, `utils/openQuestionPlan.ts` ──
 const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = createQuestionWait({
   ...botCore,
   readInstanceQuestionWait,
   getSettingsPath: () => getInstanceSettingsPath(),
-  // A changed wait applies to the requests that wait now too: their timers are set again, counted from the moment each was asked.
-  noteQuestionWaitChanged: () => rearmQuestionSetAsideTimers(),
 });
 
 registerQuestionWaitCommands();
@@ -13067,7 +13041,7 @@ async function switchTopicToFallbackEntryNow(
           ending = conversationEndings.hold(key);
         }
         modelError = await move.runSwitch(async () => {
-          // An automatic fallback keeps the conversation (parked, bridged): the questions it had set aside stay open for a late answer.
+          // An automatic fallback keeps the conversation (parked, bridged): its open questions can still be answered.
           const isBackgroundStopped = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' && accountSource !== null ? { name: to.profile, source: accountSource } : null, {
             isConversationKept: isAutomatic,
             endReading,
@@ -14801,7 +14775,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     // Another session took over this topic; it does not know the open requests — a person whose words the agent never read is told
     // (review 26 #2) —, and the open questions of the conversation it replaces would send their answers into the picked one.
     cancelEndingConversationRequests(key, picked?.reading);
-    closeSetAsideQuestionsInBackground(key);
+    closeOpenQuestionsInBackground(key);
     // The conversation a sign-in was awaited in is not the topic's any more.
     if (!isSameConversation) openCodeSignInWaits.end(key);
     if (!isSameConversation) openCodeHandovers.forgetAtPick(key, adapter.name);
@@ -14950,6 +14924,7 @@ command(['quit', 'q'], async (_ctx, key) => {
       adapter.sendSignal(key, 'SIGINT');
       // Explicit quit releases the session for good — no auto-reattach later.
       await state.clearAgentSessionIds(key);
+      closeOpenQuestionsInBackground(key);
       return t('agent.exit_signal_sent', { label: adapter.label });
     }
 
@@ -14959,6 +14934,7 @@ command(['quit', 'q'], async (_ctx, key) => {
     else adapter.stopSession(key);
     // Explicit quit releases the session for good — no auto-reattach later.
     await state.clearAgentSessionIds(key);
+    closeOpenQuestionsInBackground(key);
     noteConversationChanged(key);
     await openCodeForAllTopics.releaseOwedTopic(key);
     return t('agent.stopped', { label: adapter.label });
@@ -15818,7 +15794,7 @@ async function handleSpeakerText(
 ): Promise<void> {
   const { key } = speaker;
   // A REPLY to an open question is its answer — from the operator and from a topic member alike. It is not a prompt.
-  const isLateAnswer = await answerSetAsideQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role, arrival);
+  const isLateAnswer = await answerOpenQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role, arrival);
   if (isLateAnswer || arrival.checkIsLost()) return;
   if (speaker.role === 'talker') {
     await handleTalkerText(ctx, key, arrival);
@@ -16262,7 +16238,7 @@ bot.on(message('voice'), async (ctx) => {
   // clock runs from the voice's arrival, so a voice waiting in line behind an earlier one gets its note too; the job finishes it
   // the moment its text arrives, and the `finally` is the backstop for a job that never ran or ended some other way.
   const progressNote = startVoiceProgressNote(key);
-  // What the job needs to treat the transcript as a LATE ANSWER when the voice note is a reply to a set-aside question's message.
+  // What the job needs to treat the transcript as an ANSWER when the voice note is a reply to an open question's message.
   const reply: VoiceReply = { from: ctx.from, role: speaker.role, messageId: ctx.message.message_id, replyToMessageId: getTelegramReplyTargetId(ctx.message) };
   void trackArriving(ctx, { key, kind: 'voice', messageId: ctx.message.message_id }, (arrival) => getVoiceTranscriptionQueue(key)
     .run(() => processVoiceJob(key, fileId, durationSeconds, getTopicRequesterId(ctx.from), warmedEndpoint, progressNote, arrival, reply, sentAtMs, pendingMessageContext)))
@@ -16298,7 +16274,7 @@ interface VoiceReply {
  * «transcribing…» note armed on arrival, which the job finishes as soon as the
  * text is here or the voice failed — BEFORE the echo or the failure notice, never
  * at the end of the job (delivering the prompt may take long). `arrival`: see {@link arrivingInputs}. `reply` says who sent the voice note and what it replies to: a voice reply
- * to a question the bot set aside is that question's late answer, its transcript the answer (like a typed reply).
+ * to an open question is its answer, the transcript the text of it (like a typed reply).
  */
 async function processVoiceJob(
   key: SessionKey,
@@ -16381,10 +16357,10 @@ async function processVoiceJob(
     // error reporting.
     const messageContext = await pendingMessageContext;
 
-    // A voice REPLY to a question the bot set aside is its late answer, as a typed reply is: the transcript is the answer (a topic member's
+    // A voice REPLY to an open question is its answer, as a typed reply is: the transcript is the answer (a topic member's
     // only when it names an option; a forwarded voice note never answers). Taken before any other route, like the typed one — answering the
     // agent's question is the one thing foreign words may do here.
-    if (await answerSetAsideQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId, isForwarded: messageContext?.isForwarded === true }, reply.role, arrival)) return;
+    if (await answerOpenQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId, isForwarded: messageContext?.isForwarded === true }, reply.role, arrival)) return;
 
     // `/reminders` step 4 accepts a voice note as well as typed text, so the
     // transcript is routed here — right after the 🎤 echo and BEFORE the
@@ -17530,7 +17506,7 @@ bot.action(zonePickCallbackRe, async (ctx) => {
 
 registerModelCallbacks();
 
-registerQuestionSetAsideCallbacks(bot);
+registerOpenQuestionCallbacks(bot);
 
 registerCompactionCallbacks();
 
@@ -17670,7 +17646,7 @@ bot.action(openCodeSignInAction, async (ctx) => {
   else await showConnectMethodPicker(key, wait.provider);
 });
 
-// The agent's own question buttons (`registerQuestionSetAsideCallbacks`) are the taps a talker may make: they answer the
+// The agent's own question buttons (`registerOpenQuestionCallbacks`) are the taps a talker may make: they answer the
 // agent, so they ask the speaker gate; every other button — `opt_`, which types a digit into whatever a Claude TUI shows, included —
 // keeps asking the admin gate.
 bot.action(/^opt_(\d+)$/, async (ctx) => {
@@ -17730,7 +17706,7 @@ async function deliverPromptDuringStartup(
  *     server did not take the word to go on — is aborted, so the prompt does not queue behind it forever.
  *  3. Forward the prompt (a bare `/clear` first purges thread context + files).
  *
- * A question of the agent stays open whatever the words are: the agent did not wait for its answer (`questionSetAside.ts`).
+ * A question of the agent stays open whatever the words are: the agent did not wait for its answer (`openQuestions.ts`).
  */
 async function deliverActivePrompt(
   key: SessionKey,
@@ -18114,9 +18090,9 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // instead of the coalescing output cursor, then PIN it so the muted topic
   // fires a notification. `markNeedsNewMessage` so the agent's following answer
   // starts a fresh message below the question rather than appending onto it.
-  // The unpin is the adapter's `questionGone` event (selector left) or
-  // `clearPendingQuestion` (hard teardown). OpenCode questions never reach here
-  // (they use the discrete `question` event + `postPendingQuestionAt`).
+  // The unpin is the adapter's `questionGone` event (selector left) or a hard
+  // teardown. The other backends' questions never reach here: they come as the
+  // `question` event (`openQuestions.ts`).
   if (meta?.isQuestion) {
     getOutboundFor(key).setActivity(key, 'idle');
     // The connector owns the whole sequence: land in-flight content ABOVE the
@@ -19104,13 +19080,6 @@ function handleSubagentStatus(key: SessionKey, payload: SubagentStatusEvent): vo
       console.error('[handleSubagentStatus] Failed:', err);
     }
   })();
-}
-
-/**
- * @description The question wait changed (`/question_wait`): a tool server's request waits that long.
- */
-function rearmQuestionSetAsideTimers(): void {
-  toolRequests.rearmToolRequestTimers();
 }
 
 function handleAgentQuestion(key: SessionKey, questionData: OpenCodePendingQuestion): void {
@@ -20176,13 +20145,13 @@ async function reattachExistingSessions(
  * activity is known. A platform this instance does not serve is left alone.
  */
 function restoreOpenQuestions(): void {
-  for (const keyString of Object.keys(state.getSetAsideQuestions())) {
+  for (const keyString of Object.keys(state.getOpenQuestions())) {
     const key = getServedConversationKey(keyString);
     if (key === null) continue;
     if (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key)) {
       postUnpostedQuestions(key).catch((e) => console.error('[openQuestions] posting a saved question failed:', e));
     } else {
-      closeSetAsideQuestionsInBackground(key);
+      closeOpenQuestionsInBackground(key);
     }
   }
   showConvertedQuestions().catch((e) => console.error('[openQuestions] showing the converted questions failed:', e));
@@ -20197,8 +20166,7 @@ function getServedConversationKey(keyString: string): SessionKey | null {
 /**
  * @description Re-arm persisted API-error retries (S6) so a pending kick —
  * especially a multi-hour usage-limit wait — survives a bot restart. MUST run
- * AFTER {@link reattachExistingSessions} (and right after
- * {@link restorePendingQuestions}) so each thread's session is already
+ * AFTER {@link reattachExistingSessions} so each thread's session is already
  * adopted/resumed and the kick lands in a live session.
  *
  * The work is `restoreApiRetryTimers` (`apiRetryKick.ts`): each record re-populates
@@ -20507,7 +20475,7 @@ export async function reconcileTransientFrames(
       key = keyFromString(keyStr);
     } catch {
       // Hand-edited / corrupt key (can't come from `keyToString`): skip it,
-      // keep booting. Tolerated-and-skipped, like restorePendingQuestions.
+      // keep booting. Tolerated and skipped.
       continue;
     }
     deps.setUndeletedMessageIds(key, ids);
@@ -20826,7 +20794,6 @@ async function remindAnswerTail(key: SessionKey, text: string): Promise<boolean>
  */
 const probeThreadTurn = createSessionTurnProbe({
   getAdapter: getThreadAdapter,
-  checkHasPendingQuestion: () => false,
   checkHasQuestionPin: (keyString) => questionPinnedMessageId.has(keyString),
   checkIsCompacting: (keyString) => threadsCompacting.has(keyString),
   getApiRetryTimer: (keyString) => apiRetryTimers.get(keyString)?.timer,
@@ -21899,7 +21866,7 @@ export async function startBot(): Promise<void> {
   // docs/troubleshooting.md's two-instances section tells the operator to compare this
   // exact line across instances.
   state = await getStateStore({ saveDebounceMs: ENV.testTimings.stateSaveDebounceMs });
-  // A watched worker created, ended or paused, a question set aside or closed: the topic's name follows, and the banner's worker part
+  // A watched worker created, ended or paused, a question asked or closed: the topic's name follows, and the banner's worker part
   // with it (the banner skips an unchanged text).
   state.setStatusSourceChangeListener((key) => {
     topicIndicator.requestRefresh(key);
@@ -22075,7 +22042,7 @@ export async function startBot(): Promise<void> {
     firstPostRetryDelayMs: ENV.testTimings.requestFirstPostRetryDelayMs,
     progressFollowUpMs: ENV.testTimings.progressFollowUpMs,
     // A request waits for its schedule while a job armed under it counts (`requests/scheduleWait.ts`): read when a decision is made.
-    getScheduleWait: (key, request) => getRequestScheduleWait(state.getThreadSchedules(key), request, state.getSetAsideQuestions()[keyToString(key)]),
+    getScheduleWait: (key, request) => getRequestScheduleWait(state.getThreadSchedules(key), request, state.getOpenQuestions()[keyToString(key)]),
     checkIsTopicServed,
     // A tracker issue is never reminded on a clock: a progress note with nothing armed under it gets one nudge, the next stall the give-up.
     getWakeUpRules: (key) => (checkIsTelegramKey(key) ? 'topic' : 'tracker'),

@@ -15,7 +15,7 @@ import { OpenCodeV2Client } from '../../openCodeV2/client';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
 import type { SessionKey } from '../../sessionKey';
 import type { OpenCodeQuestion } from '../../types';
-import { buildQuestionAskedText } from '../../utils/questionWaitPlan';
+import { buildQuestionAskedText } from '../../utils/openQuestionPlan';
 import { resolveOpenCodeV2Binary } from './binary';
 import { startScriptedModel, type CapturedModelRequest, type ScriptedModelServer, type ScriptedTurn } from './scriptedModel';
 import { getLocationQuery, startOpenCodeV2Server, type OpenCodeV2Server } from './server';

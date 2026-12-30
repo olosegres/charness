@@ -1,48 +1,19 @@
 /**
- * @description Pure plan for «a question the agent asked never stops its work»: how long a question waits for the owner
- * (the «question wait» setting and its resolution), what the agent is told when the wait ends and the question is set aside,
- * what it is told when the answer comes later, how a typed message is routed while questions wait or are set aside, and how
- * many set-aside questions stay open at once.
+ * @description Pure plan for the open questions of a conversation (`connectors/telegram/commands/openQuestions.ts`): what the agent is
+ * told at once as the result of its question, what it is told when the answer comes, which question a reply answers, and how many stay
+ * open at once.
  *
- * The bot owns every side effect (the timer, the deny / reply to the CLI, the Telegram edit and pin, the delivery of the late
- * answer); this module only decides and words — so the rules are unit-testable without a live agent. The texts here are
- * agent-facing English, never i18n, and the only place the model learns what «set aside» means: they are literal and
- * never phrased as the user's words.
+ * The bot owns every side effect; this module only decides and words, so the rules are unit-testable without a live agent. The texts
+ * here are agent-facing English, never i18n, and never phrased as the user's words.
  */
 
-import { getQuestionReplyRoute, migratePendingQuestionState } from '../openCodeQuestionFlow';
-import type { OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord } from '../types';
+import { getOptionLabelByNumber, migratePendingQuestionState } from '../openCodeQuestionFlow';
+import type { OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord } from '../types';
 import { neutraliseHeaderLookalikes } from './authorMark';
 import { formatLocalClockWithDateIfNotToday } from './localClock';
-import { defaultQuestionWaitChoice, questionWaitMs, type QuestionWaitChoice } from './questionWaitChoices';
 
-/** The most questions set aside and still open in one conversation; a further one closes the oldest. */
-export const maxSetAsideQuestions = 5;
-
-/**
- * @description The wait that applies to a topic: its own choice, else General's (the instance default), else
- * {@link defaultQuestionWaitChoice}.
- */
-export function resolveQuestionWait(
-  topicChoice: QuestionWaitChoice | undefined,
-  generalChoice: QuestionWaitChoice | undefined,
-): QuestionWaitChoice {
-  return topicChoice ?? generalChoice ?? defaultQuestionWaitChoice;
-}
-
-/**
- * @description How long from `nowMs` until a question asked at `askedAtMs` is to be set aside: `0` when its wait is over
- * (also a `dontWait`), `null` when its choice never sets it aside. The point is `askedAtMs + wait` whatever the agent's
- * process looks like — the timer is armed from this at ask time and again at boot, so a restart keeps the original moment.
- * `shortenedToMs` is a test instance's own window (`CHARNESS_TEST_TIMINGS`): it cuts a finite wait to at most that, and
- * leaves `dontWait` and `untilAnswered` as they are.
- */
-export function getQuestionSetAsideDelayMs(askedAtMs: number, choice: QuestionWaitChoice, nowMs: number, shortenedToMs?: number): number | null {
-  const waitMs = questionWaitMs[choice];
-  if (waitMs === null) return null;
-  const effectiveWaitMs = shortenedToMs === undefined ? waitMs : Math.min(waitMs, shortenedToMs);
-  return Math.max(askedAtMs + effectiveWaitMs - nowMs, 0);
-}
+/** The most questions open in one conversation; a further one closes the oldest. */
+export const maxOpenQuestions = 5;
 
 /** What a question is called to the agent: its full text, else its header. */
 function getQuestionText(question: OpenCodeQuestion): string {
@@ -152,7 +123,7 @@ export function buildAnswerPrompt(input: AnswerPromptInput): string {
  * @description A question an agent stood on in a version of the bot that waited for its answer, as the open question it is now. `null`
  * when nothing of it is left to answer.
  */
-export function createRecordOfWaitingQuestion(id: string, saved: PendingQuestionState, nowMs: number): SetAsideQuestionRecord | null {
+export function createRecordOfWaitingQuestion(id: string, saved: PendingQuestionState, nowMs: number): OpenQuestionRecord | null {
   const { data, messageId, originalMessageId, answers, askedAt } = migratePendingQuestionState(saved);
   const lateFromIndex = answers.findIndex((answer) => answer === null);
   if (lateFromIndex === -1) return null;
@@ -169,7 +140,7 @@ export function createRecordOfWaitingQuestion(id: string, saved: PendingQuestion
 }
 
 /** @description A question the idle compaction of an older version asked again and that nobody answered, as an open question; its time was not saved. */
-export function createRecordOfReAskedQuestion(id: string, saved: ReAskedQuestionRecord, nowMs: number): SetAsideQuestionRecord {
+export function createRecordOfReAskedQuestion(id: string, saved: ReAskedQuestionRecord, nowMs: number): OpenQuestionRecord {
   return {
     id,
     messageId: saved.messageId,
@@ -183,32 +154,32 @@ export function createRecordOfReAskedQuestion(id: string, saved: ReAskedQuestion
 }
 
 /** Radix of a record id: letters and digits only, so the `_` that separates the parts of the button data never occurs in one. */
-const setAsideQuestionIdRadix = 36;
+const openQuestionIdRadix = 36;
 
 /**
- * @description The id of the set-aside record made from the topic's `sequence`-th set-aside question (the counter starts at 1,
- * only goes up, and is kept for the topic's lifetime — closing a record, an eviction or a new conversation never resets it). A
+ * @description The id of the record of the topic's `sequence`-th open question (the counter starts at 1, only goes up, and is kept
+ * for the topic's lifetime — closing a record, an eviction or a new conversation never resets it). A
  * counter, not a hash or a clock: two questions can never share an id, so an old keyboard that stayed live can never answer a
  * newer question. Short, as the button data holds 64 bytes.
  */
-export function createSetAsideQuestionId(sequence: number): string {
-  return sequence.toString(setAsideQuestionIdRadix);
+export function createOpenQuestionId(sequence: number): string {
+  return sequence.toString(openQuestionIdRadix);
 }
 
 /**
- * @description Whether `messageId` is one of the messages that show a set-aside question: the live one (`messageId`) or, when a
+ * @description Whether `messageId` is one of the messages that show an open question: the live one (`messageId`) or, when a
  * re-post put a copy at the bottom, the original it left up (`originalMessageId`). A reply to either answers the record, and a
  * tap is honoured only on one of them.
  */
-export function checkIsSetAsideRecordMessage(record: SetAsideQuestionRecord, messageId: number): boolean {
+export function checkIsOpenQuestionMessage(record: OpenQuestionRecord, messageId: number): boolean {
   return record.messageId === messageId || record.originalMessageId === messageId;
 }
 
 /**
- * @description The question of a set-aside record a late answer goes to: its first one still open (the questions of one call
+ * @description The question of a record an answer goes to: its first one still open (the questions of one call
  * are answered in order, like on screen), `null` when none is. `index` is its place in `record.questions` / `record.answers`.
  */
-export function getSetAsideAnswerTarget(record: SetAsideQuestionRecord): { index: number; question: OpenCodeQuestion } | null {
+export function getOpenAnswerTarget(record: OpenQuestionRecord): { index: number; question: OpenCodeQuestion } | null {
   const index = record.answers.findIndex((answer) => answer === null);
   if (index === -1) return null;
   const question = record.questions[index];
@@ -225,20 +196,20 @@ function getQuestionMatchKey(question: OpenCodeQuestion): string {
   return JSON.stringify([normalise(getQuestionText(question)), question.options.map((option) => normalise(option.label))]);
 }
 
-/** @description What {@link getSetAsideRecordAskedAgain} found. */
-export interface SetAsideRecordAskedAgain {
-  record: SetAsideQuestionRecord;
+/** @description What {@link getOpenQuestionAskedAgain} found. */
+export interface OpenQuestionAskedAgain {
+  record: OpenQuestionRecord;
   /** One slot per question of the call the agent asks now: what the owner answered before, `null` for a question still open. */
   answers: (string[] | null)[];
 }
 
 /**
- * @description The set-aside record the question the agent asks NOW repeats — it did not take «do not ask it again»: the same question
+ * @description The open question the one the agent asks NOW repeats — it did not take «do not ask it again»: the same question
  * texts AND option labels (the header does not count), in the same order, as the record's whole call — the answers the owner
  * already gave ride along — or as the questions the record still has open (the rest of a call the owner answered in part, asked
  * again alone). The newest such record; `null` for a question that is new.
  */
-export function getSetAsideRecordAskedAgain(records: SetAsideQuestionRecord[], questions: OpenCodeQuestion[]): SetAsideRecordAskedAgain | null {
+export function getOpenQuestionAskedAgain(records: OpenQuestionRecord[], questions: OpenCodeQuestion[]): OpenQuestionAskedAgain | null {
   if (questions.length === 0) return null;
   const askedKeys = questions.map(getQuestionMatchKey);
   const checkIsAsked = (candidates: OpenCodeQuestion[]): boolean =>
@@ -251,36 +222,25 @@ export function getSetAsideRecordAskedAgain(records: SetAsideQuestionRecord[], q
   return null;
 }
 
-/**
- * @description How a message typed in the topic is routed while a question may wait or may be set aside.
- *  - `answer` / `cancel` — a question is still waiting (the agent is blocked on it): today's route, see {@link getQuestionReplyRoute};
- *  - `answerSetAside` — the message answers the open question `questionIndex` of the set-aside record `recordId`, with `answer`
- *    (a reply: the label a bare option number names, else the typed text);
- *  - `prompt` — an ordinary message: it closes nothing and interrupts nothing, a set-aside question stays open.
- */
-export type QuestionReplyRouteWithSetAside =
-  | { kind: 'answer'; labels: string[] }
-  | { kind: 'cancel' }
-  | { kind: 'answerSetAside'; recordId: string; questionIndex: number; answer: string[] }
-  | { kind: 'prompt' };
+/** @description What a reply answers: the question `questionIndex` of the record `recordId`, with `answer` (an option's label, else the typed text). */
+export interface OpenQuestionReply {
+  recordId: string;
+  questionIndex: number;
+  answer: string[];
+}
 
-/** @description What {@link getQuestionReplyRouteWithSetAside} decides on. */
-export interface QuestionReplyRouteInput {
+/** @description What {@link getOpenQuestionReply} decides on. */
+export interface OpenQuestionReplyInput {
   text: string;
-  /** The Telegram message the text replies to, `null` when it is not a reply. */
-  replyToMessageId: number | null;
-  /** The question on screen that the agent is blocked on right now, if any. */
-  liveQuestion: OpenCodeQuestion | undefined;
-  /** The conversation's open set-aside questions, oldest first. */
-  setAside: readonly SetAsideQuestionRecord[];
-  /**
-   * The message is a forward: somebody else's words are content, never control, so it answers no question (the same rule as
-   * `deliverActivePrompt`'s). A waiting question is still cancelled by it, as by any other message that is not a pick.
-   */
+  /** The Telegram message the text replies to. */
+  replyToMessageId: number;
+  /** The conversation's open questions, oldest first. */
+  records: readonly OpenQuestionRecord[];
+  /** The message is a forward: somebody else's words are content, never control, so it answers no question. */
   isForwarded: boolean;
   /**
-   * Whether the reply may be the answer in the person's own words. The operator's may; a topic member's answers only with an option
-   * number or an option's label — their free text is an ordinary prompt, as on the waiting-question route.
+   * Whether the reply may be the answer in the person's own words. The operator's may; a topic member answers only with an option
+   * number or an option's label — their free text is an ordinary prompt.
    */
   canAnswerWithFreeText: boolean;
 }
@@ -298,54 +258,35 @@ function normaliseReplyText(text: string): string {
 }
 
 /**
- * @description Route a typed message, in this order. A forwarded message is somebody else's words — content, never control —
- * so it does not answer a set-aside question (1), and answers no waiting question either (2: it cancels it, like any message
- * that is not a pick).
- *  1. a REPLY to either message of a set-aside question answers that question — whatever else is open, the person named it: a
- *     bare option number in range picks that label, so does an option's own label (both read without the quotes and the closing
- *     punctuation around them, which a transcript adds), and any other text is the answer itself, as it was typed — but
- *     only where `canAnswerWithFreeText` (a topic member's other text routes on, as an ordinary message; a reply with no text routes
- *     on too);
- *  2. a question still waiting keeps its route (a number answers it, other text cancels it and goes as a prompt);
- *  3. anything else is an ordinary prompt — it never closes a set-aside question. In particular a bare number with nothing
- *     waiting is NOT an answer to one: the agent writes new numbered text right after a set-aside, and no guard on it can be kept
- *     across a restart, so a set-aside question is answered late only by a tap on its buttons or a reply to its message.
+ * @description The answer a typed REPLY to an open question's message (either of its messages) gives, `null` when it gives none and
+ * goes on as an ordinary message. A bare option number in range picks that label, so does an option's own label (both read without the
+ * quotes and the closing punctuation around them, which a transcript adds); any other text is the answer itself, as it was typed —
+ * but only where `canAnswerWithFreeText`. Only a reply names a question: anything else typed in the topic closes none.
  */
-export function getQuestionReplyRouteWithSetAside(input: QuestionReplyRouteInput): QuestionReplyRouteWithSetAside {
+export function getOpenQuestionReply(input: OpenQuestionReplyInput): OpenQuestionReply | null {
   const text = input.text.trim();
-
-  const { replyToMessageId } = input;
-  const repliedRecord = !input.isForwarded && replyToMessageId !== null
-    ? input.setAside.find((record) => checkIsSetAsideRecordMessage(record, replyToMessageId))
-    : undefined;
-  const repliedTarget = repliedRecord ? getSetAsideAnswerTarget(repliedRecord) : null;
-  if (repliedRecord && repliedTarget && text !== '') {
-    // A reply is read the way it was probably meant: a voice reply's transcript carries a full stop after the «1» or the label it says.
-    const meant = normaliseReplyText(text);
-    const numberRoute = getQuestionReplyRoute(meant, repliedTarget.question);
-    const ownLabel = meant === '' ? undefined : repliedTarget.question.options.find((option) => normaliseReplyText(option.label) === meant)?.label;
-    const answer = numberRoute.kind === 'answer' ? numberRoute.labels : ownLabel !== undefined ? [ownLabel] : input.canAnswerWithFreeText ? [text] : null;
-    if (answer !== null) return { kind: 'answerSetAside', recordId: repliedRecord.id, questionIndex: repliedTarget.index, answer };
-  }
-
-  if (input.liveQuestion) {
-    const liveRoute = getQuestionReplyRoute(text, input.liveQuestion);
-    return input.isForwarded && liveRoute.kind === 'answer' ? { kind: 'cancel' } : liveRoute;
-  }
-
-  return { kind: 'prompt' };
+  if (input.isForwarded || text === '') return null;
+  const record = input.records.find((candidate) => checkIsOpenQuestionMessage(candidate, input.replyToMessageId));
+  const target = record ? getOpenAnswerTarget(record) : null;
+  if (!record || !target) return null;
+  // A reply is read the way it was probably meant: a voice reply's transcript carries a full stop after the «1» or the label it says.
+  const meant = normaliseReplyText(text);
+  const pickedLabel = getOptionLabelByNumber(meant, target.question)
+    ?? (meant === '' ? undefined : target.question.options.find((option) => normaliseReplyText(option.label) === meant)?.label);
+  if (pickedLabel === undefined && !input.canAnswerWithFreeText) return null;
+  return { recordId: record.id, questionIndex: target.index, answer: [pickedLabel ?? text] };
 }
 
 /**
- * @description Add a newly set-aside question to the conversation's list (oldest first), keeping at most
- * {@link maxSetAsideQuestions}: the oldest ones that no longer fit are handed back as `evicted`, for the bot to close as
+ * @description Add a newly asked question to the conversation's list (oldest first), keeping at most
+ * {@link maxOpenQuestions}: the oldest ones that no longer fit are handed back as `evicted`, for the bot to close as
  * «not answered» and unpin.
  */
-export function addSetAsideQuestion(
-  records: readonly SetAsideQuestionRecord[],
-  added: SetAsideQuestionRecord,
-): { records: SetAsideQuestionRecord[]; evicted: SetAsideQuestionRecord[] } {
+export function addOpenQuestion(
+  records: readonly OpenQuestionRecord[],
+  added: OpenQuestionRecord,
+): { records: OpenQuestionRecord[]; evicted: OpenQuestionRecord[] } {
   const all = [...records, added];
-  const overflow = Math.max(all.length - maxSetAsideQuestions, 0);
+  const overflow = Math.max(all.length - maxOpenQuestions, 0);
   return { records: all.slice(overflow), evicted: all.slice(0, overflow) };
 }

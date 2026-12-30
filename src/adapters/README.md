@@ -299,9 +299,8 @@ it stays counted until its own echo, or the stop and the switch would kill the p
 in. Every read — and the start of a turn the bot never wrote to — also drops what is past its grace. `checkHasUnconsumedInput`
 reads the same bounded judgement.
 
-The two halves are read apart by the idle fire: a pending interactive question
-excuses the turn (D1: reject, compact, re-ask) but never pending work. An idle
-fire kept ONLY by pending work looks again at the next idle window or when the
+The idle fire reads both halves (an open question is neither: the agent went on
+after it asked). An idle fire kept ONLY by pending work looks again at the next idle window or when the
 hold runs out (`getPendingWorkRecheckDelayMs`); a turn's end restarts the idle
 countdown. The idle COMPACTION belongs to the idle mark alone (the prompt cache is
 cold later) and to a conversation whose context GREW by the threshold (`/compact_on_idle`, 30 000 tokens by default) over what its FIRST model call
@@ -335,8 +334,7 @@ it — background work or a message not taken in; a bare running turn holds the 
 compacts nothing late) until the next activity opens a new idle period, and the looks again
 decide only the stop. A fire whose countdown was armed AFTER the mark had passed
 (`getIdleCompactionArmDecision`'s `overdue`: the bot came back from downtime past the window, a re-spawn or a per-turn wake found the
-topic idle longer than that) never compacts either — `isIdleMarkMissed`: the cache is cold — and only decides the stop; a turn that only a
-pending question holds is kept without re-arming (the answer is activity), or the fire would come back every few minutes. The bot console names the signals that hold the process
+topic idle longer than that) never compacts either — `isIdleMarkMissed`: the cache is cold — and only decides the stop. The bot console names the signals that hold the process
 (`working (busy turn, unconsumed input 2)`). Every automatic stop calls `refreshWorkingState` (a fresh read of
 stdout) inside its transition before its last look. All of it rides the tail
 record (below), so an adopt restores it.
@@ -586,7 +584,7 @@ matching `control_response`.
 ### Telling the agent to go on (`setQuestionAside`)
 
 The agent never stands on its question: as soon as the question is in the topic, the bot answers the agent's call with «it is in the topic, nobody
-answered yet, go on» (`utils/questionWaitPlan.ts` words it, `connectors/telegram/commands/questionSetAside.ts` owns the order).
+answered yet, go on» (`utils/openQuestionPlan.ts` words it, `connectors/telegram/commands/openQuestions.ts` owns the order).
 `AgentAdapter.setQuestionAside(key, requestId, text, givenAnswers): boolean` puts that text INTO the result of the question tool —
 **a turn that goes on, never an interrupt**. The answer comes later, as a message:
 

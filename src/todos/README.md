@@ -147,7 +147,7 @@ section. What follows is the board's own use of it.
   while the lists are on, the staleness reminder off or not.
 - A waiting inbox is withdrawn (`discardInbox`) wherever no tool call can take it any more — at a turn start the bot
   makes (its prompt carries the changes), at a turn's end (the busy → idle edge, the adapter's `turnEnded`), while a
-  turn is held open (a question waiting, a compaction: no work, so nothing is delivered then either) and when the
+  turn is held open (a question the agent stands on, a compaction: no work, so nothing is delivered then either) and when the
   session starts, stops or ends (`clearThreadContextMarker`, and the poll's busy → inactive edge). The changes stay
   unseen and ride the next prompt, and the inbox dir is empty between turns, so the hook starts no `node` for anyone.
   A copy a hook moved aside and never removed (`<id>.json.<pid>`, any session's) goes too, once that hook's process

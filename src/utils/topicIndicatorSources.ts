@@ -17,7 +17,7 @@ export interface TopicAgentFacts {
   isPerTurnBackend: boolean;
   /** The workers the agent watches that still run (`scheduler/workerWatch.ts` `getRunningWorkerWatches`). */
   watchedWorkerCount: number;
-  /** A question of the agent is open: waiting or set aside. */
+  /** A question of the agent is open. */
   hasOpenQuestion: boolean;
   /** The agent cannot go on by itself. */
   isStuck: boolean;

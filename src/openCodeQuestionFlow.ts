@@ -1,15 +1,6 @@
 /**
- * @description Pure logic for the OpenCode interactive-question UX (plan
- * `2026-06-09-question-ux.md`, scopes S1 + S2). Kept side-effect-free so the
- * tricky parts — rendering option descriptions and the sequential
- * multi-question answer collection — are exhaustively unit-testable without a
- * live Telegram round-trip (the answer path real topics depend on; a bug here
- * silently breaks question answering and can't be force-triggered on demand).
- *
- * The bot (`bot.ts`) owns all I/O: it calls {@link buildQuestionBodyLines} to
- * render a question's text body, and drives the answer state machine via
- * {@link recordAnswerAndAdvance}, then performs the resulting Telegram send /
- * agent reply.
+ * @description Pure logic of a question's message in the topic: its body with the options and their descriptions, the text it ends
+ * with, and the option a typed number picks. The bot owns all I/O.
  */
 
 import type { OpenCodeQuestion, OpenCodeQuestionOption, PendingQuestionState } from './types';
@@ -41,10 +32,9 @@ export function getOptionDescriptionToShow(option: OpenCodeQuestionOption): stri
  * previously discarded even though OpenCode delivers them) — except a description
  * that only repeats its label ({@link getOptionDescriptionToShow}).
  *
- * The numbering is 1-based and lines up with the inline option buttons
- * (`qa_<qIdx>_<optIdx>`), so a user can answer by tapping a button OR by typing
- * the digit. Descriptions go ONLY in the body (indented under the label), never
- * on the button — buttons stay label-only under Telegram's 40-char cap.
+ * The numbering is 1-based and lines up with the inline option buttons, so a
+ * user can answer by tapping a button OR by replying with the digit.
+ * Descriptions go ONLY in the body (indented under the label), never on the button — buttons stay label-only under Telegram's 40-char cap.
  *
  * The lines are HTML; `renderText` turns a text of the agent into it. Injected so
  * this stays pure: the bot passes `renderAgentEmphasisHtml`.
@@ -172,97 +162,16 @@ export function buildClosedQuestionForms(
   };
 }
 
-/**
- * @description How to route a user's free-form reply that arrives WHILE an
- * OpenCode interactive question is pending. Mirrors `getClaudeReplyRoute`:
- *  - `answer` — the reply is a bare digit in range of the current question's
- *    options, so it PICKS that option (`labels` are the chosen option labels,
- *    the same a button tap would send);
- *  - `cancel` — any other free-form input (prose, an out-of-range digit, a voice
- *    transcript): the user means "move on", so the bot cancels the question and
- *    delivers the text as a fresh prompt instead of treating it as the answer.
- */
-export type QuestionReplyRoute =
-  | { kind: 'answer'; labels: string[] }
-  | { kind: 'cancel' };
-
-/**
- * @description Decide how to route a user's reply for a thread that has an
- * OpenCode question on screen. Pure so the digit-in-range precedence is
- * unit-testable without a live session.
- *
- * Only a bare 1-based digit in range of `currentQuestion.options` answers; any
- * other text (out-of-range digit, prose, empty) cancels. A digit answer carries
- * the chosen option label(s) so the caller never re-parses the digit (single
- * source of truth for the digit→label mapping).
- */
-export function getQuestionReplyRoute(
-  text: string,
-  currentQuestion: OpenCodeQuestion | undefined,
-): QuestionReplyRoute {
+/** @description The label of the option a bare 1-based number names, `undefined` for a number out of range and for any other text. */
+export function getOptionLabelByNumber(text: string, question: OpenCodeQuestion): string | undefined {
   const trimmed = text.trim();
-  if (currentQuestion && /^\d+$/.test(trimmed)) {
-    const optionIndex = parseInt(trimmed, 10) - 1;
-    const picked = currentQuestion.options[optionIndex];
-    if (picked) return { kind: 'answer', labels: [picked.label] };
-  }
-  return { kind: 'cancel' };
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  return question.options[parseInt(trimmed, 10) - 1]?.label;
 }
 
 /**
- * @description Outcome of recording one answer into the pending-question state.
- * Either the bot must SHOW the next unanswered question (`showQuestion`, with
- * the new `currentIndex`), or every question is now answered and the bot must
- * SUBMIT the full answer matrix to the agent (`submit`).
- */
-export type AnswerAdvanceAction =
-  | { kind: 'showQuestion'; index: number }
-  | { kind: 'submit'; matrix: string[][] };
-
-/**
- * @description Record the user's answer for the CURRENTLY shown question and
- * decide what happens next (S2 — sequential multi-question + local answer
- * collection). Pure: returns the mutated-copy state plus the action; the bot
- * performs the side effect (post the next question OR reply to the agent).
- *
- * The bug this fixes: the old handler closed the whole request on the first
- * answer, sending EMPTY answers for every other question. Here we only submit
- * once NO slot is left `null`.
- *
- * `answerForCurrent` is the chosen option label(s) or the typed text, wrapped
- * as a one-element array per OpenCode's `string[][]` matrix shape.
- */
-export function recordAnswerAndAdvance(
-  state: PendingQuestionState,
-  answerForCurrent: string[],
-): { nextState: PendingQuestionState; action: AnswerAdvanceAction } {
-  const answers = state.answers.slice();
-  answers[state.currentIndex] = answerForCurrent;
-
-  const nextUnansweredIndex = answers.findIndex(slot => slot === null);
-  if (nextUnansweredIndex === -1) {
-    // All answered → build the matrix. A null slot can only appear here
-    // defensively (e.g. a migrated/corrupt state); coerce it to [''] so the
-    // reply shape stays valid string[][] and never carries `null`.
-    const matrix = answers.map(slot => slot ?? ['']);
-    return {
-      nextState: { ...state, answers },
-      action: { kind: 'submit', matrix },
-    };
-  }
-
-  return {
-    nextState: { ...state, answers, currentIndex: nextUnansweredIndex },
-    action: { kind: 'showQuestion', index: nextUnansweredIndex },
-  };
-}
-
-/**
- * @description Restore-compat guard for {@link PendingQuestionState} (S2). The
- * persisted shape grew `answers` + `currentIndex`; an OLD `state.json` entry
- * written before this change has only `{ data, messageId }`. Returning it raw
- * would leave `answers`/`currentIndex` undefined and crash the answer handlers
- * at boot. This normalises any restored entry to the new shape:
+ * @description A waiting question an older version of the bot saved, in the last shape such a version wrote: the oldest entries hold
+ * only `{ data, messageId }`.
  *  - missing/mismatched-length `answers` → rebuilt as `[null…]` sized to the
  *    question count (the user must re-answer — the in-progress local answers
  *    were never sent to the agent anyway);

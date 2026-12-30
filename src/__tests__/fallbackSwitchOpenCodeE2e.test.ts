@@ -22,9 +22,9 @@
  *      the rung's model. A Claude account tapped in `/accounts` then asks, and ✖️ Cancel leaves the topic on
  *      OpenCode with no pick recorded.
  *   D  A fresh topic (an agent started and not yet spoken to) switches in both directions without asking.
- *   E  A Claude topic whose agent asked a question nobody answered (set aside after the instance's shortened wait) hits a limit and
+ *   E  A Claude topic whose agent asked a question nobody answered hits a limit and
  *      moves to OpenCode BY ITSELF: the question stays open — its message with its buttons and its pin, its record in `state.json` —
- *      and a tap on it, long after, reaches the OpenCode conversation as a late-answer message, AFTER the context bridge.
+ *      and a tap on it, long after, reaches the OpenCode conversation as an answer message, AFTER the context bridge.
  *   F  A Claude topic hits a limit and moves to OpenCode by itself; a message the operator sends while the move runs (its switch
  *      notice held in the fake Bot API, so the topic already runs OpenCode and no session is up) is not delivered: its request is
  *      closed and the topic says it did not reach the agent — it is never written into either agent, and the topic never says to
@@ -70,7 +70,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAskQuestion, getFakeBackgroundTaskDescription, getFakeClaudeTranscriptPath, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { fakeAskQuestion, fakeAskWentOnTurnText, getFakeBackgroundTaskDescription, getFakeClaudeTranscriptPath, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import {
   builtCliPath,
@@ -223,10 +223,6 @@ const cancelCallback = 'bsw_no';
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
-/** The question wait of the instance, in ms (production: 30 min): a question nobody answers is set aside after it. */
-const questionWaitMs = 6000;
-/** What a step that waits for a question to be set aside waits at most. */
-const setAsideTimeoutMs = 45 * 1000;
 const takeoverDaysAhead = 2;
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -369,7 +365,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     toClaudeTopic = new TopicDriver(fakeTelegram, getCharness, openCodeToClaude.threadId, replyTimeoutMs);
     openCodeTopic = new TopicDriver(fakeTelegram, getCharness, openCodeToOpenCode.threadId, replyTimeoutMs);
     freshTopic = new TopicDriver(fakeTelegram, getCharness, freshSwitch.threadId, replyTimeoutMs);
-    keptQuestionTopic = new TopicDriver(fakeTelegram, getCharness, keptQuestionSwitch.threadId, setAsideTimeoutMs);
+    keptQuestionTopic = new TopicDriver(fakeTelegram, getCharness, keptQuestionSwitch.threadId, replyTimeoutMs);
     movingTopic = new TopicDriver(fakeTelegram, getCharness, messageDuringMove.threadId, replyTimeoutMs);
     fireTopic = new TopicDriver(fakeTelegram, getCharness, fireDuringMove.threadId, replyTimeoutMs);
     readTopic = new TopicDriver(fakeTelegram, getCharness, readBeforeEnding.threadId, replyTimeoutMs);
@@ -394,7 +390,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
       CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
       OPENCODE_URL: openCodeUrl,
       SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
-      ...getTelegramFlowTestTimingsEnv({ questionSetAsideWaitMs: questionWaitMs }),
+      ...getTelegramFlowTestTimingsEnv(),
     });
   });
 
@@ -941,7 +937,7 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await getCharness().waitFor('the choice taken back', replyTimeoutMs, () => readPersistedState(getLayout()).topicDefaults?.openCode === undefined);
   });
 
-  it('an AUTOMATIC limit switch to the other backend keeps a set-aside question open — message, buttons, pin, record — and a late tap reaches the OpenCode conversation AFTER the context bridge', async () => {
+  it('an AUTOMATIC limit switch to the other backend keeps an open question open — message, buttons, pin, record — and a late tap reaches the OpenCode conversation AFTER the context bridge', async () => {
     // The accounts the earlier steps left limited are usable again, and the chain's one rung is the OpenCode model.
     await restartWithState((persisted) => {
       for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;
@@ -951,15 +947,15 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     await keptQuestionTopic.sendAndAwaitReply('/verbosity stream_answers', 'This topic shows: Stream + answers');
     await keptQuestionTopic.sendAndAwaitReply('/claude', 'ready in');
 
-    // A question nobody answers: set aside when the instance's (shortened) wait ends. The agent goes on, the question stays open.
+    // A question nobody answers: the agent goes on, the question stays open.
     fakeTelegram.pushOperatorMessage(keptQuestionSwitch.threadId, 'KEEP-1 [fake:ask] ask me something');
-    const question = await keptQuestionTopic.waitForMessage('the question', (message) => message.text.includes(fakeAskQuestion.question) && keptQuestionTopic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
-    await keptQuestionTopic.waitForMessageText('the set-aside note under the question', question, (text) => text.endsWith(`\n\n${enDict['agent.question_set_aside_note']}`));
+    const question = await keptQuestionTopic.waitForMessage('the question', (message) => message.text.includes(fakeAskQuestion.question) && keptQuestionTopic.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')));
     const topicKey = getTopicKey(keptQuestionSwitch.threadId);
-    await getCharness().waitFor('the question to be saved as a set-aside record', replyTimeoutMs, () => readPersistedState(getLayout()).setAsideQuestions?.[topicKey]?.length === 1);
+    await getCharness().waitFor('the question to be saved as an open one', replyTimeoutMs, () => readPersistedState(getLayout()).setAsideQuestions?.[topicKey]?.length === 1);
     const [record] = readPersistedState(getLayout()).setAsideQuestions?.[topicKey] ?? [];
     assert.ok(record, 'the record is saved');
-    assert.ok(fakeTelegram.listPinnedMessageIds().includes(question.message_id), 'precondition: the question is pinned');
+    await getCharness().waitFor('the question to be pinned', replyTimeoutMs, () => fakeTelegram.listPinnedMessageIds().includes(question.message_id));
+    await keptQuestionTopic.waitForMessage('the agent going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskWentOnTurnText));
 
     // The agent then hits a usage limit: the chain moves the topic to OpenCode by itself.
     fakeTelegram.pushOperatorMessage(keptQuestionSwitch.threadId, `LIM-K [fake:usage-limit-once] [limit-resets:${resetsAtIso}] please carry on`);
@@ -973,20 +969,20 @@ describe('The usage-limit switch to and from OpenCode end to end: built charness
     // Load-bearing (decision 12): an AUTOMATIC move ends no conversation, so the question stays open exactly as it was.
     assert.deepEqual(readPersistedState(getLayout()).setAsideQuestions?.[topicKey], [record], 'the record survived the switch');
     const kept = fakeTelegram.getMessage(question.message_id);
-    assert.ok(kept && !kept.isDeleted && kept.text.endsWith(`\n\n${enDict['agent.question_set_aside_note']}`), 'the message still carries the set-aside note, not «not answered»');
+    assert.ok(kept && !kept.isDeleted && !kept.text.includes(enDict['agent.question_unanswered_note']), 'the message does not say «not answered»');
     assert.deepEqual(keptQuestionTopic.getKeyboardData(kept), [[`qs_${record.id}_0`], [`qs_${record.id}_1`]], 'and its buttons');
     assert.ok(fakeTelegram.listPinnedMessageIds().includes(question.message_id), 'and its pin');
 
     // A tap, long after: the answer goes to the conversation that runs NOW — OpenCode — and after the bridge that told it the context.
     assert.equal(await keptQuestionTopic.tapAndAwaitAnswer(question, `qs_${record.id}_0`), fakeAskQuestion.shortOptionLabel);
-    const lateAnswerHeader = '[Late answer to your question asked ';
-    await getCharness().waitFor('the late answer to reach the OpenCode session', agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.sessionId === session.id && prompt.text.startsWith(lateAnswerHeader)));
+    const answerHeader = '[Answer to your question asked ';
+    await getCharness().waitFor('the answer to reach the OpenCode session', agentStartTimeoutMs, () => fakeOpenCode.prompts.some((prompt) => prompt.sessionId === session.id && prompt.text.startsWith(answerHeader)));
     const sessionPrompts = fakeOpenCode.prompts.filter((prompt) => prompt.sessionId === session.id);
     const bridgeIndex = sessionPrompts.findIndex((prompt) => prompt.text.includes('[Backend switch]'));
-    const lateIndex = sessionPrompts.findIndex((prompt) => prompt.text.startsWith(lateAnswerHeader));
-    assert.ok(bridgeIndex !== -1 && lateIndex > bridgeIndex, `the late answer (prompt ${lateIndex}) comes after the bridge (prompt ${bridgeIndex})`);
-    assert.ok(sessionPrompts[lateIndex].text.includes(`Question: ${fakeAskQuestion.question}\nAnswer: ${fakeAskQuestion.shortOptionLabel}\n`), sessionPrompts[lateIndex].text);
-    assert.equal(sessionPrompts[lateIndex].model, chainOpenCodeModel, 'on the rung\'s model');
+    const answerIndex = sessionPrompts.findIndex((prompt) => prompt.text.startsWith(answerHeader));
+    assert.ok(bridgeIndex !== -1 && answerIndex > bridgeIndex, `the answer (prompt ${answerIndex}) comes after the bridge (prompt ${bridgeIndex})`);
+    assert.ok(sessionPrompts[answerIndex].text.includes(`Question: ${fakeAskQuestion.question}\nAnswer: ${fakeAskQuestion.shortOptionLabel}\n`), sessionPrompts[answerIndex].text);
+    assert.equal(sessionPrompts[answerIndex].model, chainOpenCodeModel, 'on the rung\'s model');
 
     await keptQuestionTopic.waitForMessageText('the answer under the question', question, (text) => text.endsWith(`\n\n${enDict['agent.question_answered_note'].replace('{answer}', fakeAskQuestion.shortOptionLabel)}`));
     await getCharness().waitFor('the pin to be released', replyTimeoutMs, () => !fakeTelegram.listPinnedMessageIds().includes(question.message_id));

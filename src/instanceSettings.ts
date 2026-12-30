@@ -34,7 +34,7 @@ import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompa
  * settings will move here later; today it holds `defaultEffort`, `autoUpdate`, `whatsNew`, `botSkills` (whether the bot's
  * own skills reach the agents: the way an instance without General sets it), `taskAgents` (the cap on tracker task agents
  * running at once — the way an instance without General sets it — and `projectBalance`, the per-project balancer of the wait list,
- * set in General's `/task_agents` or by hand), `questionWait` (how long an unanswered agent question waits before it is set aside — the instance default a topic's own choice overrides), `topicStatus` (which status marks and counts the topic list shows after a topic's name — the instance default a topic's own set overrides), `todo` (the shared todo lists: on / off and the
+ * set in General's `/task_agents` or by hand), `questionWait` (`/question_wait`; nothing reads it any more, an agent never waits on its question), `topicStatus` (which status marks and counts the topic list shows after a topic's name — the instance default a topic's own set overrides), `todo` (the shared todo lists: on / off and the
  * staleness reminder's interval — also the way an instance without General sets them), `limitReminders` (how often an agent
  * that launches workers is told where the account limits stand: General's interval, the one a topic's own choice overrides) and
  * `runnerHost` (the address paired runners dial, chosen once in `/runners`), `workerRoles` (the bot's default CLI, model and
@@ -65,7 +65,7 @@ export interface InstanceSettings {
   whatsNew: boolean | null;
   /** The instance default of the «Bot skills» switch (`/bot_skills`) for an instance whose General never chose; `null` = `on`. */
   botSkills: BotSkillsSetting | null;
-  /** The question wait of every topic that has none of its own (`utils/questionWaitPlan.ts`): how long an unanswered agent question waits before it is set aside; `null` = the built-in default (30 min). */
+  /** What `/question_wait` was set to in General (`utils/questionWaitChoices.ts`): nothing reads it any more; `null` = never set. */
   questionWait: QuestionWaitChoice | null;
   /** The switches the owner changed for the status mark after every topic's name that has no set of its own (`utils/topicIndicatorPlan.ts`); a switch it does not name keeps its default. */
   topicStatus: Partial<TopicStatusPrefs>;
@@ -500,7 +500,7 @@ export function createBotSkillsSettingsReader(getFilePath: () => string, logErro
 }
 
 /**
- * @description The reader of the instance's question wait (`utils/questionWaitPlan.ts`): `questionWait`, re-read when the file
+ * @description The reader of the instance's question wait (`utils/openQuestionPlan.ts`): `questionWait`, re-read when the file
  * changes — a hand edit applies to the next question. `null` = the file does not say (the built-in default applies). An invalid file
  * reads as `null`, and `logError` gets ONE line per distinct broken state (not one per read).
  */

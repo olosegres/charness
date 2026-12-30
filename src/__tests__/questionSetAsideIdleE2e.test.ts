@@ -24,7 +24,7 @@ import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegr
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   fakeAskQuestion,
-  fakeAskSetAsideTurnText,
+  fakeAskWentOnTurnText,
   fakeClaudeLogFileNames,
   type FakeClaudeControlRequest,
   type FakeClaudeControlResponse,
@@ -50,9 +50,9 @@ import {
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
 import { readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
-import { assertShownAsOpen, assertToldToGoOn, firstAskedQuestion } from './e2e/setAsideFlowKit';
+import { assertShownAsOpen, assertToldToGoOn, firstAskedQuestion } from './e2e/openQuestionFlowKit';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
-import type { SetAsideQuestionRecord } from '../types';
+import type { OpenQuestionRecord } from '../types';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const topicThreadId = 111;
@@ -119,7 +119,7 @@ function countIdleStops(): number {
   return getCharness().output.split(idleStopLine).length - 1;
 }
 
-function getOpenQuestions(): SetAsideQuestionRecord[] {
+function getOpenQuestions(): OpenQuestionRecord[] {
   return readPersistedState(getLayout()).setAsideQuestions?.[topicKey] ?? [];
 }
 
@@ -174,7 +174,7 @@ describe('The idle mark compacts and stops a conversation whose question is open
 
   /** The open question, for the steps after the one that asked it. */
   let question: FakeTelegramMessage;
-  let record: SetAsideQuestionRecord;
+  let record: OpenQuestionRecord;
 
   it('boots Telegram-only against the fake Bot API, binds the topic, starts the fake agent and gives it one answered turn', async () => {
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
@@ -191,7 +191,7 @@ describe('The idle mark compacts and stops a conversation whose question is open
     question = await askQuestion('IDLE-1');
     await getCharness().waitFor('the agent to be told to go on', replyTimeoutMs, () => getControlResponses().length > responsesBefore);
     assertToldToGoOn(getControlResponses()[responsesBefore], question.message_id);
-    await topic.waitForMessage('the agent\'s turn going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskSetAsideTurnText));
+    await topic.waitForMessage('the agent\'s turn going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskWentOnTurnText));
     await getCharness().waitFor('the question to be saved with its message', replyTimeoutMs, () => getOpenQuestions().at(-1)?.messageId === question.message_id);
     [record] = getOpenQuestions();
 

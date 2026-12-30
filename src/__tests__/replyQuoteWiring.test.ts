@@ -40,7 +40,7 @@ test('the voice job reads the message context only after recognition, inside its
   assert.equal(job.split('await pendingMessageContext').length - 1, 1, 'once');
   assert.ok(awaitAt > job.indexOf('try {'), 'inside the job\'s try: a failure is reported to the user, never lost');
   assert.ok(awaitAt > job.indexOf('result = await transcribeVoiceFile('), 'after recognition, not before the voice is even downloaded');
-  assert.ok(awaitAt < job.indexOf('answerSetAsideQuestionByReply('), 'before the first route that reads it');
+  assert.ok(awaitAt < job.indexOf('answerOpenQuestionByReply('), 'before the first route that reads it');
   assert.equal(job.indexOf('messageContext'), awaitAt + 'const '.length, 'nothing reads the context before it is awaited');
 });
 
@@ -213,7 +213,7 @@ test('a topic member\'s words wipe no context: the /clear purge asks the one for
 });
 
 /** The answer route of the voice job: its `isForwarded` test is the one allowed in the shared prompt helpers. */
-const lateAnswerRouteCall = /answerSetAsideQuestionByReply\(reply\.from, key, \{[^}]*\}, reply\.role, arrival\)/g;
+const lateAnswerRouteCall = /answerOpenQuestionByReply\(reply\.from, key, \{[^}]*\}, reply\.role, arrival\)/g;
 
 test('the shared prompt helpers do nothing for a topic member\'s words but pass them on: no control action there asks `isForwarded` alone', () => {
   assert.doesNotMatch(getFunctionBody('deliverActivePrompt'), /!isForwarded/);

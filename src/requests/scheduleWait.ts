@@ -1,6 +1,6 @@
 import { checkIsReminderSchedule } from '../scheduler/deliveryKind';
 import type { ScheduleRecord } from '../scheduler/types';
-import type { SetAsideQuestionRecord } from '../types';
+import type { OpenQuestionRecord } from '../types';
 import type { OpenRequestState } from './types';
 import { getQueueRequestKind } from '../trackers/projectBalance';
 
@@ -18,7 +18,7 @@ import { getQueueRequestKind } from '../trackers/projectBalance';
  *               as waiting (the agent that handled the wake is not silent; any other turn reads it as `none`); between turns a
  *               failing check nobody handled (the agent died in the wake) must not hold the request forever, so it does not count there
  *
- * An open question the agent asked under the request (`SetAsideQuestionRecord.openRequestId`) reads as `watching` too: the requester has
+ * An open question the agent asked under the request (`OpenQuestionRecord.openRequestId`) reads as `watching` too: the requester has
  * it, and their answer goes on with the request.
  *
  * Platform-neutral: a Telegram topic in a view with requests gets the same reading from the jobs its agent armed.
@@ -47,7 +47,7 @@ export function checkIsJobArmedUnderRequest(job: Pick<ScheduleRecord, 'requestId
 export function getRequestScheduleWait(
   jobs: readonly ScheduleRecord[],
   request: Pick<OpenRequestState, 'id' | 'supersededRequestIds'>,
-  openQuestions: readonly Pick<SetAsideQuestionRecord, 'openRequestId'>[] = [],
+  openQuestions: readonly Pick<OpenQuestionRecord, 'openRequestId'>[] = [],
 ): RequestScheduleWait {
   if (openQuestions.some((question) => checkIsOfRequest(question.openRequestId, request))) return 'watching';
   let wait: RequestScheduleWait = 'none';

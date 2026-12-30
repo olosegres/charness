@@ -63,7 +63,7 @@ function createSleepingTopic(wake: LateWakeResult) {
     awaitingFolderName: new Set<string>(),
     awaitingModelSelection: new Set<string>(),
     awaitingSessionSelection: new Set<string>(),
-    answerSetAsideQuestionByReply: async () => false,
+    answerOpenQuestionByReply: async () => false,
     claimReminderTextCapture: () => null,
     getTelegramFileSource: async () => 'voice.oga',
     createPrivateDownloadFolder: async () => '/tmp/voice',

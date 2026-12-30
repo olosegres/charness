@@ -785,9 +785,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(wake, /isMessage = origin === 'person',/, 'every person\'s way in, unless its caller says otherwise');
     // The notice itself, one message (an album sends only its first): covered in ensureNotice.test.ts.
     assert.match(wake, /tellEnsureOutcome\(ensured, \{\n\s*isMessageWaiting: isMessage,/);
-    assert.match(botSource, /resumeSleepingSessionForPrompt: async \(key\) => \(await wakeSleepingSessionForPrompt\(key, undefined, 'person', false\)\)\.isAwake,/, 'the tap on a re-asked question');
-    // A tap that reaches the wake later — on a set-aside question, or on a re-asked one whose session was stopped meanwhile — is none either:
-    // the way down carries it, to the wake after an adopt replay too, since the buttons come back there as well.
+    // A tap on an open question is none either: the way down carries it, to the wake after an adopt replay too, since the buttons come
+    // back there as well.
     assert.match(botSource, /deliverLateAnswer: \(key, text, isTapped, arrival\) => withThreadLocale\(key, \(\) => deliverLateAnswerPrompt\(key, text, isTapped, arrival\)\),/);
     assert.match(getBody('function deliverPersonPromptAtWrite(', 'function createPersonBufferedSettle('), /forward: \(\) => forwardPromptToAgent\(.*\bisTapped, arrival \}\),/);
     assert.match(getBody('async function forwardPromptToAgent(', 'interface PromptForwardOptions'), /wake: \(\) => wakeSleepingSessionForPrompt\(key, undefined, isPersonInput \? 'person' : 'bot', isPersonInput && options\.isTapped !== true, /);

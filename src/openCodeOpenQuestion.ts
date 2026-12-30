@@ -3,13 +3,10 @@
  *
  * An OpenCode `question` tool blocks its assistant turn (`state.status =
  * "running"`) until answered via `POST /question/:requestId/reply`. The bot
- * only treats a free-form user message as the ANSWER when its in-memory
- * `pendingQuestions` map holds an entry. Two situations leave the map empty
- * while a question is still open on the server — a bot restart (the reattach
- * path rebuilds the session with `pendingQuestion: null`) and an
- * `question.asked` event that was dropped at ask time — and then the topic
- * hangs forever (answers can't break out; a fresh prompt queues behind the
- * blocked turn).
+ * replies at once, so a question left open on the server is one it never saw: a
+ * bot restart (the reattach path rebuilds the session with
+ * `pendingQuestion: null`) or a `question.asked` event dropped at ask time. The
+ * topic would hang behind the blocked turn.
  *
  * `GET /question?directory=<workDir>` exposes the server's live open questions
  * for an instance as a JSON array; this module turns that array into the same
@@ -56,7 +53,7 @@ function getOpenQuestionEntry(value: unknown): OpenCodeOpenQuestionEntry | null 
  * A session can hold several open entries (the model's tool calls of one step run in parallel). By default the FIRST of them is
  * returned. `requestId` asks for the entry of that id among ALL the session's entries — so a caller that holds one particular
  * question is never told it is gone because another entry of the session stands ahead of it; `exceptRequestId` leaves one entry
- * out — the first of the OTHERS, for the question the caller has just set aside.
+ * out — the first of the OTHERS, for the question the caller has just replied to.
  *
  * `checkIsSubagent` tells the sessions below this one: a sub-agent's question is asked in its conversation's topic.
  *

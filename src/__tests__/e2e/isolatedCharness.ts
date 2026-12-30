@@ -686,8 +686,7 @@ export function writeFakeClaudeTuiLauncher(layout: IsolatedInstanceLayout): stri
 
 /**
  * @description Set fields of the instance's `settings.json` before its first start, on top of the baseline every layout starts
- * with (automatic updates off). A flow that needs the idle fire to keep today's way with a waiting question writes
- * `{ questionWait: 'untilAnswered' }` here.
+ * with (automatic updates off).
  */
 export function writeInstanceSettingsFile(layout: IsolatedInstanceLayout, settings: object): void {
   fs.writeFileSync(path.join(layout.testRoot, isolatedSettingsFileName), `${JSON.stringify({ ...isolatedBaselineSettings, ...settings })}\n`);

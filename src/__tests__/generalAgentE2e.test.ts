@@ -12,7 +12,7 @@
  *   → taps on a message of «Deploy» Telegram no longer hands over (its update names no topic) are refused with a toast of their own:
  *     General's folder, agent and conversation stay, also while its agent has a question open and in the private chat; the «Update to»
  *     button of an announcement, which is posted in General only, is answered as ever
- *   → the agent asks: the question is pinned in General; left open it is set aside, the agent's reply to it lands in General, and a
+ *   → the agent asks: the question is pinned in General; the agent goes on, its reply to it lands in General, and a
  *     tap answers and unpins it (V6)
  *   → `/login` signs Claude in from General: the link, the pasted code and the confirmation stay there, and the agent goes on
  *   → `/claude_mode`, `/new` and `/sessions` work in General (V8)
@@ -111,8 +111,6 @@ const ownerOnlyFileMode = 0o600;
 
 const replyTimeoutMs = 20 * 1000;
 const agentTimeoutMs = 60 * 1000;
-/** How long an unanswered question waits before it is set aside: long enough to see it pinned first. */
-const questionWaitMs = 6000;
 /** A `/sleep` compacts and stops the process before it answers. */
 const sleepTimeoutMs = 60 * 1000;
 
@@ -287,7 +285,7 @@ describe('General talks to an agent in the root folder, end to end: built charne
       CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
       OPENCODE_URL: openCodeUrl,
       SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
-      ...getTelegramFlowTestTimingsEnv({ questionSetAsideWaitMs: questionWaitMs }),
+      ...getTelegramFlowTestTimingsEnv(),
     };
     writeInstanceEnvFile(layout, instanceEnv);
   });
@@ -393,31 +391,31 @@ describe('General talks to an agent in the root folder, end to end: built charne
     assert.equal(await general.tapInaccessibleAndAwaitAnswer(announcement, updateCallback), answer);
   });
 
-  it('the agent asks in General: the question is pinned there; left open it is set aside, the agent\'s reminder replies to it, and a tap answers and unpins it', async () => {
+  it('the agent asks in General: the question is pinned there; the agent goes on, its reminder replies to it, and a tap answers and unpins it', async () => {
     const turnEndsBefore = countTurnEnds();
     const sentMessageId = fakeTelegram.pushOperatorMessage(generalTopicThreadId, 'GEN-2 [fake:ask] ask me something');
     const question = await general.waitForMessage('the question in General', (message) => message.message_id > sentMessageId
       && message.text.includes(fakeAskQuestion.question)
-      && general.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')), agentTimeoutMs);
+      && general.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')), agentTimeoutMs);
     await waitForPinned('the question to be pinned', question);
     // The same button of another topic's old message does not answer General's question.
     assert.equal(await deploy.tapInaccessibleAndAwaitAnswer(getLastDeployMessage(), general.getKeyboardData(question).flat()[0]), tooOldToast);
-    // Nobody answers: when the wait ends the question is set aside, the agent is told its message id and its turn goes on.
+    // Nobody answers: the agent is told the question's message id and its turn goes on.
     await waitForTurnEnd('GEN-2', turnEndsBefore);
-    assert.ok(fakeTelegram.listPinnedMessageIds().includes(question.message_id), 'a set-aside question keeps its pin');
+    assert.ok(fakeTelegram.listPinnedMessageIds().includes(question.message_id), 'an open question keeps its pin');
 
     const reminderTurnEndsBefore = countTurnEnds();
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, `GEN-3 [fake:send-messages] [reply-to-message:${question.message_id}] remind me`);
     await getCharness().waitFor('the reply to the question, in General', agentTimeoutMs, () => general.listMessages().some((message) => message.replyToMessageId === question.message_id));
     await waitForTurnEnd('GEN-3', reminderTurnEndsBefore);
 
-    const lateTurnEndsBefore = countTurnEnds();
-    const setAside = general.listMessages().find((message) => message.message_id === question.message_id);
-    assert.ok(setAside);
-    await general.tapAndAwaitAnswer(setAside, general.getKeyboardData(setAside).flat()[0]);
+    const answerTurnEndsBefore = countTurnEnds();
+    const openQuestion = general.listMessages().find((message) => message.message_id === question.message_id);
+    assert.ok(openQuestion);
+    await general.tapAndAwaitAnswer(openQuestion, general.getKeyboardData(openQuestion).flat()[0]);
     await getCharness().waitFor('the answered question to be unpinned', replyTimeoutMs, () => !fakeTelegram.listPinnedMessageIds().includes(question.message_id));
     await waitForPrompt(fakeAskQuestion.shortOptionLabel);
-    await waitForTurnEnd('the late answer', lateTurnEndsBefore);
+    await waitForTurnEnd('the answer', answerTurnEndsBefore);
     assertNothingElsewhere();
   });
 

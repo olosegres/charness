@@ -58,10 +58,6 @@ describe('the skills-given-twice dev warning: its switch and its line, through t
       checkIsGeneral: () => isGeneralTopic,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
-      pendingQuestions: new Map(),
-      clearPendingQuestion: () => {},
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs: 55 * 60 * 1000,
       checkIsLimitWaitArmed: () => false,
       surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
@@ -70,11 +66,7 @@ describe('the skills-given-twice dev warning: its switch and its line, through t
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter,
-      deliverLabel: async () => 'forwarded',
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: () => {},
     });
     compaction.registerCompactionCommands();
     compaction.registerCompactionCallbacks();

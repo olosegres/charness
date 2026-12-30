@@ -101,7 +101,7 @@ test('the words of a voice message, repeated in the topic: a secret for the trac
     getThreadAdapterNameRaw: () => 'terminal',
     terminalAdapterName: 'terminal',
     // The job ends here: what follows hands the words over.
-    answerSetAsideQuestionByReply: async () => true,
+    answerOpenQuestionByReply: async () => true,
   };
   const { processVoiceJob } = createBotFunctions<'checkIsTerminalTopic' | 'processVoiceJob', unknown[]>(['checkIsTerminalTopic', 'processVoiceJob'], scope);
   const recognise = (): unknown => processVoiceJob(key, 'file', 3, null, null, { finish: async () => {} }, { checkIsLost: () => false }, {}, 0, undefined);

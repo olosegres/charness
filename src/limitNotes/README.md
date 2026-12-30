@@ -144,7 +144,7 @@ Every later scope of this feature keeps these seven rules; each has a test.
 3. Never wakes: no path calls `ensureAgentSession` or a resume; only a session that is active AND busy gets a mid-turn note
    (`engine.ts`).
 4. Never «working»: no typing, no busy flag, no indicator refresh, no stdout or tool event.
-5. Never into a held turn: compaction, limit wait / retry kick, question wait, wedge recovery, session start — nor, mid-turn, into a turn
+5. Never into a held turn: compaction, limit wait / retry kick, a question the agent stands on, wedge recovery, session start — nor, mid-turn, into a turn
    the bot started for its own bookkeeping.
 6. The deferred account switch and the self-update idle verdict read nothing a note moves.
 7. Restart-safe: note state persists, a restart neither bursts reminders nor leaves an inbox file behind.

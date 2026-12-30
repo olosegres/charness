@@ -25,7 +25,6 @@ interface ProbeScenario {
   isRespawnPending: boolean;
   isTurnOnItsWay: boolean;
   isCliOwnTurn: boolean;
-  pendingQuestionKeys: Set<string>;
   questionPinKeys: Set<string>;
   compactingKeys: Set<string>;
   apiRetryTimers: Map<string, NodeJS.Timeout | null>;
@@ -59,7 +58,6 @@ function createProbe(): ReturnType<typeof createSessionTurnProbe> {
       ...(scenario.processGeneration === undefined ? {} : { getProcessGeneration: () => scenario.processGeneration }),
       ...(scenario.backgroundSignals === undefined ? {} : { getBackgroundWorkSignals: () => scenario.backgroundSignals ?? [] }),
     }),
-    checkHasPendingQuestion: (keyString) => scenario.pendingQuestionKeys.has(keyString),
     checkHasQuestionPin: (keyString) => scenario.questionPinKeys.has(keyString),
     checkIsCompacting: (keyString) => scenario.compactingKeys.has(keyString),
     getApiRetryTimer: (keyString) => scenario.apiRetryTimers.get(keyString),
@@ -84,7 +82,6 @@ beforeEach(() => {
     isRespawnPending: false,
     isTurnOnItsWay: false,
     isCliOwnTurn: false,
-    pendingQuestionKeys: new Set(),
     questionPinKeys: new Set(),
     compactingKeys: new Set(),
     apiRetryTimers: new Map(),
@@ -139,8 +136,8 @@ describe('createSessionTurnProbe', () => {
     assert.equal(createProbe()(topicKey).isTurnEndBlocked, true, 'login code prompt');
   });
 
-  it('a pending question, a question pin or a compaction hold the turn', () => {
-    for (const keys of ['pendingQuestionKeys', 'questionPinKeys', 'compactingKeys'] as const) {
+  it('a question pin or a compaction hold the turn', () => {
+    for (const keys of ['questionPinKeys', 'compactingKeys'] as const) {
       scenario[keys].add(topicKeyString);
       assert.equal(createProbe()(topicKey).isTurnEndBlocked, true, keys);
       scenario[keys].delete(topicKeyString);
@@ -269,7 +266,7 @@ describe('createSessionTurnProbe', () => {
 
   it('another thread\'s state never blocks this one', () => {
     const otherKeyString = keyToString(makeTelegramKey(-1001234567890, 43));
-    scenario.pendingQuestionKeys.add(otherKeyString);
+    scenario.questionPinKeys.add(otherKeyString);
     scenario.wedgeRecoveryKeys.add(otherKeyString);
     assert.equal(createProbe()(topicKey).isTurnEndBlocked, false);
   });

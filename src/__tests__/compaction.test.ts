@@ -4,8 +4,7 @@
  * recording topic sends). The default Claude backend has no running session here, so what is pinned is what
  * needs none:
  *
- *   • WIRING — the four commands, the twelve switch buttons, the growth-threshold buttons and the re-ask buttons the module registers, in order
- *     (the re-asked question itself is `reAskedQuestion.test.ts`);
+ *   • WIRING — the four commands, the twelve switch buttons, the growth-threshold buttons and the re-ask buttons the module registers, in order;
  *   • the compact-on-idle switch as the General topic uses it — the instance-wide default: the picker, the
  *     typed form, a button tap that persists, answers and re-renders the ✓;
  *   • the idle compaction's growth threshold — the picker's two preset rows and the typed form (`50k`, `50000`), 30 000 until somebody
@@ -72,10 +71,6 @@ describe('compaction: the compaction flow over its ports', () => {
       checkIsGeneral: () => isGeneralTopic,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
-      pendingQuestions: new Map(),
-      clearPendingQuestion: () => {},
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs: 55 * 60 * 1000,
       checkIsLimitWaitArmed: () => false,
       surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
@@ -84,11 +79,7 @@ describe('compaction: the compaction flow over its ports', () => {
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter,
-      deliverLabel: async () => 'forwarded',
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: () => {},
     });
     compaction.registerCompactionCommands();
     compaction.registerCompactionCallbacks();
@@ -98,10 +89,10 @@ describe('compaction: the compaction flow over its ports', () => {
     await harness.stop();
   });
 
-  it('registers /compact /compact_on_idle /compact_summary /compact_self_review, the twelve switch buttons, the growth, user-idle and cap buttons and the re-ask buttons, in order', () => {
+  it('registers /compact /compact_on_idle /compact_summary /compact_self_review, the twelve switch buttons and the growth, user-idle and cap buttons, in order', () => {
     assert.deepEqual(harness.registeredCommandNames, ['compact', 'compact_on_idle', 'compact_summary', 'compact_self_review']);
     assert.deepEqual(harness.registeredActionPatterns, [
-      'coi_on', 'coi_off', String(/^coi_gr_(\d+)$/), String(/^coi_min_(\d+)$/), String(/^coi_cap_(\d+)$/), 'coi_same', 'coi_sum_on', 'coi_sum_off', 'coi_sr_on', 'coi_sr_off', 'coi_st_on', 'coi_st_off', 'csum_on', 'csum_off', 'csr_on', 'csr_off', String(/^reask_(\d+)$/),
+      'coi_on', 'coi_off', String(/^coi_gr_(\d+)$/), String(/^coi_min_(\d+)$/), String(/^coi_cap_(\d+)$/), 'coi_same', 'coi_sum_on', 'coi_sum_off', 'coi_sr_on', 'coi_sr_off', 'coi_st_on', 'coi_st_off', 'csum_on', 'csum_off', 'csr_on', 'csr_off',
     ]);
   });
 

@@ -393,7 +393,7 @@ export function restoreApiRetryTimers(deps: ApiRetryRestoreDeps, records: Readon
       key = keyFromString(keyStr);
     } catch {
       // Hand-edited / corrupt key (can't come from `keyToString`): skip it,
-      // keep booting. Tolerated-and-skipped, like restorePendingQuestions.
+      // keep booting. Tolerated and skipped.
       continue;
     }
     if (!deps.isServed(key)) continue;

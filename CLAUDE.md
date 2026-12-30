@@ -58,7 +58,7 @@ per-backend controls are optional methods the bot checks before calling.
   (a notification, no sound). So a pending interactive question is PINNED (`pinThreadQuestion` /
   `unpinThreadQuestion`, unpinned on resolve) — exactly one notification per question, re-pins are silent.
   Design any "the user must notice this" signal the same way.
-- **An agent never waits on its question.** Asking makes an OPEN question at once (`state.json` `setAsideQuestions`, `commands/questionSetAside.ts`): one message with
+- **An agent never waits on its question.** Asking makes an OPEN question at once (`state.json` `setAsideQuestions`, `commands/openQuestions.ts`): one message with
   buttons and a pin, and the agent's call returns «go on». The answer comes later as a message of its own (`deliverLateAnswerPrompt`). Nothing may treat an open question as a
   blocked or busy agent. Only a tool server's request (OpenCode 2) and the tmux Claude's own question block.
 - **One topic ↔ one project folder ↔ one agent session; the bind is mandatory.** The folder is a subfolder
@@ -286,7 +286,7 @@ per-backend controls are optional methods the bot checks before calling.
 | `rateLimiter.ts` | Per-user limits, the global send pacer, `enqueueSend` / `sendUnpaced` (both refuse a foreign-platform key) |
 | `apiErrorRetry.ts`, `apiRetryKick.ts` | API-error classification + retry plan; the retry timer, its kick and boot restore |
 | `postToSession.ts`, `startupPromptBuffer.ts` | Post a prompt into a conversation's session (ensure/resume, wait for idle, forward); the startup buffer |
-| `threadContextPreamble.ts`, `resumeContext.ts`, `pinnedStatus.ts`, `pendingQuestionRepost.ts`, `progressLine.ts` | Thread-context preamble; recent-turns block on resume; pinned status banner; keep a pending question last in its topic; collapse Claude's transient progress shapes into one edited message |
+| `threadContextPreamble.ts`, `resumeContext.ts`, `pinnedStatus.ts`, `progressLine.ts` | Thread-context preamble; recent-turns block on resume; pinned status banner; collapse Claude's transient progress shapes into one edited message |
 | `openCode*.ts`, `sessionPick.ts`, `effortLevels.ts` | Pure OpenCode helpers (event→session routing, question flow/recovery, titles); the `/sessions` pick; effort catalogs |
 | `openCodeV2/` | The OpenCode 2 side, used only with `DATA_DIR/opencode2/ACTIVE.json` or `openCodeSwitch` in `state.json` (`selectOpenCodeVersion.ts`): the adapter, the bot's own server, the `/api/*` client, turns over the one event stream, saved prompts reconciled after a reconnect and a restart, the question tool's form, tool servers' requests and the web search consent asked in the topic, compaction through the Charness plugin, a store per account and conversations moved between them, Claude Code on a Claude account of the bot. README: scenarios, measured contracts |
 | `installManager.ts` | Locate/install agent binaries; OpenCode server generations (launched outside nodemon's tree) |

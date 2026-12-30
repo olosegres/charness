@@ -316,23 +316,6 @@ export const fakeOneShotNextWatchMarker = '[one-shot:watch-next]';
 export const fakeOneShotNextWatchIssueKey = 'WI-9';
 
 /**
- * While this file exists, `ask` mode streams its content as one assistant text right after it puts the question, while the
- * turn is still blocked on the answer — as a sub-agent or a parallel branch of the real CLI does. The text lands BELOW
- * the question in the topic, which is what makes the bot bring the question back to the bottom.
- */
-export const fakeClaudeOutputWhileAskedFileName = 'output-while-asked';
-
-/**
- * While `ask` mode waits for the answer, a flow may write this file to make the agent stream one more text (the file's
- * content, which the fake then deletes): a flow that needs several bursts of output under one question writes it once per
- * burst, after it saw the bot answer the previous one — no timing between the bursts is guessed.
- */
-export const fakeClaudeNextOutputWhileAskedFileName = 'next-output-while-asked';
-
-/** How often `ask` mode looks for {@link fakeClaudeNextOutputWhileAskedFileName} while the question is open. */
-export const fakeOutputWhileAskedPollMs = 100;
-
-/**
  * The second question of `ask-two` mode, put in the SAME `AskUserQuestion` call as {@link fakeAskQuestion}: the bot shows
  * them one after the other and replies to the agent once both are answered.
  */
@@ -368,22 +351,21 @@ export const fakeAskNoAnswerOutcome = 'no answer';
 export const fakeAskToolName = 'AskUserQuestion';
 
 /**
- * How a question the bot SET ASIDE reads to the fake: a `can_use_tool` deny whose message opens with this (the bot's own
- * `[Charness] …` text, `utils/questionWaitPlan.ts`) — unlike the abandonment deny («User declined to answer the question.»),
- * which the bot follows with an interrupt. The turn then GOES ON: it ends with {@link fakeAskSetAsideTurnText}, so a test that
+ * How the bot's word to go on without the answer reads to the fake: a `can_use_tool` deny whose message opens with this (the bot's own
+ * `[Charness] …` text, `utils/openQuestionPlan.ts`) — unlike the abandonment deny («User declined to answer the question.»),
+ * which the bot follows with an interrupt. The turn then GOES ON: it ends with {@link fakeAskWentOnTurnText}, so a test that
  * finds that text in the topic knows the agent carried on after the deny — the fake does not end its turn for any other reason.
  */
-export const fakeSetAsideDenyMessagePrefix = '[Charness] ';
-/** The outcome `ask` mode logs for a question that was set aside (the deny's whole message follows it in `control-responses.jsonl`). */
-export const fakeAskSetAsideOutcome = 'set aside';
-/** What the turn of a question that was set aside ends with: the proof that the agent went on after the deny. */
-export const fakeAskSetAsideTurnText = 'Went on without the answer.';
+export const fakeAskedDenyMessagePrefix = '[Charness] ';
+/** The outcome `ask` mode logs for a question the agent was told to go on without (the deny's whole message follows it in `control-responses.jsonl`). */
+export const fakeAskWentOnOutcome = 'went on';
+/** What the turn of a question the agent went on without ends with: the proof that the agent went on after the deny. */
+export const fakeAskWentOnTurnText = 'Went on without the answer.';
 
 /**
  * `[fake:schedule-once <seconds> <label>]` in a prompt: the fake creates a one-shot prompt schedule (`schedule_create` on the bot's
  * MCP) that fires after that many seconds with the prompt `<label> [fake:answer] scheduled` — in an asking turn before it puts its
- * question (a prompt the BOT delivers to the agent while its question waits, which is not an answer to it and does not cancel it, as a
- * message the operator types does), in a request's turn of any other mode at the turn's start. In a topic whose process sleeps it
+ * question (a prompt the BOT delivers while the question is open, which is not an answer to it), in a request's turn of any other mode at the turn's start. In a topic whose process sleeps it
  * wakes the conversation like any other message — nothing in the idle compaction depends on who woke it.
  */
 export const fakeScheduleOnceToken = (seconds: number, label: string): string => `[fake:schedule-once ${seconds} ${label}]`;

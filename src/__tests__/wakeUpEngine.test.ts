@@ -1318,7 +1318,6 @@ describe('a request whose prompt never reached the agent is re-posted, not remin
     let threadAdapter: ProbedAdapter = { checkIsActive: () => true, checkIsBusy: () => true };
     const readProbe = createSessionTurnProbe({
       getAdapter: () => threadAdapter,
-      checkHasPendingQuestion: () => false,
       checkHasQuestionPin: () => false,
       checkIsCompacting: () => false,
       getApiRetryTimer: () => undefined,
@@ -1529,7 +1528,6 @@ describe('a request whose first post is still starting its session (J7b)', () =>
   function probeSession(isStarting: boolean): SessionTurnProbe {
     return createSessionTurnProbe({
       getAdapter: () => ({ checkIsActive: () => !isStarting, checkIsBusy: () => false }),
-      checkHasPendingQuestion: () => false,
       checkHasQuestionPin: () => false,
       checkIsCompacting: () => false,
       getApiRetryTimer: () => undefined,

@@ -10,7 +10,7 @@
  *  - OpenCode: the question is REPLIED to with the text as the custom answer of every question left open (answers already
  *    collected stay as they are) and is NEVER rejected: a reject ends OpenCode's agent loop.
  *
- * The bot's side (the record, the topic message) is `questionSetAside.test.ts`; a real agent process, `questionSetAsideE2e.test.ts`.
+ * The bot's side (the record, the topic message) is `openQuestions.test.ts`; a real agent process, `questionSetAsideE2e.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -26,7 +26,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { AgentAdapter, OpenCodePendingQuestion } from '../types';
 import { getJsonStreamSessionPaths } from '../utils/jsonStreamHost';
-import { buildQuestionAskedText } from '../utils/questionWaitPlan';
+import { buildQuestionAskedText } from '../utils/openQuestionPlan';
 import { createStreamSessionFixture } from './claudeJsonStreamSessionFixture';
 import { createOpenCodeSessionFixture, getOpenCodeSession } from './openCodeSessionFixture';
 

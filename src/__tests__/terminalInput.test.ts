@@ -111,7 +111,7 @@ function createWorld() {
     taskPause: null,
     requestWakeUpEngine: null,
     checkIsQuestionInWork: () => false,
-    answerSetAsideQuestionByReply: async () => false,
+    answerOpenQuestionByReply: async () => false,
     claimReminderTextCapture: () => null,
     toolRequests: { handleRequestText: async () => 'none' },
     // The topic is not on its way to General's OpenCode account.

@@ -9,7 +9,7 @@
  *   → an ordinary message while a question is open: it is run once, nothing is interrupted, the question stays open
  *   → the bot restarts with a question open: still answerable
  *   → a tool server asks for input: asked in the topic, answered by a talker's button and a typed number; still answerable
- *     after a bot restart; one the bot cannot show is cancelled with one line; one nobody answers is cancelled after the wait
+ *     after a bot restart; one the bot cannot show is cancelled with one line; one nobody answers is cancelled after half an hour
  *   → two tool servers and the agent ask at once: one request at a time is on screen, a typed number goes to that one, the agent's
  *     question stands beside them and waits for no turn
  *   → the web search consent: only an admin's tap chooses; a message within the minute rejects it; after the minute the
@@ -36,23 +36,22 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { enDict } from '../i18n/en';
-import { writeInstanceSettingsFile } from './e2e/isolatedCharness';
 import { readPersistedState, restartCharnessWithState } from './e2e/fallbackFlowKit';
 import { flowGroup, flowOperator, OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import type { FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import type { TopicDriver } from './telegramE2e/topicDriver';
-import { assertGoOnText, assertShownAsOpen, type ShownQuestion } from './e2e/setAsideFlowKit';
-import type { SetAsideQuestionRecord } from '../types';
+import { assertGoOnText, assertShownAsOpen, type ShownQuestion } from './e2e/openQuestionFlowKit';
+import type { OpenQuestionRecord } from '../types';
 
 const askThreadId = 201;
 const asideThreadId = 202;
 const askFolder = 'ocv2-ask';
 const asideFolder = 'ocv2-aside';
-/** How long a tool server's request waits in the second topic, in ms (production: 10 min or more). */
-const questionWaitMs = 4000;
+/** How long a tool server's request waits, in ms (production: 30 min): longer than any step here leaves one open that is still to be answered. */
+const toolRequestLimitMs = 20_000;
 const voiceFileId = 'voice-1';
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2ask-', folders: [askFolder, asideFolder], isServerOwned: true, timings: { questionSetAsideWaitMs: questionWaitMs } });
+const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2ask-', folders: [askFolder, asideFolder], isServerOwned: true, timings: { toolRequestLimitMs } });
 /** A member an admin let talk to the agent in the asking topic. */
 const talker = { id: 515151, is_bot: false, first_name: 'Tess', last_name: 'Talker', username: 'tess' };
 /** A member of the group on no list. */
@@ -97,10 +96,10 @@ async function waitForFormEnd(formId: string) {
   return flow.fake.formEnds.get(formId);
 }
 
-const listOpenQuestions = (): SetAsideQuestionRecord[] => readPersistedState(flow.getLayout()).setAsideQuestions?.[askKey] ?? [];
+const listOpenQuestions = (): OpenQuestionRecord[] => readPersistedState(flow.getLayout()).setAsideQuestions?.[askKey] ?? [];
 
 /** The record of the open question that `message` shows. */
-async function waitForOpenQuestion(message: FakeTelegramMessage): Promise<SetAsideQuestionRecord> {
+async function waitForOpenQuestion(message: FakeTelegramMessage): Promise<OpenQuestionRecord> {
   const find = () => listOpenQuestions().find((record) => record.messageId === message.message_id);
   await flow.waitFor('the open question to be saved with its message', () => find() !== undefined);
   const record = find();
@@ -112,7 +111,7 @@ const isPinned = (message: FakeTelegramMessage): boolean => flow.fakeTelegram.li
 
 interface OpenQuestion {
   question: FakeTelegramMessage;
-  record: SetAsideQuestionRecord;
+  record: OpenQuestionRecord;
 }
 
 /** The agent of the asking topic asks: the question stands in the topic, pinned, and its form is cancelled at once with the «go on» text. */
@@ -200,7 +199,6 @@ function getButtonData(message: FakeTelegramMessage, caption: string): string {
 describe('The agent\'s question on OpenCode 2 end to end: built charness, fake Bot API, fake OpenCode 2', () => {
   before(async () => {
     await flow.setUp();
-    writeInstanceSettingsFile(flow.getLayout(), { questionWait: 'untilAnswered' });
     speechEngine = new FakeSpeechEngine(() => ({ status: 200, text: 'ASK-17 and buy a brush' }));
     const speechUrl = await speechEngine.start();
     fs.writeFileSync(path.join(path.dirname(flow.getLayout().envFile), 'stt.json'), JSON.stringify({ engines: [{ id: 'u1', kind: 'url', url: speechUrl }] }));
@@ -221,7 +219,6 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
       await topic.sendAndAwaitReply('/opencode', 'ready in');
     }
     flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (state) => {
-      state.questionWaitOverrides = { [asideKey]: 'tenMinutes' };
       const addedBy = flowOperator.id.toString();
       state.topicTalkers = {
         [askKey]: { revision: 1, talkers: [{ userId: talker.id.toString(), username: talker.username, name: 'Tess Talker', addedAt: Date.now(), addedBy, addedByName: flowOperator.first_name }], invites: [] },
@@ -370,13 +367,13 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     assert.equal(ask.listMessages().filter((message) => message.text === line).length, 1);
   });
 
-  it('a request nobody answers is cancelled after the topic\'s wait', async () => {
+  it('a request nobody answers is cancelled after half an hour, and the topic is told so', async () => {
     asideSessionId = await flow.beginTurn(asideThreadId, 'ASIDE-2 file it too');
     const after = aside.listMessages().at(-1)?.message_id;
     const formId = askToolServer(asideFolder, ticketFields);
     const question = await waitForRequest(aside, 'File a ticket?', after);
     assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
-    const line = enDict['toolRequest.timedOut'].replace('{wait}', enDict['questionWait.tenMinutes']);
+    const line = enDict['toolRequest.timedOut'].replace('{wait}', '30 min');
     await aside.waitForMessageText('how the request ended', question, (text) => text.endsWith(line));
     await finishTurn(asideSessionId, 'Left the ticket.');
   });

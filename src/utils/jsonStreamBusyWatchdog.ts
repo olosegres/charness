@@ -17,14 +17,13 @@
  *
  * This is the bounded safety net: when the session is flagged busy but stdout has
  * been SILENT for {@link busyIdleWatchdogMs} AND nothing is genuinely in flight
- * (no outstanding tool, no active sub-agent, no pending user question, no
- * un-emitted answer batch), the turn has really ended — clear `isBusy`.
+ * (no outstanding tool, no active sub-agent, no un-emitted answer batch), the turn has really ended — clear `isBusy`.
  *
  * SILENCE — not wall-clock since the turn started — is the signal, so a
  * legitimately long turn is NEVER cut short: a working agent is always doing one
  * of (a) streaming text/thinking deltas → stdout activity, (b) waiting on a tool
- * → `outstandingToolCount > 0`, (c) waiting on a sub-agent → `subagentActive`,
- * (d) waiting on the user → `hasPendingQuestion`. Each of those VETOES the clear.
+ * → `outstandingToolCount > 0`, (c) waiting on a sub-agent → `subagentActive`.
+ * Each of those VETOES the clear.
  * The watchdog can therefore only fire once the work is provably done but the
  * terminal `result` never arrived.
  */
@@ -48,8 +47,6 @@ export interface BusyIdleWatchdogInput {
   outstandingToolCount: number;
   /** A sub-agent the turn waits for is mid-flight (one in the background outlives the turn, so it says nothing about it). */
   subagentActive: boolean;
-  /** A user question is awaiting an answer. */
-  hasPendingQuestion: boolean;
   /** Answer text still sits un-emitted in the coalesce batch. */
   hasUnflushedAnswer: boolean;
 }
@@ -57,15 +54,13 @@ export interface BusyIdleWatchdogInput {
 /**
  * @description True iff a busy session should be force-cleared to idle: it is
  * busy, stdout has been silent past the threshold, and every "in flight" signal
- * is absent. Any single in-flight signal (tool / sub-agent / question / batched
- * answer) VETOES the clear so a legitimately mid-turn agent is never truncated.
+ * is absent. Any single in-flight signal (tool / sub-agent / batched answer) VETOES the clear so a legitimately mid-turn agent is never truncated.
  */
 export function checkShouldClearBusyOnIdle(input: BusyIdleWatchdogInput): boolean {
   if (!input.isBusy) return false;
   if (input.msSinceStdoutActivity < input.idleTimeoutMs) return false;
   if (input.outstandingToolCount > 0) return false;
   if (input.subagentActive) return false;
-  if (input.hasPendingQuestion) return false;
   if (input.hasUnflushedAnswer) return false;
   return true;
 }

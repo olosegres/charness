@@ -145,11 +145,11 @@ test('a talker\'s voice note feeds no reminder step of an admin — it neither f
 });
 
 test('an answer a topic member chose says so, on both routes that give one: the button and the reply', () => {
-  // What the module makes of it: questionSetAsideTap.test.ts, questionSetAside.test.ts.
-  const questions = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'commands', 'questionSetAside.ts'), 'utf8');
+  // What the module makes of it: openQuestionTap.test.ts, openQuestions.test.ts.
+  const questions = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'commands', 'openQuestions.ts'), 'utf8');
   assert.match(questions, /return role === 'talker' && from \? getTelegramTalkerContext\(from\)\.nonOperatorSender : undefined;/);
   assert.equal(questions.match(/answeredBy: getAnsweringMember\(/g)?.length, 2);
-  assert.match(getFunctionBody('processVoiceJob'), /answerSetAsideQuestionByReply\([^\n]*\}, reply\.role, arrival\)/);
+  assert.match(getFunctionBody('processVoiceJob'), /answerOpenQuestionByReply\([^\n]*\}, reply\.role, arrival\)/);
 });
 
 test('the sender tracking ignores a post made as a chat (a linked channel\'s carries Telegram\'s service user) and rereads the role after a grant', () => {

@@ -1057,7 +1057,6 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       idleTimeoutMs: busyIdleWatchdogMs,
       outstandingToolCount: session.outstandingToolUseIds.size,
       subagentActive: [...session.runningSubagents.values()].some((subagent) => !checkIsBackgroundSubagent(session, subagent)),
-      hasPendingQuestion: session.waitingQuestions.length > 0,
       hasUnflushedAnswer: session.currentResponseText.length !== session.emittedLength,
     });
     if (!shouldClear) return;
@@ -2970,7 +2969,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
   }
 
   /**
-   * Answer, deny or set aside a waiting question's `can_use_tool` request, once: from here on it is nobody's to answer, and it is
+   * Answer or deny a waiting question's `can_use_tool` request, once: from here on it is nobody's to answer, and it is
    * forgotten when the frame is written. A write that failed leaves it waiting.
    */
   private replyToQuestion(session: StreamSession, question: PendingStreamQuestion, response: Record<string, unknown>, onSettled?: (isSent: boolean) => void): void {

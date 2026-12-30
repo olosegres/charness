@@ -17,8 +17,8 @@ import { EventEmitter } from 'node:events';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
-import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
-import { keyToString, type SessionKey } from '../sessionKey';
+import type { AgentAdapter, AgentSession, CompactionResult } from '../types';
+import type { SessionKey } from '../sessionKey';
 import { createCommandHarness, harnessGroup, harnessThreadId, type CommandHarness } from './commandModuleHarness';
 
 const waitStepMs = 10;
@@ -102,17 +102,12 @@ describe('the idle fire of an adopted session waits for its replay', () => {
 
   before(async () => {
     harness = await createCommandHarness();
-    const pendingQuestions = new Map<string, PendingQuestionState>();
     compaction = createCompaction({
       ...harness.core,
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
-      pendingQuestions,
-      clearPendingQuestion: (clearedKey) => { pendingQuestions.delete(keyToString(clearedKey)); },
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs,
       checkIsLimitWaitArmed: () => false,
       surfaceOpenCodeSignInNeeded: async () => ({ isPosted: true, text: '' }),
@@ -121,11 +116,7 @@ describe('the idle fire of an adopted session waits for its replay', () => {
       checkIsPutToSleep: () => false,
       resumeSleepingSessionForCompaction: async () => false,
       getThreadAdapter: () => adapter,
-      deliverLabel: async () => null,
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: () => {},
     });
     await harness.state.setAgent(key, { name: adapter.name, claudeSessionId: 'session-adopted' });
   });

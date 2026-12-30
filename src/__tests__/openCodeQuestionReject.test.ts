@@ -154,7 +154,7 @@ test('S4: the /esc command closes the question on the agent before it stops the 
   const rejectIdx = body.search(rejectCallRe);
   const escapeIdx = body.indexOf('adapter.sendEscape(key)');
   assert.ok(rejectIdx !== -1 && escapeIdx !== -1 && rejectIdx < escapeIdx, 'reject must run BEFORE the interrupt (the deny / the server reject reaches the agent first)');
-  assert.doesNotMatch(body, /closeSetAsideQuestions/);
+  assert.doesNotMatch(body, /closeOpenQuestions/);
 });
 
 test('S3: releaseThreadSession (/new) rejects before stopping the adapters', () => {

@@ -24,7 +24,7 @@ import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
 import { claudeJsonStreamAdapterName } from '../adapters/adapterNames';
-import type { AgentAdapter, AgentSession, CompactionResult, PendingQuestionState } from '../types';
+import type { AgentAdapter, AgentSession, CompactionResult } from '../types';
 import { keyToString, type SessionKey } from '../sessionKey';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { enDict } from '../i18n/en';
@@ -89,7 +89,6 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
   let isServed = true;
   let steps: string[] = [];
   const modules: Array<ReturnType<typeof createCompaction>> = [];
-  const pendingQuestions = new Map<string, PendingQuestionState>();
   const originalLog = console.log;
 
   function createModule(isRealWindow = false, state = harness.state): ReturnType<typeof createCompaction> {
@@ -103,10 +102,6 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
       userIdleSettleMs: settleMs,
       startTypingLoader: () => {},
       forwardPromptToAgent: async () => {},
-      pendingQuestions,
-      clearPendingQuestion: () => {},
-      closeQuestionMessage: async () => true,
-      setQuestionAsideAtIdle: async () => false,
       idleWindowMs: isRealWindow ? 55 * 60_000 : idleMarkWindowMs,
       checkIsLimitWaitArmed: () => false,
       checkIsTopicServed: () => isServed,
@@ -122,11 +117,7 @@ describe('the user-idle mark: a live conversation is compacted N minutes after a
         return false;
       },
       getThreadAdapter: () => adapter,
-      deliverLabel: async () => null,
-      resumeSleepingSessionForPrompt: async () => false,
       checkIsStarting: () => false,
-      closeOrphanQuestionMessage: async () => true,
-      notePersonActivity: () => {},
     });
     modules.push(module);
     return module;

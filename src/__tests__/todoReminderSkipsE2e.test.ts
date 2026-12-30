@@ -18,8 +18,8 @@
  *   → T shows «Answers only»: a final answer ends a turn past the interval — held back while the text after that
  *   answer is followed
  *
- *   → Q asks the operator a question and waits on it past the interval: no reminder while the question is pinned, and
- *   none at the turn end after it is answered — waiting is no work
+ *   → Q asks the operator a question that stays open past the interval: no reminder while the question is pinned, and
+ *   none at the turn end after it is answered — an open question is no work
  *
  * Busy and input not taken in are what a turn end is NOT: a poll never decides at such a moment, so they are
  * unit-tested only (`todoReminder.test.ts`).
@@ -284,25 +284,21 @@ describe('The todo reminder\'s held-back cases and the per-turn backend: built c
     assert.match(linePattern.exec(getCharness().output.slice(outputStart))?.[0] ?? '', /the text after a final answer is followed/);
   });
 
-  it('Q waits on its question past the interval: no reminder while it is pinned, none after it is answered — waiting is no work', async () => {
+  it('Q\'s question stays open past the interval: no reminder while it is pinned, none after it is answered — an open question is no work', async () => {
     const driver = getDriver(topicQ.threadId);
     await driver.sendAndAwaitReply('/claude', 'ready in');
     await publishAndAwaitClock(topicQ.threadId, 'TODO-91', 'Asked task');
     const outputStart = getCharness().output.length;
     const sentMessageId = fakeTelegram.pushOperatorMessage(topicQ.threadId, 'TODO-92 [fake:ask]');
     const question = await driver.waitForMessage('Q\'s question', (message) => message.message_id > sentMessageId && message.text.includes(fakeAskQuestion.question) && message.reply_markup !== undefined);
-    // The scenario itself: the question waits for the operator longer than the reminder's interval.
+    // The scenario itself: the question stays open longer than the reminder's interval.
     await new Promise((resolve) => setTimeout(resolve, reminderIntervalMs + longTurnWorkMs));
     const answeredAt = Date.now();
-    // The turn's output landed below the question, so the bot put the question again at the bottom: the first message
-    // stays as the record (no buttons), and the live question is the newest message that still has them.
-    const liveQuestion = [...driver.listMessages()].reverse().find((message) => message.message_id >= question.message_id && driver.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
-    assert.ok(liveQuestion, 'a question with its buttons is still on screen');
-    const [[firstOption]] = driver.getKeyboardData(liveQuestion);
-    await driver.tapAndAwaitAnswer(liveQuestion, firstOption);
+    const [[firstOption]] = driver.getKeyboardData(question);
+    await driver.tapAndAwaitAnswer(question, firstOption);
     await getCharness().waitFor('the turn end after the answer', turnTimeoutMs, () => (readTopicTodoFile(topicQ.threadId).lastTurnEndAt ?? 0) > answeredAt);
     const workedMs = readTopicTodoFile(topicQ.threadId).nag?.workedMs ?? 0;
-    assert.ok(workedMs < reminderIntervalMs, `the wait counted as work: ${workedMs} ms`);
+    assert.ok(workedMs < reminderIntervalMs, `the open question counted as work: ${workedMs} ms`);
     const output = getCharness().output.slice(outputStart);
     assert.ok(!output.includes(`[todos] ${group.id}:${topicQ.threadId}: stale list`), 'no reminder, none held back: the list is not stale');
   });

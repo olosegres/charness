@@ -7,8 +7,8 @@
  *
  *   boot → a topic «Deploy» is created by the owner, bound, its agent started: the name takes 🟢 once it has held the settle time — the
  *     NAME only (never an icon), the bot's own «renamed» line deleted at once, the stored own name still «Deploy»
- *   → a question: ❓ at once, inside the gap since the last rename; answered: ❓ goes at once; a question set aside keeps the mark and
- *     its late answer takes it off
+ *   → a question: ❓ at once, inside the gap since the last rename; answered: ❓ goes at once; a question that stays open keeps the mark
+ *     after the agent went on, and its answer takes it off
  *   → a turn that runs on: ⏳ after the settle time, 🟢 when it ends
  *   → the owner renames the topic: around the bot's mark («Deploy v2 🟢») the base is «Deploy v2»; a mark of his own at the end
  *     («Release 🟢») is dropped from the base and told once by the picker; a plain name takes the mark back; a name cut to the limit
@@ -26,7 +26,7 @@
  *   → the same for an ask Telegram answers OK and keeps altered (the title was not the base): its «renamed» line carries the stored name, which
  *     becomes the belief — also when the line reaches the bot before the answer of its own call does (the fake holds that answer) —,
  *     and the ask is not repeated until the owner touches a switch
- *   → a topic that is unbound while its question waits gets the owner's name back and nothing after it
+ *   → a topic that is unbound while its question is open gets the owner's name back and nothing after it
  *   → a topic whose own name the bot does not know is never renamed: the candidate (the name it was created with, carried by the root
  *     message of the owner's plain messages) is offered by the picker, General lists such topics, one tap names it and the mark appears
  *   → a mark turned off in a topic gives the owner's name back at once; «All off» in General does so for every topic
@@ -54,6 +54,7 @@ import { TopicDriver } from './telegramE2e/topicDriver';
 import { spawn, type ChildProcess } from 'child_process';
 import {
   fakeAskQuestion,
+  fakeAskWentOnTurnText,
   fakeClaudeApiErrorOnceFileName,
   fakeClaudeCrashOnPromptFileName,
   fakeClaudeLaunchDelayFileName,
@@ -102,7 +103,6 @@ const settleMs = 2500;
 const gapMs = 5000;
 const sweepMs = 3000;
 const bootWaveDelayMs = 1000;
-const questionSetAsideWaitMs = 3000;
 /** How long a `[work-ms:…]` turn works in silence: longer than the gap and the settle time, so its ⏳ shows while it runs. */
 const longTurnMs = gapMs + settleMs + 8000;
 
@@ -280,11 +280,11 @@ function getAgentPrompts(label: string): FakeClaudePrompt[] {
   return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes(label));
 }
 
-/** The data of the button that answers `question` with its first option, whether it still waits (`qa_…`) or was set aside meanwhile (`qs_…`). */
+/** The data of the button that answers `question` with its first option. */
 function getFirstOptionData(question: FakeTelegramMessage): string {
   const current = fakeTelegram.getMessage(question.message_id);
   assert.ok(current && !current.isDeleted, `question ${question.message_id} is still in the topic`);
-  const data = topic.getKeyboardData(current).flat().find((candidate) => candidate.startsWith('qa_') || candidate.startsWith('qs_'));
+  const data = topic.getKeyboardData(current).flat().find((candidate) => candidate.startsWith('qs_'));
   assert.ok(data, 'the question has its option buttons');
   return data;
 }
@@ -310,15 +310,14 @@ async function startAgent(driver: TopicDriver, threadId: number): Promise<FakeTe
 async function askQuestion(label: string, driver: TopicDriver = topic, threadId: number = topicThreadId): Promise<FakeTelegramMessage> {
   const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, `${label} [fake:ask] ask me something`);
   return waitForAgentMessage(driver, `the question of ${label}`, (candidate) =>
-    candidate.message_id > sentMessageId && candidate.text.includes(fakeAskQuestion.question) && driver.getKeyboardData(candidate).flat().some((data) => data.startsWith('qa_')));
+    candidate.message_id > sentMessageId && candidate.text.includes(fakeAskQuestion.question) && driver.getKeyboardData(candidate).flat().some((data) => data.startsWith('qs_')));
 }
 
 
 /**
  * The operator taps an option of `question` (the first, unless `data` names another button) and the step FAILS AT THE TAP when the bot
  * refuses it with «No pending question» — a refused tap shows only later, as a mark that never leaves, far from its cause. The button is
- * read from the message as it shows NOW: a question the wait has set aside carries the `qs_` buttons by then (or, for a moment, the old
- * ones, which the bot answers the same way).
+ * read from the message as it shows NOW.
  */
 async function answerQuestion(question: FakeTelegramMessage, data: string = getFirstOptionData(question), driver: TopicDriver = topic): Promise<string> {
   const toast = await driver.tapAndAwaitAnswer(fakeTelegram.getMessage(question.message_id) ?? question, data);
@@ -326,11 +325,11 @@ async function answerQuestion(question: FakeTelegramMessage, data: string = getF
   return toast;
 }
 
-/** The operator sets the question wait of `driver`'s topic from its picker: `qw_untilAnswered` (never set aside), `qw_same` (as in General). */
-async function setQuestionWait(driver: TopicDriver, threadId: number, choiceData: string): Promise<void> {
-  const sentMessageId = fakeTelegram.pushOperatorMessage(threadId, '/question_wait');
-  const picker = await driver.waitForMessage('the question wait picker', (message) => message.message_id > sentMessageId && message.text.includes('How long the agent waits'));
-  await driver.tapAndAwaitAnswer(picker, choiceData);
+/** While the bot is down: the conversation of `key` is released, so nothing of it can be resumed at the next start. */
+function releaseConversation(key: string): void {
+  const persisted = readPersistedState(getLayout());
+  delete persisted.agents?.[key]?.claudeSessionId;
+  fs.writeFileSync(getStatePath(getLayout()), JSON.stringify(persisted));
 }
 
 /** The operator opens `/topic_status` in `driver`'s topic: the picker's message. */
@@ -392,7 +391,6 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
         topicIndicatorMinRenameGapMs: gapMs,
         topicIndicatorSweepMs: sweepMs,
         topicIndicatorBootWaveDelayMs: bootWaveDelay,
-        questionSetAsideWaitMs,
         scheduleMinFireIntervalMs: watchCronIntervalMs,
       }),
     });
@@ -448,21 +446,16 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
     await waitForTopicName(topicThreadId, `${deployBase} 🟢`);
   });
 
-  it('a question set aside keeps the ❓ — it is still open in the topic —, and its late answer takes the mark off', async () => {
+  it('the agent goes on and ends its turn, the question keeps the ❓ — it is still open in the topic —, and its answer takes the mark off', async () => {
     const question = await askQuestion('Q-2');
     await waitForTopicName(topicThreadId, `${deployBase} ❓`);
-    // The wait ends and the agent goes on: the question stays open as a set-aside record (its buttons now name the record).
-    await getCharness().waitFor('the question to be set aside', renameTimeoutMs, () => readPersistedState(getLayout()).setAsideQuestions !== undefined && Object.keys(readPersistedState(getLayout()).setAsideQuestions ?? {}).length > 0);
-    const keptRenames = await watchForRenames(topicThreadId, questionSetAsideWaitMs + gapMs);
-    assert.ok(!keptRenames.some((name) => !name.endsWith('❓')), `the mark stays while the set-aside question is open: ${JSON.stringify(keptRenames)}`);
+    await waitForAgentMessage(topic, 'the agent going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskWentOnTurnText));
+    const keptRenames = await watchForRenames(topicThreadId, settleMs + gapMs);
+    assert.ok(!keptRenames.some((name) => !name.endsWith('❓')), `the mark stays while the question is open: ${JSON.stringify(keptRenames)}`);
     assert.equal(fakeTelegram.getTopicName(topicThreadId), `${deployBase} ❓`);
 
-    const current = fakeTelegram.getMessage(question.message_id);
-    assert.ok(current);
-    const lateAnswerData = topic.getKeyboardData(current).flat().find((data) => data.startsWith('qs_')) ?? '';
-    assert.ok(lateAnswerData, 'the set-aside question has its buttons');
-    await answerQuestion(current, lateAnswerData);
-    await getCharness().waitFor('the ❓ to be taken off by the late answer', renameTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) !== `${deployBase} ❓`);
+    await answerQuestion(question);
+    await getCharness().waitFor('the ❓ to be taken off by the answer', renameTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) !== `${deployBase} ❓`);
     await waitForTopicName(topicThreadId, `${deployBase} 🟢`);
   });
 
@@ -736,9 +729,6 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
   });
 
   it('no right to manage topics: no rename, one log line and a hint; the renames go on once the right is back', async () => {
-    // The question waits for ever: this step is about the right, and a question the wait set aside in the middle of it (the flow's wait is
-    // 3 s) would change the buttons under the tap. The next step shares the setting; it hands it back, whatever happens in either.
-    await setQuestionWait(topic, topicThreadId, 'qw_untilAnswered');
     try {
       fakeTelegram.canManageTopics = false;
       const question = await askQuestion('Q-3');
@@ -752,7 +742,6 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
       fakeTelegram.canManageTopics = true;
       await getCharness().waitFor('the sweep to try again and write the question mark', renameTimeoutMs, () => fakeTelegram.getTopicName(topicThreadId) === `${deployBase} ❓`);
       assert.ok(listRenamedTo(topicThreadId).length > renamesAfterRefusal - 1);
-      assert.ok(topic.getKeyboardData(fakeTelegram.getMessage(question.message_id) ?? question).flat().every((data) => data.startsWith('qa_')), 'the question is still the waiting one: the wait is not over');
       await answerQuestion(question);
       await waitForTopicName(topicThreadId, `${deployBase} 🟢`);
     } finally {
@@ -777,10 +766,8 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
       await answerQuestion(question);
       await waitForTopicName(topicThreadId, `${deployBase} 🟢`);
     } finally {
-      // What the two steps changed is handed back whatever happened in them, so one failure does not fail the steps after it for another cause:
-      // the right to delete, and the Deploy topic's question wait (set in the step before; the failure of THIS call is told, never hides the step's own).
+      // The right is the bot's to have in the steps after this one, however this one ended.
       fakeTelegram.isMessageDeletionRefused = false;
-      await setQuestionWait(topic, topicThreadId, 'qw_same').catch((error) => console.warn(`the Deploy topic's question wait could not be handed back: ${error instanceof Error ? error.message : error}`));
     }
   });
 
@@ -823,7 +810,6 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
   it('an ask answered OK that Telegram kept altered is not believed either: the «renamed» line carries the stored name, which becomes the belief — and the same ask is not repeated', async () => {
     // The fake drops 🟢 as Telegram drops ✅. The topic shows ❓ when 🟢 is asked, so the answer is ok (a change) and nothing but the line tells.
     fakeTelegram.strippedTopicNameEndings = [strippedByTelegramEnding, '🟢'];
-    await setQuestionWait(topic, topicThreadId, 'qw_untilAnswered');
     try {
       const question = await askQuestion('Q-8');
       await waitForTopicName(topicThreadId, `${deployBase} ❓`);
@@ -846,11 +832,10 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
       await tapPicker(topic, picker, 'tst_same');
     } finally {
       fakeTelegram.strippedTopicNameEndings = [strippedByTelegramEnding];
-      await setQuestionWait(topic, topicThreadId, 'qw_same').catch((error) => console.warn(`the Deploy topic's question wait could not be handed back: ${error instanceof Error ? error.message : error}`));
     }
   });
 
-  it('a topic that is unbound while its question waits gets the owner\'s name back — and nothing is written to it after that', async () => {
+  it('a topic that is unbound while its question is open gets the owner\'s name back — and nothing is written to it after that', async () => {
     const unboundThreadId = fakeTelegram.pushTopicCreated('Billing');
     const unboundTopic = new TopicDriver(fakeTelegram, getCharness, unboundThreadId, replyTimeoutMs);
     await unboundTopic.waitForMessage('the welcome of the new topic', () => true);
@@ -875,21 +860,22 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
   });
 
   it('a restart renames nothing that is already right, and an owner\'s rename that waited meanwhile is learned BEFORE the boot\'s wave writes — also the write that comes at once, a mark leaving ❓', async () => {
-    // Topic «Research» has a question that waits for ever (it is never set aside), so its name carries ❓ across the restart.
-    await setQuestionWait(secondTopic, secondTopicThreadId, 'qw_untilAnswered');
+    // Topic «Research» has an open question, so its name carries ❓ across the restart.
     await askQuestion('Q-6', secondTopic, secondTopicThreadId);
     await waitForTopicName(secondTopicThreadId, `${secondTopicCreatedName} ❓`);
     await new Promise((resolve) => setTimeout(resolve, gapMs));
     const secondKey = `${group.id}:${secondTopicThreadId}`;
-    await getCharness().waitFor('the saved state', replyTimeoutMs, () => readBinding(secondTopicThreadId)?.indicatorAppliedName === `${secondTopicCreatedName} ❓` && readPersistedState(getLayout()).pendingQuestions?.[secondKey] !== undefined);
+    await getCharness().waitFor('the saved state', replyTimeoutMs, () => readBinding(secondTopicThreadId)?.indicatorAppliedName === `${secondTopicCreatedName} ❓` && readPersistedState(getLayout()).setAsideQuestions?.[secondKey]?.length === 1);
     const deployRenamesBefore = listRenames(topicThreadId).length;
     const secondRenamesBefore = listRenames(secondTopicThreadId).length;
     const secondSessionId = readPersistedState(getLayout()).agents?.[secondKey]?.claudeSessionId;
     const secondAgent = getSessionLaunches(getLayout()).filter((launch) => getLaunchSessionId(launch.argv) === secondSessionId).at(-1);
     assert.ok(secondAgent, 'the topic\'s agent runs');
 
-    // The bot is down: the agent dies (the question with it), and the owner renames both topics — the updates wait for the bot.
+    // The bot is down: the topic's conversation is released, so the start closes its question; the owner renames both topics — the updates wait
+    // for the bot.
     await charness?.stop();
+    releaseConversation(secondKey);
     // The stopped bot's last long poll is closed by the time the fake notices: an update pushed before that is handed to a dead socket and lost.
     await new Promise((resolve) => setTimeout(resolve, deadPollSettleMs));
     process.kill(secondAgent.pid, 'SIGKILL');
@@ -900,9 +886,9 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
     charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
     try {
       await getCharness().waitFor('the owner\'s renames to be learned', replyTimeoutMs, () => readBinding(topicThreadId)?.topicName === 'Deploy 3' && readBinding(secondTopicThreadId)?.topicName === `${secondTopicCreatedName} 2`);
-      // The dead agent's question is gone, so the ❓ leaves — the write that comes at once, skipping the settle time and the gap. It carries the NEW name.
-      await waitForTopicName(secondTopicThreadId, `${secondTopicCreatedName} 2 💤`);
-      assert.deepEqual(listRenamedTo(secondTopicThreadId).slice(secondRenamesBefore), [`${secondTopicCreatedName} 2 💤`], 'the owner\'s rename was never overwritten with the old name');
+      // The released conversation's question is closed, so the ❓ leaves — the write that comes at once, skipping the settle time and the gap. It carries the NEW name.
+      await waitForTopicName(secondTopicThreadId, `${secondTopicCreatedName} 2`);
+      assert.deepEqual(listRenamedTo(secondTopicThreadId).slice(secondRenamesBefore), [`${secondTopicCreatedName} 2`], 'the owner\'s rename was never overwritten with the old name');
       assert.deepEqual(await watchForRenames(topicThreadId), [], 'the topic that was right is not renamed');
       assert.equal(listRenames(topicThreadId).length, deployRenamesBefore, 'no rename of it since the restart');
       assert.equal(fakeTelegram.getTopicName(topicThreadId), 'Deploy 3 🟢');
@@ -953,18 +939,20 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
   });
 
   it('a restart with NOTHING waiting writes the mark that leaves ❓ seconds after the start: the first long poll Telegram holds open is no backlog', async () => {
+    await startAgent(secondTopic, secondTopicThreadId);
     await askQuestion('Q-7', secondTopic, secondTopicThreadId);
     await waitForTopicName(secondTopicThreadId, `${secondTopicCreatedName} 2 ❓`);
     await new Promise((resolve) => setTimeout(resolve, gapMs));
     const secondKey = `${group.id}:${secondTopicThreadId}`;
-    await getCharness().waitFor('the saved state', replyTimeoutMs, () => readBinding(secondTopicThreadId)?.indicatorAppliedName === `${secondTopicCreatedName} 2 ❓` && readPersistedState(getLayout()).pendingQuestions?.[secondKey] !== undefined);
+    await getCharness().waitFor('the saved state', replyTimeoutMs, () => readBinding(secondTopicThreadId)?.indicatorAppliedName === `${secondTopicCreatedName} 2 ❓` && readPersistedState(getLayout()).setAsideQuestions?.[secondKey]?.length === 1);
     const secondSessionId = readPersistedState(getLayout()).agents?.[secondKey]?.claudeSessionId;
     const secondAgent = getSessionLaunches(getLayout()).filter((launch) => getLaunchSessionId(launch.argv) === secondSessionId).at(-1);
     assert.ok(secondAgent, 'the topic\'s agent runs');
     const renamesBefore = listRenames(secondTopicThreadId).length;
 
-    // The bot is down: the agent dies, the question with it. Nothing is pushed: no update waits for the bot.
+    // The bot is down: the conversation is released, and the start closes its question. Nothing is pushed: no update waits for the bot.
     await charness?.stop();
+    releaseConversation(secondKey);
     await new Promise((resolve) => setTimeout(resolve, deadPollSettleMs));
     process.kill(secondAgent.pid, 'SIGKILL');
     const previousHoldMs = fakeTelegram.longPollHoldMs;
@@ -973,9 +961,9 @@ describe('The status mark of topic names end to end: built charness, fake Bot AP
       charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
       const readyAtMs = Date.now();
       assert.match(getCharness().output, /Boot mode:\s+HOT RELOAD/, 'a restart within a minute is a hot reload: nothing was read before a drop');
-      await waitForTopicName(secondTopicThreadId, `${secondTopicCreatedName} 2 💤`);
+      await waitForTopicName(secondTopicThreadId, `${secondTopicCreatedName} 2`);
       const writtenAfterMs = (listRenames(secondTopicThreadId).at(-1)?.atMs ?? Number.POSITIVE_INFINITY) - readyAtMs;
-      assert.deepEqual(listRenamedTo(secondTopicThreadId).slice(renamesBefore), [`${secondTopicCreatedName} 2 💤`]);
+      assert.deepEqual(listRenamedTo(secondTopicThreadId).slice(renamesBefore), [`${secondTopicCreatedName} 2`]);
       assert.ok(writtenAfterMs < noBacklogWriteDeadlineMs, `the mark was written ${writtenAfterMs} ms after the start; the poll that waits for nothing must not hold it back for the cap (30 s)`);
     } finally {
       fakeTelegram.longPollHoldMs = previousHoldMs;

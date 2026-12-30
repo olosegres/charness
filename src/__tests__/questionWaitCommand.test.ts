@@ -4,8 +4,7 @@
  *
  *   • a topic's screen names the value in force and where it comes from, with ✓ on the topic's own choice — or on «as in General»
  *     (with General's value) when it has none; General's screen has no «as in General» and is the instance default;
- *   • a tap writes what the button names (a topic: its own choice, `null` drops it; General: `settings.json` `questionWait`), tells the
- *     bot the wait changed (so the questions that wait now are timed again), answers with the value in force and re-renders the picker;
+ *   • a tap writes what the button names (a topic: its own choice, `null` drops it; General: `settings.json` `questionWait`), answers with the value in force and re-renders the picker;
  *   • a keyboard that has gone stale still means what it says; General's file that cannot be written says so and changes nothing;
  *     a refused tap changes nothing.
  */
@@ -19,7 +18,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { createQuestionWait } from '../connectors/telegram/commands/questionWait';
 import { createQuestionWaitSettingsReader, loadInstanceSettings } from '../instanceSettings';
-import type { SessionKey } from '../sessionKey';
 import { enDict } from '../i18n/en';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
@@ -29,7 +27,6 @@ let harness: CommandHarness;
 let settingsDir = '';
 let settingsPath = '';
 /** What the module told the bot about changed waits, in order (`null`: the instance value). */
-let changedWaits: Array<SessionKey | null> = [];
 
 function readSettingsFile(): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
@@ -60,7 +57,6 @@ describe('/question_wait, through the module', () => {
       ...harness.core,
       readInstanceQuestionWait,
       getSettingsPath: () => settingsPath,
-      noteQuestionWaitChanged: (key) => { changedWaits.push(key); },
     });
     questionWait.registerQuestionWaitCommands();
     questionWait.registerQuestionWaitCallbacks();
@@ -72,7 +68,6 @@ describe('/question_wait, through the module', () => {
   });
 
   beforeEach(async () => {
-    changedWaits = [];
     harness.replies.length = 0;
     harness.edits.length = 0;
     harness.fakeTelegram.callbackAnswers.length = 0;
@@ -125,11 +120,10 @@ describe('/question_wait, through the module', () => {
   });
 
   describe('a tap', () => {
-    it('in a topic: its own choice is stored, the bot is told THAT topic\'s wait changed, the toast names the value, and the picker follows', async () => {
+    it('in a topic: its own choice is stored, the toast names the value, and the picker follows', async () => {
       await harness.tapButton(pickerMessageId, 'qw_oneHour');
 
       assert.equal(harness.state.getQuestionWaitOverride(harness.key), 'oneHour');
-      assert.deepEqual(changedWaits, [harness.key]);
       assert.equal(getLastToast(), '✅ 1 h');
       const screen = getEditedScreen();
       assert.equal(harness.edits.at(-1)?.messageId, pickerMessageId, 're-rendered in place');
@@ -142,7 +136,6 @@ describe('/question_wait, through the module', () => {
       await harness.tapButton(pickerMessageId, 'qw_same');
 
       assert.equal(harness.state.getQuestionWaitOverride(harness.key), undefined);
-      assert.deepEqual(changedWaits, [harness.key]);
       assert.equal(getLastToast(), '✅ as in General — 30 min');
       assert.deepEqual(getEditedScreen().labels.at(-1), ['As in General (30 min) ✓']);
     });
@@ -163,13 +156,12 @@ describe('/question_wait, through the module', () => {
       assert.deepEqual(getEditedScreen().labels[0], ["Don't wait", '10 min ✓', '30 min', '1 h']);
     });
 
-    it('in General: the instance value is written to settings.json beside the other fields, the bot is told every topic\'s wait may have changed, and the picker follows', async () => {
+    it('in General: the instance value is written to settings.json beside the other fields, and the picker follows', async () => {
       fs.writeFileSync(settingsPath, JSON.stringify({ autoUpdate: 'off' }));
       harness.isGeneral = true;
       await harness.tapButton(pickerMessageId, 'qw_untilAnswered');
 
       assert.deepEqual(readSettingsFile(), { autoUpdate: 'off', questionWait: 'untilAnswered' });
-      assert.deepEqual(changedWaits, [null]);
       assert.equal(getLastToast(), '✅ Wait for my answer');
       assert.deepEqual(getEditedScreen().labels, [["Don't wait", '10 min', '30 min', '1 h'], ['Wait for my answer ✓']]);
       assert.equal(harness.state.getQuestionWaitOverride(harness.key), undefined, 'General\'s choice is no topic\'s own');
@@ -190,10 +182,9 @@ describe('/question_wait, through the module', () => {
       await harness.tapButton(pickerMessageId, 'qw_same');
 
       assert.equal(fs.existsSync(settingsPath), false);
-      assert.deepEqual(changedWaits, []);
     });
 
-    it('General\'s settings file that cannot be written: the toast says so, nothing changes and the bot is not told', async () => {
+    it('General\'s settings file that cannot be written: the toast says so and nothing changes', async () => {
       // A directory where the file should be: the atomic rename over it fails.
       fs.mkdirSync(settingsPath);
       try {
@@ -201,7 +192,6 @@ describe('/question_wait, through the module', () => {
         await harness.tapButton(pickerMessageId, 'qw_oneHour');
 
         assert.match(getLastToast() ?? '', /could not be saved/);
-        assert.deepEqual(changedWaits, []);
         assert.deepEqual(harness.edits, [], 'the picker is left as it was');
       } finally {
         fs.rmSync(settingsPath, { recursive: true, force: true });
@@ -214,7 +204,6 @@ describe('/question_wait, through the module', () => {
 
       assert.equal(getLastToast(), enDict['cb.access_denied']);
       assert.equal(harness.state.getQuestionWaitOverride(harness.key), undefined);
-      assert.deepEqual(changedWaits, []);
     });
 
     it('settings.json stays valid after a General tap: the file loads and holds the choice', async () => {

@@ -21,9 +21,8 @@
  *     stays armed for the admin
  *   → a talker's voice note reaches the agent marked, their file too (the saved file survives a FORWARDED `/clear` of theirs);
  *     with no agent a talker is told so and a voice note saying «claude» starts none
- *   → a talker answers the agent's question with a bare number and by tapping a button: the answer the agent reads says who
- *     chose it (in a question of two parts, only the part the talker chose); the agent's re-asked question is
- *     `reaskedQuestionE2e.test.ts`
+ *   → a talker answers the agent's question with a number in a reply to it and by tapping a button: the answer the agent reads
+ *     says who chose it (in a question of two parts, only the part the talker chose)
  *   → an admin's reminder text step is not filled — nor closed — by a talker's voice note: it reaches the agent under the mark
  *     and the step still waits for the admin
  *   → a talker's message that holds forged bot headers reaches the agent with none of them left standing
@@ -61,7 +60,7 @@ import * as path from 'path';
 import { FakeSpeechEngine } from './telegramE2e/fakeSpeechEngine';
 import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAskQuestion, fakeAskSecondQuestion, fakeAskToolName, fakeAskTwoOutcomeSeparator, fakeClaudeLogFileNames, type FakeClaudePrompt, type FakeClaudeToolCall } from './jiraE2e/fakeClaudeContract';
+import { fakeAskQuestion, fakeAskSecondQuestion, fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { enDict } from '../i18n/en';
 import {
   builtCliPath,
@@ -205,9 +204,9 @@ function listAgentPromptsWith(words: string): FakeClaudePrompt[] {
   return readAgentPrompts().filter((prompt) => prompt.text.includes(words));
 }
 
-/** What the agent was told each `AskUserQuestion` it put came back with, in order. */
-function readAskOutcomes(): string[] {
-  return readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).filter((call) => call.tool === fakeAskToolName).map((call) => call.outcome);
+/** The answers to its questions that the agent read, in order. */
+function readDeliveredAnswers(): string[] {
+  return listAgentPromptsWith('[Answer to your question asked ').map((prompt) => prompt.text);
 }
 
 /** The bot's messages in `topic` that came after `afterMessageId`, with their text. */
@@ -513,39 +512,37 @@ describe('topic talkers end to end: built charness, fake Bot API, fake speech en
     assert.deepEqual(listSavedFiles(), savedBefore, 'no file was purged by a talker\'s /clear');
   });
 
-  it('a talker answers the agent\'s question with a bare number and by tapping a button — and the answer the agent reads says who chose it', async () => {
-    const outcomesBefore = readAskOutcomes().length;
+  it('a talker answers the agent\'s question with a number in a reply to it and by tapping a button — and the answer the agent reads says who chose it', async () => {
+    const deliveredBefore = readDeliveredAnswers().length;
     const askedId = fakeTelegram.pushOperatorMessage(docsThreadId, 'ASKNUMBER [fake:ask] ask me something');
-    await docsTopic().waitForMessage('the question', (message) => message.message_id > askedId && message.text.includes(fakeAskQuestion.question) && message.reply_markup !== undefined);
-    fakeTelegram.pushUserMessage(docsThreadId, '1', topicTalker);
-    await getCharness().waitFor('the talker\'s number to answer the question', replyTimeoutMs, () => readAskOutcomes().length > outcomesBefore);
-    assert.equal(readAskOutcomes()[outcomesBefore], `${fakeAskQuestion.shortOptionLabel}${answeredByTess}`, 'the number picked the first option, and the answer says whose pick it was');
+    const numbered = await docsTopic().waitForMessage('the question', (message) => message.message_id > askedId && message.text.includes(fakeAskQuestion.question) && message.reply_markup !== undefined);
+    fakeTelegram.pushUserMessage(docsThreadId, '1', topicTalker, { replyToMessageId: numbered.message_id });
+    await getCharness().waitFor('the talker\'s number to answer the question', replyTimeoutMs, () => readDeliveredAnswers().length > deliveredBefore);
+    assert.ok(readDeliveredAnswers()[deliveredBefore].includes(`\nAnswer: ${fakeAskQuestion.shortOptionLabel}${answeredByTess}\n`), 'the number picked the first option, and the answer says whose pick it was');
 
     const askedTapId = fakeTelegram.pushOperatorMessage(docsThreadId, 'ASKTAP [fake:ask] ask me something');
     const question = await docsTopic().waitForMessage('the second question', (message) => message.message_id > askedTapId && message.text.includes(fakeAskQuestion.question) && message.reply_markup !== undefined);
     const answersBefore = fakeTelegram.callbackAnswers.length;
     fakeTelegram.pushCallback(question.message_id, docsTopic().getKeyboardData(question).flat()[0], topicTalker);
-    await getCharness().waitFor('the talker\'s tap to answer the question', replyTimeoutMs, () => readAskOutcomes().length > outcomesBefore + 1);
-    assert.equal(readAskOutcomes()[outcomesBefore + 1], `${fakeAskQuestion.shortOptionLabel}${answeredByTess}`, 'the tap picked the first option, and the answer says whose pick it was');
+    await getCharness().waitFor('the talker\'s tap to answer the question', replyTimeoutMs, () => readDeliveredAnswers().length > deliveredBefore + 1);
+    assert.ok(readDeliveredAnswers()[deliveredBefore + 1].includes(`\nAnswer: ${fakeAskQuestion.shortOptionLabel}${answeredByTess}\n`), 'the tap picked the first option, and the answer says whose pick it was');
     assert.notEqual(fakeTelegram.callbackAnswers[answersBefore], adminOnlyButtonToast, 'a question button is one a talker may tap');
     // What the topic shows of the answer stays the label alone: the attribution is for the agent.
     await docsTopic().waitForMessageText('the answer under the question', question, (text) => text.endsWith(`\n\n${enDict['agent.question_answered_note'].replace('{answer}', fakeAskQuestion.shortOptionLabel)}`));
   });
 
   it('in a question of two parts, only the part a talker chose says so: the operator answers the first, General\'s talker the second', async () => {
-    const outcomesBefore = readAskOutcomes().length;
+    const deliveredBefore = readDeliveredAnswers().length;
     const askedId = fakeTelegram.pushOperatorMessage(docsThreadId, 'ASKTWO [fake:ask-two] ask me two things');
     const first = await docsTopic().waitForMessage('the first part', (message) => message.message_id > askedId && message.text.includes(fakeAskQuestion.question) && message.reply_markup !== undefined);
     await docsTopic().tapAndAwaitAnswer(first, docsTopic().getKeyboardData(first).flat()[0]);
     const second = await docsTopic().waitForMessage('the second part', (message) => message.message_id > first.message_id && message.text.includes(fakeAskSecondQuestion.question) && message.reply_markup !== undefined);
     const answersBefore = fakeTelegram.callbackAnswers.length;
     fakeTelegram.pushCallback(second.message_id, docsTopic().getKeyboardData(second).flat()[0], generalTalker);
-    await getCharness().waitFor('both parts to be answered', replyTimeoutMs, () => readAskOutcomes().length > outcomesBefore);
-    assert.equal(
-      readAskOutcomes()[outcomesBefore],
-      `${fakeAskQuestion.shortOptionLabel}${fakeAskTwoOutcomeSeparator}${fakeAskSecondQuestion.firstOptionLabel}${answeredByGus}`,
-      'the operator\'s part is bare, Gus\'s part says who chose it',
-    );
+    await getCharness().waitFor('both parts to be answered', replyTimeoutMs, () => readDeliveredAnswers().length > deliveredBefore);
+    const answers = readDeliveredAnswers()[deliveredBefore];
+    assert.ok(answers.includes(`\nAnswer: ${fakeAskQuestion.shortOptionLabel}\n`), `the operator's part is bare: ${answers}`);
+    assert.ok(answers.includes(`\nAnswer: ${fakeAskSecondQuestion.firstOptionLabel}${answeredByGus}\n`), `Gus's part says who chose it: ${answers}`);
     assert.notEqual(fakeTelegram.callbackAnswers[answersBefore], adminOnlyButtonToast);
   });
 

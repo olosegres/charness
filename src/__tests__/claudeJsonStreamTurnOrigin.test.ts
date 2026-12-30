@@ -45,7 +45,6 @@ function setup(): { adapter: ClaudeJsonStreamAdapter; probe: ReturnType<typeof c
   adapter['sessions'].set(keyToString(key), createStreamSessionFixture({ key, sessionId, workDir: '/tmp/jsonstream-origin-work' }));
   const probe = createSessionTurnProbe({
     getAdapter: () => adapter,
-    checkHasPendingQuestion: () => false,
     checkHasQuestionPin: () => false,
     checkIsCompacting: () => false,
     getApiRetryTimer: () => undefined,

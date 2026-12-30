@@ -1,21 +1,19 @@
 /**
  * @description The boot never waits for a missed scheduled run, at PROCESS level: the BUILT charness started the way an
  * isolated instance is (`scripts/run-isolated.sh`) against the fake Bot API of `telegramE2e/fakeTelegram.ts`, with the fake
- * `claude` (`jiraE2e/fakeClaude.ts`, mode `ask`) putting a real `AskUserQuestion` to a topic. The incident it pins: after a
- * restart the bot never started polling, so no topic got a message for as long as the catch-ups took — a missed heartbeat and
- * a missed check were both bound to a topic whose agent was mid-turn, waiting for the operator's answer to its pinned question;
- * their delivery waits for that agent, the boot waited for their delivery, and the answer could not arrive before the bot
- * polled. One flow, in order:
+ * `claude` (`jiraE2e/fakeClaude.ts`) as the agents. The incident it pins: after a restart the bot never started polling, so no
+ * topic got a message for as long as the catch-ups took — a missed heartbeat and a missed check were both bound to a topic whose
+ * agent was mid-turn; their delivery waits for that agent, and the boot waited for their delivery. One flow, in order:
  *
  *   boot → two topics bound, a Claude session started in each
- *   → the agent of the first topic asks a question (pinned) and waits for the operator
+ *   → the agent of the first topic works on a turn that goes on until the test ends it
  *   → the bot stops; while it is down three runs are missed: a heartbeat (a prompt job) and a check that fails (it wakes the
  *     agent) in the waiting topic, a heartbeat in the other topic whose agent is idle — and the bot starts again
  *   → polling starts (the instance's first poll reaches the fake Bot API) although the waiting topic's catch-ups are held by its agent
- *   → the idle topic's catch-up is NOT held by them: announced, its prompt delivered, its run booked — while the question is
- *     still open and nothing of the waiting topic's runs has reached its agent. The waiting topic's own catch-ups go one after
+ *   → the idle topic's catch-up is NOT held by them: announced, its prompt delivered, its run booked — while that turn
+ *     goes on and nothing of the waiting topic's runs has reached its agent. The waiting topic's own catch-ups go one after
  *     another: the check's has not even begun while the heartbeat's waits for the agent
- *   → the operator can be heard: a command is answered and a typed option number answers the question
+ *   → the operator can be heard: a command is answered while the turn goes on; then the turn ends
  *   → the two held catch-ups then reach the agent in that order, once each — the check's begins only after the heartbeat's ended —
  *     and every missed run is booked once: one begin and one end record per job in the run ledger, the next run ahead.
  *
@@ -31,10 +29,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAskQuestion, fakeAskToolName, fakeClaudeLogFileNames, type FakeClaudePrompt, type FakeClaudeToolCall } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import { enDict } from '../i18n/en';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import { keyToString } from '../sessionKey';
 import { createScheduleRecord } from '../scheduler/store';
 import type { ScheduleRunRecord } from '../scheduler/runLedger';
 import type { ScheduleRecord, ScheduleSpec } from '../scheduler/types';
@@ -120,11 +117,6 @@ function removeInstanceSync(): void {
 /** The user messages the fake agent read that carried `label`. */
 function getAgentPrompts(label: string): FakeClaudePrompt[] {
   return readJsonLines<FakeClaudePrompt>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes(label));
-}
-
-/** The answers the fake's `AskUserQuestion` got, in order. */
-function getGivenAnswers(): string[] {
-  return readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).filter((call) => call.tool === fakeAskToolName).map((call) => call.outcome);
 }
 
 function readLedgerRuns(jobId: string): ScheduleRunRecord[] {
@@ -222,19 +214,12 @@ describe('A missed scheduled run never holds up the boot, end to end: built char
     await idleTopic.sendAndAwaitReply('/claude', 'ready in');
   });
 
-  it('the first topic\'s agent asks a question and waits for the operator: it is pinned and saved', async () => {
-    const sentMessageId = fakeTelegram.pushOperatorMessage(waitingTopicThreadId, 'BOOTCU-1 [fake:ask] ask me something');
-    const question = await waitingTopic.waitForMessage('the question', (message) =>
-      message.message_id > sentMessageId
-      && message.text.includes(fakeAskQuestion.question)
-      && waitingTopic.getKeyboardData(message).flat().some((data) => data.startsWith('qa_')));
-    await getCharness().waitFor('the question to be pinned', replyTimeoutMs, () => fakeTelegram.listPinnedMessageIds().includes(question.message_id));
-    const key = keyToString(makeTelegramKey(group.id, waitingTopicThreadId));
-    await getCharness().waitFor('the question to be saved', replyTimeoutMs, () => readPersistedState(getLayout()).pendingQuestions?.[key]?.messageId === question.message_id);
-    assert.deepEqual(getGivenAnswers(), [], 'precondition: the agent has no answer and is waiting for it');
+  it('the first topic\'s agent works on a turn that does not end by itself', async () => {
+    fakeTelegram.pushOperatorMessage(waitingTopicThreadId, 'BOOTCU-1 [tool-hold] work on this');
+    await getCharness().waitFor('the agent to read it', agentTimeoutMs, () => getAgentPrompts('BOOTCU-1').length === 1);
   });
 
-  it('the bot restarts with three runs missed while it was down, two of them held by the waiting agent: its polling starts all the same', async () => {
+  it('the bot restarts with three runs missed while it was down, two of them held by the working agent: its polling starts all the same', async () => {
     const missedJobs = [
       buildMissedJob({ threadId: waitingTopicThreadId, name: waitingHeartbeatName, prompt: waitingHeartbeatPrompt }),
       buildMissedJob({ threadId: waitingTopicThreadId, name: waitingWatchName, prompt: waitingWatchPrompt, checkCommand: failingCheckCommand }),
@@ -246,7 +231,7 @@ describe('A missed scheduled run never holds up the boot, end to end: built char
     assert.ok(getCharness().output.includes(launchLine), 'the polling was launched');
   });
 
-  it('the idle topic\'s catch-up is not held by them: announced, delivered and booked while the question is still open', async () => {
+  it('the idle topic\'s catch-up is not held by them: announced, delivered and booked while the first topic\'s agent still works', async () => {
     const [missedNotePrefix] = enDict['schedule.missedNote'].split('{time}');
     await idleTopic.waitForMessage('the idle heartbeat\'s catch-up announcement', (message) =>
       message.text.includes(idleHeartbeatName) && message.text.includes(missedNotePrefix));
@@ -256,8 +241,7 @@ describe('A missed scheduled run never holds up the boot, end to end: built char
       return job?.lastRunStatus === 'delivered' && (job.nextRunAt ?? 0) > Date.now();
     });
 
-    // What waits stays waiting: the agent is busy with its question, so nothing of its topic's runs reached it yet.
-    assert.deepEqual(getGivenAnswers(), [], 'the question is still open');
+    // What waits stays waiting: the agent is busy with its turn, so nothing of its topic's runs reached it yet.
     assert.equal(getAgentPrompts(waitingHeartbeatPrompt).length, 0, 'the waiting topic\'s heartbeat has not reached its agent');
     assert.equal(getAgentPrompts(waitingWatchPrompt).length, 0, 'nor has the wake of its check');
     for (const name of [waitingHeartbeatName, waitingWatchName]) {
@@ -271,11 +255,9 @@ describe('A missed scheduled run never holds up the boot, end to end: built char
     assert.deepEqual(countCatchUpRecords(missedJobIds[waitingWatchName]), { begun: 0, ended: 0 }, 'the check waits behind the heartbeat of its topic: not begun');
   });
 
-  it('the operator is heard while those catch-ups wait: a command is answered, a typed option number answers the question', async () => {
+  it('the operator is heard while those catch-ups wait: a command is answered; then the agent\'s turn ends', async () => {
     await waitingTopic.sendAndAwaitReply('/status', 'Folder:');
-    const answersBefore = getGivenAnswers().length;
-    fakeTelegram.pushOperatorMessage(waitingTopicThreadId, '1');
-    await getCharness().waitFor('the agent to get the typed answer', agentTimeoutMs, () => getGivenAnswers().length > answersBefore);
+    fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeHoldReleaseFileName), '');
   });
 
   it('the two held catch-ups then reach the agent once each, and every missed run is booked once, its next run ahead', async () => {

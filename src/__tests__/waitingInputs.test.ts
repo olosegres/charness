@@ -168,7 +168,7 @@ function assertClaimedFirst(route: string, steps: string[]): void {
 describe('a text on its way to the agent', () => {
   it('has one ticket from the moment the bot knows its sender: the late answer, every step of the bot and the hand-over ask it', () => {
     const route = getOwnBody('handleSpeakerText');
-    assert.match(route, /await answerSetAsideQuestionByReply\([^\n]*, arrival\);\n  if \(isLateAnswer \|\| arrival\.checkIsLost\(\)\) return;/);
+    assert.match(route, /await answerOpenQuestionByReply\([^\n]*, arrival\);\n  if \(isLateAnswer \|\| arrival\.checkIsLost\(\)\) return;/);
     assert.ok(route.includes('await handleTalkerText(ctx, key, arrival);'));
     assert.match(route, /await deliverOperatorText\(ctx, key, text, arrival\);\n\}$/);
     assert.match(getOwnBody('handleTalkerText'), /await deliverTalkerText\(ctx, key, text, arrival\);\n\}$/);

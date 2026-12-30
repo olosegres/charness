@@ -18,7 +18,7 @@ import { limitNoteEnginePollMs } from './limitNotes/engine';
 import { limitNoteMinQuietMs, limitNoteSummaryFloorMs } from './limitNotes/plan';
 import { limitReminderDefaultMinutes } from './limitNotes/reminderChoices';
 import { todoReminderDefaultMinutes } from './todos/nag';
-import { longestQuestionWaitMs, setAsideRetryDelayMs } from './utils/questionWaitChoices';
+import { tellRetryDelayMs, toolRequestLimitMs } from './utils/questionTiming';
 import { todoReminderPollMs } from './todos/reminderEngine';
 import { indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs } from './utils/topicIndicatorPlan';
 import { minFireIntervalMs } from './scheduler/recurrence';
@@ -42,7 +42,7 @@ import { taskPauseWindDownMs } from './trackers/taskPause';
  * Jira poll's 10 s floor, the wake-up engine's 10 s turn poll and its sweep's minute, the first re-post retry's minute, the 15 minutes before a progress note is followed up, the 30 s stagger of the wakes after a restart, the two-minute probe of an
  * unconfirmed usage limit, `state.json`'s save debounce, the OpenCode server's 60 s of retries, the three windows of a change of the OpenCode version (its 5 s idle poll, its 2 h limit and the 60 s a hot worker has to be replaced), the 6 h pending-work hold, the 300 ms to the first read of an adopted json-stream session's output, the 15-minute gap of a passing check's status lines, the user-idle compaction's window and the 2 minutes it waits after a turn's end, the 30 s a `/compact` on OpenCode holds the topic's next messages, the
  * todo reminder's 10 s poll and its interval, the limit reminder's interval and the quiet period and floor of its change summary, the 24 h between two rechecks of a used-up API credit and the 30 min poll that finds one due, the 45 s heartbeat lease of a foreground `charness runners run` and its 10 s poll while it waits for a paired runner, the 5 minutes a paused task's turn may wind down and the 30 minutes a person's word or a resume protects a task from a pause, and — a count, not a window —
- * the 200 `/bind` picker claims, the question wait — how long an unanswered agent question waits before it is set aside —, the 5 s / 10 min a prompt the bot delivers waits for a busy session, and the four windows of a topic's status mark: the 20 s a name holds before it is written (a turn runs that long before its ⏳ shows), the 60 s between two renames, the 5-minute sweep and the 5 s the boot's wave waits). It is NOT a setting: no
+ * the 200 `/bind` picker claims, the 30 min a tool server's request stays open, the 5 s / 10 min a prompt the bot delivers waits for a busy session, and the four windows of a topic's status mark: the 20 s a name holds before it is written (a turn runs that long before its ⏳ shows), the 60 s between two renames, the 5-minute sweep and the 5 s the boot's wave waits). It is NOT a setting: no
  * operator sets it and it is documented only for developers (DEVELOPMENT.md); settings live in `settings.json`.
  *
  * Unset (every production instance) = every built-in window as it is. Set, it is validated strictly at boot: an unknown
@@ -152,10 +152,10 @@ const testTimingsSchema = z.strictObject({
   postBusyPollMs: createShorterWindowSchema(busyPollIntervalMs).optional(),
   /** How long such a prompt waits for the busy session before it is written to it anyway (production: `waitIdleTimeoutMs`, 10 min). */
   postWaitForIdleMs: createShorterWindowSchema(waitIdleTimeoutMs).optional(),
-  /** The question wait, cut to at most this (production: `longestQuestionWaitMs`, the hour the setting's longest finite choice waits); `Don't wait` and `Wait for my answer` stay as they are. */
-  questionSetAsideWaitMs: createShorterWindowSchema(longestQuestionWaitMs).optional(),
-  /** The pause before the bot tries again to set a question aside after the agent's server did not take it (production: `setAsideRetryDelayMs`, 30 s). */
-  questionSetAsideRetryMs: createShorterWindowSchema(setAsideRetryDelayMs).optional(),
+  /** How long a tool server's request stays open (production: `toolRequestLimitMs`, 30 min). */
+  toolRequestLimitMs: createShorterWindowSchema(toolRequestLimitMs).optional(),
+  /** The pause before the bot tells an agent again to go on without its answer after the agent's server did not take it (production: `tellRetryDelayMs`, 30 s). */
+  questionTellRetryMs: createShorterWindowSchema(tellRetryDelayMs).optional(),
   /** How long a name must have been the wanted one before it is written to the topic — a turn runs this long before its ⏳ shows (production: `indicatorSettleMs`, 20 s). */
   topicIndicatorSettleMs: createShorterWindowSchema(indicatorSettleMs).optional(),
   /** The least time between two renames of one topic (production: `indicatorMinRenameGapMs`, 60 s). */

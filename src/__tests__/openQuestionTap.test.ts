@@ -1,6 +1,6 @@
 /**
  * @description A tap on an open question's button (`qs_<record id>_<option index>`, a later question of a call with its index behind), through the REAL module
- * (`connectors/telegram/commands/questionSetAside.ts`) on a real telegraf instance (`commandModuleHarness.ts`): what the person is
+ * (`connectors/telegram/commands/openQuestions.ts`) on a real telegraf instance (`commandModuleHarness.ts`): what the person is
  * told by the toast and in the topic when two taps meet.
  *
  *   • a second tap on a one-question record while the first answer is still on its way answers nothing in the toast alone: the topic
@@ -17,9 +17,9 @@
 
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createQuestionSetAside } from '../connectors/telegram/commands/questionSetAside';
+import { createOpenQuestions } from '../connectors/telegram/commands/openQuestions';
 import type { LatePromptOutcome } from '../utils/promptDelivery';
-import type { OpenCodeQuestion, SetAsideQuestionRecord } from '../types';
+import type { OpenCodeQuestion, OpenQuestionRecord } from '../types';
 import { enDict } from '../i18n/en';
 import { keyToString } from '../sessionKey';
 import { createSerialQueue } from '../utils/serialQueue';
@@ -28,7 +28,7 @@ import { createCommandHarness, type CommandHarness } from './commandModuleHarnes
 const question: OpenCodeQuestion = { question: 'Push the fix to main now, or wait for the review?', header: 'Deploy', options: [{ label: 'Push now' }, { label: 'Wait for the review' }] };
 const secondQuestion: OpenCodeQuestion = { question: 'Which environment?', header: 'Env', options: [{ label: 'Staging' }, { label: 'Production' }] };
 const recordMessageId = 600;
-const record: SetAsideQuestionRecord = { id: '1', messageId: recordMessageId, questions: [question], answers: [null], lateFromIndex: 0, askedAt: 1, setAsideAt: 2 };
+const record: OpenQuestionRecord = { id: '1', messageId: recordMessageId, questions: [question], answers: [null], lateFromIndex: 0, askedAt: 1, setAsideAt: 2 };
 
 let harness: CommandHarness;
 /** The late-answer messages the agent was sent, and the one the test still holds back. */
@@ -48,7 +48,7 @@ describe('a tap on a set-aside question, through the module', () => {
   before(async () => {
     harness = await createCommandHarness();
     const queue = createSerialQueue();
-    const setAside = createQuestionSetAside({
+    const setAside = createOpenQuestions({
       ...harness.core,
       getState: () => harness.state,
       getThreadAdapter: () => ({}),
@@ -73,7 +73,7 @@ describe('a tap on a set-aside question, through the module', () => {
       getRequestWorkedOn: () => undefined,
       noteAskedUnderRequest: async () => {},
     });
-    setAside.registerQuestionSetAsideCallbacks(harness.core.bot);
+    setAside.registerOpenQuestionCallbacks(harness.core.bot);
   });
 
   after(async () => {
@@ -87,7 +87,7 @@ describe('a tap on a set-aside question, through the module', () => {
     isDeliveryRefused = false;
     harness.replies.length = 0;
     harness.fakeTelegram.callbackAnswers.length = 0;
-    await harness.state.setSetAsideQuestions(harness.key, [record]);
+    await harness.state.setOpenQuestions(harness.key, [record]);
   });
 
   it('a second tap while the first answer is still on its way answers nothing in the toast alone — no notice beside the first answer', async () => {
@@ -134,10 +134,10 @@ describe('a tap on a set-aside question, through the module', () => {
   });
 
   describe('a question whose message the bot never learnt', () => {
-    const unconfirmed: SetAsideQuestionRecord = { ...record, messageId: null, isPostUnconfirmed: true };
+    const unconfirmed: OpenQuestionRecord = { ...record, messageId: null, isPostUnconfirmed: true };
 
     it('the first tap tells which message it is, and answers it', async () => {
-      await harness.state.setSetAsideQuestions(harness.key, [unconfirmed]);
+      await harness.state.setOpenQuestions(harness.key, [unconfirmed]);
 
       await harness.tapButton(777, 'qs_1_1');
 
@@ -147,7 +147,7 @@ describe('a tap on a set-aside question, through the module', () => {
     });
 
     it('an answer that did not get through leaves the question open under the message it was tapped on', async () => {
-      await harness.state.setSetAsideQuestions(harness.key, [unconfirmed]);
+      await harness.state.setOpenQuestions(harness.key, [unconfirmed]);
       isDeliveryRefused = true;
 
       await harness.tapButton(777, 'qs_1_1');
@@ -158,7 +158,7 @@ describe('a tap on a set-aside question, through the module', () => {
     });
 
     it('a button of another question of the call does not become the open one\'s', async () => {
-      await harness.state.setSetAsideQuestions(harness.key, [{ ...unconfirmed, questions: [question, secondQuestion], answers: [['Push now'], null], lateFromIndex: 1 }]);
+      await harness.state.setOpenQuestions(harness.key, [{ ...unconfirmed, questions: [question, secondQuestion], answers: [['Push now'], null], lateFromIndex: 1 }]);
 
       await harness.tapButton(777, 'qs_1_0');
 
@@ -188,7 +188,7 @@ describe('a tap on a set-aside question, through the module', () => {
     }
 
     it('one of ANOTHER question of the call answers nothing, the open one\'s own answers it', async () => {
-      await harness.state.setSetAsideQuestions(harness.key, [{ ...record, questions: [question, secondQuestion], answers: [['Push now'], null], lateFromIndex: 1 }]);
+      await harness.state.setOpenQuestions(harness.key, [{ ...record, questions: [question, secondQuestion], answers: [['Push now'], null], lateFromIndex: 1 }]);
 
       await harness.tapButton(recordMessageId, 'qa_0_0');
       assert.equal(getLastToast(), enDict['cb.no_pending_question']);
@@ -202,8 +202,8 @@ describe('a tap on a set-aside question, through the module', () => {
 });
 
 /** The questions of the conversation that are open now. */
-function getOpenQuestions(): SetAsideQuestionRecord[] {
-  return harness.state.getSetAsideQuestions()[keyToString(harness.key)] ?? [];
+function getOpenQuestions(): OpenQuestionRecord[] {
+  return harness.state.getOpenQuestions()[keyToString(harness.key)] ?? [];
 }
 
 async function waitUntil(description: string, check: () => boolean): Promise<void> {
