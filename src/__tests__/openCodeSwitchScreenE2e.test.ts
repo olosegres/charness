@@ -92,6 +92,7 @@ describe('/opencode2 in General: built charness, fake Bot API, stand-in servers 
     await flow.awaitFormerPrompt(home, 'HOME:WORKING.');
     await general.tapAndAwaitAnswer(screen, start);
     await waitForScreen(`waiting until the agents finish: «${home.folder}»`, [cancel]);
+    assert.match(screen.text, /✓ OpenCode 2 is downloaded\n/);
     const former = screen;
     await open('waiting until the agents finish');
     await waitForScreen('another message', [], former);

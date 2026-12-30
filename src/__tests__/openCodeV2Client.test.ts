@@ -297,6 +297,9 @@ describe('the server check', () => {
       check: { kind: 'ok', version: pinnedOpenCodeV2Version },
     });
     assert.deepEqual(authorizations, [getOpenCodeV2Authorization('pass-1')]);
+
+    const withPassword = await checkExternalOpenCodeServer(`http://user:secret-1@127.0.0.1:${port}`, {});
+    assert.deepEqual(withPassword, { address, check: { kind: 'ok', version: pinnedOpenCodeV2Version } }, 'the password of an address the bot calls is not shown');
   });
 
   test('an address the bot refuses to call is not called and not shown: it may hold a password', async () => {

@@ -25,6 +25,8 @@ const switchFileSchema = z.object({
   signInFirst: z.array(z.string()),
   /** The screen in General. */
   message: z.object({ chatId: z.number().int(), messageId: z.number().int() }).nullable(),
+  /** The person has seen there how it ended: deleted since, it is not posted again. */
+  isEndShown: z.boolean().optional(),
   trialServer: serverSchema.nullable(),
   /** The OpenCode 1 servers, listed while this process could still prove them the bot's. */
   oldServers: z.array(serverSchema),

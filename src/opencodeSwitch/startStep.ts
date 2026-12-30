@@ -15,7 +15,7 @@ import type { CarriedKeyOutcome, KeyRef } from '../opencodeProvision/carryKeys';
 import type { OpenCodeVersion } from '../opencodeProvision/ownServers';
 import type { OpenCodeSwitchRecord } from '../utils/openCodeCarryOver';
 import { getOpenCodeSetupFailureReason } from './setupFailure';
-import { checkIsAnythingOpen, type OpenCodeSwitchFile, type OpenCodeSwitchMessage } from './switchFile';
+import { checkIsAnythingOpen, type OpenCodeSwitchFile } from './switchFile';
 import type { SwitchFileKeeper } from './switchFileKeeper';
 import { openCodeSwitchHotRestartLimitMs, openCodeSwitchLastRedrawLimitMs } from './switchTiming';
 import type { OpenCodeSwitchPorts, OpenCodeSwitchStatus, SilentOpenCodeAccount } from './switchTypes';
@@ -56,8 +56,8 @@ export interface OpenCodeSwitchSetup {
   getStatus: () => { setup: Omit<OpenCodeSwitchStatus['setup'], 'failure' | 'isRestartNeeded'>; leftover: OpenCodeSwitchStatus['leftover'] };
   /** This start found a switch that had begun, and took it back. */
   checkIsInterrupted: () => boolean;
-  /** Where the switch this start found is shown. */
-  getFoundMessage: () => OpenCodeSwitchMessage | null;
+  /** Where the file this start found says the switch is shown. */
+  getFoundScreen: () => Pick<OpenCodeSwitchFile, 'message' | 'isEndShown'>;
   stop: () => void;
 }
 
@@ -76,7 +76,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
   /** A file this start found that is not a switch to finish: its trial server is stopped, and it goes. */
   let abandoned: { file: OpenCodeSwitchFile | null } | null = null;
   let isInterrupted = false;
-  let foundMessage: OpenCodeSwitchMessage | null = null;
+  let foundScreen: Pick<OpenCodeSwitchFile, 'message' | 'isEndShown'> = { message: null };
   let leftover: OpenCodeSwitchStatus['leftover'] = { unprovenEndpoint: null, unreadRecords: [], failedPids: [] };
   let keys: Array<KeyRef & { stand: KeyStand }> = [];
   const silentAccounts = new Map<string | null, SilentOpenCodeAccount>();
@@ -89,7 +89,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
   function takeFile(runs: OpenCodeVersion): void {
     const found = ports.readFile();
     if (found === null) return;
-    if (found !== 'unreadable') foundMessage = found.message;
+    if (found !== 'unreadable') foundScreen = found;
     if (runs === 2 && found !== 'unreadable' && found.phase === 'committed') {
       files.take(found);
       return;
@@ -146,7 +146,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       const found = ports.readFile();
       if (found === null || found === 'unreadable' || found.phase !== 'committed') return;
       files.take(found);
-      foundMessage = found.message;
+      foundScreen = found;
       return;
     }
     isCarrying = true;
@@ -410,7 +410,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       leftover,
     }),
     checkIsInterrupted: () => isInterrupted,
-    getFoundMessage: () => foundMessage,
+    getFoundScreen: () => foundScreen,
     stop: () => { isStopped = true; },
   };
 }

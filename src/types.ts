@@ -1661,7 +1661,7 @@ export interface AgentAdapter extends EventEmitter {
    */
   getProviderCatalog?(): Promise<OpenCodeProviderCatalog>;
 
-  /** {@link getProviderCatalog} that never starts the server: the cached catalog, else one read from a running server, else `null`. */
+  /** {@link getProviderCatalog} that never starts the server: the cached catalog, else one read from a running server, else `null`. Throws too when that server does not answer soon. */
   peekProviderCatalog?(): Promise<OpenCodeProviderCatalog | null>;
 
   /** What there is to say of the Charness plugin in the backend's server, with none started to know it. OpenCode 2 only. */

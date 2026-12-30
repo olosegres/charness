@@ -55,6 +55,11 @@ Once the bot is told to stop, no further step begins, nothing is taken back and 
 - `retry()` is for `setup.failure`, `setup.silentAccounts` and `setup.openKeys`; not with `setup.isRestartNeeded`.
 - `cancel()`, `listProblems()` (what `start` would refuse), `showIn(message)` and `getMessage()`: `switch.json` keeps the message shown last, and the
   start draws in it. It is the only message that is redrawn: after «Try again» on another one, the former says that it goes on there.
+- `noteEndShown()`: `switch.json` keeps that the person has seen how it ended (`isEndShown`). A message deleted before that is posted anew,
+  one deleted after it is not, at no later start either. `start` and `retry` begin with it unseen.
+- While OpenCode 2 is being got ready the screen reads no accounts. After that it waits for them a few seconds and goes on without: a server may
+  run and never answer (`openCodePeekLimitMs`, for `/doctor` and the other screens too). Before the switch it waits for the read to end, as the
+  person decides by it.
 - The job waits for «restarting the bot» to be shown before it restarts, 5 s at most: a message left with a «Cancel» that does nothing would stay so
   until the bot is back.
 - A start redraws as soon as the polling is on, before any server is waited for: the message still says that the bot restarts.
