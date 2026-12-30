@@ -668,7 +668,8 @@ mismatch with the topic's current pick is corrected at the next idle point.
 
 A re-spawn (`respawnWithChange`: a model, effort or account change, and a deferred
 account switch one timer tick after the turn end that releases it) runs inside the
-adapter, outside the bot's session queue, with the process down for seconds. Every
+adapter, with the process down for seconds: for a model or an account outside the bot's
+session queue, for `/effort` in the topic's step of it. Every
 re-spawn under way or about to start is recorded per conversation, across both
 instances (module-level, like `stopsInFlightByKey`), and `waitForRespawn` resolves once
 the last is over: the bot's ensure, its command transitions, its stop and its releases

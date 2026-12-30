@@ -7073,9 +7073,9 @@ function runCommandSessionTransition<TResult>(key: SessionKey, transition: () =>
 const conversationEndings = new ConversationEndings<SessionKey>({ toConversationKey: keyToString, runTransition: runCommandSessionTransition });
 
 /**
- * @description A json-stream re-spawn (a model, effort or account change, a deferred one at a turn's end) replaces the process inside the
- * adapter, outside this queue, with the process down for seconds: an ensure or a command transition waits for it first, and then reads the
- * re-spawned process live instead of starting or resuming a second one beside it (review 21 nit 6).
+ * @description A json-stream re-spawn replaces the process inside the adapter, with the process down for seconds: for a model or an account
+ * (a deferred one at a turn's end too) outside this queue, for `/effort` in the topic's step of it. An ensure or a command transition waits
+ * for it first, and then reads the re-spawned process live instead of starting or resuming a second one beside it (review 21 nit 6).
  */
 async function waitForPendingRespawn(key: SessionKey): Promise<void> {
   await getThreadAdapter(key).waitForRespawn?.(key);

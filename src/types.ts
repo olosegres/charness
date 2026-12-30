@@ -1171,9 +1171,9 @@ export interface AgentAdapter extends EventEmitter {
 
   /**
    * Resolves once no re-spawn of the conversation's process is under way or about to start (json-stream Claude; the span
-   * {@link checkIsRespawnPending} reads, also when it ends in a no-op or a failure). A re-spawn runs inside the adapter, outside the bot's
-   * session queue, with the process down for seconds: the bot's ensure and command transitions wait here first, so none starts or
-   * resumes a second process beside it. Optional: a backend that never re-spawns on its own omits it.
+   * {@link checkIsRespawnPending} reads, also when it ends in a no-op or a failure). A re-spawn runs inside the adapter, with the process
+   * down for seconds, and one for a model or an account outside the bot's session queue: the bot's ensure and command transitions wait
+   * here first, so none starts or resumes a second process beside it. Optional: a backend that never re-spawns on its own omits it.
    */
   waitForRespawn?(key: SessionKey): Promise<void>;
 

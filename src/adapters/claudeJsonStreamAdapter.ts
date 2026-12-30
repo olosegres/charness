@@ -198,7 +198,7 @@ let nextProcessGeneration = unnumberedProcessGeneration + 1;
 
 /**
  * The re-spawns of each conversation that are under way or about to start ({@link ClaudeJsonStreamAdapter.waitForRespawn}): a model,
- * effort or account change replaces the process outside the bot's session queue, with the process down for seconds. MODULE-level, like
+ * effort or account change replaces the process, with it down for seconds, and only `/effort` in the bot's session queue. MODULE-level, like
  * {@link stopsInFlightByKey}: the bot asks whichever instance the topic runs now. Each entry settles (never rejects) once its re-spawn
  * is over, whatever its end.
  */

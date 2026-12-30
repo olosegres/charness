@@ -566,8 +566,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   /**
    * @description Wake a sleeping conversation first (L-D4), then set `level` on the agent the topic runs once it is up. The agent is read
    * inside the conversation's queue: a move queued ahead has the topic on the other one now (review 24 nit 2), and one that comes while
-   * the level is still looked up waits, so the conversation comes up with it on the OpenCode account the move goes to. An adapter with no effort
-   * contract there refuses it.
+   * the level is still looked up waits, so the conversation comes up with it on the OpenCode account the move goes to. An adapter with no
+   * effort contract there refuses it.
    */
   function setEffortOnWokenAgent(key: SessionKey, level: string): Promise<EffortPickOutcome> {
     return runPersonPick(key, async () => {
