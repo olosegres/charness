@@ -161,7 +161,8 @@ the provider list). Scenarios: a person sees which version each short name stand
 The ✓ is on the PICK, never on what runs: `opus` and Opus 5.6 are different picks that run the same model today. With a value of General in force the last
 button has it. The screen is drawn from what `getClaudeModelsView` holds and never waits for a process. What the versions are read from: `utils/claudeModelVersions.ts`.
 A refused or replaced pick (`src/claudeModels.ts`), a topic's own and General's alike: a model an account was refused is passed over there for a day, for the
-one picked before it, and only a topic's pick that never answered on any account is taken back for good. `/limits`, `/limits_autoswitch` and `/workers` stay with the short names
+one picked before it, and only a topic's pick that never answered on any account is taken back for good. The way back is one of the topic's moves
+(`utils/topicMoves.ts`): a person's pick goes before it, a command that ends the conversation ends it, and nothing is sent into a usage limit's wait. `/limits`, `/limits_autoswitch` and `/workers` stay with the short names
 and add one line, `model.versionsNow`; on `/limits` an exact version the topic holds is listed too, so its ✓ has a place.
 
 **A typed Claude model name** is always taken and kept, in a topic and in General: a gateway names its models itself, and Claude Code adds aliases (one with a

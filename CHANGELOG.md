@@ -14,77 +14,77 @@
 
 **A question nobody answers is withdrawn after 24 hours, and the agent decides what becomes of it.** Its buttons and its pin go, so old questions no longer pile up at the top of the topic. The agent, woken if it sleeps, is told how long the question stood open and whether anybody was in the topic meanwhile. Then it asks again, drops the question, or takes the answer from what you wrote. You can still answer a withdrawn question by replying to it.
 
+**`/question_wait` now sets when an unanswered question is withdrawn: after 1, 3, 6, 12 or 24 hours, after a time of your own, or never.** Choose it in General for all topics or in one topic for itself; a time of your own is typed, from 1 hour to 30 days («6h», «2d», «1d 12h»). The earlier choices («Don't wait», 10 min, 30 min, 1 h, «Wait for my answer») are gone, because an agent never waits any more. A saved one is dropped, and the 24 hours apply.
+
 **A question that is over no longer stays pinned with its buttons because Telegram did not answer at that moment.** The bot took the buttons and the pin off once. When Telegram refused that or could not be reached, the message looked open for good, and a tap on it did nothing. Now the bot tries again every minute until it is done, also after a restart and after `/new`.
 
 **An answer you give while the bot is off now counts, also after hours.** After more than a minute the bot starts without the messages that came meanwhile, and your answer to the agent's question was lost with them. Now a reply to the question, or a tap on its button, reaches the agent once the bot is back. So does a message you write while the bot is starting: it was lost too. Telegram keeps what waits for a bot for a day; when the bot was off longer, the agent is told so and never that nobody wrote.
 
-**`/question_wait` now sets when an unanswered question is withdrawn: after 1, 3, 6, 12 or 24 hours, after a time of your own, or never.** Choose it in General for all topics or in one topic for itself; a time of your own is typed, from 1 hour to 30 days («6h», «2d», «1d 12h»). The earlier choices («Don't wait», 10 min, 30 min, 1 h, «Wait for my answer») are gone, because an agent never waits any more. A saved one is dropped, and the 24 hours apply.
-
 **On OpenCode 2 a tool server's request is always open for 30 minutes.** It used to follow `/question_wait`, which now sets something else. The tool server itself waits for this answer, so the request cannot be answered later.
-
-**After a failed switch to another OpenCode account a topic without a model of its own stays without one.** The switch was undone, but the model the topic happened to run on was kept as if you had picked it, so the topic no longer followed General or the account's default.
-
-**An account or model you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another place to go on while the topic had hit a limit, and no agent started there, the wait for the reset was over with it: nothing went on, neither at once nor at the reset. Now the topic goes back to where its work stopped, and the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case. With nothing else free the topic hears that, the wait for the reset stands, and the work goes on at the reset on the account that hit the limit. The same holds for an account you pick in General for all topics.
 
 **What you type goes to the question the bot asked last.** When the bot waited for two things at once, for example a sign-in code and a new name for an account, your text could go to the older question: an account got the code as its name. Now a topic waits for one typed answer at a time. A new question cancels the older one, and the topic says so. A command such as `/model` now also ends a question for an account name, so your next message goes to the agent and no longer becomes the name.
 
 **A double tap on the time of a new reminder no longer loses its text.** The bot went on asking for the text but did not wait for it any more, so what you typed went to the agent.
 
+**An account or model you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another place to go on while the topic had hit a limit, and no agent started there, the wait for the reset was over with it: nothing went on, neither at once nor at the reset. Now the topic goes back to where its work stopped, and the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case. With nothing else free the topic hears that, the wait for the reset stands, and the work goes on at the reset on the account that hit the limit. The same holds for an account you pick in General for all topics.
+
+**A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
+
+**A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
+
+**A new list for switching at a limit never switches topics to a paid key by itself, also when the OpenCode server is slow.** «🔄 Fill from connected» puts accounts you pay for per use last and off. An account whose key comes from the environment was taken for a free one while the server did not answer in time, so a limit could have moved your topics to it. Now such an account stays off until you turn it on.
+
+**When a topic moves from OpenCode to Claude, Claude now also gets the summary of what was compacted before.** After a usage limit, or your own switch, Claude read only the last turns of the OpenCode conversation. In a long one that had been compacted, everything older was missing, so you had to explain the task again. Now the summary OpenCode made comes along, as it already did on the way from Claude to OpenCode.
+
+**A topic that moved from OpenCode to Claude no longer names OpenCode's model as Claude's.** After a usage limit, or your own switch, the ready line could read «Claude Code ready … Model: openai/gpt-5.4», and `/status` the same, until Claude named its own. Now the model stays out until Claude names it.
+
 **The topic now says when a switch cut off the message you sent right before it.** Sent just ahead of `/terminal`, `/claude` or `/opencode`, a message could stay unanswered without a word: the switch stopped the agent, or closed the terminal, before anything came back. Now one line tells you, and you can send it again.
 
 **A message that missed its terminal or its agent no longer comes with the advice to send it again.** When you switched between an agent and the terminal while a voice message was still being recognized, the topic said «send it again», and a password meant for the terminal went to the agent, or a sentence for the agent ran as a command. Now it says that the topic changed and where your next message goes. The line no longer comes twice, and after you close a terminal with `/quit` a voice message reaches the agent you open next.
 
+**When a sleeping agent does not start again, the topic no longer tells you to start one.** You wrote to a topic whose agent slept, and the agent could not be started. The bot said why and that your message was lost, and right below it that the folder is bound and you may start an agent, as if none had been tried. Now only the first message comes, for a text, a voice message, a file and a message of a topic member.
+
 **When you go on with an earlier conversation, its last messages are only what you and the agent said.** Until now the bot's own notes to the agent («The operator put this topic to sleep…»), its reminders and the head it puts on a request stood there as your words, and on OpenCode a compaction summary as an answer of the agent. An agent that takes the topic over from another one now gets the conversation without them too, and the summary under its own name.
-
-**A round of small wording faults is gone.** When Claude does not start again on a model or effort you picked, the topic says so in plain words, with what Claude itself said, and no longer with an internal error; a short pop-up answer ends on a whole word. The pinned line, `/c` and a few more answers are in the language of the chat. A sign-in link that comes too late is told as that and names `/accounts`, one lost task is called a task, and in `/status` the long note about the machine's own sign-in stands below the account's figures. In Russian and Ukrainian the bot now says «ты» / «ти» everywhere: about a hundred messages in each still used the formal form, so one screen could mix both.
-
-**The button of an OpenCode account with a long name fits a phone.** «🔑 OpenCode · Marketing department · openrou…» was cut at its end. When there is no room for both, the button now shows the account's name alone, and the list above it names the provider as before.
-
-**`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
-
-**A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
 
 **With «Stream + answers» an answer no longer comes twice, and the line of the bot's own answer tool is gone.** The agent often wrote its answer into the stream and then sent the same words as the pinned answer, and at the levels «short» and «full» a line like `🔧 mcp__charness__answer_request → Delivered…` stood between them. Now the agent is told to write the answer only once, and that line shows only when the answer could not be delivered.
 
-**What you change while the bot is very busy is no longer lost when it is killed.** The bot saved its state only after half a second without changes, and with many topics at work there was no such pause: a killed bot could forget a model you picked, a folder you bound or a reminder. Now it saves at the latest two seconds after a change.
+**`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 
-**`/login` in a topic no longer offers the subscription's link when the main Claude account pays per request.** It opens the Claude Console sign-in, as 🔑 in `/accounts` does. The message for that account also no longer offers to paste an API key, which the bot then refused to store.
-
-**A ChatGPT account that is used up no longer looks free.** When the bot could not read an account's usage, for example because its sign-in had run out, `/limits`, `/accounts` and the list agents choose an account from showed 0 % once the old reset had passed, and agents launched work on an account that refused it. Now such a window shows «?», and an account that was refused for its usage limit is marked as used up until its reset. It also counts as used up when ChatGPT itself says so although its windows look empty.
-
-**When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
-
-**`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait a few seconds and then show what the bot knows by itself.
-
-**When a topic moves from OpenCode to Claude, Claude now also gets the summary of what was compacted before.** After a usage limit, or your own switch, Claude read only the last turns of the OpenCode conversation. In a long one that had been compacted, everything older was missing, so you had to explain the task again. Now the summary OpenCode made comes along, as it already did on the way from Claude to OpenCode.
+**`/sleep` now names the background tasks it ended.** It said only how many there were («background tasks: 1»), so you could not tell whether your dev server or a finished check had been stopped. Now the reply reads «background tasks: «npm run dev»».
 
 **After you sign an OpenCode account in again, the topics that stopped on it go on by themselves.** When the sign-in ran out in the middle of work, you were told to sign in, did, and then nothing happened until you wrote something, without knowing what was done and what was not. Now the pinned notice has a «🔑 Sign in again» button, and once you are signed in, every topic that waited for the account goes on: the agent is told to continue where it was stopped, or gets the messages you sent meanwhile. A command the agent left running in the background does not hold it back. A topic you moved elsewhere, quit, started anew or put to sleep in between is left alone, and while a topic waits, the bot's reminders do not write to it. When only a `/compact` was refused, the notice says to run it again after the sign-in. This is for OpenCode 2.
 
-**In Russian the bot calls a topic «топик» everywhere, and an account without a sign-in is worded the same in every list.** Until now some messages said «тема» and others «топик», and one screen had both «вход не выполнен» and «не выполнен вход».
-
-**A topic that moved from OpenCode to Claude no longer names OpenCode's model as Claude's.** After a usage limit, or your own switch, the ready line could read «Claude Code ready … Model: openai/gpt-5.4», and `/status` the same, until Claude named its own. Now the model stays out until Claude names it.
-
-**When a sleeping agent does not start again, the topic no longer tells you to start one.** You wrote to a topic whose agent slept, and the agent could not be started. The bot said why and that your message was lost, and right below it that the folder is bound and you may start an agent, as if none had been tried. Now only the first message comes, for a text, a voice message, a file and a message of a topic member.
-
-**A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes `gpt-6.2-sol` on an OpenAI account that offers it, and the first general model otherwise. The list the bot drafts for automatic switching at a usage limit follows the same rule; a list you already have stays as it is.
-
-**On a full disk the bot no longer fills it further.** Every try to save its state left a part-written copy behind until the next start, one after another. Now a failed try removes its copy.
+**When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
 
 **`/limits` now shows when the OpenCode account a topic runs on is not signed in.** Before, no account on the board had the ✓ then, and the message did not name the reason. Now the ✓ stays on that account, and the message says «Second — 🔑 not signed in».
+
+**A ChatGPT account that is used up no longer looks free.** When the bot could not read an account's usage, for example because its sign-in had run out, `/limits`, `/accounts` and the list agents choose an account from showed 0 % once the old reset had passed, and agents launched work on an account that refused it. Now such a window shows «?», and an account that was refused for its usage limit is marked as used up until its reset. It also counts as used up when ChatGPT itself says so although its windows look empty.
+
+**`/login` in a topic no longer offers the subscription's link when the main Claude account pays per request.** It opens the Claude Console sign-in, as 🔑 in `/accounts` does. The message for that account also no longer offers to paste an API key, which the bot then refused to store.
+
+**An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.
+
+**After a failed switch to another OpenCode account a topic without a model of its own stays without one.** The switch was undone, but the model the topic happened to run on was kept as if you had picked it, so the topic no longer followed General or the account's default.
+
+**A topic moved to another OpenCode account no longer starts on a model made for one field of work.** When the new account did not have the topic's model, the bot took the first one listed, which could be a healthcare or a security edition. Now it takes `gpt-6.2-sol` on an OpenAI account that offers it, and the first general model otherwise. The list the bot drafts for automatic switching at a usage limit follows the same rule; a list you already have stays as it is.
 
 **Removing an OpenCode account shows that it is under way and ends with a message in the topic.** Before, the button stayed without an answer until every topic had been moved, and the result was a pop-up that is easy to miss. Now the screen says so at once, and the topic gets the result, with one line for each account its topics went to.
 
 **An OpenCode account is no longer deleted while a topic still runs on it.** Before, one topic that could not be moved stopped the removal half-way without a word, or its account was deleted and its next message ended in a sign-in error. Now the other topics are moved, the account stays for that one, and the message says how many topics moved and why it stopped.
 
-**`/sleep` now names the background tasks it ended.** It said only how many there were («background tasks: 1»), so you could not tell whether your dev server or a finished check had been stopped. Now the reply reads «background tasks: «npm run dev»».
-
-**An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.
-
-**A new list for switching at a limit never switches topics to a paid key by itself, also when the OpenCode server is slow.** «🔄 Fill from connected» puts accounts you pay for per use last and off. An account whose key comes from the environment was taken for a free one while the server did not answer in time, so a limit could have moved your topics to it. Now such an account stays off until you turn it on.
-
-**A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
-
 **After a restart the bot answers at once, also while OpenCode 2 cannot start.** Until its server answered, nobody got an answer, not even in the topics on Claude. Now those topics work from the first second. A topic on OpenCode 2 that has something waiting gets one line, its message is kept, and it goes to the agent by itself as soon as the server is there. `/esc` says why there is nothing to stop yet.
+
+**`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait a few seconds and then show what the bot knows by itself.
+
+**What you change while the bot is very busy is no longer lost when it is killed.** The bot saved its state only after half a second without changes, and with many topics at work there was no such pause: a killed bot could forget a model you picked, a folder you bound or a reminder. Now it saves at the latest two seconds after a change.
+
+**On a full disk the bot no longer fills it further.** Every try to save its state left a part-written copy behind until the next start, one after another. Now a failed try removes its copy.
+
+**A round of small wording faults is gone.** When Claude does not start again on a model or effort you picked, the topic says so in plain words, with what Claude itself said, and no longer with an internal error; a short pop-up answer ends on a whole word. The pinned line, `/c` and a few more answers are in the language of the chat. A sign-in link that comes too late is told as that and names `/accounts`, one lost task is called a task, and in `/status` the long note about the machine's own sign-in stands below the account's figures. In Russian and Ukrainian the bot now says «ты» / «ти» everywhere: about a hundred messages in each still used the formal form, so one screen could mix both.
+
+**In Russian the bot calls a topic «топик» everywhere, and an account without a sign-in is worded the same in every list.** Until now some messages said «тема» and others «топик», and one screen had both «вход не выполнен» and «не выполнен вход».
+
+**The button of an OpenCode account with a long name fits a phone.** «🔑 OpenCode · Marketing department · openrou…» was cut at its end. When there is no room for both, the button now shows the account's name alone, and the list above it names the provider as before.
 
 ## 4.17.1 — 2026-12-30
 
