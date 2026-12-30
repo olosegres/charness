@@ -131,7 +131,7 @@ export function createOpenCodeSwitch(ports: OpenCodeSwitchPorts): OpenCodeSwitch
       setup: {
         ...setupStatus,
         failure: getHoldView().failure,
-        isRestartNeeded: job.checkIsStuck() || (ports.getRunningVersion() === null && files.get() === null),
+        isRestartNeeded: job.checkIsStuck() || setup.checkIsRestartNeeded(),
       },
       leftover,
     };

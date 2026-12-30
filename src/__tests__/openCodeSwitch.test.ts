@@ -423,6 +423,8 @@ describe('the start', () => {
     await world.settle();
     assert.ok(!world.calls.includes('restart'), 'it would end and not come back');
     assert.equal(bot.getStatus().setup.failure, 'restart the bot by hand');
+    assert.equal(bot.getStatus().setup.isRestartNeeded, true, '«Try again» would do nothing');
+    assert.equal(await bot.retry(), false);
     await finishStart(world, await world.start());
     assertSwitched(world);
   });
