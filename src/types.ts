@@ -796,6 +796,11 @@ export interface SendInputOptions {
   isMidTurnAnswerWatched?: boolean;
   /** The input is a person's own message (`PromptDeliveryOptions.isPersonInput`), for {@link AgentAdapter.checkHasUnreadMessage}. */
   isPersonInput?: boolean;
+  /**
+   * Called once it is known whether the backend took the input. Only by a backend with {@link AgentAdapter.sendInputUntilAccepted}: any
+   * other has it once its `sendInput` returned or its `sendInputAndWait` resolved. Changes nothing of how a failure is told.
+   */
+  onOutcome?: (isTaken: boolean) => void;
 }
 
 /**

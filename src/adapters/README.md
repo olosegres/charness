@@ -856,6 +856,7 @@ Detached `opencode run` workers do not use those servers. The bot's `claude_prof
   message that was kept until OpenCode was ready (`openCodeHold.ts`) goes through `sendInputUntilAccepted`, which settles once the server
   took it, so it is gone from where it is kept only then; a post that failed leaves it there. Every way out of a wait must settle it.
   Its limit: when the server took the message and only its answer was lost, the post counts as failed and the message is sent twice.
+  The scheduled runs a prompt carries after a usage limit are held as long, with any message (`SendInputOptions.onOutcome`), under the same limit.
 - **Background sub-agents.** OpenCode's `task` tool is synchronous: the parent session is LOCKED for the whole
   sub-agent run, so a new message queues behind it and the topic looks hung (abort does not free it). The server
   is spawned with `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true` and `forwardPromptToAgent` calls

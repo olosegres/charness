@@ -15,6 +15,7 @@ import { claudeJsonStreamAdapterName, openCodeAdapterName, terminalAdapterName }
 import { t } from '../i18n';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getPersistedSessionIdForAdapter } from '../utils/ensureSessionPlan';
+import { getTextWithHeldPrompts } from '../utils/limitHeldPrompts';
 import { checkIsSlashCommandPrompt, getPromptWithMessageContext } from '../utils/messageContext';
 import { checkIsReplayablePrompt } from '../utils/wedgeRecovery';
 import { createBotFunctions, getFunctionBody } from './botSource';
@@ -98,7 +99,8 @@ function createWorld() {
     takeTodoPromptBoard: () => null,
     takeTodoPromptReminder: () => null,
     checkIsAccountsNoteCarried: () => false,
-    limitHeldPrompts: { releaseWithForward: (_key: SessionKey, body: string) => body },
+    getTextWithHeldPrompts,
+    limitHeldPrompts: { listForForward: () => [] },
     getLimitNotes: () => ({ noteTurnStart: () => {} }),
     lastForwardedPrompt: world.lastForwardedPrompt,
     lastWakeNotes: new Map<string, unknown>(),

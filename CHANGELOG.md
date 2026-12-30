@@ -56,6 +56,8 @@
 
 **«As in General» in `/effort`, tapped just as the bot wakes a sleeping Claude, takes effect at once.** Claude came up with the topic's old level, though the topic already named General's.
 
+**A scheduled run that waited for a usage limit is no longer lost when the message that carries it does not reach the agent.** Runs that come due during a limit wait for its end and go to the agent together with your next message, or with the bot's own «continue». When that message failed on the way, because the agent's process or its server was gone, you were told so, but the runs were lost without a word. Now they go with the next message that arrives.
+
 ## 4.17.0 — 2026-12-27
 
 **A long OpenCode error no longer makes the bot stand still.** Before the bot shows or logs an error it cuts out the passwords of web addresses. On a long text without spaces, such as an encoded file that a provider sent back, that took seconds (2.5 s for 40 KB, and four times as long for twice the text), and no topic got an answer meanwhile. It now takes a few milliseconds, and the passwords are still cut out.

@@ -189,7 +189,7 @@ test('the lost-work post is told-aware: still due only while the record is there
   const forward = getFunctionBody('forwardPromptToLiveAgent');
   assert.match(forward, /const releaseLostWorkNote = lostWorkRecord \? markLostWorkNoteInFlight\(key\) : null;/, 'a prompt that carries the note marks it in flight from its reading');
   assert.match(forward, /void state\.clearLostWork\(key\)\.finally\(\(\) => releaseLostWorkNote\?\.\(\)\)/, 'until the record is gone');
-  assert.match(forward, /\} catch \(error\) \{\n\s*releaseLostWorkNote\?\.\(\);\n\s*handover\?\.release\(\);\n\s*throw error;\n\s*\}/, 'or the forward failed before its write: the earlier conversation it carried too');
+  assert.match(forward, /\} catch \(error\) \{\n\s*releaseLostWorkNote\?\.\(\);\n\s*handover\?\.release\(\);\n\s*settleHeldPrompts\(false\);\n\s*throw error;\n\s*\}/, 'or the forward failed before its write: the earlier conversation and the held prompts it carried too');
   assert.match(forward, /if \(releaseLostWorkNote !== null\) void written\.catch\(\(\) => releaseLostWorkNote\(\)\);/, 'or its write failed: never left in flight for good');
 });
 
