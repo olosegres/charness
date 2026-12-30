@@ -44,7 +44,7 @@ function getFunctionBody(declaration: string): string {
   return after.slice(0, nextDeclMatch === -1 ? undefined : nextDeclMatch);
 }
 
-const getCancelFunctionBody = (): string => getFunctionBody('async function cancelPendingQuestion(');
+const getCancelFunctionBody = (): string => getFunctionBody('async function cancelPendingQuestionAndForward');
 
 test('the standalone cancel notice is gated behind the no-bubble case (not unconditional)', () => {
   const body = getCancelFunctionBody();

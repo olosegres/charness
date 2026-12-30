@@ -9,9 +9,10 @@ const execFileAsync = promisify(execFile);
  * @description What a CLI's `--version` gave: its version, or `null` with why the read gave none — `timed out after 20000 ms`,
  * `exit 1`, `exit ENOENT` (no such binary), `printed nothing` — for the log and `/doctor`, never the output (keep a reason free of
  * `_`, `*` and backticks: `/doctor` replies in legacy Markdown); `isBinaryMissing`: the binary is not there at all (ENOENT), rather
- * than there and silent.
+ * than there and silent; `isEndedByItself`: it ran and ended with no version — not stopped at the deadline or from outside, nor
+ * impossible to start.
  */
-export type CliVersionReading = { version: string } | { version: null; failureReason: string; isBinaryMissing: boolean };
+export type CliVersionReading = { version: string } | { version: null; failureReason: string; isBinaryMissing: boolean; isEndedByItself: boolean };
 
 /**
  * @description What `/version` and `/doctor` show of a CLI: its version, `reading` (a shared read still runs after the command's
@@ -35,10 +36,18 @@ export interface CliVersionLaunch {
 }
 
 const emptyOutputReason = 'printed nothing';
+/** The signals a program brings on itself; every other one was sent to it. */
+const faultSignals: ReadonlySet<string> = new Set(['SIGABRT', 'SIGBUS', 'SIGFPE', 'SIGILL', 'SIGSEGV', 'SIGSYS', 'SIGTRAP']);
 
 /** @description Whether a failed spawn is a binary that does not exist (rather than one that ran and failed). */
 function checkIsMissingBinaryError(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
+}
+
+function checkIsEndedByItself(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || ('killed' in error && error.killed === true)) return false;
+  if ('code' in error && typeof error.code === 'number') return true;
+  return 'signal' in error && typeof error.signal === 'string' && faultSignals.has(error.signal);
 }
 
 /**
@@ -59,9 +68,9 @@ export async function readCliVersionOnce(
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
     });
     const version = getVersion(stdout);
-    return version ? { version } : { version: null, failureReason: emptyOutputReason, isBinaryMissing: false };
+    return version ? { version } : { version: null, failureReason: emptyOutputReason, isBinaryMissing: false, isEndedByItself: true };
   } catch (e) {
-    return { version: null, failureReason: getProcessFailureReason(e, timeoutMs), isBinaryMissing: checkIsMissingBinaryError(e) };
+    return { version: null, failureReason: getProcessFailureReason(e, timeoutMs), isBinaryMissing: checkIsMissingBinaryError(e), isEndedByItself: checkIsEndedByItself(e) };
   }
 }
 

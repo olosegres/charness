@@ -606,7 +606,7 @@ import { listOpenCodeSwitchProblems } from './opencodeSwitch/switchChecks';
 import type { OpenCodeSwitchBusy } from './opencodeSwitch/switchTypes';
 import { createKeptPromptDelivery, type KeptPromptStart } from './openCodeKeptPrompts';
 import type { OpenCodeHandoverRecord } from './utils/openCodeCarryOver';
-import { getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
+import { checkIsServerAwaitedByCommand, getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { deleteOpenCodeV2StoresLeftAside } from './openCodeV2/removeStore';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
@@ -2413,6 +2413,7 @@ function logAnswersLeftToNextBot(): void {
 /** @description The topic's agent, or the conversation it is on, is another one now. */
 function noteConversationChanged(key: SessionKey): void {
   if (checkIsTelegramKey(key)) shownAnswers.noteConversationChanged(key);
+  openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -2940,17 +2941,12 @@ const openCodeHold = createOpenCodeHold({
   deliver: createKeptPromptDelivery({
     checkHasConversation: checkHasConversationForMessage,
     startSession: startSessionForKeptPrompt,
-    deliverPersonPrompt: async (key, prompt, keptPrompt) => {
-      // Written with the question on the screen, before its conversation was open again: the person moves on, as with any message.
-      const askedAt = pendingQuestions.get(keyToString(key))?.askedAt;
-      if (askedAt !== undefined && prompt.sentAtMs !== undefined && prompt.sentAtMs > askedAt) await cancelPendingQuestion(key, getThreadAdapter(key));
-      return waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
-        isPersonInput: true,
-        isMidTurnAnswerWatched: prompt.isMidTurnAnswerWatched,
-        isAccountsNoteCarrier: prompt.isAccountsNoteCarrier,
-        keptPrompt,
-      }));
-    },
+    deliverPersonPrompt: (key, prompt, keptPrompt) => waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
+      isPersonInput: true,
+      isMidTurnAnswerWatched: prompt.isMidTurnAnswerWatched,
+      isAccountsNoteCarrier: prompt.isAccountsNoteCarrier,
+      keptPrompt,
+    })),
     settleRequest: (key, requestId, outcome) => settleTopicRequestAfterDelivery(key, { requestId }, outcome),
     tellNoSession: async (key) => { await replyToThread(key, t('agent.no_session')); },
     postRun: (_key, run, keptPrompt) => postKeptScheduledRun(createScheduleDeliveryDeps(keptPrompt), run),
@@ -7037,6 +7033,8 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   // of the next agent's questions.
   toolRequests.endRequests(key);
   closeSetAsideQuestionsInBackground(key);
+  // Its opening may never come: its server is silent, or the start of the next conversation fails.
+  openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -7320,7 +7318,6 @@ async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Prom
   await persistAdapterSessionIds(key, adapter, state);
   noteConversationChanged(key);
   openCodeTopicsToReopen.delete(keyToString(key));
-  openCodeReopening.noteOpenedOtherwise(key);
   if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
@@ -8843,6 +8840,8 @@ function command(
       await replyToThread(event.key, refusal);
       return;
     }
+    // The start of the bot has not reached the topic's server yet, and these wait for it, up to a minute: said at once, not after that.
+    if (checkIsServerAwaitedByCommand(parsed.name) && openCodeReopening.checkIsLeft(event.key)) await replyToThread(event.key, openCodeHold.getNotOpenText());
     await handler(event.raw as CommandContext, event.key, parsed);
   }, options);
 }
@@ -10139,7 +10138,7 @@ async function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
   const externalUrl = getOpenCodeV2Activation()?.externalUrl;
   if (externalUrl !== undefined) {
     const { check } = await checkExternalOpenCodeServer(externalUrl);
-    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false };
+    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false, isEndedByItself: false };
   }
   return getRunningOpenCodeVersion() === 1 ? readOpenCodeVersion() : readInstalledOpenCodeV2Version(resolveDataDir());
 }
@@ -10913,7 +10912,7 @@ async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, 
   }
   const intake: TopicRequestIntake = { source: 'text', requesterId };
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: message.replyToMessageId, message, isStartText: true, arrival });
@@ -16015,6 +16014,11 @@ command(escapeCommandNames, async (ctx, key) => {
       return;
     }
   }
+  // What the agent does cannot be seen or stopped before its conversation is open again after a start of the bot.
+  if (openCodeReopening.checkIsLeft(key)) {
+    await replyToThread(key, openCodeHold.getNotOpenText());
+    return;
+  }
   const adapter = getThreadAdapter(key);
   if (adapter.sendEscape) {
     // An admin's interrupt also drops the OpenCode login move that waited for this turn's end (D18) — before the turn ends, so the
@@ -16394,7 +16398,7 @@ async function deliverTalkerText(
   const intake: TopicRequestIntake = { source: 'text', requesterId: getTopicRequesterId(ctx.from) };
   const sentAtMs = ctx.message.date * 1000;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   if (adapter.checkIsActive(key)) {
@@ -16646,7 +16650,7 @@ async function deliverOperatorText(
   const messageContext = await getMessageContext(key, ctx.message);
   if (arrival.checkIsLost()) return;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, arrival);
     return;
   }
 
@@ -17026,7 +17030,7 @@ async function processVoiceJob(
     // Session is mid-startup → buffer the transcript and replay it once ready; a command ends or replaces the conversation → refused at
     // the write (review 25 #1: a transcript is ready seconds after its voice note, often while a move or a release runs).
     if (checkIsArrivalRoutedAtWrite(key)) {
-      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, messageContext, arrival);
+      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, sentAtMs, messageContext, arrival);
       return;
     }
 
@@ -18381,6 +18385,7 @@ async function deliverPromptDuringStartup(
   key: SessionKey,
   text: string,
   intake: TopicRequestIntake,
+  sentAtMs?: number,
   messageContext?: MessageContext,
   arrival?: ArrivingInputTicket,
 ): Promise<void> {
@@ -18393,7 +18398,7 @@ async function deliverPromptDuringStartup(
   // `deliverActivePrompt` — the idle countdown restarts, and a question the idle compaction re-asked is closed (the idle fire
   // posts it just before the stop, so this window is where a message instead of a tap most often lands).
   notePersonActivity(key);
-  await deliverPromptByState(key, text, intake, undefined, messageContext, false, arrival);
+  await deliverPromptByState(key, text, intake, sentAtMs, messageContext, false, arrival);
 }
 
 /**
@@ -18810,13 +18815,6 @@ async function cancelPendingQuestionAndForward(
   isAccountsNoteCarrier = false,
   arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
-  await cancelPendingQuestion(key, adapter);
-  // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
-  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
-}
-
-/** The part of {@link cancelPendingQuestionAndForward} ahead of the prompt. */
-async function cancelPendingQuestion(key: SessionKey, adapter: AgentAdapter): Promise<void> {
   // When the question bubble itself was closed with its «not answered» note, that IS the
   // cancellation notice — a second standalone "previous question cancelled" line is
   // pure noise (the reported triple message). The standalone notice is kept only
@@ -18836,6 +18834,8 @@ async function cancelPendingQuestion(key: SessionKey, adapter: AgentAdapter): Pr
   if (!didLabelQuestionMessage) {
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
+  // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
+  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
 }
 
 /**

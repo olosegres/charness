@@ -6,6 +6,7 @@
 import { AgentBackendNoticeError } from '../adapters/backendUnavailableError';
 import { t } from '../i18n';
 import { checkIsOpenCodeV2Installed, readInstalledOpenCodeV2Version } from '../openCodeV2/binaryVersion';
+import { getOpenCodeV2BinaryPath } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import type { CliVersionReading } from '../utils/cliVersionRead';
 import { installOpenCodeBinary, OpenCodeInstallError } from './installBinary';
@@ -14,6 +15,8 @@ import { getProcessLibc, pickAsset, type OpenCodeAsset } from './releaseAssets';
 
 /** For so long the starts that follow a failed download are told of it and begin no other one. */
 const failureMemoryMs = 4 * 60_000;
+/** For so long a file that gives no version is not downloaded again, once a whole download gave none here either. */
+const unrunnableMemoryMs = 60 * 60_000;
 
 /** @description No server can start yet: its binary is being downloaded. `ended` settles as the download does, with the line to tell. */
 export class OpenCodeBinaryDownloadingError extends AgentBackendNoticeError {
@@ -26,6 +29,7 @@ export class OpenCodeBinaryDownloadingError extends AgentBackendNoticeError {
 let look: Promise<CliVersionReading> | null = null;
 let download: Promise<void> | null = null;
 let failure: { error: unknown; at: number } | null = null;
+let unrunnableAt: number | null = null;
 const downloadListeners = new Set<() => void>();
 
 /** What the topics are told of a download that failed. */
@@ -38,12 +42,19 @@ function checkIsFailureRecent(): boolean {
   return failure !== null && Date.now() - failure.at < failureMemoryMs;
 }
 
+/** Is a server started from it, whatever the reading? Not from one that is missing, of another version, or damaged: it ends by itself. */
+function checkIsServerTried(reading: CliVersionReading): boolean {
+  if (reading.version !== null) return reading.version === pinnedOpenCodeV2Version;
+  if (reading.isBinaryMissing) return false;
+  return !reading.isEndedByItself || (unrunnableAt !== null && Date.now() - unrunnableAt < unrunnableMemoryMs);
+}
+
 function beginDownload(dataDirectory: string, asset: OpenCodeAsset): Promise<void> {
-  console.warn('[OpenCode 2] its binary is missing or of another version and is downloaded again');
   failure = null;
   download = installOpenCodeBinary({ dataDirectory, asset }).then(() => undefined, (error: unknown) => {
     console.error('[OpenCode 2] its binary could not be downloaded again:', error instanceof Error ? error.message : error);
     failure = { error, at: Date.now() };
+    if (error instanceof OpenCodeInstallError && error.kind === 'version') unrunnableAt = Date.now();
     throw getLostBinaryError(error);
   }).finally(() => { download = null; });
   // Whoever waits for it hears of it.
@@ -54,8 +65,8 @@ function beginDownload(dataDirectory: string, asset: OpenCodeAsset): Promise<voi
 
 /**
  * @description Look at the binary before a server is started from it. Rejects at once with {@link OpenCodeBinaryDownloadingError} while
- * it is downloaded, and with the line the topics are told for a while after that failed. A binary that says nothing is not judged: the
- * server is tried.
+ * it is downloaded, and with the line the topics are told for a while after that failed. A binary that gave no version is downloaded when
+ * it ended by itself; one that was stopped at the deadline or could not be started is not judged: the server is tried.
  */
 export async function mendOpenCodeBinary(dataDirectory: string, asset = pickAsset(process.platform, process.arch, getProcessLibc())): Promise<void> {
   // The operator put it there: the bot has no build for this system.
@@ -63,12 +74,15 @@ export async function mendOpenCodeBinary(dataDirectory: string, asset = pickAsse
   if (download === null) {
     look ??= readInstalledOpenCodeV2Version(dataDirectory).finally(() => { look = null; });
     const reading = await look;
-    const isUsable = reading.version === null ? !reading.isBinaryMissing : reading.version === pinnedOpenCodeV2Version;
-    if (isUsable) {
+    const isServerTried = checkIsServerTried(reading);
+    const finding = `[OpenCode 2] ${getOpenCodeV2BinaryPath(dataDirectory)}: ${reading.version === null ? reading.failureReason : `version ${reading.version}`}`;
+    if (isServerTried) {
+      if (reading.version === null) console.warn(`${finding}; the server is tried from it`);
       failure = null;
       return;
     }
     if (failure !== null && checkIsFailureRecent()) throw getLostBinaryError(failure.error);
+    if (download === null) console.warn(`${finding}; it is downloaded again`);
   }
   throw new OpenCodeBinaryDownloadingError(download ?? beginDownload(dataDirectory, asset));
 }

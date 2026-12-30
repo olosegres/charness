@@ -40,8 +40,8 @@ export interface OpenCodeReopening {
   listLeft: () => SessionKey[];
   /** Bring the account's server up and open what was left of it. Rejects when the server stays down; the conversations stay left then. */
   reopenAccount: (account: string | null) => Promise<void>;
-  /** The topic's agent was started or resumed by somebody else. */
-  noteOpenedOtherwise: (key: SessionKey) => void;
+  /** The topic's agent or conversation is another one now, or was started by somebody else: what waited for the opening waits no longer. */
+  settleIfGone: (key: SessionKey) => void;
   /** Resolves once the topic's conversation is settled, a few seconds after the first try at the latest. */
   waitBriefly: (key: SessionKey) => Promise<void>;
 }
@@ -134,9 +134,9 @@ export function createOpenCodeReopening(ports: OpenCodeReopeningPorts): OpenCode
       rounds.set(account, round);
       return round;
     },
-    noteOpenedOtherwise: (key) => {
+    settleIfGone: (key) => {
       const conversation = left.get(keyToString(key));
-      if (conversation !== undefined && !conversation.isBeingOpened) settle(conversation);
+      if (conversation !== undefined && !checkIsDue(conversation)) settle(conversation);
     },
     waitBriefly: async (key) => {
       const conversation = left.get(keyToString(key));
