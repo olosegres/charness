@@ -10153,7 +10153,7 @@ async function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
   const externalUrl = getOpenCodeV2Activation()?.externalUrl;
   if (externalUrl !== undefined) {
     const { check } = await checkExternalOpenCodeServer(externalUrl);
-    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false };
+    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false, isEndedByItself: false };
   }
   return getRunningOpenCodeVersion() === 1 ? readOpenCodeVersion() : readInstalledOpenCodeV2Version(resolveDataDir());
 }

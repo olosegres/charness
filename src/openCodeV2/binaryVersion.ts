@@ -39,7 +39,7 @@ export function checkIsOpenCodeV2Installed(dataDirectory: string): boolean {
 
 /** @description The version of the binary the bot's OpenCode 2 servers run, for `/version` and `/doctor`; never rejects. */
 export async function readInstalledOpenCodeV2Version(dataDirectory: string): Promise<CliVersionReading> {
-  if (!checkIsOpenCodeV2Installed(dataDirectory)) return { version: null, failureReason: 'not installed', isBinaryMissing: true };
+  if (!checkIsOpenCodeV2Installed(dataDirectory)) return { version: null, failureReason: 'not installed', isBinaryMissing: true, isEndedByItself: false };
   let root: string | null = null;
   try {
     root = dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'charness-opencode-version-'));
@@ -52,7 +52,7 @@ export async function readInstalledOpenCodeV2Version(dataDirectory: string): Pro
     return reading.version === null ? { ...reading, isBinaryMissing: false } : reading;
   } catch (error) {
     console.warn('[OpenCode 2] the binary cannot be asked for its version:', error instanceof Error ? error.message : error);
-    return { version: null, failureReason: 'cannot be started', isBinaryMissing: false };
+    return { version: null, failureReason: 'cannot be started', isBinaryMissing: false, isEndedByItself: false };
   } finally {
     if (root !== null) dataDirFs.rmSync(root, { recursive: true, force: true });
   }

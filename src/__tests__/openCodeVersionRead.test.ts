@@ -40,21 +40,21 @@ test('an OpenCode that answers slowly is read, with the version out of its outpu
 
 test('an OpenCode that outlives the deadline is there but gave no version — not missing', { skip: !isPosix && 'POSIX shell scripts' }, async () => {
   process.env.OPENCODE_BIN = writeFakeOpenCode('stuck-opencode', { delaySeconds: 5, output: '1.0.0' });
-  assert.deepEqual(await readOpenCodeVersion(200), { version: null, failureReason: 'timed out after 200 ms', isBinaryMissing: false });
+  assert.deepEqual(await readOpenCodeVersion(200), { version: null, failureReason: 'timed out after 200 ms', isBinaryMissing: false, isEndedByItself: false });
 });
 
 test('an OpenCode that fails or prints no version is there but gave no version, with why', { skip: !isPosix && 'POSIX shell scripts' }, async () => {
   process.env.OPENCODE_BIN = writeFakeOpenCode('failing-opencode', { exitCode: 1 });
-  assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'exit 1', isBinaryMissing: false });
+  assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'exit 1', isBinaryMissing: false, isEndedByItself: true });
   process.env.OPENCODE_BIN = writeFakeOpenCode('quiet-opencode', { output: 'no version here' });
-  assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'printed nothing', isBinaryMissing: false });
+  assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'printed nothing', isBinaryMissing: false, isEndedByItself: true });
 });
 
 test('an OpenCode that is found but cannot start (ENOENT: its script\'s interpreter is gone) is there, not missing; a link to nothing is not found at all', { skip: !isPosix && 'POSIX links and shebangs' }, async () => {
   const noInterpreter = path.join(versionReadTestBinDir, 'no-interpreter-opencode');
   fs.writeFileSync(noInterpreter, '#!/nonexistent/interpreter\n', { mode: 0o755 });
   process.env.OPENCODE_BIN = noInterpreter;
-  assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'exit ENOENT', isBinaryMissing: false });
+  assert.deepEqual(await readOpenCodeVersion(5_000), { version: null, failureReason: 'exit ENOENT', isBinaryMissing: false, isEndedByItself: false });
   // A link to nothing is not found by the lookup (it follows links): no binary — «missing» is true, and auto-install would run.
   const danglingLink = path.join(versionReadTestBinDir, 'opencode');
   fs.symlinkSync(path.join(versionReadTestBinDir, 'gone'), danglingLink);

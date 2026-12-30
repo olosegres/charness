@@ -1188,14 +1188,14 @@ export const openCodeVersionReadTimeoutMs = 5_000;
  * there and silent, and auto-install would not run for it.
  */
 export async function readOpenCodeVersion(timeoutMs: number = openCodeVersionReadTimeoutMs): Promise<CliVersionReading> {
-  if (!checkIsInstalled('opencode')) return { version: null, failureReason: 'not installed', isBinaryMissing: true };
+  if (!checkIsInstalled('opencode')) return { version: null, failureReason: 'not installed', isBinaryMissing: true, isEndedByItself: false };
   let launch: CliVersionLaunch;
   try {
     launch = getOpenCodeVersionLaunch();
   } catch (e) {
     // A Windows shim cmd.exe could not run safely (`getToolLaunch`): there, but it cannot be asked.
     console.warn(`[opencode] cannot ask the installed binary for its version: ${e instanceof Error ? e.message : e}`);
-    return { version: null, failureReason: 'cannot be started', isBinaryMissing: false };
+    return { version: null, failureReason: 'cannot be started', isBinaryMissing: false, isEndedByItself: false };
   }
   const reading = await readCliVersionOnce(launch, timeoutMs, extractOpenCodeVersion);
   return reading.version === null ? { ...reading, isBinaryMissing: false } : reading;

@@ -287,6 +287,10 @@ describe('getProcessFailureReason: why the auth status probe gave no answer, nev
     assert.equal(getProcessFailureReason({ code: 'ENOENT' }, probeTimeoutMs), 'exit ENOENT');
   });
 
+  it('the signal it ended by, when its caller did not kill it', () => {
+    assert.equal(getProcessFailureReason({ killed: false, code: null, signal: 'SIGBUS', stdout: 'secret' }, probeTimeoutMs), 'ended by SIGBUS');
+  });
+
   it('anything else', () => {
     assert.equal(getProcessFailureReason(null, probeTimeoutMs), 'unknown failure');
     assert.equal(getProcessFailureReason({}, probeTimeoutMs), 'unknown failure');
