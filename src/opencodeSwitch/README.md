@@ -51,5 +51,6 @@ that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `
 ## Tests
 
 `openCodeSwitch.test.ts` kills the bot before and after, and fails, every port (`openCodeSwitchWorld.ts`); `openCodeSwitchDisk.test.ts` the files and
-checks. The built bot, over the kit `openCodeE2e/openCodeSwitchFlowKit.ts`: `openCodeSwitchE2e.test.ts` the way there, `openCodeSwitchStartE2e.test.ts`
-kills after the commit and lost files, `openCodeSwitchTroubleE2e.test.ts` what fails after it, `openCodeSwitchHotE2e.test.ts` hot mode.
+checks, `openCodeSwitchWiring.test.ts` what a restart waits for. The built bot, over the kit `openCodeE2e/openCodeSwitchFlowKit.ts`:
+`openCodeSwitchE2e.test.ts` the way there, `openCodeSwitchStartE2e.test.ts` kills after the commit and lost files, `openCodeSwitchTroubleE2e.test.ts`
+what fails after it, `openCodeSwitchHotE2e.test.ts` hot mode.

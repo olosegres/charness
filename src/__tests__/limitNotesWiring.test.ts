@@ -269,7 +269,7 @@ describe('L11: the self-update idle verdict reads nothing a note moves', () => {
   it('the person\'s quiet period is stamped in ONE place, the inbound middleware — no note path reaches it — and the verdict reads only the adapters\' working and unconsumed-input state (unmoved by a note: `limitNotesEngine.test.ts`)', () => {
     assert.equal(botSource.match(/lastHumanInboundAt = /g)?.length, 1, 'one assignment');
     assert.match(botSource, /bot\.use\(async \(ctx, next\) => \{\n  if \(ctx\.message \|\| ctx\.callbackQuery\) lastHumanInboundAt = Date\.now\(\);/);
-    const verdict = getFunctionBody('getUpdateIdleVerdict');
+    const verdict = getFunctionBody('getBotIdleVerdict');
     assert.match(verdict, /adapter\.checkIsWorking \? adapter\.checkIsWorking\(key\) : adapter\.checkIsBusy\?\.\(key\) === true/);
     assert.match(verdict, /hasUnconsumedInput: keys\.some\(\(key\) => getThreadAdapter\(key\)\.checkHasUnconsumedInput\?\.\(key\) === true\),/);
     assert.match(verdict, /lastHumanMessageAt: lastHumanInboundAt,/);
