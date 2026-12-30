@@ -4,12 +4,12 @@
  */
 import { Marked, type Token } from 'marked';
 import type { Guide } from './guides';
+import { checkIsWebAddress } from './markdown';
 import type { Release, ReleaseRecords } from './releases';
 
 const publishedVersionPattern = /^\d+\.\d+\.\d+$/;
 /** `/bind` in «/bind .», not the `/data` of a path nor the `/license` of an address. */
 const slashCommandPattern = /(?<![\w./~:-])\/[a-z][a-z0-9_]*(?![\w/.-]*[\w/])/g;
-const externalPattern = /^https?:/i;
 
 /** A token of the text a reader sees that holds no token of its own: prose, code, a picture's description. */
 function getVisibleText(token: Token): string {
@@ -45,7 +45,7 @@ export function getExternalLinks(guide: Guide): string[] {
   const links = new Set<string>();
   const marked = new Marked({ gfm: true });
   marked.walkTokens(marked.lexer(guide.body), (token) => {
-    if (token.type === 'link' && externalPattern.test(token.href)) links.add(token.href);
+    if (token.type === 'link' && checkIsWebAddress(token.href)) links.add(token.href);
   });
   for (const link of guide.next) {
     if ('url' in link) links.add(link.url);

@@ -1,4 +1,5 @@
 /** Every link inside the site's HTML leads to a file of the site, and every anchor to an element of its page. Pure. */
+import { checkIsWebAddress } from './markdown';
 import { siteBaseUrl } from './siteFacts';
 
 export interface BrokenLink {
@@ -10,7 +11,6 @@ const linkAttributePattern = /\s(?:href|src|srcset)="([^"]*)"/g;
 const idPattern = /\sid="([^"]*)"/g;
 const scriptPattern = /<script\b[\s\S]*?<\/script>/g;
 const absolutePattern = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
-const webAddressPattern = /^https?:\/\//i;
 const indexFile = 'index.html';
 const siteBase = new URL(siteBaseUrl);
 /** The site's root written without its slash, which the host forwards to it. */
@@ -28,12 +28,14 @@ function decodeAddressPart(part: string): string {
 /**
  * The path inside the site a link of `page` points at, resolved as a browser does at the site's address; `null` for a link that
  * leaves for another place, `broken` for one that means this site and lands beside it (`/guides/` misses the site's own folder)
- * or is no address at all. A web address that is none (`https://host:port-typo/`) is left to `yarn site check`: it names the
+ * or is no address at all. A web address that is none (`https://host:port-typo/`, `http:/…` too) is left to `yarn site check`: it names the
  * guide, and one dead link must not take the whole site down.
  */
 function getTargetPath(page: string, address: string): string | null | 'broken' {
   const pageAddress = new URL(page, siteBase);
-  if (!URL.canParse(address, pageAddress.href)) return webAddressPattern.test(address) ? null : 'broken';
+  // A web address is judged on its own first, as `check` asks for it: beside the page, `https:/typo` would pass for a path.
+  if (checkIsWebAddress(address) && !URL.canParse(address)) return null;
+  if (!URL.canParse(address, pageAddress.href)) return 'broken';
   const url = new URL(address, pageAddress);
   if (url.origin !== siteBase.origin) return null;
   if (url.pathname !== siteRootPath && !url.pathname.startsWith(siteBase.pathname)) return absolutePattern.test(address) ? null : 'broken';

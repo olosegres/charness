@@ -57,6 +57,42 @@ describe('a link is resolved at the address the site has', () => {
     assert.doesNotThrow(() => build(createGuideText(), { changelog }));
   });
 
+  // Every shape a browser and `check` take for a web address, one slash or none included: only a guide's text can hold these.
+  const looseAddresses = [
+    'http:/example.com:bad/docs',
+    'https:/example.com:bad/docs',
+    'HTTPS:\\\\example.com:bad/docs',
+    'http:example.com:bad',
+    '< https://example.com:bad/docs>',
+    'https:',
+  ];
+
+  test('a loosely written web address that is none does not stop the build either: check is asked about it', async () => {
+    for (const written of looseAddresses) {
+      const plan = build(replaced('Ask once, in General.', `Ask [once](${written}).`));
+      const [address] = getExternalLinks(plan.guides[0]).filter((link) => link !== 'https://example.com/commands');
+      assert.ok(address, `check looks at «${written}»`);
+      const answer = await askForPage(address, () => assert.fail('no request is made for it'));
+      assert.deepEqual(answer, { state: 'missing', reason: 'is no valid address' }, written);
+    }
+  });
+
+  test('a loosely written web address that is one is linked as the address check asks for, not as a path of the site', () => {
+    const changelog = '## 4.2.0 — 2026-11-20\n\n**General is now a chat with an agent too.** [Docs](https:/example.com/x) and [more](https:/example.com:bad/y).';
+    for (const [written, address] of [['https:/example.com/docs', 'https://example.com/docs'], ['http:example.com/docs', 'http://example.com/docs']]) {
+      const plan = build(replaced('Ask once, in General.', `Ask [once](${written}).`), { changelog });
+      assert.ok((plan.pages.get('guides/ask-general/index.html') ?? '').includes(`<a href="${address}">once</a>`), written);
+      assert.match(plan.pages.get('changelog/4.2.0/index.html') ?? '', /<a href="https:\/\/example\.com\/x">Docs<\/a>/);
+    }
+  });
+
+  test('a script address is no link, also behind a space or a tab', () => {
+    for (const written of ['javascript:alert`1`', '< javascript:alert`1`>', '<java\tscript:alert`1`>', '<\tJavaScript:alert`1`>']) {
+      const page = build(replaced('Ask once, in General.', `Ask [once](${written}).`)).pages.get('guides/ask-general/index.html') ?? '';
+      assert.match(page, /Ask once\./, written);
+    }
+  });
+
   test('a link of the site that is no address stops the build at its line, also one the page escapes', () => {
     assert.equal(checkIsBroken('//[half/'), true);
     assert.equal(checkIsBroken('\\\\[half'), true);
