@@ -42,6 +42,14 @@ export function chooseAfterFailedPick(ownChoices: readonly OwnChoice[] | null, f
   return others.length === 0 ? { kind: 'nothingFree' } : { kind: 'onlyPaid', paid: others[0].to };
 }
 
+/**
+ * Whether a pick failed since `before` was read. None now is no failure: a move that sent the prompt which carries the work on clears
+ * what was known of the picks.
+ */
+export function checkIsNewFailedPick(before: FailedPick | undefined, now: FailedPick | undefined): boolean {
+  return now !== undefined && now !== before;
+}
+
 export interface StoppedWorkMoveDeps<TTarget> {
   /**
    * Where the work goes on now: the place picked last, else the bot's own; after a failed pick what {@link chooseAfterFailedPick} says.
@@ -50,7 +58,7 @@ export interface StoppedWorkMoveDeps<TTarget> {
   findTarget: () => Promise<TTarget | 'overtaken' | null>;
   /** Take the work to `target`; `deferred`: it goes there once the current answer ends. Never throws. */
   moveTo: (target: TTarget) => Promise<'moved' | 'deferred' | 'failed'>;
-  /** The pick that failed last ({@link FailedPick}): another one after a move means that the move was a pick's. */
+  /** The pick that failed last: another one after a move means that the move was a pick's ({@link checkIsNewFailedPick}). */
   getFailedPick: () => FailedPick | undefined;
 }
 
@@ -67,6 +75,6 @@ export async function moveStoppedWork<TTarget extends object>(deps: StoppedWorkM
     knownFailure = deps.getFailedPick();
     const outcome = await deps.moveTo(target);
     if (outcome !== 'failed') return outcome;
-  } while (deps.getFailedPick() !== knownFailure);
+  } while (checkIsNewFailedPick(knownFailure, deps.getFailedPick()));
   return 'failed';
 }

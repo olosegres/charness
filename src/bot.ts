@@ -380,7 +380,7 @@ import { createSendMessagesToThread } from './utils/messageSendService';
 import { createToolSendLine } from './utils/toolSendLine';
 import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGateway';
 import { getStatusFlushAction } from './utils/statusFlushDecision';
-import { chooseAfterFailedPick, moveStoppedWork, type ChoiceAfterFailedPick, type FailedPick, type OwnChoice, type StoppedWorkMoveOutcome } from './utils/stoppedWorkMove';
+import { checkIsNewFailedPick, chooseAfterFailedPick, moveStoppedWork, type ChoiceAfterFailedPick, type FailedPick, type OwnChoice, type StoppedWorkMoveOutcome } from './utils/stoppedWorkMove';
 import { formatOpenCodeAccountDetail } from './utils/accountsScreenPlan';
 import { formatBindingRowState, getOpenCodeUsageReader, getThreadStatusModel, getThreadStatusReport, type ThreadStatusAccount, type ThreadStatusOpenCodeAccount } from './utils/threadStatusReport';
 import { createIdenticalOutputGuard } from './utils/identicalOutputGuard';
@@ -12367,10 +12367,34 @@ async function applyClaudeProfileToThread(key: SessionKey, options: { isAfterLim
 async function applyClaudeProfileEverywhere(): Promise<void> {
   for (const { key } of getServedBindings()) {
     try {
-      await applyClaudeProfileToThread(key);
+      await applyClaudePick(key, { isAnswered: false });
     } catch (e) {
       console.warn(`[account] ${keyToString(key)}: moving the session onto its profile failed:`, e instanceof Error ? e.message : e);
     }
+  }
+}
+
+/**
+ * @description {@link applyClaudeProfileToThread} for an account a person picked. When the agent does not start on it, a move of the bot's
+ * own that takes stopped work on goes by that ({@link findWorkTarget}) instead of starting it there a second time. `isAnswered`: the
+ * topic hears of the failure in the answer to the pick.
+ */
+async function applyClaudePick(key: SessionKey, { isAnswered }: { isAnswered: boolean }): Promise<ClaudeProfileApplyOutcome> {
+  const noteStart = (error?: string): void => {
+    const move = topicMoves.begin(keyToString(key), { isPick: false }); // only to reach what the topic's moves tell each other
+    const { interruption } = move.shared;
+    const to: FallbackChainEntry = { backend: 'claude', profile: state.resolveClaudeProfileName(key), model: null };
+    // Picked again, it started: the work can go on there after all.
+    if (interruption !== undefined) interruption.failedPick = error === undefined ? undefined : { to, error, isTold: isAnswered };
+    move.end();
+  };
+  try {
+    const outcome = await applyClaudeProfileToThread(key);
+    noteStart();
+    return outcome;
+  } catch (e) {
+    noteStart(e instanceof Error ? e.message : t('backendSwitch.agentNotStarted'));
+    throw e;
   }
 }
 
@@ -12788,7 +12812,7 @@ async function moveThreadToClaudePickNow(key: SessionKey, to: FallbackChainEntry
       return isSwitched ? 'respawned' : 'deferred';
     }
   }
-  const outcome = await applyClaudeProfileToThread(key);
+  const outcome = await applyClaudePick(key, { isAnswered: true });
   move.notePlacePicked();
   return outcome;
 }
@@ -13295,11 +13319,14 @@ async function findWorkTarget(key: SessionKey, plan: LimitSwitchPlan, move: Topi
 
 /** Tell a topic that the picked place did not take its work, and what the bot does now (`next`). */
 async function tellFailedPick(key: SessionKey, failed: FailedPick, next: ChoiceAfterFailedPick): Promise<void> {
-  const lines = failed.isTold ? [] : [t('fallback.pickFailed', { to: formatFallbackEntry(failed.to), error: failed.error })];
-  if (next.kind === 'own') lines.push(t('fallback.pickFailedTryingOwn', { to: formatFallbackEntry(next.to) }));
-  if (next.kind === 'onlyPaid') lines.push(t('fallback.pickFailedOnlyPaid', { paid: formatFallbackEntry(next.paid) }));
+  const getName = (rung: FallbackChainEntry): string => formatBackendSwitchTarget(buildBackendSwitchTargetOfRung(rung));
+  // Said again with what follows it: the answer to the pick may come after this message, or have been a toast.
+  if (failed.isTold && next.kind === 'switchOff') return;
+  const lines = [t('fallback.pickFailed', { to: getName(failed.to), error: failed.error })];
+  if (next.kind === 'own') lines.push(t('fallback.pickFailedTryingOwn', { to: getName(next.to) }));
+  if (next.kind === 'onlyPaid') lines.push(t('fallback.pickFailedOnlyPaid', { paid: getName(next.paid) }));
   if (next.kind === 'nothingFree') lines.push(t('fallback.pickFailedNothingFree'));
-  if (lines.length > 0 && checkIsTelegramKey(key)) await replyToThread(key, lines.join('\n'));
+  if (checkIsTelegramKey(key)) await replyToThread(key, lines.join('\n'));
 }
 
 /**
@@ -13328,13 +13355,13 @@ async function moveInterruptedWork(
       try {
         await beforeMove?.(to);
         const { isSwitched, isFailed } = await switchTopicToFallbackEntry(key, from, to, { isAnnounced: true, isAutomatic: true, reason, ending, move, picked, isFailedPickLeftToCaller: true });
-        if (isFailed === true || getFailedPick() !== failedBefore) return 'failed';
+        if (isFailed === true || checkIsNewFailedPick(failedBefore, getFailedPick())) return 'failed';
         return isSwitched ? 'moved' : 'deferred';
       } catch (e) {
         const error = e instanceof Error ? e.message : t('backendSwitch.agentNotStarted');
         console.warn(`[fallback] ${keyToString(key)}: the auto-switch to ${formatFallbackEntryById(to)} failed:`, error);
         // The topic was told that the bot goes there; a pick that failed is told with what follows it.
-        if (failedBefore !== undefined && getFailedPick() === failedBefore && checkIsTelegramKey(key)) await replyToThread(key, t('fallback.pickFailed', { to: formatFallbackEntry(to), error }));
+        if (failedBefore !== undefined && !checkIsNewFailedPick(failedBefore, getFailedPick()) && checkIsTelegramKey(key)) await replyToThread(key, t('fallback.pickFailed', { to: formatBackendSwitchTarget(buildBackendSwitchTargetOfRung(to)), error }));
         return 'failed';
       } finally {
         ending?.release();
@@ -14767,7 +14794,7 @@ async function decideAndMakeOperatorSwitch(key: SessionKey, to: FallbackChainEnt
       if (!isModelChangeOnly) {
         await state.setClaudeProfileOverride(key, to.profile, 'operator');
         move.notePlacePicked();
-        const outcome = await applyClaudeProfileToThread(key);
+        const outcome = await applyClaudePick(key, { isAnswered: true });
         // The name is read after it: a newer pick may have taken the topic to another account meanwhile.
         switchedText = t('account.setThisTopic', { name: getClaudeProfileLabel(state.resolveClaudeProfileName(key)), apply: t(`account.applied.${outcome}`) });
       }
@@ -14775,7 +14802,7 @@ async function decideAndMakeOperatorSwitch(key: SessionKey, to: FallbackChainEnt
       if (isModelChangeOnly && state.resolveClaudeProfileName(key) !== to.profile) {
         await state.setClaudeProfileOverride(key, to.profile, 'operator');
         move.notePlacePicked();
-        await applyClaudeProfileToThread(key);
+        await applyClaudePick(key, { isAnswered: true });
       }
       const isModelPick = isModelChangeOnly && !checkIsGeneral(key);
       if (to.model !== null) move.noteModelPicked();

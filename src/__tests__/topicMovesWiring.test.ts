@@ -11,7 +11,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsSameFallbackAccount, checkIsSameFallbackEntry, type FallbackChainEntry } from '../utils/fallbackChain';
-import { chooseAfterFailedPick, moveStoppedWork, type OwnChoice } from '../utils/stoppedWorkMove';
+import { checkIsNewFailedPick, chooseAfterFailedPick, moveStoppedWork, type OwnChoice } from '../utils/stoppedWorkMove';
 import { TopicMoves, type ConversationEnd } from '../utils/topicMoves';
 import { botSource, createBotFunctions, getFunctionBody, getSourceSlice } from './botSource';
 
@@ -212,8 +212,9 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
   /**
    * What stops the work of a topic on the account `main`, with the bot's own `choices` (`null`: the automatic switch is off) and `picked`
    * by the person meanwhile. Every move is written down; one onto an account of `broken` fails as the process of its agent does not start.
+   * `isAppliedAtOnce`: the agent was still there, so the pick itself restarts it on the account (and is answered with how that went).
    */
-  async function stop(stoppedBy: StoppedBy, { choices, picked, broken }: { choices: OwnChoice[] | null; picked: string | null; broken: string[] }) {
+  async function stop(stoppedBy: StoppedBy, { choices, picked, broken, isAppliedAtOnce = false }: { choices: OwnChoice[] | null; picked: string | null; broken: string[]; isAppliedAtOnce?: boolean }) {
     const steps: string[] = [];
     let running = 'main';
     const moves = new TopicMoves<Record<string, unknown>>(() => ({}), { updateWaitLimitMs: 60_000 });
@@ -221,11 +222,12 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     move.shared.interruption = { from: buildRung('main'), reason: 'limit', isCreditUsedUp: false, generalOpenCode: undefined, isGeneralOwed: false };
     if (picked !== null) running = picked;
     const plan = { ...(choices?.length ? { action: 'auto', to: choices[0].to } : { action: 'none' }), from: buildRung('main'), earliest: null, ownChoices: choices };
-    const bot = createBotFunctions<string, unknown[]>([stoppedBy, 'moveInterruptedWork', 'findWorkTarget', 'findPickedPlace', 'peekPickedPlace', 'tellFailedPick', 'switchTopicToFallbackEntry'], {
+    const bot = createBotFunctions<string, unknown[]>([stoppedBy, 'moveInterruptedWork', 'findWorkTarget', 'findPickedPlace', 'peekPickedPlace', 'tellFailedPick', 'switchTopicToFallbackEntry', 'applyClaudePick'], {
       keyToString,
       topicMoves: moves,
       beginMoveOfInterruptedWork: () => move,
       moveStoppedWork,
+      checkIsNewFailedPick,
       chooseAfterFailedPick,
       checkIsSameFallbackAccount,
       checkIsSameFallbackEntry,
@@ -241,7 +243,8 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       getTopicFallbackPosition: () => buildRung(running),
       getClaudeProfileUsability: () => 'usable',
       state: { resolveClaudeProfileName: () => running, getClaudeProfileInfo: () => undefined, getClaudeAccountSource: () => (running === picked ? 'operator' : 'limit') },
-      formatFallbackEntry: (rung: ClaudeRung) => rung.profile,
+      buildBackendSwitchTargetOfRung: (rung: ClaudeRung) => rung,
+      formatBackendSwitchTarget: (target: ClaudeRung) => target.profile,
       formatFallbackEntryById: (rung: ClaudeRung) => rung.profile,
       t: (text: string, vars: Record<string, string> = {}) => [text, vars.to ?? vars.paid, vars.error].filter(Boolean).join(' '),
       replyToThread: async (_key: SessionKey, text: string) => { steps.push(text); },
@@ -249,7 +252,13 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         steps.push(`move to ${to.profile}`);
         running = to.profile;
         if (broken.includes(to.profile)) throw new Error('exit 1');
+        move.shared.interruption = undefined; // the prompt is on its way: nothing is left to carry on
         return { isSwitched: true, notice: '' };
+      },
+      applyClaudeProfileToThread: async () => {
+        steps.push(`restart on ${running}`);
+        if (broken.includes(running)) throw new Error('exit 1');
+        return 'respawned';
       },
       announceLimitWait: async () => { steps.push('wait'); return { isPlainNoticePosted: true }; },
       getLimitWaitTexts: () => ({}),
@@ -259,6 +268,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       surfaceLoggedOutNotice: async () => { steps.push('logged out'); },
       waitForClaudeAccount: async () => { steps.push('wait'); },
     });
+    if (isAppliedAtOnce) await Promise.resolve(bot.applyClaudePick(key, { isAnswered: true })).catch(() => {});
     const from = buildRung('main');
     if (stoppedBy === 'announceUsageLimitOrSwitch') await bot[stoppedBy](key, {}, 1, {}, 0, true);
     if (stoppedBy === 'decideAfterUsedUpBalance') await bot[stoppedBy](key, {}, { position: from, notice: 'credit used up', texts: {}, stopped: {}, move });
@@ -297,6 +307,16 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         stoppedBy === 'moveOffRefusedClaudeAccount' ? 'logged out' : 'wait',
       ], stoppedBy);
     }
+  });
+
+  it('a pick that failed as it was made is not tried again: its own choice follows at once', async () => {
+    for (const stoppedBy of everyStop) {
+      assert.deepEqual(await stop(stoppedBy, { choices: [free('work')], picked: 'spare', broken: ['spare'], isAppliedAtOnce: true }), [
+        'restart on spare', 'fallback.pickFailed spare exit 1\nfallback.pickFailedTryingOwn work', 'move to work',
+      ], stoppedBy);
+    }
+    assert.deepEqual(await stop('announceUsageLimitOrSwitch', { choices: null, picked: 'spare', broken: ['spare'], isAppliedAtOnce: true }), ['restart on spare', 'wait'], 'the answer to the pick said it all');
+    assert.deepEqual(await stop('announceUsageLimitOrSwitch', { choices: [free('work')], picked: 'spare', broken: [], isAppliedAtOnce: true }), ['restart on spare', 'move to spare'], 'one that started takes the work');
   });
 
   it('without a pick nothing changed: one move, and the wait when it fails', async () => {
