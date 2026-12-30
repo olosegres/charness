@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { OpenCodeV2Agent, OpenCodeV2Message, OpenCodeV2ModelInfo, OpenCodeV2SessionInfo } from '../openCodeV2/client';
-import { findOpenCodeV2ServerChoice } from '../openCodeV2/serverModelChoice';
+import { findOpenCodeV2AgentModel, findOpenCodeV2ServerChoice } from '../openCodeV2/serverModelChoice';
 
 const createModel = (id: string): OpenCodeV2ModelInfo => ({ id, modelID: id, providerID: 'local', name: id, status: 'active', enabled: true, variants: [], limit: {} });
 const models = ['of-build', 'of-plan', 'ran-last', 'default'].map(createModel);
@@ -37,5 +37,17 @@ for (const { label, agents, agent, messages = [], expected } of [
       getDefaultModel: async () => createModel('default'),
     }, session.id, session.location.directory, models);
     assert.equal(chosen?.id, expected);
+  });
+}
+
+for (const { label, agents, expected } of [
+  { label: 'the model the agent names is the config\'s word', agents: [build], expected: 'of-build' },
+  { label: 'an agent without a model names none, whatever ran last', agents: [{ ...build, model: undefined }], expected: undefined },
+  { label: 'a model the agent names that is not offered counts for none', agents: [{ ...build, model: refTo('gone') }], expected: undefined },
+]) {
+  test(label, async () => {
+    const session: OpenCodeV2SessionInfo = { id: 'ses_1', projectID: 'p', location: { directory: '/home/user/project' }, time: { created: 1, updated: 1 } };
+    const named = await findOpenCodeV2AgentModel({ getSession: async () => session, listAgents: async () => agents }, session.id, session.location.directory, models);
+    assert.equal(named?.id, expected);
   });
 }

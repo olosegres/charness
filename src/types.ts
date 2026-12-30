@@ -438,8 +438,13 @@ export interface AgentApiErrorClass {
   authDetail?: string;
   /** An `auth` error only: the provider to sign in to (OpenCode 2), told before anything was sent to it, or with {@link refusedClaudeAccount}. */
   signedOutProvider?: string;
-  /** With `signedOutProvider`: nothing was sent to the provider, the message is kept for after the sign-in. */
+  /** With `signedOutProvider` or `modelPickNeeded`: nothing was sent to a provider, the message is kept for after it. */
   isNothingSent?: boolean;
+  /**
+   * An `auth` error only: no sign-in would help the conversation, only a model that the person picks (OpenCode 2). `goneModel`: the one
+   * that does not work any more; `null`: nobody knows what the conversation ran.
+   */
+  modelPickNeeded?: { goneModel: string | null };
   /** With `signedOutProvider`: the bot's Claude account (its id) the turn ran on and was refused for ({@link authReason}). */
   refusedClaudeAccount?: string;
   /** A `usageLimit` error only: the bot's Claude account (its id) whose limit an OpenCode turn used up, as Claude Code said. */
@@ -1680,6 +1685,12 @@ export interface AgentAdapter extends EventEmitter {
    * topic's messages would wait for a sign-in. What cannot be told is `false`. Optional (OpenCode 2 only).
    */
   checkIsProviderSignedOut?(key: SessionKey, providerId: string): Promise<boolean>;
+
+  /**
+   * The providers whose sign-in the topic's conversation waits for because nobody knows which of them it ran on before OpenCode 2, as
+   * found by its last message; `null`: it is no such conversation. Optional (OpenCode 2 only).
+   */
+  listAwaitedFormerLogins?(key: SessionKey): readonly string[] | null;
 
   /**
    * Set model override. Returns error message on failure, `null` on

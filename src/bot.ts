@@ -3192,6 +3192,10 @@ function handleApiError(key: SessionKey, cls: AgentApiErrorClass, options: Handl
     holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeAccountSignedOut(key, cls.signedOutProvider, cls.isNothingSent !== true));
     return;
   }
+  if (action.action === 'surface' && cls.modelPickNeeded !== undefined) {
+    holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeModelPickNeeded(key, cls.modelPickNeeded.goneModel));
+    return;
+  }
 
   // auth / logged out → never a timer. A json-stream Claude conversation moves to another signed-in account and goes on
   // there (`handleClaudeAuthRefusal`; the frozen tmux backend keeps the notice alone); anything else, or nowhere to go,
@@ -4105,23 +4109,46 @@ async function surfaceOpenCodeSignInNeeded(
     const shown = openCodeLeftBehindNotices.get(k);
     if (shown !== undefined && (shown.provider !== provider || shown.account !== accountId)) clearAuthNotice(key);
     openCodeLeftBehindNotices.set(k, { provider, account: accountId });
-    // A new model starts no turn, so a person who waits for the answer would take their messages for lost.
-    const text = `${t('apiRetry.modelLeftBehind', { model: getThreadAdapter(key).getCurrentModel?.(key) ?? provider })}\n${t('apiRetry.messagesKept')}`;
-    const isPosted = await surfaceAuthNotice(key, text);
-    return { isPosted, text };
+    return surfaceModelPickNotice(key, getThreadAdapter(key).getCurrentModel?.(key) ?? provider);
   }
   openCodeLeftBehindNotices.delete(k);
-  const promiseLine = t('apiRetry.goesOnAfterSignIn');
+  // An account runs its own models alone, so another model is no way on there.
+  const pickLine = accountId === undefined ? `\n${t('apiRetry.orPickModel')}` : '';
+  const promiseLine = `${t('apiRetry.goesOnAfterSignIn')}${pickLine}`;
+  const secondIdleLine = idleLine === undefined ? null : `${idleLine}${pickLine}`;
+  const getName = async (providerId: string) => formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(providerId, profile));
   const { isPosted, noticeLine } = await openCodeSignInWaits.surface(key, {
     provider,
     account: accountId,
     isTurnRefused,
-    getNoticeLine: async () => firstLine
-      ?? t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(provider, profile)) }),
+    getNoticeLine: async () => {
+      // The topic goes on once all of them are there, so one notice names them all.
+      const awaited = getThreadAdapter(key).listAwaitedFormerLogins?.(key) ?? [];
+      if (awaited.length > 1) {
+        const names = await Promise.all(awaited.map(getName));
+        return t('openCodeSwitch.signInToAllNeeded', { accounts: names.join(', ') });
+      }
+      return firstLine ?? t('apiRetry.signInNeededOpenCode', { account: await getName(provider) });
+    },
     promiseLine,
-    idleLine: idleLine ?? null,
+    idleLine: secondIdleLine,
   });
-  return { isPosted, text: `${noticeLine}\n${idleLine ?? promiseLine}` };
+  return { isPosted, text: `${noticeLine}\n${secondIdleLine ?? promiseLine}` };
+}
+
+/** @description Post the notice that only another model helps the topic, with the word that its messages are kept. `goneModel` `null`: nobody knows what it ran. */
+async function surfaceModelPickNotice(key: SessionKey, goneModel: string | null): Promise<SignInNoticeOutcome> {
+  const firstLine = goneModel === null ? t('openCodeSwitch.modelUnknown') : t('apiRetry.modelLeftBehind', { model: goneModel });
+  // A new model starts no turn, so a person who waits for the answer would take their messages for lost.
+  const text = `${firstLine}\n${t('apiRetry.messagesKept')}`;
+  const isPosted = await surfaceAuthNotice(key, text);
+  return { isPosted, text };
+}
+
+/** @description No sign-in would help the topic: its model's provider has none in OpenCode 2, or nobody knows its model and no login offers one. */
+async function surfaceOpenCodeModelPickNeeded(key: SessionKey, goneModel: string | null): Promise<SignInNoticeOutcome> {
+  openCodeSignInWaits.end(key);
+  return withThreadLocale(key, () => surfaceModelPickNotice(key, goneModel));
 }
 
 /**
@@ -10897,7 +10924,11 @@ const {
   registerModelCallbacks,
 } = createModelProviders({
   onOpenCodeAccountSignedIn,
-  noteOpenCodeModelPicked: (key, modelLabel) => openCodeSignInWaits.endIfMovedAway(key, { provider: modelLabel.split('/')[0], account: state.getAgent(key)?.openCodeProfileId }),
+  noteOpenCodeModelPicked: (key, modelLabel) => {
+    openCodeSignInWaits.endIfMovedAway(key, { provider: modelLabel.split('/')[0], account: state.getAgent(key)?.openCodeProfileId });
+    // One that asked for a pick has it; a pick that does not work either is told anew.
+    clearAuthNotice(key);
+  },
   ...botCore,
   getTopicWorkDir: getBoundWorkDir,
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
@@ -14482,7 +14513,10 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
         if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
         // A move after a limit goes on by itself and ends the wait there (`switchTopicToFallbackEntry`).
         if (options.isGeneralFollowed === true) openCodeSignInWaits.followGeneral(key, { provider: to.providerId, account: profile?.id });
-        else if (options.isAfterLimit !== true) openCodeSignInWaits.endIfMovedAway(key, { provider: to.providerId, account: profile?.id });
+        else if (options.isAfterLimit !== true) {
+          openCodeSignInWaits.endIfMovedAway(key, { provider: to.providerId, account: profile?.id });
+          clearAuthNotice(key);
+        }
         await updatePinnedStatus(key).catch(() => {});
         const name = formatOpenCodeMoveTargetName(to);
         return { status: 'moved', text: stoppedWork === null ? t('accounts.openCodeProfilePicked', { name }) : t('accounts.openCodeProfilePickedWorkStopped', { name, work: stoppedWork }) };

@@ -306,6 +306,10 @@ export const zhDict: Record<string, string> = {
     'OpenCode 2：新的对话。上一次对话无法读取，请告诉代理你们进行到哪里了。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 需要登录 {account}。',
+  'openCodeSwitch.signInToAllNeeded':
+    'OpenCode 2 需要登录以下所有账号：{accounts}。',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ 无法得知本话题之前使用的模型。请选择一个：/model',
   'openCodeSwitch.notReady':
     'OpenCode {version} 尚未就绪：{reason}。',
   'openCodeSwitch.notReadyMessageKept':
@@ -748,6 +752,7 @@ export const zhDict: Record<string, string> = {
   'compact.busy': '⚠️ 代理正忙——请在当前回合结束后再次运行 /compact。',
   'compact.notFinished': '⚠️ 上下文压缩 {minutes} 分钟后仍未完成。它仍可能完成；不会再有后续消息。',
   'compact.pluginMissing': 'OpenCode 服务器的 Charness 插件没有响应',
+  'compact.modelNeeded': '请先为此话题选择模型：/model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN CHINESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 空闲时已自动压缩，借助缓存节省 token。\n/compact_on_idle — 关闭此功能或显示摘要。',
@@ -1395,6 +1400,7 @@ export const zhDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ 需要重新登录 {account}。',
   'apiRetry.goesOnAfterSignIn': '登录后，本话题会自动继续。',
+  'apiRetry.orPickModel': '也可以不登录直接继续：用 /model 选择模型，然后再发一条消息。',
   'apiRetry.compactAgainAfterSignIn': '之后请再次发送 /compact。',
   'apiRetry.signInButtonOutdated': '此按钮已过期，请发送 /login',
   'apiRetry.modelLeftBehind':

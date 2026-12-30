@@ -288,9 +288,14 @@ describe('The first messages after a change of the OpenCode version: built charn
     await assertToldInTopic(typed, summaryLine, since);
   });
 
-  it('a conversation that could not be read: the topic and the agent are told that it is missing', async () => {
+  it('a conversation that could not be read: a pick is asked for, nobody knows its model; then the topic and the agent are told that it is missing', async () => {
     const since = getNewestMessageId(unread);
     flow.fakeTelegram.pushOperatorMessage(unread.threadId, 'UNREAD-1 go on');
+    const pickNotice = `${enDict['openCodeSwitch.modelUnknown']}\n${enDict['apiRetry.messagesKept']}`;
+    await flow.waitFor('the topic to be asked for a pick', () => listTexts(unread).includes(pickNotice));
+    assert.deepEqual(flow.fake.inbox.filter((item) => item.resume && item.text.includes('UNREAD-1')), [], 'nothing ran on the server\'s default');
+    await getDriver(unread).sendAndAwaitReply(`/model ${formerModel.providerID}/${formerModel.id}`, formerModel.id);
+    flow.fakeTelegram.pushOperatorMessage(unread.threadId, 'UNREAD-2 after the pick');
     await flow.waitFor('the prompt', () => listNewPrompts('UNREAD-1').length > 0);
     const [prompt] = listNewPrompts('UNREAD-1');
     assert.ok(prompt.text.includes(`${earlierConversationMarker} `) && prompt.text.includes('It could not be read.'), prompt.text);

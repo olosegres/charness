@@ -71,7 +71,7 @@ import { withDeadline } from '../utils/withDeadline';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
 import { askClaudeAgentTarget, getClaudeAgentTarget, readClaudeAgentTarget } from './claudeAgentLaunch';
-import { OpenCodeV2Compaction, openCodeV2CompactionDeadlineMs, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionView } from './compaction';
+import { OpenCodeV2Compaction, openCodeV2CompactionDeadlineMs, type OpenCodeV2CompactionOutcome, type OpenCodeV2CompactionPorts, type OpenCodeV2CompactionSendAnswer, type OpenCodeV2CompactionView } from './compaction';
 import { getOpenCodeV2FailureReason } from './failureReason';
 import { checkIsOpenCodeV2Error, checkIsOpenCodeV2Refusal, checkIsSettledForm, OpenCodeV2HttpError, type OpenCodeV2Client, type OpenCodeV2Message, type OpenCodeV2ModelInfo, type OpenCodeV2ModelRef, type OpenCodeV2SessionInfo } from './client';
 import { getFirstOpenCodeV2CallTokens, getOpenCodeV2ContextUsedTokens } from './contextTokens';
@@ -116,7 +116,7 @@ import { OpenCodeV2PromptDelays } from './promptDelays';
 import { OpenCodeV2PromptStore } from './promptStore';
 import { checkHasOpenCodeStepAfter, getOpenCodePromptAction, type OpenCodePromptAction, type OpenCodePromptRecord, type OpenCodePromptView } from './promptTracking';
 import { getOpenCodeServerCheckLine } from './serverCheck';
-import { findOpenCodeV2ServerChoice } from './serverModelChoice';
+import { findOpenCodeV2AgentModel, findOpenCodeV2ServerChoice } from './serverModelChoice';
 import { OpenCodeV2SessionInputs, type OpenCodeV2SessionInput } from './sessionInputs';
 import { stopOpenCodeV2Conversations } from './stopRunning';
 import { checkIsOpenCodeV2Command, OpenCodeV2BackgroundJobs } from './backgroundJobs';
@@ -179,6 +179,15 @@ interface OpenCodeV2ProviderRetry {
   /** The reason of the last posted notice: a retry loop repeats it every attempt. */
   noticeMessage: string | null;
 }
+
+/** What only the person can take out of the way of a turn: a sign-in, or, where none would help, the model. */
+type OpenCodeV2TurnObstacle = { kind: 'signedOut'; provider: string } | OpenCodeV2ModelNeeded;
+/** `goneModel`: the one that does not work any more; `null`: nobody knows what the conversation ran. */
+interface OpenCodeV2ModelNeeded {
+  kind: 'modelNeeded';
+  goneModel: string | null;
+}
+type OpenCodeV2ModelVerdict = OpenCodeV2TurnVerdict | OpenCodeV2ModelNeeded;
 
 function createProviderRetry(): OpenCodeV2ProviderRetry {
   return { isWaiting: false, isEscalated: false, noticeMessage: null };
@@ -281,6 +290,8 @@ interface OpenCodeV2Session {
   serverModel: OpenCodeV2ModelRef | null;
   /** The model the topic picked, or the conversation ran, was not in the folder's list: the next prompt looks once more. */
   isModelOpen: boolean;
+  /** The former logins to sign in to again before a model is chosen for it, as last looked at ({@link takeModelOfFormerLogin}). */
+  awaitedFormerLogins: readonly string[] | null;
   /** How many `/model` and `/effort` picks have taken effect since it is awake: a prompt made ready before one is made ready again. */
   pickCount: number;
   /** What the topic takes for its model: named by a line, or by no line where nothing changed. A step on another one is told. */
@@ -917,23 +928,28 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /**
    * A withheld provider's login comes from its store alone; any other may also come from the environment or the config, or need none,
-   * and the server lists its models then — once the folder is loaded. What cannot be read is never taken for a «no».
+   * and the server lists its models then — once the folder is loaded. Throws when it cannot be told.
    * A Claude Agent account needs its Claude account signed in as well: the store does not know when that login ends.
    */
+  private async readIsSignedOut(providerId: string, directory: string | undefined): Promise<boolean> {
+    const isOnClaudeAccount = this.profile?.provider === claudeAgentProviderId && providerId === claudeAgentProviderId;
+    if (isOnClaudeAccount && getLinkedClaudeAccountState(this.profile.dataHome).isSignedIn === false) return true;
+    const logins = readOpenCodeLogins(this.profile?.dataHome ?? getOpenCodeV2StoreDataHome(resolveDataDir()));
+    if (this.externalUrl === undefined && logins.credentials?.[providerId] !== undefined) return false;
+    if (this.externalUrl !== undefined || logins.isUnknown) {
+      const { client } = await this.connect();
+      const stored = await client.request<Array<{ integrationID: string }>>('GET', '/api/credential');
+      if (stored.some((login) => login.integrationID === providerId)) return false;
+    }
+    if (this.withheldProviders.includes(providerId)) return true;
+    const models = await this.listEnabledChatModels(directory);
+    return !models.some((model) => model.providerID === providerId);
+  }
+
+  /** {@link readIsSignedOut}, where what cannot be read is never taken for a «no». */
   private async checkIsSignedOut(providerId: string, directory: string | undefined): Promise<boolean> {
     try {
-      const isOnClaudeAccount = this.profile?.provider === claudeAgentProviderId && providerId === claudeAgentProviderId;
-      if (isOnClaudeAccount && getLinkedClaudeAccountState(this.profile.dataHome).isSignedIn === false) return true;
-      const logins = readOpenCodeLogins(this.profile?.dataHome ?? getOpenCodeV2StoreDataHome(resolveDataDir()));
-      if (this.externalUrl === undefined && logins.credentials?.[providerId] !== undefined) return false;
-      if (this.externalUrl !== undefined || logins.isUnknown) {
-        const { client } = await this.connect();
-        const stored = await client.request<Array<{ integrationID: string }>>('GET', '/api/credential');
-        if (stored.some((login) => login.integrationID === providerId)) return false;
-      }
-      if (this.withheldProviders.includes(providerId)) return true;
-      const models = await this.listEnabledChatModels(directory);
-      return !models.some((model) => model.providerID === providerId);
+      return await this.readIsSignedOut(providerId, directory);
     } catch (error) {
       console.warn(`[OpenCode 2] whether ${providerId} is signed in could not be told, the prompt goes on:`, error instanceof Error ? error.message : error);
       return false;
@@ -955,8 +971,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         // No title: the server names the conversation after its first prompt.
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
-        // The bot forgets it with the first prompt, which may wait for a sign-in and over a restart.
-        this.promptStore.saveSessionOfUnknownModel(key, checkIsFormerModelUnknown(key) ? id : null);
+        if (checkIsFormerModelUnknown(key)) await this.keepModelUnknown(client, id);
         await this.dropSavedInputs(key, null);
         this.ownCompactionCounts.delete(conversation);
         const session = this.createSession(key, id, workDir, model, { isModelOpen, toldModel: expectedModel, isAutoNamePending: true });
@@ -969,6 +984,18 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       this.emit('started', key);
       if (args && claimArgs?.() !== false) this.sendInput(key, args);
     }));
+  }
+
+  /** The bot forgets it with the first prompt, which may wait for a sign-in and over a restart: a conversation that would forget it too does not start. */
+  private async keepModelUnknown(client: OpenCodeV2Client, sessionId: string): Promise<void> {
+    try {
+      this.promptStore.addUnknownModel(sessionId);
+    } catch (error) {
+      await client.deleteSession(sessionId).catch((failure: unknown) => {
+        console.warn(`[OpenCode 2] the unused session ${sessionId} stays:`, failure instanceof Error ? failure.message : failure);
+      });
+      throw error;
+    }
   }
 
   async resumeSession(key: SessionKey, workDir: string, sessionId: string, options?: ResumeSessionOptions): Promise<void> {
@@ -1676,6 +1703,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       await client.setModel(session.sessionId, model);
       session.serverModel = model;
     }
+    if (model && !session.isModelOpen) this.promptStore.deleteUnknownModel(session.sessionId);
     // A plugin that does not answer holds up no prompt: asked before each.
     await this.sendSessionFlags(client, session).catch((error: unknown) => this.warnPluginCall(session, 'the topic\'s settings', error));
   }
@@ -1689,10 +1717,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   private async postInput(client: OpenCodeV2Client, session: OpenCodeV2Session, input: OpenCodeV2SessionInput, isStarting: boolean): Promise<void> {
     let clearance: OpenCodeV2TurnClearance | null = null;
-    const hold = async (provider: string) => {
+    const hold = async (obstacle: OpenCodeV2TurnObstacle) => {
       const isAtServer = input.isPosted;
       // Ahead of the deletion: one that fails leaves the message kept, not waiting to be started.
-      this.holdForSignIn(session, input, provider, isStarting);
+      this.holdForPerson(session, input, obstacle, isStarting);
       if (isAtServer) await this.takeHeldOffServer(client, session, input);
     };
     // A note joins the turn that runs, as it runs.
@@ -1704,9 +1732,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
         return admission !== 'givenUp';
       };
       // Ahead of any choice of a model: a signed-out provider lists none, and the choice would fall on another one's.
-      const verdict = await this.clearTurn(session, () => this.getNextProvider(session), waitForFolder);
+      const verdict = await this.clearTurn(client, session, () => this.getNextProvider(session), waitForFolder);
       if (verdict.kind === 'givenUp') return;
-      if (verdict.kind === 'signedOut') return hold(verdict.provider);
+      if (verdict.kind !== 'cleared') return hold(verdict);
       let { isFolderLoaded } = verdict;
       if (isFolderLoaded) await this.prepareModel(client, session, true);
       else {
@@ -1721,17 +1749,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
           await this.prepareModel(client, session, isFolderLoaded);
         }
       }
-      const providerWithNoModel = await this.findProviderWithNoModel(client, session, isFolderLoaded);
-      if (providerWithNoModel !== null) return hold(providerWithNoModel);
+      const obstacle = await this.findModelObstacle(client, session, isFolderLoaded);
+      if (obstacle !== null) return hold(obstacle);
       if (this.checkIsPickedEffortUntaken(client, session)) {
         // One that cannot be made out costs the effort, never the message.
         await this.takeServerChoice(client, session, isFolderLoaded).catch((error: unknown) => {
           console.warn(`[OpenCode 2] the effort of ${keyToString(session.key)} waits for the first answer's model:`, error instanceof Error ? error.message : error);
         });
       }
-      const verdictOfModel = await this.clearModelOfTurn(session, verdict, waitForFolder);
+      const verdictOfModel = await this.clearModelOfTurn(client, session, verdict, waitForFolder);
       if (verdictOfModel.kind === 'givenUp') return;
-      if (verdictOfModel.kind === 'signedOut') return hold(verdictOfModel.provider);
+      if (verdictOfModel.kind !== 'cleared') return hold(verdictOfModel);
       ({ clearance } = verdictOfModel);
       await this.prepareTurn(client, session);
       // The topic shows a pick made meanwhile, so this message runs on it. The bot's tools alone may have taken seconds.
@@ -1746,7 +1774,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
    * that provider's key in a project's config would then pay, so the bot has to know the model ahead of the turn.
    */
   private checkIsServerChoiceAsked(session: OpenCodeV2Session): boolean {
-    return !this.profile && this.withheldProviders.length > 0 && session.isActive && session.model === null;
+    return !this.profile && session.isActive && session.model === null && (this.withheldProviders.length > 0 || this.checkIsOfUnknownModel(session));
   }
 
   /** An effort a person picked that no plugin took, where the server chooses the model: only a model that is set carries it then. */
@@ -1758,55 +1786,93 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private async takeServerChoice(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<void> {
     if (!isFolderLoaded) await this.waitForLoadedFolder(client, session);
     const models = await this.listEnabledChatModels(session.workDir);
-    const serverChoice = await findOpenCodeV2ServerChoice(client, session.sessionId, session.workDir, models);
-    const chosen = this.checkIsOfUnknownModel(session) ? await this.findModelOfOwnLogin(client, session, models, serverChoice) : serverChoice;
+    const chosen = await findOpenCodeV2ServerChoice(client, session.sessionId, session.workDir, models);
+    await this.takeChosenModel(client, session, chosen);
+  }
+
+  private async takeChosenModel(client: OpenCodeV2Client, session: OpenCodeV2Session, chosen: OpenCodeV2ModelInfo | null): Promise<void> {
     // Picked, or stopped, meanwhile.
     if (!chosen || !session.isActive || session.model !== null) return;
     session.model = buildOpenCodeV2ModelRef(chosen, loadSavedEffort(session.key));
-    this.promptStore.saveSessionOfUnknownModel(session.key, null);
     await this.prepareModel(client, session, true);
   }
 
-  /** Did the conversation take the place of one on OpenCode 1 whose model nobody knows, and has it none of its own yet? */
-  private checkIsOfUnknownModel({ key, sessionId }: OpenCodeV2Session): boolean {
-    return this.promptStore.loadSessionOfUnknownModel(key) === sessionId;
+  /** Did the conversation take the place of one on OpenCode 1 whose model nobody knows, and has the server none for it yet? */
+  private checkIsOfUnknownModel({ sessionId }: OpenCodeV2Session): boolean {
+    return this.promptStore.checkIsModelUnknown(sessionId);
   }
 
   /**
-   * Such a conversation may have run on any login the person had, so it waits until each is there again: with one missing the server
-   * would choose among the others and the keys that lie around. `null`: none is missing.
+   * Give such a conversation a model, or say what is in the way. It may have run on any login the person had, so it waits until each is
+   * there again that can be: with one missing the choice would fall on another. Then it runs on one of them, or on what the person's config
+   * names, never on a key that only lies around: with neither, the person picks. Throws while it cannot be told.
    */
-  private async findMissingFormerLogin(session: OpenCodeV2Session): Promise<string | null> {
-    if (!this.checkIsOfUnknownModel(session)) return null;
+  private async takeModelOfFormerLogin(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<OpenCodeV2TurnObstacle | null> {
+    const missing: string[] = [];
+    const signedIn: string[] = [];
     for (const providerId of this.withheldProviders) {
-      const isMissing = await this.checkIsSignedOut(providerId, session.workDir);
-      if (isMissing) return providerId;
+      const isSignedOut = await this.readIsSignedOut(providerId, session.workDir);
+      const canSignIn = isSignedOut && await this.checkCanSignIn(client, providerId);
+      if (canSignIn) missing.push(providerId);
+      else if (!isSignedOut) signedIn.push(providerId);
+    }
+    session.awaitedFormerLogins = missing.length > 0 ? missing : null;
+    if (missing.length > 0) return { kind: 'signedOut', provider: missing[0] };
+    if (!isFolderLoaded) await this.waitForLoadedFolder(client, session);
+    let chosen = await this.findModelOfFormerLogin(client, session, signedIn);
+    if (chosen === null && signedIn.length > 0) {
+      // Signed in just now: the server may list its models a moment later.
+      await sleep(this.modelListRetryMs);
+      chosen = await this.findModelOfFormerLogin(client, session, signedIn);
+    }
+    await this.takeChosenModel(client, session, chosen);
+    return session.isActive && session.model === null ? { kind: 'modelNeeded', goneModel: null } : null;
+  }
+
+  /** What the server would choose if it is of a login in `signedIn` or the person's config names it, else the general model of one of them. */
+  private async findModelOfFormerLogin(client: OpenCodeV2Client, session: OpenCodeV2Session, signedIn: readonly string[]): Promise<OpenCodeV2ModelInfo | null> {
+    const { sessionId, workDir } = session;
+    const models = await this.listEnabledChatModels(workDir);
+    const serverChoice = await findOpenCodeV2ServerChoice(client, sessionId, workDir, models);
+    if (serverChoice && signedIn.includes(serverChoice.providerID)) return serverChoice;
+    // One of a former login that is not there has nothing to pay with, whoever names it.
+    if (serverChoice && !this.withheldProviders.includes(serverChoice.providerID)) {
+      const ofAgent = await findOpenCodeV2AgentModel(client, sessionId, workDir, models);
+      const configIds = await client.listConfigModelIds(serverChoice.providerID, workDir);
+      if (ofAgent !== null || configIds.includes(serverChoice.id)) return serverChoice;
+    }
+    for (const providerId of signedIn) {
+      const { model } = await this.findAccountModel(providerId, workDir, models);
+      if (model) return model;
     }
     return null;
   }
 
-  /** What it runs then: `serverChoice` if it is of one of these logins or the person's config names it, else the general model of one of them. */
-  private async findModelOfOwnLogin(client: OpenCodeV2Client, session: OpenCodeV2Session, models: readonly OpenCodeV2ModelInfo[], serverChoice: OpenCodeV2ModelInfo | null): Promise<OpenCodeV2ModelInfo | null> {
-    if (!serverChoice || this.withheldProviders.includes(serverChoice.providerID)) return serverChoice;
-    const configIds = await client.listConfigModelIds(serverChoice.providerID, session.workDir);
-    if (configIds.includes(serverChoice.id)) return serverChoice;
-    for (const providerId of this.withheldProviders) {
-      const { model } = await this.findAccountModel(providerId, session.workDir, models);
-      if (model) return model;
+  /** Does OpenCode 2 offer a way to sign the provider in that the bot can carry through? Never rejects: what cannot be read is taken for a «yes». */
+  private async checkCanSignIn(client: OpenCodeV2Client, providerId: string): Promise<boolean> {
+    try {
+      const ways = await listOpenCodeV2SignInWays(client, this.getSignInDirectory(), providerId);
+      return ways.length > 0;
+    } catch (error) {
+      console.warn(`[OpenCode 2] the ways to sign in to ${providerId} could not be read:`, error instanceof Error ? error.message : error);
+      return true;
     }
-    return serverChoice;
+  }
+
+  listAwaitedFormerLogins(key: SessionKey): readonly string[] | null {
+    const session = this.sessions.get(keyToString(key));
+    return session && session.model === null ? session.awaitedFormerLogins : null;
   }
 
   /**
    * The last look ahead of a turn that must not start on a model the server chooses. On a named account: `null` once the conversation
    * has a model of the account's; else, with the folder loaded, its provider offers none, and that is for a sign-in to mend. On the
-   * default login `null` too, except for {@link findMissingFormerLogin}: the server's choice is made the conversation's here, for
+   * default login `null` too, except for {@link takeModelOfFormerLogin}: the server's choice is made the conversation's here, for
    * {@link clearModelOfTurn} to ask about. Throws while it cannot be told.
    */
-  private async findProviderWithNoModel(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<string | null> {
+  private async findModelObstacle(client: OpenCodeV2Client, session: OpenCodeV2Session, isFolderLoaded: boolean): Promise<OpenCodeV2TurnObstacle | null> {
     if (this.checkIsServerChoiceAsked(session)) {
-      const missingLogin = await this.findMissingFormerLogin(session);
-      if (missingLogin !== null) return missingLogin;
+      if (this.checkIsOfUnknownModel(session)) return this.takeModelOfFormerLogin(client, session, isFolderLoaded);
       await this.takeServerChoice(client, session, isFolderLoaded);
     }
     const checkIsReady = () => !session.isActive || this.checkIsModelOfAccount(session.key, session.model);
@@ -1818,17 +1884,30 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     if (checkIsReady()) return null;
     if (session.isModelOpen) throw new Error(`the model of ${keyToString(session.key)} could not be chosen`);
     session.isModelOpen = true;
-    return this.profile.provider;
+    return { kind: 'signedOut', provider: this.profile.provider };
   }
 
-  /** May a turn of the conversation run now? `waitForFolder` is asked only where the folder's list of models has to tell. */
-  private clearTurn(session: OpenCodeV2Session, getProvider: () => string | null, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2TurnVerdict> {
-    return OpenCodeV2TurnClearance.ask({
+  /**
+   * May a turn of the conversation run now? `waitForFolder` is asked only where the folder's list of models has to tell. A provider of the
+   * default login that OpenCode 2 cannot sign in at all needs another model, not a sign-in; an account was made by signing in.
+   */
+  private async clearTurn(client: OpenCodeV2Client, session: OpenCodeV2Session, getProvider: () => string | null, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2ModelVerdict> {
+    const verdict = await OpenCodeV2TurnClearance.ask({
       getProvider,
       checkIsSignedOut: (providerId) => this.checkIsSignedOut(providerId, session.workDir),
       checkIsWithheld: (providerId) => this.withheldProviders.includes(providerId),
       waitForFolder,
     });
+    if (verdict.kind !== 'signedOut' || this.profile) return verdict;
+    const canSignIn = await this.checkCanSignIn(client, verdict.provider);
+    return canSignIn ? verdict : { kind: 'modelNeeded', goneModel: this.getModelOfProvider(session, verdict.provider) };
+  }
+
+  /** The model of `providerId` the conversation wants, a pick or what it ran; the provider alone when it is not known. */
+  private getModelOfProvider({ key, model }: OpenCodeV2Session, providerId: string): string {
+    const saved = loadSavedModel(key);
+    if (saved?.providerID === providerId) return `${saved.providerID}/${saved.modelID}`;
+    return model?.providerID === providerId ? getOpenCodeV2ModelLabel(model) : providerId;
   }
 
   /**
@@ -1836,11 +1915,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
    * asked about, as when the topic's pick is gone or another one was made meanwhile. Then that provider is asked about too; signed
    * out, it leaves the choice of the model to the next prompt.
    */
-  private async clearModelOfTurn(session: OpenCodeV2Session, cleared: Extract<OpenCodeV2TurnVerdict, { kind: 'cleared' }>, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2TurnVerdict> {
+  private async clearModelOfTurn(client: OpenCodeV2Client, session: OpenCodeV2Session, cleared: Extract<OpenCodeV2TurnVerdict, { kind: 'cleared' }>, waitForFolder: () => Promise<boolean>): Promise<OpenCodeV2ModelVerdict> {
     const getProvider = () => session.serverModel?.providerID ?? null;
     if (cleared.clearance.checkIsFor(getProvider())) return cleared;
-    const verdict = await this.clearTurn(session, getProvider, waitForFolder);
-    if (verdict.kind === 'signedOut') session.isModelOpen = true;
+    const verdict = await this.clearTurn(client, session, getProvider, waitForFolder);
+    if (verdict.kind === 'signedOut' || verdict.kind === 'modelNeeded') session.isModelOpen = true;
     return verdict;
   }
 
@@ -1869,14 +1948,16 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /**
-   * Keep the prompt for the next one and say that the provider needs a sign-in; it starts no turn. Told once per prompt:
-   * what goes in ahead of it (`isStarting: false`) is part of it.
+   * Keep the prompt for the next one and say what the person has to do, sign in or pick a model; it starts no turn. Told once per
+   * prompt: what goes in ahead of it (`isStarting: false`) is part of it.
    */
-  private holdForSignIn(session: OpenCodeV2Session, input: OpenCodeV2SessionInput, provider: string, isStarting: boolean): void {
+  private holdForPerson(session: OpenCodeV2Session, input: OpenCodeV2SessionInput, obstacle: OpenCodeV2TurnObstacle, isStarting: boolean): void {
     session.midTurnWatch.disarm(input.messageId);
     session.delays.noteTold(input);
     session.inputs.keepForNextPrompt(input);
-    if (isStarting) this.emit('apiError', session.key, { kind: 'auth', signedOutProvider: provider, isNothingSent: true });
+    if (!isStarting) return;
+    const need = obstacle.kind === 'signedOut' ? { signedOutProvider: obstacle.provider } : { modelPickNeeded: { goneModel: obstacle.goneModel } };
+    this.emit('apiError', session.key, { kind: 'auth', ...need, isNothingSent: true });
   }
 
   /** Whether what the turn needs of the folder is not there yet, as while the server loads it: the topic's model, or its effort. */
@@ -2144,6 +2225,11 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     }
   }
 
+  /** What a compaction that is not asked for ends with. */
+  private getCompactionAnswer(session: OpenCodeV2Session, obstacle: OpenCodeV2TurnObstacle): OpenCodeV2CompactionSendAnswer {
+    return obstacle.kind === 'signedOut' ? obstacle : { kind: 'refused', reason: this.translate(session.key, () => t('compact.modelNeeded')) };
+  }
+
   private createCompactionPorts(getSession: () => OpenCodeV2Session): OpenCodeV2CompactionPorts {
     return {
       send: (id, instruction) => {
@@ -2157,16 +2243,16 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
             await this.waitForLoadedFolder(client, session);
             return !checkIsGivenUp();
           };
-          const verdict = await this.clearTurn(session, () => this.getNextProvider(session), waitForFolder);
+          const verdict = await this.clearTurn(client, session, () => this.getNextProvider(session), waitForFolder);
           if (verdict.kind === 'givenUp') return { kind: 'admitted' as const };
-          if (verdict.kind === 'signedOut') return verdict;
+          if (verdict.kind !== 'cleared') return this.getCompactionAnswer(session, verdict);
           // The summary is made by the topic's model, and a restarted server has forgotten the rest.
           await this.prepareModel(client, session, verdict.isFolderLoaded);
-          const providerWithNoModel = await this.findProviderWithNoModel(client, session, verdict.isFolderLoaded);
-          if (providerWithNoModel !== null) return { kind: 'signedOut' as const, provider: providerWithNoModel };
-          const verdictOfModel = await this.clearModelOfTurn(session, verdict, waitForFolder);
+          const obstacle = await this.findModelObstacle(client, session, verdict.isFolderLoaded);
+          if (obstacle !== null) return this.getCompactionAnswer(session, obstacle);
+          const verdictOfModel = await this.clearModelOfTurn(client, session, verdict, waitForFolder);
           if (verdictOfModel.kind === 'givenUp') return { kind: 'admitted' as const };
-          if (verdictOfModel.kind === 'signedOut') return verdictOfModel;
+          if (verdictOfModel.kind !== 'cleared') return this.getCompactionAnswer(session, verdictOfModel);
           await this.prepareTurn(client, session);
           await this.deleteLeftBehind(client, session.sessionId);
           if (checkIsGivenUp()) return { kind: 'admitted' as const };
@@ -2631,6 +2717,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       model,
       serverModel: model,
       isModelOpen: false,
+      awaitedFormerLogins: null,
       pickCount: 0,
       toldModel: null,
       observedModel: null,

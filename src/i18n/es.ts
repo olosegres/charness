@@ -306,6 +306,10 @@ export const esDict: Record<string, string> = {
     'OpenCode 2: una conversación nueva. No se pudo leer la última: dile al agente dónde os quedasteis.',
   'openCodeSwitch.signInNeeded':
     '{account} necesita iniciar sesión para OpenCode 2.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Inicia sesión en todas estas cuentas para OpenCode 2: {accounts}.',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ No se pudo saber con qué modelo funcionaba antes este tema. Elige uno: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} aún no está listo: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
@@ -748,6 +752,7 @@ export const esDict: Record<string, string> = {
   'compact.busy': '⚠️ El agente está ocupado ahora — vuelve a ejecutar /compact cuando termine el turno actual.',
   'compact.notFinished': '⚠️ La compactación del contexto no ha terminado tras {minutes} minutos. Aún puede terminar; no habrá más mensajes.',
   'compact.pluginMissing': 'el plugin de Charness del servidor OpenCode no responde',
+  'compact.modelNeeded': 'primero elige un modelo para este tema: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN SPANISH: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Compactado automáticamente por inactividad para ahorrar tokens mediante la caché.\n/compact_on_idle — desactivarlo o mostrar el resumen.',
@@ -1401,6 +1406,7 @@ export const esDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Hay que volver a iniciar sesión en {account}.',
   'apiRetry.goesOnAfterSignIn': 'Después, este tema continúa solo.',
+  'apiRetry.orPickModel': 'O continúa sin iniciar sesión: elige un modelo con /model y envía un mensaje más.',
   'apiRetry.compactAgainAfterSignIn': 'Después, envía /compact otra vez.',
   'apiRetry.signInButtonOutdated': 'Este botón está desactualizado — envía /login',
   'apiRetry.modelLeftBehind':

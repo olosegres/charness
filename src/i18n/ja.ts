@@ -306,6 +306,10 @@ export const jaDict: Record<string, string> = {
     'OpenCode 2：新しい会話です。前回の会話は読み取れませんでした。どこまで進んでいたかをエージェントに伝えてください。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 では {account} へのサインインが必要です。',
+  'openCodeSwitch.signInToAllNeeded':
+    'OpenCode 2 では次のすべてにサインインしてください: {accounts}。',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ このトピックが以前どのモデルで動いていたか分かりませんでした。モデルを選んでください: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} はまだ準備できていません：{reason}。',
   'openCodeSwitch.notReadyMessageKept':
@@ -748,6 +752,7 @@ export const jaDict: Record<string, string> = {
   'compact.busy': '⚠️ エージェントは処理中です。現在のターンが終わってから /compact を再実行してください。',
   'compact.notFinished': '⚠️ コンテキストの圧縮は{minutes}分たっても完了していません。この後完了する可能性はありますが、追加の通知はありません。',
   'compact.pluginMissing': 'OpenCode サーバーの Charness プラグインが応答しません',
+  'compact.modelNeeded': '先にこのトピックのモデルを選んでください: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN JAPANESE: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 アイドル時に自動圧縮しました（キャッシュ活用でトークン節約）。\n/compact_on_idle — 無効化、または要約の表示。',
@@ -1395,6 +1400,7 @@ export const jaDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} にもう一度サインインしてください。',
   'apiRetry.goesOnAfterSignIn': 'サインインすると、このトピックは自動で再開します。',
+  'apiRetry.orPickModel': 'サインインせずに続けるには、/model でモデルを選び、もう一通メッセージを送ってください。',
   'apiRetry.compactAgainAfterSignIn': 'その後、もう一度 /compact を送ってください。',
   'apiRetry.signInButtonOutdated': 'このボタンは古くなっています。/login を送ってください',
   'apiRetry.modelLeftBehind':
