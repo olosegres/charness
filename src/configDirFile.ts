@@ -203,6 +203,37 @@ export function writeJsonFileAtomically(filePath: string, value: object, fileMod
   writeTextFileAtomically(filePath, `${JSON.stringify(value, null, 2)}\n`, fileMode, writeOps);
 }
 
+/** Not every file system syncs a folder: it says so with one of these. */
+const folderSyncUnsupportedCodes: ReadonlySet<string> = new Set(['EISDIR', 'EPERM', 'ENOTSUP', 'EINVAL']);
+
+function syncToDisk(target: string): void {
+  const descriptor = fs.openSync(target, 'r');
+  try {
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+/**
+ * @description {@link writeJsonFileAtomically} for a file the next start goes by: once it returns, a power cut leaves neither the former
+ * file nor an empty one.
+ */
+export function writeJsonFileDurably(filePath: string, value: object, fileMode: number): void {
+  writeJsonFileAtomically(filePath, value, fileMode, {
+    ...dataDirFs,
+    renameSync: (tempPath, finalPath) => {
+      syncToDisk(tempPath.toString());
+      dataDirFs.renameSync(tempPath, finalPath);
+    },
+  });
+  try {
+    syncToDisk(path.dirname(filePath));
+  } catch (e) {
+    if (!folderSyncUnsupportedCodes.has(getCaughtErrnoCode(e))) throw e;
+  }
+}
+
 /** The nearest directory of `filePath`'s ancestors that exists (the save creates the rest), or the errno code that stops the walk. */
 function findNearestExistingDirectory(filePath: string): { directory: string } | { errorCode: string } {
   let directory = path.dirname(filePath);

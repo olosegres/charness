@@ -9,7 +9,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
-import { writeJsonFileAtomically } from '../configDirFile';
+import { writeJsonFileDurably } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import { getCaughtErrnoCode } from '../utils/errnoCode';
 
@@ -60,7 +60,7 @@ export function readOpenCodeSwitchFile(dataDirectory: string): OpenCodeSwitchFil
 }
 
 export function writeOpenCodeSwitchFile(dataDirectory: string, file: OpenCodeSwitchFile): void {
-  writeJsonFileAtomically(getOpenCodeSwitchFilePath(dataDirectory), file, ownerOnlyFileMode);
+  writeJsonFileDurably(getOpenCodeSwitchFilePath(dataDirectory), file, ownerOnlyFileMode);
 }
 
 export function deleteOpenCodeSwitchFile(dataDirectory: string): void {

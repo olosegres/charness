@@ -19,7 +19,7 @@ no menu, help or user doc names the command yet. A bot where nobody does works o
 
 `checks` → `binary` → `trial` (OpenCode 2's default server beside the version in use) → `idle` (up to 2 h) → `collect` (the topics are held from the tick
 that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `collect`. The commit saves `switch.json` as `committed`, then writes
-`ACTIVE.json`: that one renamed file decides. The bot is not updated while a job or a set-up runs.
+`ACTIVE.json`: that one renamed file decides. Both are synced to the disk, with their folder. The bot is not updated while a job or a set-up runs.
 
 ## Every start (`startStep.ts`)
 

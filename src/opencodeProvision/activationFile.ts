@@ -7,7 +7,7 @@
  * a later one with another pin stays on OpenCode 2.
  */
 
-import { writeJsonFileAtomically } from '../configDirFile';
+import { writeJsonFileDurably } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { getOpenCodeV2ActivationPath } from '../openCodeV2/selectOpenCodeVersion';
@@ -20,7 +20,7 @@ export interface OpenCodeV2ActivationInput {
 
 /** @description Makes the next start run OpenCode 2; atomic. */
 export function writeOpenCodeV2Activation(dataDirectory: string, { switchId, signInFirst }: OpenCodeV2ActivationInput): void {
-  writeJsonFileAtomically(getOpenCodeV2ActivationPath(dataDirectory), { format: 2, openCode: pinnedOpenCodeV2Version, switchId, signInFirst }, 0o600);
+  writeJsonFileDurably(getOpenCodeV2ActivationPath(dataDirectory), { format: 2, openCode: pinnedOpenCodeV2Version, switchId, signInFirst }, 0o600);
 }
 
 /** @description The next start runs OpenCode 1 again. Only while no conversation has been taken over. */
