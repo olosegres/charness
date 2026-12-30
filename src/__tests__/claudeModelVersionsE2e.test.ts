@@ -11,6 +11,7 @@
  *   → one Claude Code replaces without a word: the topic says so and goes back
  *   → «As in General» → General: the same screen for all topics
  *   → General's version refused in the topic: it stays General's, the topic runs the one before, both chats say so → back to «Claude decides»
+ *   → `/quit`, `/sleep` or `/new` while the topic is on its way back from a refused version: nothing more is said and nothing goes on
  *   → `/limits`, `/limits_autoswitch` and `/workers` name the current versions
  *   → an account on another provider: no version anywhere, no «Other version…», and the typed name stays.
  *
@@ -87,17 +88,19 @@ interface Walk {
   lastTask: string;
   /** Sent on a model of General's that the account does not have. */
   generalTask: string;
+  /** What the person sends while the topic is on its way back from a refused version. */
+  endings: string[];
 }
 
 const englishWalk: Walk = {
   language: 'en', dict: enDict, from: { ...operator, language_code: 'en' }, threadId: 111, folder: 'proj-en',
   refused: { id: 'claude-opus-4-7', name: 'Opus 4.7' },
-  wordsForAgent: 'look at the failing test', firstTask: 'rename the button', provingTask: 'sort the list', secondTask: 'fix the login page', followUp: 'and check it on a phone', nextTask: 'now the footer', lastTask: 'update the notes', generalTask: 'check the links',
+  wordsForAgent: 'look at the failing test', firstTask: 'rename the button', provingTask: 'sort the list', secondTask: 'fix the login page', followUp: 'and check it on a phone', nextTask: 'now the footer', lastTask: 'update the notes', generalTask: 'check the links', endings: ['/quit', '/sleep'],
 };
 const russianWalk: Walk = {
   language: 'ru', dict: ruDict, from: { ...operator, language_code: 'ru' }, threadId: 222, folder: 'proj-ru',
   refused: { id: 'claude-opus-4-6', name: 'Opus 4.6' },
-  wordsForAgent: 'посмотри упавший тест', firstTask: 'переименуй кнопку', provingTask: 'отсортируй список', secondTask: 'исправь страницу входа', followUp: 'и проверь на телефоне', nextTask: 'теперь подвал сайта', lastTask: 'обнови заметки', generalTask: 'проверь ссылки',
+  wordsForAgent: 'посмотри упавший тест', firstTask: 'переименуй кнопку', provingTask: 'отсортируй список', secondTask: 'исправь страницу входа', followUp: 'и проверь на телефоне', nextTask: 'теперь подвал сайта', lastTask: 'обнови заметки', generalTask: 'проверь ссылки', endings: ['/new'],
 };
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -308,7 +311,7 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
         await assertOnceSaved(() => assert.equal(readModelChoice(walk), 'claude-sonnet-5-5'));
         topic.type(walk.provingTask);
         await waitForModelsThatRead(walk.provingTask, ['claude-sonnet-5-5']);
-        await getCharness().waitFor('Sonnet 5.5 to have answered', agentTimeoutMs, () => readPersistedState(getLayout()).claudeModelTrials?.[`${group.id}:${walk.threadId}`] === undefined);
+        await getCharness().waitFor('Sonnet 5.5 to have answered', agentTimeoutMs, () => readPersistedState(getLayout()).claudeModels?.accounts.default?.answered?.includes('claude-sonnet-5-5') === true);
         assert.deepEqual([...getModelsThatRead('5.5'), ...getModelsThatRead('Sonnet 5.5')], [], 'neither reached the agent');
       });
 
@@ -382,12 +385,48 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
 
         const following = await topic.open();
         await topic.waitForPick(following, say(walk, 'topicSetting.sameAsGeneralButton', { value: 'Haiku 4.5' }));
-        assert.ok(following.text.includes(say(walk, 'model.generalRefusedHere', { model: walk.refused.name })), following.text);
+        assert.ok(following.text.split('\n')[0].endsWith(` — ${say(walk, 'model.insteadOfGeneral', { model: walk.refused.name })}`), following.text);
         const generalScreen = await general.open();
         assert.ok(generalScreen.text.includes(`${say(walk, 'model.general.claudeLine', { model: walk.refused.name })}\n${accountLine}`), generalScreen.text);
         await general.tap(generalScreen, say(walk, 'model.general.claudeDecidesButton'));
         await general.waitForPick(generalScreen, say(walk, 'model.general.claudeDecidesButton'));
       });
+
+      for (const [index, command] of walk.endings.entries()) {
+        it(`${command} while the topic is on its way back from a refused version: nothing more is said, and the agent is not told to go on`, async () => {
+          topic.type('/new');
+          await topic.sendAndWait('/model Sonnet 5.5', 'Sonnet 5.5');
+          await topic.sendAndWait(`/model ${walk.refused.name}`, walk.refused.name);
+          const refusedText = say(walk, 'model.refused', { model: walk.refused.name });
+          const countNotices = (): number => topic.listMessages().filter((message) => message.text.includes(refusedText)).length;
+          const nudge = say(walk, 'apiRetry.continueNudge');
+          const [noticeCount, nudgeCount, outputLength] = [countNotices(), getModelsThatRead(nudge).length, getCharness().output.length];
+          topic.type(`${walk.secondTask} ${index}`);
+          topic.type(`${walk.followUp} ${index}`);
+          await getCharness().waitFor('the way back to begin', agentTimeoutMs, () => getCharness().output.slice(outputLength).includes(`did not run ${walk.refused.id}`));
+          topic.type(command);
+          if (command === '/quit') {
+            await topic.waitForMessage('the agent to be stopped', (message) => message.text.includes(say(walk, 'agent.stopped', { label: 'Claude Code (stream)' })));
+            topic.type('/claude');
+          }
+          if (command === '/sleep') {
+            const question = await topic.waitForMessage('the question of /sleep', (message) => topic.getKeyboardLabels(message).flat().includes(say(walk, 'sleep.sleepButtonLabel')));
+            await topic.tap(question, say(walk, 'sleep.sleepButtonLabel'));
+            await topic.waitForMessage('the topic to be asleep', (message) => message.text.includes(say(walk, 'sleep.resultTitleText')), agentTimeoutMs);
+          }
+          const task = `${walk.nextTask} ${command.slice(1)}`;
+          topic.type(task);
+          await waitForModelsThatRead(task, ['claude-sonnet-5-5']);
+          assert.equal(countNotices(), noticeCount);
+          assert.equal(getModelsThatRead(nudge).length, nudgeCount);
+
+          const kept = await topic.open();
+          await topic.waitForPick(kept, pickedSonnet);
+          assert.ok(kept.text.split('\n')[0].endsWith(` — ${say(walk, 'model.insteadOfOwn', { model: walk.refused.name })}`), kept.text);
+          await topic.tap(kept, generalLabel);
+          await topic.waitForPick(kept, generalLabel);
+        });
+      }
 
       it('/limits, /limits_autoswitch and /workers name the current versions in one line', async () => {
         const versionsLine = say(walk, 'model.versionsNow', { list: currentVersions });
