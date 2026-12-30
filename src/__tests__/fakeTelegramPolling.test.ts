@@ -58,6 +58,16 @@ describe('the fake Bot API\'s polling', () => {
     assert.ok(short.elapsedMs < answerAtOnceLimitMs, `the short poll took ${short.elapsedMs} ms`);
   });
 
+  it('a poll that names no timeout is a short one, as in Telegram: the last call of a bot that stops takes no update from the next bot', async () => {
+    fake.longPollHoldMs = wronglyHeldPollMs;
+    const last = await callApi('getUpdates', { offset: 1, limit: 1 });
+    assert.deepEqual(last.answer.result, []);
+    assert.ok(last.elapsedMs < answerAtOnceLimitMs, `it took ${last.elapsedMs} ms`);
+    fake.pushOperatorMessage(topicThreadId, 'waiting');
+    assert.equal((await callApi('getUpdates', { limit: 1 })).answer.result.length, 1);
+    assert.equal((await callApi('getUpdates', { timeout: 50, limit: 100 })).answer.result.length, 1, 'the next bot still gets it');
+  });
+
   it('a long poll is held for the hold when nothing waits', async () => {
     const long = await callApi('getUpdates', { timeout: 50, limit: 100 });
     assert.deepEqual(long.answer.result, []);

@@ -1248,8 +1248,9 @@ export class FakeTelegram {
 
   /**
    * `getUpdates`. An `offset` confirms the updates below it, as Telegram's does (telegraf sends one after every batch, so the updates it
-   * got are gone already). `timeout: 0` is a short poll that only PEEKS — what waits, else an empty answer at once, never a held
-   * connection, and nothing is taken: like Telegram, the fake keeps an update until a later call confirms it or a launch drops it
+   * got are gone already). `timeout: 0`, also when it is not named (the last call of a bot that stops), is a short poll that only PEEKS —
+   * what waits, else an empty answer at once, never a held connection, and nothing is taken: like Telegram, the fake keeps an update until
+   * a later call confirms it or a launch drops it
    * (`isPendingDroppedByLaunch`); the long poll below takes what it hands over.
    */
   private async getUpdates(payload: Record<string, unknown>, socket: Socket): Promise<Array<Record<string, unknown>>> {
@@ -1258,7 +1259,7 @@ export class FakeTelegram {
       const firstUnconfirmedIndex = this.pendingUpdates.findIndex((update) => Number(update.update_id) >= Number(payload.offset));
       this.pendingUpdates.splice(0, firstUnconfirmedIndex === -1 ? this.pendingUpdates.length : firstUnconfirmedIndex);
     }
-    if (Number(payload.timeout) === 0) return this.pendingUpdates.slice(0, Math.min(limit, maxUpdatesPerPoll));
+    if (Number(payload.timeout ?? 0) === 0) return this.pendingUpdates.slice(0, Math.min(limit, maxUpdatesPerPoll));
     return this.takeUpdates(limit, socket, this.longPollHoldMs);
   }
 
