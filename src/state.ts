@@ -3943,10 +3943,12 @@ export class StateStore {
   /**
    * @description `model` was refused in the conversation on `account`, and never answered on any: what a limit move brought goes, and the
    * topic's own pick gives way to the one before it. A pick that did answer stays and is only passed over ({@link getClaudeModel}); so
-   * does one on an account the bot took the topic to by itself, as it was picked for another one, and General's.
+   * does one on an account the bot took the topic to by itself, as it was picked for another one, and General's. Nothing is taken once the
+   * refusal is over (a person picked the model again) or the topic is on another account.
    */
   async takeBackClaudeModel(key: SessionKey, model: string, account: string): Promise<void> {
-    if (Object.values(this.getClaudeModels().accounts).some(({ answered }) => answered?.includes(model))) return;
+    const isProven = Object.values(this.getClaudeModels().accounts).some(({ answered }) => answered?.includes(model));
+    if (isProven || this.resolveClaudeProfileName(key) !== account || !this.listRefusedClaudeModels(account).includes(model)) return;
     const keyStr = keyToString(key);
     await this.withLock(key, async () => {
       if (this.state.claudeModelRuns?.[keyStr] === model) this.deleteClaudeModelRunOfKey(keyStr);

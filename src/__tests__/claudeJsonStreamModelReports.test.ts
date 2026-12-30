@@ -136,6 +136,7 @@ describe('json-stream adapter — back to the model kept for the conversation', 
     const { adapter, session, rejections } = createAdapter({ effort: 'high', ...overrides });
     const kept = { model: keptModel };
     adapter.setClaudeModelReader(() => kept.model);
+    adapter.setClaudeConfigDirReader(() => configDir);
     const respawns: Array<{ model: string | null; effort: string | null }> = [];
     adapter['respawnWithChange'] = async (respawned, change) => {
       respawns.push({ model: change.model, effort: change.effort });
@@ -149,6 +150,22 @@ describe('json-stream adapter — back to the model kept for the conversation', 
       const { adapter, respawns } = createWithRespawns({ model: 'claude-opus-9-9' }, keptModel);
       assert.equal(await adapter.applyKeptModel(key, noPicks), true);
       assert.deepEqual(respawns, [{ model: keptModel, effort: 'high' }]);
+    }
+  });
+
+  it('restarts it on the account picked meanwhile as well, on the same model too', async () => {
+    for (const model of ['opus', 'claude-opus-9-9']) {
+      const { adapter, session } = createWithRespawns({ model }, 'opus');
+      const respawns: Array<[string | null, string | null | undefined]> = [];
+      adapter.setClaudeConfigDirReader(() => '/data/dir/claude-profiles/home');
+      adapter['respawnWithChange'] = async (respawned, change) => {
+        respawns.push([change.model, change.configDir]);
+        respawned.model = change.model;
+        if (change.configDir !== undefined) respawned.configDir = change.configDir;
+      };
+      assert.notEqual(session.configDir, '/data/dir/claude-profiles/home');
+      assert.equal(await adapter.applyKeptModel(key, noPicks), true);
+      assert.deepEqual(respawns, [['opus', '/data/dir/claude-profiles/home']]);
     }
   });
 

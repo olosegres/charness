@@ -3083,7 +3083,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       if (isWorking) {
         await new Promise((resolve) => setTimeout(resolve, readingInputPollMs));
       } else {
-        await this.respawnWithChange(session, { model: this.getLaunchOptions(key).model, effort: session.effort });
+        await this.respawnWithChange(session, { model: this.getLaunchOptions(key).model, effort: session.effort, configDir: this.resolveConfigDir(key) });
         isWaiting = false;
       }
       session = await this.findSessionOffKeptModel(key, waitForPicks);
@@ -3091,13 +3091,14 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     return true;
   }
 
-  /** The live process that runs another model than the one kept for the conversation, once no re-spawn and no pick is under way. */
+  /** The live process that runs another model than the one kept for the conversation, or on another account, once no re-spawn and no pick is under way. */
   private async findSessionOffKeptModel(key: SessionKey, waitForPicks: () => Promise<void>): Promise<StreamSession | null> {
     await waitForPicks();
     await this.waitForRespawn(key);
     const session = this.sessions.get(keyToString(key));
     if (!session || !this.checkIsLiveForRespawn(session)) return null;
-    return session.model === this.getLaunchOptions(key).model ? null : session;
+    const isOnKept = session.model === this.getLaunchOptions(key).model && checkIsSameClaudeConfigDir(this.resolveConfigDir(key), session.configDir);
+    return isOnKept ? null : session;
   }
 
   /**

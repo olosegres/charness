@@ -315,24 +315,28 @@ describe('StateStore: what a topic takes from General', () => {
 
   it('a refused model that never answered on any account is taken from the topic alone: what a limit move brought, then the topic\'s own pick', async () => {
     const store = await openStore();
+    const refuse = async (model: string): Promise<void> => {
+      store.noteClaudeModelRefusal('default', model);
+      await store.takeBackClaudeModel(topicA, model, 'default');
+    };
     await store.setClaudeModelForAllTopics(generalTopic, 'haiku');
     await store.setClaudeModelChoice(topicA, 'sonnet');
     await store.setClaudeModelRun(topicA, refused);
-    await store.takeBackClaudeModel(topicA, refused, 'default');
+    await refuse(refused);
     assert.equal(store.getClaudeModel(topicA), 'sonnet', 'the move\'s model was nobody\'s pick');
 
     await store.setClaudeModelChoice(topicA, refused);
-    await store.takeBackClaudeModel(topicA, refused, 'default');
-    await store.takeBackClaudeModel(topicA, refused, 'default');
+    await refuse(refused);
+    await refuse(refused);
     assert.equal(store.getClaudeModel(topicA), 'sonnet', 'a model it does not have is not taken from it');
-    await store.takeBackClaudeModel(topicA, 'sonnet', 'default');
+    await refuse('sonnet');
     assert.equal(store.getClaudeModel(topicA), 'haiku');
-    await store.takeBackClaudeModel(topicA, 'haiku', 'default');
+    await refuse('haiku');
     assert.equal(store.getTopicDefaults().claudeModel, 'haiku', 'General\'s is no topic\'s to take back');
 
     await store.setClaudeModelChoice(topicA, refused);
     noteAnswered(store, 'work', [refused]);
-    await store.takeBackClaudeModel(topicA, refused, 'default');
+    await refuse(refused);
     assert.equal(store.getTopicChoices(topicA).claudeModel, refused, 'it did answer on another account');
   });
 

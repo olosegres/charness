@@ -110,7 +110,7 @@ export function createClaudeModels(ports: ClaudeModelsPorts): ClaudeModels {
     const isRefused = actualModel === null;
     console.log(`[model] ${keyStr}: Claude Code did not run ${model} (${isRefused ? 'refused' : `started ${actualModel}`})`);
     const kept = state.getClaudeModel(key);
-    if (kept === model) {
+    if (kept === model && account === null) {
       onRestarted();
       await ports.tell(key, () => `${buildCauseLine(rejection)}\n${t('model.pickAnother')}`);
       return;
@@ -129,15 +129,20 @@ export function createClaudeModels(ports: ClaudeModelsPorts): ClaudeModels {
     if (wayBack.isAnswered || move.checkIsConversationOver()) return;
 
     if (account !== null) await state.takeBackClaudeModel(key, model, account);
-    const pickedInGeneral = state.getTopicDefaults().claudeModel === model ? state.getClaudeModelForAllPickedIn() : null;
+    const modelNow = state.getClaudeModel(key);
+    // A person moved the topic to another account or picked the model again, or it answered in another topic: it is tried (again), and only
+    // what comes of that is news.
+    const isTriedAgain = modelNow === model;
+    const isRefusalStanding = account !== null && state.listRefusedClaudeModels(account).includes(model);
+    const pickedInGeneral = isRefusalStanding && state.getTopicDefaults().claudeModel === model ? state.getClaudeModelForAllPickedIn() : null;
     const isGeneral = pickedInGeneral !== null && keyToString(pickedInGeneral) === keyStr;
     const buildBackLine = (): string => (isGeneral && account !== null
       ? buildRefusedOnAccountLine(account, state.getClaudeModelForAllOn(account))
       : t('model.backToPrevious', { previous: kept === null ? t('model.current_default') : formatClaudeModelName(kept) }));
     // A person picked another model meanwhile: the topic is not back on anything.
-    const isBack = state.getClaudeModel(key) === kept;
-    await ports.tell(key, () => [buildCauseLine(rejection), ...(isBack ? [[buildBackLine(), ...(agentLine === null ? [] : [t(agentLine)])].join(' ')] : [])].join('\n'));
-    if (pickedInGeneral !== null && account !== null && state.noteClaudeModelForAllTold(account) && !isGeneral) {
+    const isBack = modelNow === kept;
+    if (!isTriedAgain) await ports.tell(key, () => [buildCauseLine(rejection), ...(isBack ? [[buildBackLine(), ...(agentLine === null ? [] : [t(agentLine)])].join(' ')] : [])].join('\n'));
+    if (pickedInGeneral !== null && account !== null && state.noteClaudeModelForAllTold(account) && (isTriedAgain || !isGeneral)) {
       await ports.tell(pickedInGeneral, () => `${buildCauseLine(rejection)}\n${buildRefusedOnAccountLine(account, state.getClaudeModelForAllOn(account))}`);
     }
     // The notices may have waited in line for a while.

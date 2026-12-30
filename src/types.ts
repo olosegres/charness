@@ -1759,7 +1759,7 @@ export interface AgentAdapter extends EventEmitter {
   setModel?(key: SessionKey, modelId: string): Promise<string | null>;
 
   /**
-   * Json-stream: starts a live process again on the model kept for the conversation, where it runs another (its model was refused).
+   * Json-stream: starts a live process again on the model and the account kept for the conversation, where it runs on others (its model was refused).
    * Resolves whether the agent is on it now, or will be at its next start with no process running; `false`: it was left at its work.
    */
   applyKeptModel?(key: SessionKey, options: KeptModelApplyOptions): Promise<boolean>;

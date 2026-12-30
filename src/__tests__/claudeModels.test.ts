@@ -83,7 +83,7 @@ describe('claudeModels', () => {
       applyKeptModel: async (key, { isWorkAwaited }) => {
         await whileRestarting?.();
         if (isWorking && !isWorkAwaited) return false;
-        if (store.getClaudeModel(key) === refusal.model) return true; // it runs that one
+        if (store.getClaudeModel(key) === refusal.model && store.resolveClaudeProfileName(key) === 'default') return true; // it runs that one, there
         calls.push(`${getName(key)} restarts on ${store.getClaudeModel(key) ?? 'the default'}`);
         return true;
       },
@@ -250,6 +250,55 @@ describe('claudeModels', () => {
     assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
   });
 
+  for (const isMovedFirst of [true, false]) {
+    it(`refused on the account a person ${isMovedFirst ? 'has just taken' : 'takes, during the way back,'} the topic from: the pick is tried on the new one, with the message, and nothing is said`, async () => {
+      const models = createModels();
+      const moveToWork = (): Promise<void> => store.setClaudeProfileOverride(topic, 'work', 'operator');
+      await store.setClaudeModelChoice(topic, 'claude-opus-9-9');
+      if (isMovedFirst) await moveToWork();
+      else whileRestarting = moveToWork;
+      await models.handleRejection(topic, refusal);
+      assert.deepEqual(calls, ['topic restarts on claude-opus-9-9', 'topic goes on']);
+      assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+      assert.equal(models.getView('default').exactModels.includes('claude-opus-9-9'), false, 'the account it left does not have it');
+    });
+  }
+
+  it('General moved to another account itself still hears that its model does not work on the one it left', async () => {
+    const models = createModels();
+    await store.setClaudeModelForAllTopics(general, 'claude-opus-9-9');
+    await store.setClaudeProfileOverride(general, 'work', 'operator');
+    await models.handleRejection(general, refusal);
+    assert.deepEqual(calls, [
+      'general restarts on claude-opus-9-9',
+      `general: ${refusedLine}\nOn the account Main it does not work. Topics there: Claude decides.`,
+      'general goes on',
+    ]);
+  });
+
+  it('the same model picked again during the way back is a new pick, in a topic and in General: the old refusal does not take it back', async () => {
+    const models = createModels();
+    await store.setClaudeModelChoice(topic, 'sonnet');
+    const pick = (): Promise<void> => store.setClaudeModelChoice(topic, 'claude-opus-9-9');
+    await pick();
+    whileRestarting = pick;
+    await models.handleRejection(topic, refusal);
+    assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+    assert.deepEqual(calls, ['topic goes on']);
+    whileRestarting = null;
+    await models.handleRejection(topic, refusal);
+    assert.equal(store.getClaudeModel(topic), 'sonnet', 'refused once more, it goes');
+
+    calls = [];
+    const pickForAll = (): Promise<void> => store.setClaudeModelForAllTopics(general, 'claude-opus-9-9');
+    await store.setClaudeModelChoice(topic, null);
+    await pickForAll();
+    whileRestarting = pickForAll;
+    await models.handleRejection(topic, refusal);
+    assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+    assert.deepEqual(calls, ['topic goes on'], 'General is not told of a pick that was not tried yet');
+  });
+
   for (const isProven of [true, false]) {
     it(`the ${isProven ? 'proven' : 'new'} pick answers the message behind the refused one: no restart, no notice, no «continue», the pick stays`, async () => {
       const models = createModels();
@@ -277,7 +326,7 @@ describe('claudeModels', () => {
     whileRestarting = async () => models.noteAnswer(makeTelegramKey(chatId, 13), buildAnswer({ launchedModel: 'claude-opus-9-9', reportedModel: 'claude-opus-9-9' }));
     await models.handleRejection(topic, refusal);
     assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
-    assert.deepEqual(getCallsOf('topic'), [`topic: ${refusedLine}`, 'topic goes on']);
+    assert.deepEqual(calls, ['topic goes on'], 'no one is told that a model does not work which does');
   });
 
   it('`/quit`, `/new` or `/sleep` during the way back ends it: nothing is said and nothing goes on', async () => {

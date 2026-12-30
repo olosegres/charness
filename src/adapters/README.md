@@ -574,7 +574,7 @@ The ack of `initialize` also names the models: `models[]` with `value` (the shor
 `account.apiProvider`, with no call of a model (measured on 2.1.358). It says `firstParty` behind a gateway too, so the adapter tells by the
 process's address (`readClaudeHandshakeModels`). `--model` is not checked at the start: an id the account does not have ends the first turn with
 `error: "model_not_found"`, and some retired ids start another version, which only `init` tells; both reach `src/claudeModels.ts` as one event. The process then starts again on the
-model kept (`applyKeptModel`), after a refusal only once Claude Code ran every message already written to it: each of them stands in the conversation then,
+model and the account kept (`applyKeptModel`), after a refusal only once Claude Code ran every message already written to it: each of them stands in the conversation then,
 once and in order, and one «continue» covers them all. When the model answers one of them after all, nothing starts again. The agent's own background commands
 are not waited for: like at any restart they end, and the agent is told of the lost work.
 
