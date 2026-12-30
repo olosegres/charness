@@ -14,6 +14,7 @@ import { createOpenCodeHold, openCodeNotSwitching, type OpenCodeHoldPorts } from
 import { keyToString, type SessionKey } from '../sessionKey';
 import type { TaskPausePorts } from '../trackers/taskPause';
 import { checkIsServerAwaitedByCommand, getHeldCommandReach } from '../utils/openCodeHeldCommands';
+import type { OpenCodeReopeningPorts } from '../openCodeReopening';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
 import type { LimitHeldPrompt } from '../utils/limitHeldPrompts';
 import { botSource, createBotFunctions, getFunctionBody, getSourceSlice } from './botSource';
@@ -218,6 +219,63 @@ describe('where the bot asks', () => {
 });
 
 describe('a conversation the start left for later', () => {
+  /** `openCodeReopening`’s ports as `bot.ts` builds them, over `scope`. */
+  function readPorts(scope: Record<string, unknown>): OpenCodeReopeningPorts {
+    const built: OpenCodeReopeningPorts[] = [];
+    createBotFunctions(['openCodeReopening'], { createOpenCodeReopening: (ports: OpenCodeReopeningPorts) => { built.push(ports); }, ...scope });
+    const [ports] = built;
+    assert.ok(ports);
+    return ports;
+  }
+
+  it('its account’s server is told that it is still to come, and it is opened once a removal of the account is over', async () => {
+    const steps: string[] = [];
+    const ports = readPorts({
+      getOpenCodeAdapterOfAccount: (account: string | null) => ({ setAwaitedSessions: (ids: string[]) => { steps.push(`${account} awaits ${ids.join(' ')}`); } }),
+      openCodeAccountRemovals: { waitForEnd: async () => { await Promise.resolve(); steps.push('the removal is over'); } },
+      reopenOpenCodeConversation: async (_key: SessionKey, sessionId: string) => { steps.push(`open ${sessionId}`); },
+    });
+    ports.setAwaitedSessions('work', ['ses_a', 'ses_b']);
+    await ports.reopen(openCodeTopic, 'ses_a');
+    assert.deepEqual(steps, ['work awaits ses_a ses_b', 'the removal is over', 'open ses_a']);
+  });
+
+  it('its start time and its banner follow the opening, and the start draws no banner for it', () => {
+    const steps: string[] = [];
+    const ports = readPorts({
+      keyToString,
+      state: { getPendingQuestions: () => ({}) },
+      toolRequests: { showWaitingRequests: async () => {} },
+      checkIsTelegramKey: () => true,
+      backfillSessionStart: async () => { steps.push('start time'); },
+      updatePinnedStatus: async () => { steps.push('banner'); },
+    });
+    ports.onSettled(openCodeTopic, 'ses_a');
+    assert.deepEqual(steps, ['start time', 'banner']);
+    assert.match(botSource, /state\.listBindings\(\)\.flatMap\(\(\{ key \}\) => \(openCodeReopening\.checkIsLeft\(key\) \? \[\] : \[updatePinnedStatus\(key\)/);
+  });
+
+  it('a tracker issue’s open request is not woken by the start; one whose session is really gone is', () => {
+    const left: SessionKey = { platform: 'jira', space: 'PROJ', thread: 'PROJ-1' };
+    const gone: SessionKey = { platform: 'jira', space: 'PROJ', thread: 'PROJ-2' };
+    const woken: SessionKey[] = [];
+    const bot = createBotFunctions<'scheduleRestartWakesAtBoot', [object]>(['scheduleRestartWakesAtBoot'], {
+      keyToString,
+      checkIsTelegramKey: () => false,
+      checkIsWakingStopped: () => false,
+      getThreadAdapter: () => ({ checkIsActive: () => false }),
+      openCodeReopening: { checkIsLeft: (key: SessionKey) => key === left },
+      getArmedApiRetry: () => undefined,
+      scheduleTrackerRestartWake: (key: SessionKey) => { woken.push(key); },
+    });
+    bot.scheduleRestartWakesAtBoot({ listOpenRequests: () => [left, gone].map((key) => ({ key, request: {} })) });
+    assert.deepEqual(woken, [gone]);
+  });
+
+  it('the agent’s own compaction waits for it', () => {
+    assert.match(botSource, /waitForConversation: \(threadKeyStr\) => openCodeReopening\.waitBriefly\(keyFromString\(threadKeyStr\)\),/);
+  });
+
   it('released, or replaced by another agent’s: what the start put off for it follows at once, also when no agent starts after that', async () => {
     const steps: string[] = [];
     const bot = createBotFunctions<'releaseConversationIds' | 'noteConversationChanged', [SessionKey]>(['releaseConversationIds', 'noteConversationChanged'], {
