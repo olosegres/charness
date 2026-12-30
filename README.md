@@ -119,6 +119,7 @@ Think **OpenClaw for vibe coding**, driven entirely from Telegram: no complex se
 - **[docs/commands.md](docs/commands.md)** — every command, one section each, with the features behind it: accounts, usage limits and fallback, scheduler, reminders, todo lists, timezone, skills, file intake.
 - **[docs/backends.md](docs/backends.md)** — Claude Code and OpenCode backends, restart behaviour, the tools the bot injects into every agent session, and the two Telegram surfaces (group topics, the bot's DM).
 - **[docs/remote-run.md](docs/remote-run.md)** — running heavy commands on another machine: pairing a runner, keeping it running, a plain-ssh runner and `runners.json`, `.remote-run`, every `charness runners` command, short names and job ids, the old `charness remote-run` form, exit codes, what is never sent.
+- **[src/site/README.md](src/site/README.md)** — the site's Changelog (a page per version) and Guides: how they are built from `CHANGELOG.md` and `docs/guides/`, and how to write a guide.
 - **[docs/troubleshooting.md](docs/troubleshooting.md)** — the bot doesn't see text, `/bind` can't find a folder, missing rights, two instances on one machine.
 - **[SETUP.md](SETUP.md)** — installing and configuring: Telegram, Jira, environment, updating; Docker as an alternative to npm.
 - **[DEVELOPMENT.md](DEVELOPMENT.md)** — architecture and local development (build, test, hot-reload, Docker dev loop).

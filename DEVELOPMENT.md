@@ -391,3 +391,6 @@ publish, no tag, no push, the run is red; the next day's run tries again by itse
   entry added at the top and files one added at the end under the version that did not ship it. Only rewording or removing
   an entry that is being released conflicts: before the install check, the run fails with nothing published; after it, see
   "When a release fails".
+- **The site's version pages** come from `.github/workflows/site.yml`, not from the release: it runs after every «Release to npm» run,
+  whatever its result, and on pushes to `main` that touch what the site is built from (`src/site/README.md`). The release does not
+  wait for it, and a red site build leaves the last good site up.
