@@ -26,6 +26,7 @@ import {
   readOpenCodeCredentials,
   type OpenCodeProviderCredential,
   type OpenCodeProviderUsageRecord,
+  resolveOpenCodeRefusedUntil,
 } from '../utils/openCodeUsage';
 import type { ClaudeUsageBucket, ClaudeUsageFetchResult, UsageFetchLike } from '../utils/claudeUsage';
 
@@ -162,6 +163,21 @@ describe('fetchChatGptUsage', () => {
     const without = recordingFetch({ status: 200, body: bothWindows });
     await fetchChatGptUsage({ ...credential, accountId: null }, { fetchImpl: without.fetchImpl, nowMs });
     assert.equal('ChatGPT-Account-Id' in without.requests[0].headers, false);
+  });
+
+  it('a login refused with no reset named is used up until its 5-hour window resets, or for an hour — never until the reset of a week that has room (TGC-172)', () => {
+    const nowMs = Date.parse('2026-11-10T12:00:00.000Z');
+    const inHours = (hours: number): string => new Date(nowMs + hours * 3_600_000).toISOString();
+    const getUntil = (session: [number, number] | null, week: [number, number] | null, resetAtMs?: number): string => {
+      const buckets = ([['session', session], ['weekly_all', week]] as const).flatMap(([kind, window]) => (window === null ? [] : [{ kind, percent: window[0], resetsAt: inHours(window[1]), scopeModel: null }]));
+      return resolveOpenCodeRefusedUntil({ resetAtMs, usage: { fetchedAt: inHours(-8), source: 'api', isStale: true, buckets }, nowMs, fallbackMs: 3_600_000 });
+    };
+    assert.equal(getUntil([100, -3], [30, 144]), inHours(1), 'old figures, their 5-hour window over: not for the six days of the week');
+    assert.equal(getUntil([40, 2], [30, 144]), inHours(2), 'the 5-hour window still runs');
+    assert.equal(getUntil([40, 2], [100, 144]), inHours(144), 'the week is known to be used up');
+    assert.equal(getUntil([100, 2], [99, 144]), inHours(2));
+    assert.equal(getUntil(null, [30, 144]), inHours(1), 'an account with a weekly window alone');
+    assert.equal(getUntil([100, -3], [30, 144], nowMs + 7_200_000), inHours(2), 'the reset the refusal names comes first');
   });
 
   it('a refused token is an auth error, another status a failure, a changed shape a failure — none carries the token', async () => {
