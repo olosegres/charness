@@ -672,7 +672,8 @@ adapter, outside the bot's session queue, with the process down for seconds. Eve
 re-spawn under way or about to start is recorded per conversation, across both
 instances (module-level, like `stopsInFlightByKey`), and `waitForRespawn` resolves once
 the last is over: the bot's ensure, its command transitions, its stop and its releases
-wait there first (`AgentAdapter.waitForRespawn`). A start whose process is replaced ahead of its
+wait there first (`AgentAdapter.waitForRespawn`), and so does `clearEffort`: the new process comes up with the level the
+old one ran. A start whose process is replaced ahead of its
 handshake ends with the replacement, its failure included (`finishStart`). An account picked while a re-spawn
 is under way is taken by it: the re-spawn reads the account again once the old process has ended, and every
 `applyClaudeConfigDir` waits the re-spawn out and looks at the process that came up. Two cases are left for later: a

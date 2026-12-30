@@ -38,6 +38,8 @@
 
 **A command the bot does not have is answered.** The old `/unbind`, `/where`, `/stop` and `/cancel` got no answer at all, as if the bot did not hear you. Now it says that it has no such command and where all of them are listed, and for `/unbind` that you leave the folder with `/bind` → «Leave current dir». In a topic without an agent any unknown command is named so too, above the hint how to start one. A command of the agent's own still goes to the agent. Capital letters no longer matter: `/Status` is `/status`.
 
+**«As in General» in `/effort`, tapped while Claude is starting again, is no longer confirmed and then not used.** After a switch to another account Claude starts again, which takes a few seconds. A tap in that time was confirmed with General's level, but Claude came up with the topic's old level and kept it until its next start. Now the bot waits for that start, and Claude runs the level the topic shows.
+
 **A long answer that reads exactly like the one before it is shown again.** When you asked the same thing twice within a minute and the agent answered with the same words, letter for letter, the second answer never came and nothing said so. It took 200 characters or more; a short «yes» or «done» always came. A safeguard against one text being sent over and over took it for a repeat. Now what the agent answers to a new message is always shown.
 
 **`/sessions` in Russian, and signing in to an OpenCode account and naming an account in Ukrainian, speak to you as the rest of the bot does.** Some of these messages said «вы» / «ви» in the middle of a conversation in «ты» / «ти». Now all of them use the informal form.
