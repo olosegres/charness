@@ -72,7 +72,7 @@ test('the talker branch refuses a slash text (a forward\'s is words), deletes a 
   assert.match(body, /!checkIsTelegramForward\(ctx\.message\)\s*&&\s*text\.startsWith\('\/'\)\)\s*\{\s*if \(!arrival\.claimHandOver\(\)\) return;\s*await replyToThread\(key, t\('access\.adminOnlyCommandRefusal'\)\);\s*return;/);
   assert.match(body, /parseOAuthCallbackFromReply\(text\)\)\s*\{\s*if \(!arrival\.claimHandOver\(\)\) return;\s*await deleteThreadMessage/);
   assert.match(body, /if \(await refuseTalkerInTerminalTopic\(key, async \(refusal\) => \{\s*if \(arrival\.claimHandOver\(\)\) await replyToThread\(key, refusal\);\s*\}\)\) return;/);
-  assert.match(body, /deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\)/);
+  assert.match(body, /deliverPromptDuringStartup\(key, text, intake, sentAtMs, messageContext, arrival\)/);
   assert.match(body, /deliverActivePrompt\(key, adapter, text, intake, sentAtMs, messageContext, \{ replyToMessageId: getTelegramReplyTargetId\(ctx\.message\), message: getPersonMessage\(ctx\.message\), arrival \}\)/);
   assert.match(body, /resumeSleepingSessionForPrompt\(key, arrival\)/);
   assert.match(body, /t\('access\.noAgentForTalkerNotice'\)/);

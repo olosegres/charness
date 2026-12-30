@@ -113,7 +113,7 @@ describe('the start command in bot.ts', () => {
     assert.match(getFunctionBody('finishAgentStart'), /if \(startText !== undefined && outcome\.untakenText !== null\) await deliverStartText\(key, \{ \.\.\.startText, text: outcome\.untakenText \}\);/);
     const deliver = getFunctionBody('deliverStartText');
     assert.match(deliver, /if \(getThreadAdapter\(key\)\.isLoginPastePending\?\.\(key\)\) \{\n[^\n]*await replyToThread\(key, t\('access\.loginPendingForTalkerNotice'\)\);\n\s*return;\n\s*\}/, 'an open sign-in box of the tmux Claude is not ended by a prompt: the person is told');
-    assert.match(deliver, /await deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\);/);
+    assert.match(deliver, /await deliverPromptDuringStartup\(key, text, intake, sentAtMs, messageContext, arrival\);/);
     assert.match(deliver, /await deliverActivePrompt\(key, getThreadAdapter\(key\), text, intake, sentAtMs, messageContext, \{ replyToMessageId: message\.replyToMessageId, message, isStartText: true, arrival \}\);/, 'with what the command replies to, as a typed message');
   });
 
@@ -167,7 +167,7 @@ describe('the start command in bot.ts', () => {
     assert.match(command, /if \(parsed\.argsText === ''\) return handleAgentStart\(key, adapterName\);/);
     assert.match(command, /if \(adapterName === 'terminal'\) return startWithText\(\);\n(?:\s*\/\/[^\n]*\n)*\s*await trackArriving\(ctx, \{ key, kind: 'text', messageId: ctx\.message\.message_id, isForShell: false \}, startWithText\);/);
     assert.match(command, /const startWithText = async \(arrival\?: ArrivingInputTicket\): Promise<void> => \{[^]*?\n\s*arrival,\n/, 'its ticket goes with the text');
-    assert.match(getFunctionBody('deliverStartText'), /await deliverPromptDuringStartup\(key, text, intake, messageContext, arrival\);[^]*await deliverActivePrompt\([^\n]*, arrival \}\);/, 'on to the write, which claims it');
+    assert.match(getFunctionBody('deliverStartText'), /await deliverPromptDuringStartup\(key, text, intake, sentAtMs, messageContext, arrival\);[^]*await deliverActivePrompt\([^\n]*, arrival \}\);/, 'on to the write, which claims it');
   });
 
   it('a start whose text its sender was told to send again starts nothing: asked in each turn of the topic\'s moves, a wait behind a move included (TGC-145)', () => {

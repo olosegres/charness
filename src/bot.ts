@@ -2937,17 +2937,12 @@ const openCodeHold = createOpenCodeHold({
   deliver: createKeptPromptDelivery({
     checkHasConversation: checkHasConversationForMessage,
     startSession: startSessionForKeptPrompt,
-    deliverPersonPrompt: async (key, prompt, keptPrompt) => {
-      // Written with the question on the screen, before its conversation was open again: the person moves on, as with any message.
-      const askedAt = pendingQuestions.get(keyToString(key))?.askedAt;
-      if (askedAt !== undefined && prompt.sentAtMs !== undefined && prompt.sentAtMs > askedAt) await cancelPendingQuestion(key, getThreadAdapter(key));
-      return waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
-        isPersonInput: true,
-        isMidTurnAnswerWatched: prompt.isMidTurnAnswerWatched,
-        isAccountsNoteCarrier: prompt.isAccountsNoteCarrier,
-        keptPrompt,
-      }));
-    },
+    deliverPersonPrompt: (key, prompt, keptPrompt) => waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
+      isPersonInput: true,
+      isMidTurnAnswerWatched: prompt.isMidTurnAnswerWatched,
+      isAccountsNoteCarrier: prompt.isAccountsNoteCarrier,
+      keptPrompt,
+    })),
     settleRequest: (key, requestId, outcome) => settleTopicRequestAfterDelivery(key, { requestId }, outcome),
     tellNoSession: async (key) => { await replyToThread(key, t('agent.no_session')); },
     postRun: (_key, run, keptPrompt) => postKeptScheduledRun(createScheduleDeliveryDeps(keptPrompt), run),
@@ -10927,7 +10922,7 @@ async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, 
   }
   const intake: TopicRequestIntake = { source: 'text', requesterId };
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { replyToMessageId: message.replyToMessageId, message, isStartText: true, arrival });
@@ -16283,7 +16278,7 @@ async function deliverTalkerText(
   const intake: TopicRequestIntake = { source: 'text', requesterId: getTopicRequesterId(ctx.from) };
   const sentAtMs = ctx.message.date * 1000;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   if (adapter.checkIsActive(key)) {
@@ -16535,7 +16530,7 @@ async function deliverOperatorText(
   const messageContext = await getMessageContext(key, ctx.message);
   if (arrival.checkIsLost()) return;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, arrival);
     return;
   }
 
@@ -16915,7 +16910,7 @@ async function processVoiceJob(
     // Session is mid-startup → buffer the transcript and replay it once ready; a command ends or replaces the conversation → refused at
     // the write (review 25 #1: a transcript is ready seconds after its voice note, often while a move or a release runs).
     if (checkIsArrivalRoutedAtWrite(key)) {
-      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, messageContext, arrival);
+      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, sentAtMs, messageContext, arrival);
       return;
     }
 
@@ -18270,6 +18265,7 @@ async function deliverPromptDuringStartup(
   key: SessionKey,
   text: string,
   intake: TopicRequestIntake,
+  sentAtMs?: number,
   messageContext?: MessageContext,
   arrival?: ArrivingInputTicket,
 ): Promise<void> {
@@ -18282,7 +18278,7 @@ async function deliverPromptDuringStartup(
   // `deliverActivePrompt` — the idle countdown restarts, and a question the idle compaction re-asked is closed (the idle fire
   // posts it just before the stop, so this window is where a message instead of a tap most often lands).
   notePersonActivity(key);
-  await deliverPromptByState(key, text, intake, undefined, messageContext, false, arrival);
+  await deliverPromptByState(key, text, intake, sentAtMs, messageContext, false, arrival);
 }
 
 /**
@@ -18699,13 +18695,6 @@ async function cancelPendingQuestionAndForward(
   isAccountsNoteCarrier = false,
   arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
-  await cancelPendingQuestion(key, adapter);
-  // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
-  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
-}
-
-/** The part of {@link cancelPendingQuestionAndForward} ahead of the prompt. */
-async function cancelPendingQuestion(key: SessionKey, adapter: AgentAdapter): Promise<void> {
   // When the question bubble itself was closed with its «not answered» note, that IS the
   // cancellation notice — a second standalone "previous question cancelled" line is
   // pure noise (the reported triple message). The standalone notice is kept only
@@ -18725,6 +18714,8 @@ async function cancelPendingQuestion(key: SessionKey, adapter: AgentAdapter): Pr
   if (!didLabelQuestionMessage) {
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
+  // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
+  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
 }
 
 /**

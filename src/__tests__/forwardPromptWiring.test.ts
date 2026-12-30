@@ -90,7 +90,7 @@ test('only a person\'s own prompts are marked as such: the text, voice and label
   assert.match(atWrite, /, createPersonBufferedSettle\(key, requestId, arrival\), \{ isPersonInput: true, isMidTurnAnswerWatched, isAccountsNoteCarrier, shellInput, arrival \}\);/, 'and its buffered twin');
   assert.match(getFunctionBody('deliverPromptByState'), /\(opening\) => deliverPersonPromptAtWrite\(key, text, /, 'inside its request, marked in delivery (review 27 #1)');
   assert.match(getFunctionBody('deliverActivePrompt'), /return deliverPromptByState\(key, text, intake, sentAtMs, messageContext, options\.isTapped, arrival\);/, 'a person\'s prompt ends in it');
-  assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);/, 'one that arrived in a window too');
+  assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, sentAtMs, messageContext, false, arrival\);/, 'one that arrived in a window too');
   assert.match(getFunctionBody('cancelPendingQuestionAndForward'), /return deliverPersonPromptAtWrite\(key, text, \{/);
   for (const name of ['forwardRequestWakeUp', 'remindAnswerTail', 'postTodoReminder']) {
     assert.ok(!getFunctionBody(name).includes('isPersonInput'), `${name} awaits its write`);
