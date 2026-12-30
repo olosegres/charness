@@ -12,6 +12,7 @@
  * same when nothing changed.
  */
 import { checkIsRecord } from './checkIsRecord';
+import { compareClaudeCodeVersions } from './claudeCodeVersion';
 import { checkIsSameClaudeModel, claudeModelAliases, formatClaudeModelName, parseClaudeModelId, type ClaudeModelVersions } from './claudeModelPlan';
 
 /**
@@ -128,17 +129,23 @@ function compareModels(first: string, second: string): number {
   return byFamily || otherMajor - oneMajor || otherMinor - oneMinor;
 }
 
+/** Whether a Claude Code newer than the one that spoke is installed. An older reading is one from before it updated itself under the bot. */
+function checkIsUpdatedSince(spokenVersion: string | null, installedVersion: string | null): boolean {
+  if (installedVersion === null) return false;
+  const comparison = spokenVersion === null ? null : compareClaudeCodeVersions(installedVersion, spokenVersion);
+  return comparison === null || comparison > 0;
+}
+
 /**
- * @description What the screens show for `account`. `installedVersion`: the Claude Code its next start runs (`null`: not read yet); an
- * updated one may have moved the short names on, so what the one before said is no longer shown.
+ * @description What the screens show for `account`. `installedVersion`: the Claude Code its next start runs, as `claude --version` prints it
+ * (`null`: not read yet); an updated one may have moved the short names on, so what the one before said is no longer shown.
  */
 export function buildClaudeModelsView(store: ClaudeModelStore, account: string, installedVersion: string | null): ClaudeModelsView {
   const known = store.accounts[account];
   if (known?.isOtherProvider === true) return { versions: {}, exactModels: [] };
-  const isUpToDate = known !== undefined && (installedVersion === null || known.claudeCodeVersion === installedVersion);
   const refused = known?.refused ?? [];
   const exactModels = getSeenWith([...builtInModelIds], store.seen).filter((model) => !checkIsListed(refused, model)).sort(compareModels);
-  return { versions: isUpToDate ? known.versions : {}, exactModels };
+  return { versions: known === undefined || checkIsUpdatedSince(known.claudeCodeVersion, installedVersion) ? {} : known.versions, exactModels };
 }
 
 /** @description «Fable 5.2 · Opus 5.6 · …»: what the short names stand for, in one line; `null` when none is known. */

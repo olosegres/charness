@@ -55,9 +55,10 @@ describe('Claude Code\'s handshake', () => {
 
 describe('what the screens show', () => {
   it('the versions of that account alone, while the installed Claude Code is the one that named them', () => {
-    assert.deepEqual(buildClaudeModelsView(store, 'work', '2.1.358').versions, { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6' });
+    assert.deepEqual(buildClaudeModelsView(store, 'work', '2.1.358 (Claude Code)').versions, { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6' }, 'as `claude --version` prints it');
+    assert.deepEqual(buildClaudeModelsView(store, 'work', '2.1.350 (Claude Code)').versions, { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6' }, 'it updated itself after the bot read its version');
     assert.deepEqual(buildClaudeModelsView(store, 'work', null).versions, { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6' }, 'the installed version is not read yet');
-    assert.deepEqual(buildClaudeModelsView(store, 'work', '2.1.400').versions, {}, 'updated since: a short name may have moved on');
+    assert.deepEqual(buildClaudeModelsView(store, 'work', '2.1.400 (Claude Code)').versions, {}, 'updated since: a short name may have moved on');
     assert.deepEqual(buildClaudeModelsView(store, 'other', '2.1.358').versions, {}, 'never started');
   });
 
