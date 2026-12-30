@@ -185,7 +185,8 @@ describe('when it did not happen', () => {
     const anyway = `Switch anyway|${openCodeSwitchCallbacks.startAnyway}`;
     const dismiss = `Cancel|${openCodeSwitchCallbacks.dismiss}`;
     const cases: Array<[Array<string | null>, string]> = [
-      [['work'], 'OpenCode 1 does not start for «Work», the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation. Nothing changed so far.'],
+      [['work'], 'OpenCode 1 does not start for «Work», the bot\'s log says why. The topics of this account would begin without a summary of the last conversation. Nothing changed so far.'],
+      [['work', 'second'], 'OpenCode 1 does not start for «Work», «second», the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation. Nothing changed so far.'],
       [[null], 'OpenCode 1 does not start for the topics without an account of their own, the bot\'s log says why. They would begin without a summary of the last conversation. Nothing changed so far.'],
       [[null, 'work', 'second'], 'OpenCode 1 does not start for «Work», «second» and for the topics without an account of their own, the bot\'s log says why. All these topics would begin without a summary of the last conversation. Nothing changed so far.'],
     ];

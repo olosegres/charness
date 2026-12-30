@@ -421,6 +421,8 @@ export const uzDict: Record<string, string> = {
     'OpenCode 1 alohida hisobi yo‘q mavzular uchun ishga tushmaydi, sababi bot logida. Ular oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
   'openCodeSwitch.screen.formerServersDown':
     'OpenCode 1 {accounts} uchun va alohida hisobi yo‘q mavzular uchun ishga tushmaydi, sababi bot logida. Bu mavzularning hammasi oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 {account} uchun ishga tushmaydi, sababi bot logida. Bu hisobning mavzulari oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
   'openCodeSwitch.screen.formerAccountsDown':
     'OpenCode 1 {accounts} uchun ishga tushmaydi, sababi bot logida. Bu hisoblarning mavzulari oldingi suhbatning qisqacha mazmunisiz boshlanadi. Hozircha hech narsa o‘zgarmadi.',
   'openCodeSwitch.screen.onHeading':

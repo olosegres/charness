@@ -421,6 +421,8 @@ export const esDict: Record<string, string> = {
     'OpenCode 1 no arranca para los temas sin cuenta propia, el motivo está en el registro del bot. Empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
   'openCodeSwitch.screen.formerServersDown':
     'OpenCode 1 no arranca para {accounts} ni para los temas sin cuenta propia, el motivo está en el registro del bot. Todos esos temas empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 no arranca para {account}, el motivo está en el registro del bot. Los temas de esa cuenta empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
   'openCodeSwitch.screen.formerAccountsDown':
     'OpenCode 1 no arranca para {accounts}, el motivo está en el registro del bot. Los temas de esas cuentas empezarían sin resumen de la última conversación. Por ahora no ha cambiado nada.',
   'openCodeSwitch.screen.onHeading':

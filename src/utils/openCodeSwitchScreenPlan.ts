@@ -133,10 +133,12 @@ function getInstallReason(cause: Exclude<OpenCodeInstallFailure, 'cancelled'>): 
 }
 
 function getFormerServerDownText(accounts: ReadonlyArray<string | null>, getAccountName: OpenCodeSwitchScreenInput['getAccountName']): string {
-  const names = accounts.flatMap((account) => (account === null ? [] : [quoteName(getAccountName(account))])).join(', ');
+  const names = accounts.flatMap((account) => (account === null ? [] : [quoteName(getAccountName(account))]));
   // The default login has no name a person knows it by: its topics are named instead.
-  if (names === '') return t('openCodeSwitch.screen.formerServerDown');
-  return t(accounts.includes(null) ? 'openCodeSwitch.screen.formerServersDown' : 'openCodeSwitch.screen.formerAccountsDown', { accounts: names });
+  if (names.length === 0) return t('openCodeSwitch.screen.formerServerDown');
+  if (accounts.includes(null)) return t('openCodeSwitch.screen.formerServersDown', { accounts: names.join(', ') });
+  if (names.length === 1) return t('openCodeSwitch.screen.formerAccountDown', { account: names[0] });
+  return t('openCodeSwitch.screen.formerAccountsDown', { accounts: names.join(', ') });
 }
 
 /** How the last try ended, in place of the heading. */

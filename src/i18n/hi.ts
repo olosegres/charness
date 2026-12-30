@@ -421,6 +421,8 @@ export const hiDict: Record<string, string> = {
     'OpenCode 1 उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। वे पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
   'openCodeSwitch.screen.formerServersDown':
     'OpenCode 1 {accounts} के लिए और उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। ये सभी टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 {account} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। इस खाते के टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
   'openCodeSwitch.screen.formerAccountsDown':
     'OpenCode 1 {accounts} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। इन खातों के टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
   'openCodeSwitch.screen.onHeading':

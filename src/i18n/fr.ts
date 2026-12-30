@@ -421,6 +421,8 @@ export const frDict: Record<string, string> = {
     'OpenCode 1 ne démarre pas pour les sujets sans compte propre, la raison est dans le journal du bot. Ils commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
   'openCodeSwitch.screen.formerServersDown':
     'OpenCode 1 ne démarre pas pour {accounts} ni pour les sujets sans compte propre, la raison est dans le journal du bot. Tous ces sujets commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 ne démarre pas pour {account}, la raison est dans le journal du bot. Les sujets de ce compte commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
   'openCodeSwitch.screen.formerAccountsDown':
     'OpenCode 1 ne démarre pas pour {accounts}, la raison est dans le journal du bot. Les sujets de ces comptes commenceraient sans résumé de la dernière conversation. Rien n’a changé pour l’instant.',
   'openCodeSwitch.screen.onHeading':

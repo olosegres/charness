@@ -421,6 +421,8 @@ export const zhDict: Record<string, string> = {
     '没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。这些话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
   'openCodeSwitch.screen.formerServersDown':
     '{accounts} 以及没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。所有这些话题都将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
+  'openCodeSwitch.screen.formerAccountDown':
+    '{account} 的 OpenCode 1 无法启动，原因见机器人日志。该账号的话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
   'openCodeSwitch.screen.formerAccountsDown':
     '{accounts} 的 OpenCode 1 无法启动，原因见机器人日志。这些账号的话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
   'openCodeSwitch.screen.onHeading':

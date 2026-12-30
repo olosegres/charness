@@ -28,7 +28,7 @@ import type { TopicDriver } from './telegramE2e/topicDriver';
 const home: SwitchTopic = { threadId: 381, folder: 'ocscreen-home', label: 'HOME', store: 'default' };
 const second: SwitchTopic = { threadId: 382, folder: 'ocscreen-second', label: 'SECOND', store: 'second' };
 const outsider: TelegramUser = { id: 515151, is_bot: false, first_name: 'Outsider' };
-const noWayBack = '⚠️ There is no way back to OpenCode 1.';
+const noWayBack = '⚠️ This is for good: there is no way back to OpenCode 1.';
 const atRestart = '[flow] hold before restart';
 const { start, cancel, retry } = openCodeSwitchCallbacks;
 
@@ -62,7 +62,7 @@ describe('/opencode2 in General: built charness, fake Bot API, stand-in servers 
   it('answers in General alone, and says before the tap what the move means', async () => {
     await flow.createDriver(home.threadId).sendAndAwaitReply('/opencode2', 'Only in General.');
     await open('OpenCode 2: off');
-    assert.match(screen.text, /Every OpenCode topic goes on in a new conversation/);
+    assert.match(screen.text, /After the switch every OpenCode topic goes on in a new conversation/);
     assert.match(screen.text, /After the switch, sign in again to:\n• «openai» \(OpenAI\)\n• «Work» \(OpenAI\)\n\n/, 'and not «Second», which has an API key');
     assert.match(screen.text, /downloads about 135 MB/);
     assert.ok(screen.text.includes(noWayBack));

@@ -421,6 +421,8 @@ export const ptDict: Record<string, string> = {
     'O OpenCode 1 não inicia para os tópicos sem conta própria, o motivo está no registo do bot. Eles começariam sem um resumo da última conversa. Por agora nada mudou.',
   'openCodeSwitch.screen.formerServersDown':
     'O OpenCode 1 não inicia para {accounts} nem para os tópicos sem conta própria, o motivo está no registo do bot. Todos esses tópicos começariam sem um resumo da última conversa. Por agora nada mudou.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'O OpenCode 1 não inicia para {account}, o motivo está no registo do bot. Os tópicos dessa conta começariam sem um resumo da última conversa. Por agora nada mudou.',
   'openCodeSwitch.screen.formerAccountsDown':
     'O OpenCode 1 não inicia para {accounts}, o motivo está no registo do bot. Os tópicos dessas contas começariam sem um resumo da última conversa. Por agora nada mudou.',
   'openCodeSwitch.screen.onHeading':

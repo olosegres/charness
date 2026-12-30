@@ -425,6 +425,8 @@ export const enDict: Record<string, string> = {
     'OpenCode 1 does not start for the topics without an account of their own, the bot\'s log says why. They would begin without a summary of the last conversation. Nothing changed so far.',
   'openCodeSwitch.screen.formerServersDown':
     'OpenCode 1 does not start for {accounts} and for the topics without an account of their own, the bot\'s log says why. All these topics would begin without a summary of the last conversation. Nothing changed so far.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 does not start for {account}, the bot\'s log says why. The topics of this account would begin without a summary of the last conversation. Nothing changed so far.',
   'openCodeSwitch.screen.formerAccountsDown':
     'OpenCode 1 does not start for {accounts}, the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation. Nothing changed so far.',
   'openCodeSwitch.screen.onHeading':

@@ -421,6 +421,8 @@ export const deDict: Record<string, string> = {
     'OpenCode 1 startet für die Themen ohne eigenes Konto nicht, der Grund steht im Log des Bots. Sie würden ohne Zusammenfassung des letzten Gesprächs beginnen. Bisher hat sich nichts geändert.',
   'openCodeSwitch.screen.formerServersDown':
     'OpenCode 1 startet für {accounts} und für die Themen ohne eigenes Konto nicht, der Grund steht im Log des Bots. Alle diese Themen würden ohne Zusammenfassung des letzten Gesprächs beginnen. Bisher hat sich nichts geändert.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 startet für {account} nicht, der Grund steht im Log des Bots. Die Themen dieses Kontos würden ohne Zusammenfassung des letzten Gesprächs beginnen. Bisher hat sich nichts geändert.',
   'openCodeSwitch.screen.formerAccountsDown':
     'OpenCode 1 startet für {accounts} nicht, der Grund steht im Log des Bots. Die Themen dieser Konten würden ohne Zusammenfassung des letzten Gesprächs beginnen. Bisher hat sich nichts geändert.',
   'openCodeSwitch.screen.onHeading':

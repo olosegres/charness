@@ -421,6 +421,8 @@ export const jaDict: Record<string, string> = {
     '専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
   'openCodeSwitch.screen.formerServersDown':
     '{accounts} と、専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックはすべて、前回の会話の要約なしで始まります。まだ何も変わっていません。',
+  'openCodeSwitch.screen.formerAccountDown':
+    '{account} の OpenCode 1 が起動しません。理由はボットのログにあります。このアカウントのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
   'openCodeSwitch.screen.formerAccountsDown':
     '{accounts} の OpenCode 1 が起動しません。理由はボットのログにあります。これらのアカウントのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
   'openCodeSwitch.screen.onHeading':
