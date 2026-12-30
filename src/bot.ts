@@ -626,6 +626,7 @@ import { formatHours } from './utils/timeLengthText';
 import { createQuestionWait } from './connectors/telegram/commands/questionWait';
 import { createTopicStatus } from './connectors/telegram/commands/topicStatus';
 import { createTypedSteps } from './connectors/telegram/commands/typedStep';
+import { createTypedTextWaits } from './connectors/telegram/commands/typedTextWaits';
 import { createTopicAccess } from './connectors/telegram/commands/topicAccess';
 import { createTaskAgents } from './connectors/telegram/commands/taskAgents';
 import { createRunners } from './connectors/telegram/commands/runners';
@@ -4080,10 +4081,34 @@ let claudeProfileAuthStatusSink: ((key: SessionKey, profile: ClaudeLoginProfile,
 /** Where an API key pasted into an API account's sign-in goes: the `/account` module too, through the same late-bound idiom. */
 let claudeProfileApiKeySink: ((key: SessionKey, profile: ClaudeLoginProfile, apiKey: string) => Promise<string>) | null = null;
 
+// Every feature that takes a topic's next typed text: one waits at a time (`connectors/telegram/commands/typedTextWaits.ts`).
+const typedTextWaits = createTypedTextWaits({
+  replyToThread,
+  waits: {
+    signIn: {
+      checkIsAwaited: (key) => checkIsSignInTextDue(key) || pendingProviderConnects.has(keyToString(key)),
+      end: (key) => {
+        retireConnectMenus(key, { isTappedOnly: true });
+        return endSignInsForQuestion(key);
+      },
+      isEndTold: true,
+    },
+    accountName: { checkIsAwaited: (key) => checkIsAwaitingProfileName(key), end: (key) => { cancelProfileNameCapture(key); } },
+    topicName: { checkIsAwaited: (key) => checkIsAwaitingTopicInput(key), end: (key) => { cancelTopicInput(key); } },
+    sttInput: { checkIsAwaited: (key) => getAwaitedSttStep(key) !== null, end: (key) => cancelSttInput(key) },
+    reminderText: { checkIsAwaited: (key) => checkIsReminderTextAwaited(key), end: (key) => cancelReminderWizard(key) },
+    folderName: { checkIsAwaited: (key) => awaitingFolderName.has(keyToString(key)), end: (key) => { awaitingFolderName.delete(keyToString(key)); } },
+    runnersAddress: { checkIsAwaited: (key) => checkIsRunnersAddressAwaited(key), end: (key) => { cancelRunnersAddressWait(key); } },
+    setting: { checkIsAwaited: (key) => typedSteps.checkIsAwaited(key), end: (key) => typedSteps.end(key) },
+  },
+});
+
 // Out-of-band sign-in drivers (`/login`, `/connect` OAuth): `agentLogin/README.md`.
 const {
   cancelPendingLogin,
   endPendingSignIns,
+  endSignInsForQuestion,
+  checkIsSignInTextDue,
   checkIsAuthLoginAwaitingCode,
   cancelClaudeAuthLogin,
   startClaudeAuthLogin,
@@ -4114,6 +4139,7 @@ const {
     pendingProviderConnects.delete(keyString);
     return awaited ?? null;
   },
+  endOtherTextWaits: (key) => typedTextWaits.endWaits(key, 'signIn'),
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
   getTopicLabel: (key) => {
     const name = getGeneralTopicName(key) ?? state.getBinding(key)?.topicName;
@@ -8642,6 +8668,7 @@ const botCore: BotCore = {
   updatePinnedStatus,
   cancelConversationRequest,
   wakeSleepingSession,
+  endOtherTextWaits: (key) => typedTextWaits.endWaits(key),
 };
 
 /** `settings.json` `compaction` (the user-idle wait, the context cap), re-read when the file changes. */
@@ -8838,7 +8865,9 @@ function checkIsEscapeCommandText(messageText: string): boolean {
  *    it afterwards via its own callback);
  *  - `/connect`'s pending provider connect — cancelled out loud, unless the
  *    command IS another `/connect` (which continues the flow);
- *  - `/topic`'s pending name prompts (the topic's, the new folder's) — but `/esc`, which cancels them with a notice of its own;
+ *  - the pending name prompts of `/topic` (the topic's, the new folder's) and `/accounts` — but `/esc`, which cancels them with a
+ *    notice of its own;
+ *  - the `/runners` address step;
  *  - the typed «own time» of `/question_wait`;
  *  - an in-flight `/reminders` wizard, at whatever step. Unconditional rather
  *    than only during the step-4 text wait: that is what makes a repeat
@@ -8849,8 +8878,12 @@ function checkIsEscapeCommandText(messageText: string): boolean {
 async function exitPendingInputModes(key: SessionKey, messageText: string): Promise<void> {
   const keyString = keyToString(key);
   awaitingFolderName.delete(keyString);
-  // `/topic`'s name prompts end silently, except for `/esc`, which cancels them out loud in its own handler.
-  if (!checkIsEscapeCommandText(messageText)) cancelTopicInput(key);
+  // The name prompts of `/topic` and `/accounts` end silently, except for `/esc`, which cancels them out loud in its own handler.
+  if (!checkIsEscapeCommandText(messageText)) {
+    cancelTopicInput(key);
+    cancelProfileNameCapture(key);
+  }
+  cancelRunnersAddressWait(key);
   const hadPendingProviderConnect = pendingProviderConnects.delete(keyString);
   if (hadPendingProviderConnect && !checkIsConnectCommandText(messageText)) {
     await replyToThread(key, t('connect.cancelled'));
@@ -9532,8 +9565,8 @@ function armFolderCreation(key: SessionKey, pickerMessageId: number | null): voi
   const kStr = keyToString(key);
   awaitingModelSelection.delete(kStr);
   awaitingSessionSelection.delete(kStr);
-  // The `/topic` prompts are other readers of the next plain message.
-  cancelTopicInput(key);
+  // Whatever else reads the next plain message is over; the same question of another picker goes on in this one.
+  typedTextWaits.endWaits(key, 'folderName');
   awaitingFolderName.add(kStr);
   if (pickerMessageId !== null) bindPickerMessageIds.set(kStr, pickerMessageId);
 }
@@ -10739,11 +10772,7 @@ async function handleStartCommand(
 // ── The typed step of the settings screens: `connectors/telegram/commands/typedStep.ts` ──
 const typedSteps = createTypedSteps({
   ...botCore,
-  exitOtherInputSteps: async (key) => {
-    cancelProfileNameCapture(key);
-    cancelRunnersAddressWait(key);
-    await exitPendingInputModes(key, '');
-  },
+  exitOtherInputSteps: async (key) => typedTextWaits.endWaits(key, 'setting'),
   checkIsOtherInputAwaited,
 });
 
@@ -14980,9 +15009,6 @@ const {
 } = createTopicCommand({
   ...botCore,
   checkIsDmKey,
-  disarmFolderCreation: (key) => {
-    awaitingFolderName.delete(keyToString(key));
-  },
   listAvailableSubdirs: () => listAvailableSubdirs(ENV.workRoot),
   getRootFolderName: () => getRootFolderName(ENV.workRoot),
   createWorkFolder,
@@ -15994,6 +16020,7 @@ const reminderWizards = new Map<string, ReminderWizardSession>();
 
 const {
   cancelReminderWizard,
+  checkIsReminderTextAwaited,
   claimReminderTextCapture,
   expireReminderWizard,
   finishReminderWizard,

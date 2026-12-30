@@ -482,8 +482,23 @@ decided here, so words meant for the agent are never swallowed without a word:
 | A restart of the bot | The step is gone; Cancel still redraws the screen |
 
 The text handler reads it before it cancels a pending retry (words for the bot must not end a wait for a usage limit) and before any route that
-answers with a number. A topic waits for one typed text: arming this step ends the others, and one armed later ends this.
+answers with a number. Arming this step ends every other wait for a typed text, and one armed later ends this (`typedTextWaits.ts`, below).
 A command of the read-only lane (`/limits`, `/status`, `/whoami`, `/help` alone) leaves it, as it leaves every step.
+
+## `typedTextWaits.ts`
+
+**A topic waits for ONE typed text at a time.** The text handler asks the features that take a plain message in a fixed order, so with two of
+them waiting a text goes to the one it asks first, not to the one the person answers. Whoever asks last is therefore the only one who waits: a
+new question ends the older one and the topic says so (`typedText.replaced`; a sign-in says `login.endedByQuestion` itself, for a new account
+with «not kept»).
+
+`bot.ts` lists every such feature once (`createTypedTextWaits`): the sign-ins and an awaited API key, the account name, `/topic`'s names, the
+`/stt` address or key, the reminder's text, `/bind`'s new folder, the `/runners` address, the typed step above. A module calls
+`endOtherTextWaits` of `BotCore` right before it asks; when it asks its own question again, it drops its own wait first, so nothing is said to
+be replaced. **A new feature that takes a plain message goes on this list and makes this call.** A device-code sign-in waits for the browser,
+not for a text, and stays. A numbered list (`/model`, `/sessions`) is no question for a text and is not on the list.
+
+A command ends the older question without a word (`exitPendingInputModes`); `/esc` says what it cancelled.
 
 ## `taskAgents.ts`
 
@@ -891,12 +906,11 @@ its buttons re-targeted (`BindPickerCallbacks`) at the wizard; its folders are i
 created meanwhile cannot shift them. The next plain message of the origin topic is the answer to a name question (the topic's, or the
 new folder's) while the wizard holds the capture: the text handler asks `checkIsAwaitingTopicInput` / `submitTopicInput`; any
 command but `/esc` — and but a bare read-only-lane one (`checkIsReadOnlyLaneCommand`), which ends no input step — ends that capture
-silently (`cancelTopicInput`, called from `exitPendingInputModes`, `armFolderCreation` and the
+silently (`cancelTopicInput`, called from `exitPendingInputModes`, `typedTextWaits.ts` and the
 text handler's slash branch) and leaves a question that waits for a tap alone. The way out of a wizard at ANY step is the «✖️ Cancel»
 row (the picker's last row, the folder question's third) and `/esc`: `cancelTopicWizard` ends the topic's newest wizard that is not yet
 creating its topic, consumes its message into the notice and returns `false` when there is none — then `/esc` is the interrupt of the
-agent. Arming the picker's «create new folder» ends `/bind`'s own armed folder-name question (`disarmFolderCreation` port): the two
-would race for the next message. The folder work is the bot's: `createWorkFolder` (the validation and `mkdir` `/bind`'s «create new folder»
+agent. Asking for a name ends whatever else waits for a typed text (`typedTextWaits.ts`), `/bind`'s own folder-name question too. The folder work is the bot's: `createWorkFolder` (the validation and `mkdir` `/bind`'s «create new folder»
 does) and `bindNewTopic` (`applyBinding` with the topic's name, then the usual binding welcome — no agent starts, and no collision
 warning for a folder the person chose on purpose) come through ports. `createForumTopic` is the Bot API call; its refusal for want of
 `can_manage_topics` shows the existing `error.tg.perm.manage_topics` hint. The link is `t.me/c/<chat id without -100>/<topic id>` (a

@@ -454,6 +454,25 @@ describe('agentLogin: the sign-in drivers', () => {
     assert.equal(recorded.replies.length, 1, 'only the link was ever posted: no success, no failure');
   });
 
+  it('a sign-in that starts ends the other questions for a typed text; a question that takes its place ends it and says so', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    let endedWaits = 0;
+    const login = createAgentLogin({ ...recorded.ports, endOtherTextWaits: () => { endedWaits += 1; } });
+    assert.equal(login.checkIsSignInTextDue(key), false);
+
+    await login.startClaudeAuthLogin(key);
+    assert.equal(endedWaits, 1);
+    assert.equal(login.checkIsSignInTextDue(key), true, 'its link is on the way, and its code after it');
+    await waitUntil('the sign-in link', () => recorded.replies.some((reply) => reply.includes(claudeLoginUrl)));
+    const loginPid = Number(readFakeFile('claude.pid'));
+
+    const isTold = login.endSignInsForQuestion(key);
+    assert.equal(login.checkIsAuthLoginAwaitingCode(key), false, 'at once: the next text is no code');
+    await isTold;
+    assert.equal(recorded.replies.at(-1), '✖ The sign-in that was waiting here was cancelled: the bot waits for one typed answer at a time.');
+    await waitUntil('the sign-in CLI to end', () => !checkIsProcessAlive(loginPid));
+  });
+
   it('a cancel with no flow in progress is a no-op', () => {
     const recorded = createRecordedPorts('{"loggedIn":true}');
     const login = createAgentLogin(recorded.ports);

@@ -543,6 +543,21 @@ describe('/runners over its ports', () => {
       assert.equal(savedAddress, null);
     });
 
+    it('asking for the address ends whatever else waits for a typed text, once; an address still being checked when another question ends the wait is not asked for again', async () => {
+      await harness.tapButton(900, 'rnr_adother');
+      assert.deepEqual(harness.endedTextWaitKeys, [harness.key]);
+      assert.equal(await feature.handleRunnersAddressText(harness.key, 'two words', harnessOperator), true);
+      assert.deepEqual(harness.endedTextWaitKeys, [harness.key], 'the same question asked again replaces nothing');
+
+      scanAnswers = { 'wrong.example:22': strangerKey, '127.0.0.1:22': ownKey };
+      const repliesBefore = harness.replies.length;
+      const check = feature.handleRunnersAddressText(harness.key, 'wrong.example', harnessOperator);
+      feature.cancelRunnersAddressWait(harness.key);
+      assert.equal(await check, true);
+      assert.equal(feature.checkIsRunnersAddressAwaited(harness.key), false);
+      assert.equal(harness.replies.length, repliesBefore);
+    });
+
     it('an address a stop of the bot told its sender to send again is not taken; a message that is no address keeps its ticket for the agent', async () => {
       const claims: string[] = [];
       const buildTicket = (name: string, isClaimed: boolean): ArrivingInputTicket => ({

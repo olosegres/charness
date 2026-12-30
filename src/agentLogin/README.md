@@ -23,6 +23,8 @@ account's own server, asked every second how it stands, in the same flow with th
   themselves and the API-key step of `modelProviders.ts` calls it too, so a new way to start a sign-in needs nothing of its own. It ends
   everything at once and returns the step that tells the topic (`login.replaced`): call that only when the new sign-in is registered, or
   a login a ➕ Add just created is removed while another method of it starts. A refused sign-in has not started and ends nothing.
+  Any other question for a typed text ends a sign-in too, and the other way round (`endSignInsForQuestion`, the `endOtherTextWaits` port;
+  `connectors/telegram/commands/README.md` § `typedTextWaits.ts`).
   The `/login` of the deprecated tmux Claude runs in the agent's own window: the rule neither sees nor ends it.
 - **The outcome comes from whoever runs the sign-in:** `claude auth status --json` (exit code as the fallback), OpenCode's
   `auth.json` (plus a provider-auth reload), an OpenCode 2 attempt's status (five reads in a row with no answer end it). A success also retires the pinned logged-out

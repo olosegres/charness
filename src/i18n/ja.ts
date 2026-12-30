@@ -515,6 +515,8 @@ export const jaDict: Record<string, string> = {
   'login.waiting_code': '⏳ ログインコードを待っています。サインインリンクで取得したコードを次のメッセージとして貼り付けてください。',
   'login.cancelled': '✖ ログインをキャンセルしました。メッセージは再びエージェントに届きます。',
   'login.replaced': '✖ ここで待機していたログインをキャンセルしました。新しいログインを開始しました。',
+  'login.endedByQuestion': '✖ ここで待っていたログインはキャンセルされました。ボットが待つ入力は一度に 1 つだけです。',
+  'typedText.replaced': '✖ ここで待っていた質問はキャンセルされました。ボットが待つ入力は一度に 1 つだけです。',
   'agent.workingIndicator': '{glyph} 作業中…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} でターミナル準備完了\n送ったテキストはすべてコマンドとして実行されます。自分で録音した音声メッセージと、自分で付けたファイルのキャプションも同じです。/c — Ctrl+C、/up /down — 履歴、/tab — 補完、/quit — 閉じる。',
   'terminal.forwardedNotRun': '↩️ 転送された言葉は実行していません。ほかの人のものかもしれないからです。実行するにはテキストで送ってください。',

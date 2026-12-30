@@ -515,6 +515,8 @@ export const ptDict: Record<string, string> = {
   'login.waiting_code': '⏳ Aguardando o código de login — cole o código do link de login como sua próxima mensagem.',
   'login.cancelled': '✖ Login cancelado. As mensagens voltam a ir para o agente.',
   'login.replaced': '✖ O login que estava à espera aqui foi cancelado: começou um novo.',
+  'login.endedByQuestion': '✖ O login que esperava aqui foi cancelado: o bot espera uma só resposta escrita de cada vez.',
+  'typedText.replaced': '✖ A pergunta que esperava aqui foi cancelada: o bot espera uma só resposta escrita de cada vez.',
   'agent.workingIndicator': '{glyph} a trabalhar…',
   'terminal.ready': '🖥 Terminal pronto em {subdir}{argsSuffix}\nCada texto que você envia é executado como um comando, assim como suas próprias mensagens de voz e as legendas dos seus arquivos. /c — Ctrl+C, /up /down — histórico, /tab — autocompletar, /quit — fechar.',
   'terminal.forwardedNotRun': '↩️ As palavras reencaminhadas não foram executadas: podem ser de outra pessoa. Para as executar, envia-as como texto.',

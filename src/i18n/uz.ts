@@ -515,6 +515,8 @@ export const uzDict: Record<string, string> = {
   'login.waiting_code': '⏳ Kirish kodini kutyapman — kirish havolasidagi kodni keyingi xabar sifatida yuboring.',
   'login.cancelled': '✖ Kirish bekor qilindi. Xabarlar yana agentga boradi.',
   'login.replaced': '✖ Shu yerda kutib turgan kirish bekor qilindi: yangisi boshlandi.',
+  'login.endedByQuestion': '✖ Bu yerda kutib turgan kirish bekor qilindi: bot bir vaqtda faqat bitta yozma javobni kutadi.',
+  'typedText.replaced': '✖ Bu yerda kutib turgan savol bekor qilindi: bot bir vaqtda faqat bitta yozma javobni kutadi.',
   'agent.workingIndicator': '{glyph} ishlamoqda…',
   'terminal.ready': '🖥 {subdir}{argsSuffix} da terminal tayyor\nSiz yuborgan har bir matn buyruq sifatida bajariladi, o‘zingizning ovozli xabarlaringiz va fayl izohlaringiz ham. /c — Ctrl+C, /up /down — tarix, /tab — to‘ldirish, /quit — yopish.',
   'terminal.forwardedNotRun': '↩️ Uzatilgan so‘zlar bajarilmadi: ular boshqa odamniki bo‘lishi mumkin. Bajarish uchun ularni matn qilib yuboring.',

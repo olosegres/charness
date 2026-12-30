@@ -53,6 +53,8 @@ let nextMessageId = 1000;
 let commandHandler: ((ctx: Context, key: SessionKey) => Promise<void>) | null = null;
 let actionHandler: ((ctx: Context) => Promise<void>) | null = null;
 let isAuthorised = true;
+/** How often the module ended whatever else waited for a typed text. */
+let endedTextWaits = 0;
 let pairedGeneralKey: SessionKey | null = generalKey;
 
 beforeEach(() => {
@@ -70,6 +72,7 @@ beforeEach(() => {
   commandHandler = null;
   actionHandler = null;
   isAuthorised = true;
+  endedTextWaits = 0;
   pairedGeneralKey = generalKey;
 });
 
@@ -107,6 +110,7 @@ function createFeature(overrides: Partial<SttPorts> = {}) {
     deleteThreadMessage: async (_key, id) => { deleted.push(id); return true; },
     authoriseContext: async () => (isAuthorised ? key : null),
     withThreadLocale: (_key, fn) => fn(),
+    endOtherTextWaits: () => { endedTextWaits += 1; },
     getConfigPath: () => configPath,
     getDataDir: () => dataDir,
     getResolvedSettings: () =>
@@ -290,7 +294,9 @@ test('a custom server: the address is completed, then "does it need a key?" — 
   writeConfig({});
   const feature = createFeature();
   await tap('ad');
+  assert.equal(endedTextWaits, 0);
   await tap('an', ['ur']);
+  assert.equal(endedTextWaits, 1, 'the address is the one text the topic waits for');
   assert.match(lastEdit().text, /Send the address of the server/);
   assert.equal(feature.getAwaitedSttStep(key), 'url', 'the output trace redacts the address message too');
 

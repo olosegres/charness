@@ -519,6 +519,8 @@ export const enDict: Record<string, string> = {
   'login.waiting_code': '⏳ Waiting for the login code — paste the code from the sign-in link as your next message.',
   'login.cancelled': '✖ Login cancelled. Messages go to the agent again.',
   'login.replaced': '✖ The sign-in that was waiting here was cancelled: a new one has started.',
+  'login.endedByQuestion': '✖ The sign-in that was waiting here was cancelled: the bot waits for one typed answer at a time.',
+  'typedText.replaced': '✖ The question that was waiting here was cancelled: the bot waits for one typed answer at a time.',
   'agent.workingIndicator': '{glyph} working…',
   'terminal.ready': '🖥 Terminal ready in {subdir}{argsSuffix}\nEvery text you send runs as a command, and so do your own voice messages and file captions. /c — Ctrl+C, /up /down — history, /tab — completion, /quit — close.',
   'terminal.forwardedNotRun': '↩️ The forwarded words were not run: they may be somebody else\'s. To run them, send them as text.',

@@ -515,6 +515,8 @@ export const zhDict: Record<string, string> = {
   'login.waiting_code': '⏳ 正在等待登录代码——请把登录链接中的代码作为下一条消息粘贴过来。',
   'login.cancelled': '✖ 登录已取消。消息重新发送给代理。',
   'login.replaced': '✖ 此处等待中的登录已取消：新的登录已开始。',
+  'login.endedByQuestion': '✖ 在此等待的登录已取消：机器人一次只等待一条输入的回答。',
+  'typedText.replaced': '✖ 在此等待的问题已取消：机器人一次只等待一条输入的回答。',
   'agent.workingIndicator': '{glyph} 工作中…',
   'terminal.ready': '🖥 终端已就绪，在 {subdir}{argsSuffix}\n你发送的每条文字都会作为命令执行，你自己的语音消息和文件说明也一样。/c — Ctrl+C，/up /down — 历史，/tab — 补全，/quit — 关闭。',
   'terminal.forwardedNotRun': '↩️ 转发的内容没有执行：它可能是别人的。要执行，请以文字形式发送。',

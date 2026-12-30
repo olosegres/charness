@@ -143,9 +143,9 @@ export function createTypedSteps(ports: TypedStepsPorts) {
     return true;
   }
 
-  /** Whether any topic waits for a typed value — a restart would drop it. */
-  function checkIsAwaited(): boolean {
-    return pendingSteps.size > 0;
+  /** Whether `key`'s topic waits for a typed value; without a key, whether any topic does — a restart would drop it. */
+  function checkIsAwaited(key?: SessionKey): boolean {
+    return key === undefined ? pendingSteps.size > 0 : pendingSteps.has(keyToString(key));
   }
 
   return { open, takeText, end, endInBackground, checkIsAwaited };

@@ -55,7 +55,6 @@ let folderOutcome: WorkFolderResult = { outcome: 'ready', subdir: 'made-up', alr
 let bindFailure: string | null = null;
 const createdFolderNames: string[] = [];
 const boundTopics: Array<{ key: SessionKey; subdir: string; topicName: string }> = [];
-const disarmedFolderCreationKeys: SessionKey[] = [];
 
 /** The last thing the module sent to the topic. */
 function getLastReply(): RecordedSend {
@@ -101,9 +100,6 @@ describe('topicCommand: /topic over its ports', () => {
     topic = createTopicCommand({
       ...harness.core,
       checkIsDmKey: () => isDirectChat,
-      disarmFolderCreation: (key) => {
-        disarmedFolderCreationKeys.push(key);
-      },
       listAvailableSubdirs: () => workFolders,
       getRootFolderName: () => getRootFolderName(harnessWorkRoot),
       createWorkFolder: async (_key, rawName) => {
@@ -135,7 +131,7 @@ describe('topicCommand: /topic over its ports', () => {
     bindFailure = null;
     createdFolderNames.length = 0;
     boundTopics.length = 0;
-    disarmedFolderCreationKeys.length = 0;
+    harness.endedTextWaitKeys.length = 0;
     harness.fakeTelegram.canManageTopics = true;
     harness.fakeTelegram.createdTopics.length = 0;
     harness.fakeTelegram.callbackAnswers.length = 0;
@@ -531,12 +527,15 @@ describe('topicCommand: /topic over its ports', () => {
       assert.equal(harness.edits.at(-1)?.text, t('topic.created', { name: 'Release notes', subdir: folderRepoName }));
     });
 
-    it('«create new folder» ends /bind\'s own folder-name question of the topic: the two would race for the next message', async () => {
+    it('the name of the topic and of a new folder, asked for, end whatever else waits for a typed text: the two would race for the next message', async () => {
       await harness.state.removeBinding(harness.key);
       await harness.runCommand('topic', 'Release notes');
+      assert.deepEqual(harness.endedTextWaitKeys, [], 'nothing is asked to be typed yet');
       const picker = getLastReply();
       await harness.tapButton(picker.messageId ?? 0, buildTopicCreateFolderCallback(getWizardId(picker)));
-      assert.deepEqual(disarmedFolderCreationKeys, [harness.key]);
+      assert.deepEqual(harness.endedTextWaitKeys, [harness.key]);
+      await harness.runCommand('topic', '');
+      assert.deepEqual(harness.endedTextWaitKeys, [harness.key, harness.key]);
     });
 
     it('a keyboard of another message is refused, though the wizard is alive', async () => {

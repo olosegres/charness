@@ -515,6 +515,8 @@ export const esDict: Record<string, string> = {
   'login.waiting_code': '⏳ Esperando el código de inicio de sesión: pega el código del enlace como tu próximo mensaje.',
   'login.cancelled': '✖ Inicio de sesión cancelado. Los mensajes vuelven a ir al agente.',
   'login.replaced': '✖ El inicio de sesión que esperaba aquí se canceló: ha empezado uno nuevo.',
+  'login.endedByQuestion': '✖ Se canceló el inicio de sesión que esperaba aquí: el bot espera una sola respuesta escrita a la vez.',
+  'typedText.replaced': '✖ Se canceló la pregunta que esperaba aquí: el bot espera una sola respuesta escrita a la vez.',
   'agent.workingIndicator': '{glyph} trabajando…',
   'terminal.ready': '🖥 Terminal listo en {subdir}{argsSuffix}\nCada texto que envías se ejecuta como un comando, igual que tus propios mensajes de voz y los pies de tus archivos. /c — Ctrl+C, /up /down — historial, /tab — autocompletar, /quit — cerrar.',
   'terminal.forwardedNotRun': '↩️ Las palabras reenviadas no se ejecutaron: pueden ser de otra persona. Para ejecutarlas, envíalas como texto.',

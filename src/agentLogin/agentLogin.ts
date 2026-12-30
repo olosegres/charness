@@ -275,6 +275,11 @@ export interface AgentLoginPorts {
    * awaited. Called for every sign-in that starts ({@link createAgentLogin} `endPendingSignIns`).
    */
   dropApiKeyStep?: (key: SessionKey) => EndedApiKeyStep | null;
+  /**
+   * End every question for a typed text in the topic that is not a sign-in (a name, an address) and tell the topic; called for every
+   * sign-in that starts (`connectors/telegram/commands/typedTextWaits.ts`).
+   */
+  endOtherTextWaits?: (key: SessionKey) => void;
   /** Whether the named login is one a ➕ Add just created that has never signed in: its failure line says it is not kept. */
   checkIsNewOpenCodeLogin?: (profileId: string) => boolean;
   /** The OpenCode twin of {@link AgentLoginPorts.checkIsProfileMissingFromLimitsList}: `accountId` absent = the store login. */
@@ -353,6 +358,20 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    * `starting` is the named login the new sign-in is for.
    */
   function endPendingSignIns(key: SessionKey, starting?: OpenCodeProfile): () => Promise<void> {
+    ports.endOtherTextWaits?.(key);
+    return dropPendingSignIns(key, 'login.replaced', starting);
+  }
+
+  /**
+   * @description Another question for a typed text takes the place of the sign-in that waits in the topic: it ends as for a newer sign-in
+   * ({@link endPendingSignIns}), at once, and the topic is told in words of its own.
+   */
+  function endSignInsForQuestion(key: SessionKey): Promise<void> {
+    const reportEnded = dropPendingSignIns(key, 'login.endedByQuestion');
+    return reportEnded();
+  }
+
+  function dropPendingSignIns(key: SessionKey, lineKey: 'login.replaced' | 'login.endedByQuestion', starting?: OpenCodeProfile): () => Promise<void> {
     const k = keyToString(key);
     const openCodeSignIn = pendingOpenCodeOAuth.get(k);
     const hasPtySignIn = pendingAuthLogins.has(k) || openCodeSignIn !== undefined;
@@ -365,7 +384,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     const isNewLoginDropped = endedProfiles.some((profile) => profile.id !== starting?.id && ports.checkIsNewOpenCodeLogin?.(profile.id) === true);
     return async () => {
       for (const profile of endedProfiles) endOpenCodeSignInWithoutLogin(profile);
-      await replyToThread(key, isNewLoginDropped ? `${t('login.replaced')}\n${t('connect.newAccountNotKept')}` : t('login.replaced'));
+      await replyToThread(key, isNewLoginDropped ? `${t(lineKey)}\n${t('connect.newAccountNotKept')}` : t(lineKey));
     };
   }
 
@@ -1028,6 +1047,16 @@ export function createAgentLogin(ports: AgentLoginPorts) {
     return [...pendingOpenCodeOAuth.values()].some((pending) => pending.providerId === providerId && pending.profile?.id === profileId);
   }
 
+  /**
+   * Whether the topic's sign-in takes the next typed text, or will once its link is out. One that only waits for the browser (a device
+   * code) never does.
+   */
+  function checkIsSignInTextDue(key: SessionKey): boolean {
+    const k = keyToString(key);
+    const openCodeSignIn = pendingOpenCodeOAuth.get(k);
+    return pendingAuthLogins.has(k) || (openCodeSignIn !== undefined && (openCodeSignIn.awaitingReply || !openCodeSignIn.infoRelayed));
+  }
+
   /** Whether any topic has a sign-in flow in flight — the bot must not restart under it (the updater waits). */
   function checkIsAnyLoginInProgress(): boolean {
     return pendingAuthLogins.size > 0 || pendingOpenCodeOAuth.size > 0;
@@ -1036,6 +1065,8 @@ export function createAgentLogin(ports: AgentLoginPorts) {
   return {
     cancelPendingLogin,
     endPendingSignIns,
+    endSignInsForQuestion,
+    checkIsSignInTextDue,
     checkIsAnyLoginInProgress,
     checkIsAuthLoginAwaitingCode,
     cancelClaudeAuthLogin,

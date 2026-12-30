@@ -93,7 +93,7 @@ const settleRetryMaxDelayMs = 5 * 60 * 1000;
 const logTag = 'runners';
 
 /** What the module needs from the bot: the shared core, the hub and the few readings only the composition root has. */
-export interface RunnersPorts extends Pick<BotCore, 'bot' | 'command' | 'replyToThread' | 'replyToThreadDetailed' | 'editThreadMessage' | 'editThreadMessageDetailed' | 'editThreadKeyboard' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'> {
+export interface RunnersPorts extends Pick<BotCore, 'bot' | 'command' | 'replyToThread' | 'replyToThreadDetailed' | 'editThreadMessage' | 'editThreadMessageDetailed' | 'editThreadKeyboard' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral' | 'endOtherTextWaits'> {
   /** The hub registry of this OS user (`src/runners/`). */
   hub: HubContext;
   /**
@@ -178,7 +178,7 @@ interface ShownScreen {
  * look of that job, for a test to run on its own clock).
  */
 export function createRunners(ports: RunnersPorts) {
-  const { bot, command, replyToThread, replyToThreadDetailed, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, withThreadLocale, checkIsGeneral, hub, now } = ports;
+  const { bot, command, replyToThread, replyToThreadDetailed, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, withThreadLocale, checkIsGeneral, hub, now, endOtherTextWaits } = ports;
 
   const shownScreens = new Map<string, ShownScreen>();
   const addressProposals = new Map<string, HubAddress | null>();
@@ -276,14 +276,17 @@ export function createRunners(ports: RunnersPorts) {
   async function showAddressStep(key: SessionKey): Promise<void> {
     const proposed = await findProposedHubAddress(ports.listAddressCandidates(), ports.scanHostKey);
     const step = buildAddressStep(proposed === null ? null : formatHubAddress(proposed.address), t);
+    // Ahead of the question, so that the line about an earlier one comes first.
+    if (proposed === null) endOtherTextWaits(key);
     const messageId = await replyToThread(key, step.text, buildKeyboard(step));
     if (messageId === null) return;
     rememberBoundedSnapshot(addressProposals, buildMessageSnapshotKey(key, messageId), proposed === null ? null : proposed.address, messageSnapshotLimit);
-    if (proposed === null) addressWaits.set(keyToString(key), now());
+    if (proposed === null) armAddressWait(key);
   }
 
-  /** The next General message is the address. */
+  /** The next General message is the address; asked anew, it ends what else waits there for a typed text. */
   function armAddressWait(key: SessionKey): void {
+    if (!checkIsRunnersAddressAwaited(key)) endOtherTextWaits(key);
     addressWaits.set(keyToString(key), now());
   }
 
@@ -438,7 +441,8 @@ export function createRunners(ports: RunnersPorts) {
       }
       const check = await checkHubAddress(parsed.address, ports.scanHostKey);
       if (!check.ok) {
-        await rejectAddress(key, check.error);
+        // A question asked while the address was checked has ended this one (and said so): it is not taken up again.
+        if (addressWaits.has(keyText)) await rejectAddress(key, check.error);
         return;
       }
       addressWaits.delete(keyText);

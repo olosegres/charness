@@ -16,6 +16,8 @@
 
 **An account you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another account while the bot was still deciding where to go on, and that account did not start, the topic waited for the reset although another one was free. Now the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case: the topic then waits and says why.
 
+**What you type goes to the question the bot asked last.** When the bot waited for two things at once, for example a sign-in code and a new name for an account, your text could go to the older question: an account got the code as its name. Now a topic waits for one typed answer at a time. A new question cancels the older one, and the topic says so. A command such as `/model` now also ends a question for an account name, so your next message goes to the agent and no longer becomes the name.
+
 **A double tap on the time of a new reminder no longer loses its text.** The bot went on asking for the text but did not wait for it any more, so what you typed went to the agent.
 
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.

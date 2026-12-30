@@ -89,13 +89,11 @@ export function checkIsMissingTopicRightsError(error: unknown): boolean {
  */
 export type WorkFolderResult = { outcome: 'invalid' } | { outcome: 'failed' } | { outcome: 'ready'; subdir: string; alreadyExisted: boolean };
 
-export interface TopicCommandPorts extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'checkIsGeneral' | 'getFolderLabel'> {
+export interface TopicCommandPorts extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'editThreadKeyboard' | 'authoriseContext' | 'checkIsGeneral' | 'getFolderLabel' | 'endOtherTextWaits'> {
   /** The work root's own folder name, for the button of a topic that already works there. */
   getRootFolderName: () => string;
   /** Whether the key is the owner's private chat — it has no topics to create. */
   checkIsDmKey: (key: SessionKey) => boolean;
-  /** End `/bind`'s own «create new folder» question of the topic — two readers of the next plain message would race for it. */
-  disarmFolderCreation: (key: SessionKey) => void;
   /** The `WORK_ROOT` subfolders the picker lists. */
   listAvailableSubdirs: () => string[];
   /** Validate and create the folder a user typed (what `/bind`'s «create new folder» does); reports a refusal to `key`'s topic. */
@@ -145,7 +143,7 @@ export function getPublicChatUsername(chat: Chat | undefined): string | null {
 export function createTopicCommand(ports: TopicCommandPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, checkIsDmKey, checkIsGeneral,
-    getFolderLabel, getRootFolderName, disarmFolderCreation, listAvailableSubdirs, createWorkFolder, bindNewTopic,
+    getFolderLabel, getRootFolderName, endOtherTextWaits, listAvailableSubdirs, createWorkFolder, bindNewTopic,
   } = ports;
 
   const wizards = new Map<string, TopicWizard>();
@@ -186,6 +184,14 @@ export function createTopicCommand(ports: TopicCommandPorts) {
 
   function armCapture(wizard: TopicWizard, step: CaptureStep): void {
     captures.set(keyToString(wizard.originKey), { wizardId: wizard.id, step });
+  }
+
+  /** {@link armCapture} for a question asked anew, not again: what else waits for a typed text in the topic is over. */
+  function beginCapture(wizard: TopicWizard, step: CaptureStep): void {
+    const originKeyText = keyToString(wizard.originKey);
+    if (captures.get(originKeyText)?.wizardId === wizard.id) captures.delete(originKeyText);
+    endOtherTextWaits(wizard.originKey);
+    armCapture(wizard, step);
   }
 
   // ── the capture the text handler consults ──
@@ -376,6 +382,7 @@ export function createTopicCommand(ports: TopicCommandPorts) {
       const wizard = createWizard(key, ctx);
       const rawName = parsed.args.join(' ');
       if (rawName.trim() === '') {
+        beginCapture(wizard, 'topicName');
         await askTopicName(wizard, null);
         return;
       }
@@ -444,8 +451,7 @@ export function createTopicCommand(ports: TopicCommandPorts) {
     bot.action(topicCreateFolderCallbackRe, async (ctx) => {
       const wizard = await takeWizardTap(ctx, ctx.match[1], { toast: t('bind.create_cb') });
       if (!wizard || wizard.messageId === null) return;
-      armCapture(wizard, 'folderName');
-      disarmFolderCreation(wizard.originKey);
+      beginCapture(wizard, 'folderName');
       // The picker is consumed: the message becomes the question for the folder's name.
       await editThreadMessage(wizard.originKey, wizard.messageId, `${t('topic.createFolderPrompt', { name: wizard.name ?? '' })}\n${t('login.esc_hint')}`);
     });
