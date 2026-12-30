@@ -224,6 +224,7 @@ describe('the job', () => {
       [{ port: 'startTrialServer', kind: 'fail' }, { kind: 'trial' }],
       [{ port: 'startTrialServer', kind: 'fail', error: new Error('did not start', { cause: noSpace }) }, { kind: 'noSpace' }],
       [{ port: 'activate', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
+      [{ port: 'activate', kind: 'failAfter' }, { kind: 'unexpected' }],
       [{ port: 'collectConversations', kind: 'fail' }, { kind: 'unexpected' }],
       [{ port: 'collectConversations', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
     ];

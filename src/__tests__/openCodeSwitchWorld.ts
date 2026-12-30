@@ -39,8 +39,8 @@ export interface SavedWorld {
 
 export interface Fault {
   port: PortName;
-  /** `kill…`: the process is gone; `fail`: the port throws, every time until {@link World.mend}. */
-  kind: 'killBefore' | 'killAfter' | 'fail';
+  /** `kill…`: the process is gone; `fail…`: the port throws, every time until {@link World.mend}, `failAfter` once it has done its work. */
+  kind: 'killBefore' | 'killAfter' | 'fail' | 'failAfter';
   error?: Error;
 }
 
@@ -130,6 +130,7 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
             throw new KilledError();
           }
           const value = effect(...values);
+          if (due?.kind === 'failAfter') throw due.error ?? new Error(`${port} fails`);
           if (due?.kind === 'killAfter') {
             die();
             throw new KilledError();

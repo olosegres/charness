@@ -52,6 +52,7 @@ interface RunningJob {
 interface Traces {
   id: string;
   trialServer: OwnServer | null;
+  /** The file that makes the next start run OpenCode 2 may be there. */
   isActivated: boolean;
 }
 
@@ -183,8 +184,9 @@ export function createOpenCodeSwitchJob(
     void enter(running, 'commit');
     running.isPastCancel = true;
     files.save({ id, phase: 'committed', signInFirst, message: getMessage(), trialServer: traces.trialServer, oldServers, open: { accounts: true, state: true, keys, servers: true } });
-    ports.activate({ switchId: id, signInFirst });
+    // Ahead of it: a write may fail once the file is there.
     traces.isActivated = true;
+    ports.activate({ switchId: id, signInFirst });
 
     const shown = enter(running, 'restart');
     // Until the bot is back the screen says what it says now: no step that is over, and no button that does nothing any more.
