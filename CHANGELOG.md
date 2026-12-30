@@ -4,7 +4,7 @@
 
 **When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
 
-**`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait 5 seconds and then show what the bot knows by itself.
+**`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait a few seconds and then show what the bot knows by itself.
 
 **When a topic moves from OpenCode to Claude, Claude now also gets the summary of what was compacted before.** After a usage limit, or your own switch, Claude read only the last turns of the OpenCode conversation. In a long one that had been compacted, everything older was missing, so you had to explain the task again. Now the summary OpenCode made comes along, as it already did on the way from Claude to OpenCode.
 
@@ -29,6 +29,8 @@
 **An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.
 
 **A new list for switching at a limit never switches topics to a paid key by itself, also when the OpenCode server is slow.** «🔄 Fill from connected» puts accounts you pay for per use last and off. An account whose key comes from the environment was taken for a free one while the server did not answer in time, so a limit could have moved your topics to it. Now such an account stays off until you turn it on.
+
+**A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
 
 ## 4.17.1 — 2026-12-30
 

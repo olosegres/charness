@@ -691,6 +691,7 @@ import {
 import { createNewOpenCodeLogins } from './utils/openCodeNewLogins';
 import { createOpenCodeUsagePoller } from './utils/openCodeUsage';
 import { refreshUsageWithinBudget } from './utils/usageRefreshBudget';
+import { withDeadline } from './utils/withDeadline';
 import { resolveClaudeLimitedUntil } from './utils/claudeLimitSwitch';
 import { checkIsLimitSwitchPossible, decideAimedWaitEnd, decideLimitSwitch, listOpenCodeLoginsOfLimitSwitch, type LimitWaitTarget } from './utils/limitSwitchPlan';
 import { verifyAnthropicApiKey } from './utils/anthropicApiKeyCheck';
@@ -12580,6 +12581,9 @@ interface OpenCodeModelListOptions {
   maxAgeMs?: number;
 }
 
+/** How long the plan of a limit switch and the screens wait for a login's model list on OpenCode 2, a start of its server included. */
+const openCodeModelListBudgetMs = 10_000;
+
 /** For a move onto a login: the list is asked for anew. The seconds let the checks of ONE move share one answer. */
 const moveModelList: OpenCodeModelListOptions = { maxAgeMs: 2000 };
 
@@ -12624,11 +12628,20 @@ async function detectFallbackOptions(options: FallbackDetectionOptions = {}): Pr
   };
 }
 
+/**
+ * The models a login's server offers, for {@link detectFallbackOptions}. A topic on Claude that hits its limit, and the screens, ask all
+ * logins: a server of OpenCode 2 that says nothing holds neither for longer than it takes to start one.
+ */
+async function listOpenCodeModelsWithinBudget(adapter: AgentAdapter, modelList: OpenCodeModelListOptions): Promise<string[]> {
+  const listing = adapter.getAvailableModels?.(undefined, modelList) ?? Promise.resolve([]);
+  return getRunningOpenCodeVersion() === 1 ? listing : withDeadline(listing, openCodeModelListBudgetMs);
+}
+
 /** The models of OpenCode's own store login for {@link detectFallbackOptions}; none when they cannot be read. */
 async function detectOpenCodeStoreModels({ openCodeLogins, ...modelList }: FallbackDetectionOptions): Promise<string[]> {
   if (openCodeLogins?.has(undefined) === false) return [];
   try {
-    return (await getAdapter(openCodeAdapterName).getAvailableModels?.(undefined, modelList)) ?? [];
+    return await listOpenCodeModelsWithinBudget(getAdapter(openCodeAdapterName), modelList);
   } catch (e) {
     console.warn('[fallback] the OpenCode catalog is unavailable:', e instanceof Error ? e.message : e);
     return [];
@@ -12668,7 +12681,7 @@ async function detectOpenCodeAccounts({ openCodeLogins, ...modelList }: Fallback
     let models: string[] = [];
     if (isSignedIn && openCodeLogins?.has(profile.id) !== false) {
       try {
-        models = (await getOpenCodeProfileAdapter(profile).getAvailableModels?.(undefined, modelList)) ?? [];
+        models = await listOpenCodeModelsWithinBudget(getOpenCodeProfileAdapter(profile), modelList);
       } catch (e) {
         console.warn(`[fallback] the catalog of the OpenCode login ${profile.id} is unavailable:`, e instanceof Error ? e.message : e);
       }
