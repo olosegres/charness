@@ -31,7 +31,7 @@ import {
   createModelProviders,
   getProviderAuthAdapter,
 } from '../connectors/telegram/commands/modelProviders';
-import { createInertBotCore } from './commandModuleHarness';
+import { createInertBotCore, createInertModelProvidersPorts } from './commandModuleHarness';
 import {
   buildModelCatalog,
   checkIsCallbackDataWithinLimit,
@@ -49,21 +49,8 @@ const openCodeAdapterLabel = 'OpenCode';
 
 /** The numbered-pick affordance is state of a module instance: fresh per-thread sets, no port beyond them is reached. */
 const { applyModelPagePickArming, checkIsNumberedModelPickArmed, getNumberedModelPick } = createModelProviders({
-  keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, onOpenCodeAccountSignedIn: async () => {}, checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => undefined,
   ...createInertBotCore(),
-  awaitingModelSelection: new Set(),
-  awaitingSessionSelection: new Set(),
-  awaitingFolderName: new Set(),
-  threadModelLists: new Map(),
-  pendingProviderConnects: new Map(),
-  connectMethodLists: new Map(),
-  disconnectProviderLists: new Map(),
-  showClaudeAccountPicker: async () => {},
-  startOpenCodeOAuthLogin: async () => {},
-  endPendingSignIns: () => async () => {},
-  getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),
-  checkIsOpenCodeAccountMissingFromLimitsList: () => false,
-  getInstanceSettingsPath: () => '/nowhere/settings.json',
+  ...createInertModelProvidersPorts(),
 });
 
 /** A two-provider catalog with enough models to paginate (page size is 10). */

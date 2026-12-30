@@ -25,7 +25,7 @@ import { modelPickerBackCallback } from '../utils/modelPickerPlan';
 import { recentModelsOpenCallback } from '../utils/modelRecentPlan';
 import { createOpenCodeProfile } from '../utils/openCodeProfiles';
 import type { ProviderConnectResult } from '../utils/providerConnectPlan';
-import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
+import { createCommandHarness, createInertModelProvidersPorts, type CommandHarness } from './commandModuleHarness';
 import { projectRoot, readProjectCompilerOptions, walkImportGraph } from './importGraphKit';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { getTestDataDir } from './testOwnedDirectory';
@@ -99,19 +99,10 @@ describe('an instance moved to OpenCode 2', () => {
     setThreadAdapter(harness.key, openCodeAdapterName);
     modelProviders = createModelProviders({
       ...harness.core,
-      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, onOpenCodeAccountSignedIn: async ({ provider, account }) => void signedIn.push(`${provider} ${account ?? 'store'}`), checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => folder,
+      ...createInertModelProvidersPorts(),
+      onOpenCodeAccountSignedIn: async ({ provider, account }) => void signedIn.push(`${provider} ${account ?? 'store'}`),
+      getTopicWorkDir: () => folder,
       awaitingModelSelection,
-      awaitingSessionSelection: new Set(),
-      awaitingFolderName: new Set(),
-      threadModelLists: new Map(),
-      pendingProviderConnects: new Map(),
-      connectMethodLists: new Map(),
-      disconnectProviderLists: new Map(),
-      showClaudeAccountPicker: async () => {},
-      startOpenCodeOAuthLogin: async () => {},
-      endPendingSignIns: () => async () => {},
-      getOpenCodeAccountTitle: async (providerId: string) => ({ name: providerId, providerName: providerId }),
-      checkIsOpenCodeAccountMissingFromLimitsList: () => false,
       getInstanceSettingsPath: () => path.join(root, 'settings.json'),
     });
     modelProviders.registerModelCommands();

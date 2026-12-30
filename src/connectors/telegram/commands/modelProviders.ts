@@ -480,6 +480,11 @@ export interface ModelProvidersPorts
   getTopicOpenCodeLoginId: (key: SessionKey) => string | undefined;
   /** Move the topic's OpenCode conversation onto `modelId` of a named login (`undefined`: OpenCode's own store login), as a pick in `/accounts` does; `asked`: the topic was told, `text` is empty. */
   moveOpenCodeAccount: (key: SessionKey, loginId: string | undefined, modelId: string) => Promise<{ status: 'moved' | 'deferred' | 'asked' | 'refused'; text: string }>;
+  /**
+   * Run `step` as the conversation's own, in its queue: no start, stop or move of the topic goes on beside it. Never call it from inside
+   * such a step: the queue would wait for itself.
+   */
+  runInTransition: <TResult>(key: SessionKey, step: () => Promise<TResult>) => Promise<TResult>;
   /** Make a person's pick with General's pending OpenCode move held back (`openCodeForAllTopics.ts` `runPersonPick`). */
   runPersonPick: <TResult>(key: SessionKey, pick: () => Promise<TResult>) => Promise<TResult>;
   /** Make a person's pick of a model, known from its start to a move of the topic under way: the model that move brings gives way to it. */
@@ -528,7 +533,7 @@ type EffortPickOutcome = EffortSetOutcome | { status: 'brokenOff'; notice: strin
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, showClaudeAccountPicker, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, showClaudeAccountPicker, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runInTransition, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
   /** What each `/model` message was drawn from, and the login of each topic's numbered list. In memory: older ones read the topic as it is now. */
@@ -559,18 +564,21 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   }
 
   /**
-   * @description Wake a sleeping conversation first (L-D4), then set `level` on the agent the topic runs once it is up — read after the
-   * wake, which waited in the conversation's queue: a move across backends queued ahead has the topic on the other adapter now (review 24
-   * nit 2). An adapter with no effort contract there refuses it.
+   * @description Wake a sleeping conversation first (L-D4), then set `level` on the agent the topic runs once it is up. The agent is read
+   * inside the conversation's queue: a move queued ahead has the topic on the other one now (review 24 nit 2), and one that comes while
+   * the level is still looked up waits, so the conversation comes up with it on the account the move goes to. An adapter with no effort
+   * contract there refuses it.
    */
   function setEffortOnWokenAgent(key: SessionKey, level: string): Promise<EffortPickOutcome> {
     return runPersonPick(key, async () => {
       const wakeNotice = await wakeSleepingSession(key);
       if (wakeNotice) await replyToThread(key, wakeNotice);
-      const adapter = getThreadAdapter(key);
-      if (!adapter.setEffort) return { status: 'refused', reason: t('effort.unsupported_backend', { label: adapter.label }) };
       try {
-        return await adapter.setEffort(key, level);
+        return await runInTransition(key, async (): Promise<EffortPickOutcome> => {
+          const adapter = getThreadAdapter(key);
+          if (!adapter.setEffort) return { status: 'refused', reason: t('effort.unsupported_backend', { label: adapter.label }) };
+          return adapter.setEffort(key, level);
+        });
       } catch (e) {
         const notice = await reportBrokenOffEffort(key, level, e);
         return { status: 'brokenOff', notice };

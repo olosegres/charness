@@ -497,6 +497,8 @@ Built, on an instance with the activation file:
   picks already and is not there yet to be told. So a start never waits for a pick, a pick waits for the start. An effort is looked up again
   when the topic runs another model by then, or a new conversation whose model is not known yet (`applyEffortPick`). A prompt being made
   ready is made ready again when a pick took effect meanwhile (`pickCount`); one the server has got runs as it went out.
+  Both queues are of one account's adapter, so they do not hold a move of the topic to another account: `/effort` runs in the topic's own
+  queue for that (`runInTransition` of `../connectors/telegram/commands/modelProviders.ts`).
 - **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
   own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
   is told again); the note of a skill given twice at

@@ -131,6 +131,10 @@ throw when it does not come up. Every way to pick (typed, a number, a button, «
 topic. The pick is not kept: the model choice is written only after the change, and the adapter puts the old effort back.
 `applyModelSelection` itself still throws: a pick on `/limits` and `/accounts` is answered by `switchTopicByOperator`.
 
+**`/effort` runs in the topic's queue** (`runInTransition`), after the wake: a move to another account or program that comes while the
+level is looked up waits, and starts the conversation with it. A `/model` pick must not run there: it may move the topic itself
+(`moveOpenCodeAccount`), which takes that queue. The bot's moves know of it by `runModelPick`.
+
 **The sign-in method menu** (`showConnectMethodPicker(key, provider, profile?)`) serves every OpenCode account: `/connect <provider>`
 and the store rows (no `profile`), and a named login (`profile`). Its methods come from the default server's `/provider/auth` (the same
 plugins serve every login); OpenAI's three and OpenCode's one-field API key get the bot's own words and a line each

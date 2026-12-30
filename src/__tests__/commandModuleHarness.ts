@@ -13,6 +13,7 @@ import path from 'path';
 import { Telegraf } from 'telegraf';
 import type { User } from 'telegraf/typings/core/types/typegram';
 import type { BotCore, CommandContext, RegisterCommand } from '../connectors/telegram/commands/botCore';
+import type { ModelProvidersPorts } from '../connectors/telegram/commands/modelProviders';
 import { formatFolderLabel } from '../utils/folderLabel';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { SessionKey } from '../sessionKey';
@@ -306,5 +307,37 @@ export function createInertBotCore(): BotCore {
     updatePinnedStatus: async () => {},
     cancelConversationRequest: () => {},
     wakeSleepingSession: async () => null,
+  };
+}
+
+/** @description The ports of `/model`, `/effort` and the provider sign-ins that are no part of the core, each doing nothing: a test names those it is about. */
+export function createInertModelProvidersPorts(): Omit<ModelProvidersPorts, keyof BotCore> {
+  return {
+    awaitingModelSelection: new Set(),
+    awaitingSessionSelection: new Set(),
+    awaitingFolderName: new Set(),
+    threadModelLists: new Map(),
+    pendingProviderConnects: new Map(),
+    connectMethodLists: new Map(),
+    disconnectProviderLists: new Map(),
+    showClaudeAccountPicker: async () => {},
+    startOpenCodeOAuthLogin: async () => {},
+    endPendingSignIns: () => async () => {},
+    getOpenCodeAccountTitle: async (providerId) => ({ name: providerId, providerName: providerId }),
+    checkIsOpenCodeAccountMissingFromLimitsList: () => false,
+    getInstanceSettingsPath: () => '/nowhere/settings.json',
+    getTopicWorkDir: () => undefined,
+    adoptInheritedOpenCode: async () => {},
+    getTopicOpenCodeLoginId: () => undefined,
+    moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }),
+    runInTransition: (_key, step) => step(),
+    runPersonPick: (_key, pick) => pick(),
+    runModelPick: (_key, pick) => pick(),
+    noteClaudeModelForAll: () => {},
+    onOpenCodeAccountSignedIn: async () => {},
+    keepOpenCodeChoice: async () => {},
+    checkHasOpenCodeAccount: async () => false,
+    followGeneralOpenCode: async () => {},
+    forgetOpenCodeStoreLogin: async () => {},
   };
 }

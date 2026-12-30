@@ -155,6 +155,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         topicOpenCodeLogin = openCodeMoveStatus === 'moved' ? loginId : topicOpenCodeLogin;
         return { status: openCodeMoveStatus, text: openCodeMoveStatus === 'asked' ? '' : `the move is ${openCodeMoveStatus}` };
       },
+      runInTransition: (_key, step) => step(),
       runPersonPick: async (_key, pick) => {
         openCodePicksUnderWay += 1;
         try { return await pick(); } finally { openCodePicksUnderWay -= 1; }
