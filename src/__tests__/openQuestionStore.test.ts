@@ -132,7 +132,7 @@ describe('StateStore set-aside question collection', () => {
 
   describe('the withdrawn questions', () => {
     const createWithdrawn = (id: string, messageId: number): WithdrawnQuestionRecord =>
-      ({ ...createRecord(id, messageId), withdrawnAt: 1_800_100_000_000, waitedHours: 24, isAgentTold: false });
+      ({ ...createRecord(id, messageId), withdrawnAt: 1_800_100_000_000, isAgentTold: false });
 
     it('a question leaves the open ones, joins the withdrawn ones in one step, and both survive a reload', async () => {
       const store = await createStore();

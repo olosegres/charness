@@ -31,7 +31,7 @@ const secondQuestion: OpenCodeQuestion = { question: 'Which environment?', heade
 const recordMessageId = 600;
 const record: OpenQuestionRecord = { id: '1', messageId: recordMessageId, questions: [question], answers: [null], lateFromIndex: 0, askedAt: 1, setAsideAt: 2 };
 
-const withdrawnRecord: WithdrawnQuestionRecord = { ...record, withdrawnAt: 3, waitedHours: 24, isAgentTold: true };
+const withdrawnRecord: WithdrawnQuestionRecord = { ...record, withdrawnAt: 3, isAgentTold: true };
 
 let harness: CommandHarness;
 /** The late-answer messages the agent was sent, and the one the test still holds back. */
@@ -61,10 +61,10 @@ describe('a tap on a set-aside question, through the module', () => {
       getThreadAdapter: () => ({}),
       runQuestionLifecycleOp: (_key, op) => queue.run(op),
       prepareQuestionPost: async () => {},
-      editQuestionMessageWithNote: async () => true,
+      editQuestionMessageWithNote: async () => 'edited',
       redrawQuestionMessage: async () => 'edited',
-      closeQuestionMessage: async (_key, messageId) => { closedMessageIds.push(messageId); return true; },
-      unpinMessage: async () => {},
+      closeQuestionMessage: async (_key, messageId) => { closedMessageIds.push(messageId); return 'edited'; },
+      unpinMessage: async () => true,
       pinMessage: async () => true,
       sendQuestionMessage: async () => (nextQuestionMessageId === null ? { kind: 'failed' } : { kind: 'sent', messageId: nextQuestionMessageId }),
       deliverLateAnswer: async (_key, text, isTapped): Promise<LatePromptOutcome> => {
@@ -81,6 +81,7 @@ describe('a tap on a set-aside question, through the module', () => {
       noteAskedUnderRequest: async () => {},
       checkIsWithdrawnInTime: () => true,
       checkIsConversationUnopened: () => false,
+    hourMs: 3_600_000,
     });
     setAside.registerOpenQuestionCallbacks(harness.core.bot);
   });
