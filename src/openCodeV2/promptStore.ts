@@ -8,8 +8,9 @@
  *
  * Beside them `DATA_DIR/opencode2/left-behind.json`: by session, the ids of given-up messages until the server took them back. By
  * session, as any topic may come back to it. `kept-reports.json`: by session, what its sub-agents reported and no turn has read, of a
- * conversation whose account was removed; the topic that comes back to it takes them over. And `told-missing-models.json`: by topic,
- * the picked model it was told is gone.
+ * conversation whose account was removed; the topic that comes back to it takes them over. `told-missing-models.json`: by topic,
+ * the picked model it was told is gone. And `unknown-former-models.json`: by topic, its conversation that took the place of one on
+ * OpenCode 1 whose model nobody knows, until it has a model.
  */
 
 import * as fs from 'node:fs';
@@ -56,6 +57,7 @@ export class OpenCodeV2PromptStore {
   private readonly leftBehindPath: string;
   private readonly keptReportsPath: string;
   private readonly toldMissingModelsPath: string;
+  private readonly unknownFormerModelsPath: string;
 
   constructor(dataDirectory: string) {
     this.directory = path.join(dataDirectory, 'opencode2', 'prompts');
@@ -63,6 +65,7 @@ export class OpenCodeV2PromptStore {
     this.leftBehindPath = path.join(dataDirectory, 'opencode2', 'left-behind.json');
     this.keptReportsPath = path.join(dataDirectory, 'opencode2', 'kept-reports.json');
     this.toldMissingModelsPath = path.join(dataDirectory, 'opencode2', 'told-missing-models.json');
+    this.unknownFormerModelsPath = path.join(dataDirectory, 'opencode2', 'unknown-former-models.json');
   }
 
   private getFilePath(key: SessionKey, directory = this.directory): string {
@@ -219,5 +222,15 @@ export class OpenCodeV2PromptStore {
 
   saveToldMissingModel(key: SessionKey, label: string | null): void {
     if (this.loadToldMissingModel(key) !== label) this.saveEntry(this.toldMissingModelsPath, keyToString(key), label);
+  }
+
+  /** @description The topic's conversation that has yet to get a model in place of one nobody knows. */
+  loadSessionOfUnknownModel(key: SessionKey): string | null {
+    const sessionId = this.loadEntries(this.unknownFormerModelsPath)[keyToString(key)];
+    return typeof sessionId === 'string' ? sessionId : null;
+  }
+
+  saveSessionOfUnknownModel(key: SessionKey, sessionId: string | null): void {
+    if (this.loadSessionOfUnknownModel(key) !== sessionId) this.saveEntry(this.unknownFormerModelsPath, keyToString(key), sessionId);
   }
 }

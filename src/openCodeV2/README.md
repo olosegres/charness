@@ -190,6 +190,9 @@ Built, on an instance with the activation file:
   With a provider in `signInFirst` this holds for the first message of a new conversation too, whose model the server would choose:
   the bot reads what that is, in the server's order (the agent's model, the last one run, the default; `serverModelChoice.ts`),
   and sets it before the turn.
+  A conversation in place of one on OpenCode 1 whose model nobody knows (it could not be read) waits until every provider in
+  `signInFirst` is signed in, also over a bot restart, and then runs a model of one of them or the one the person's config names:
+  else a key that lies around would pay for a topic that ran on a subscription. A `/model` pick ends the wait.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
   The sign-in after a refused compaction alone sends nothing: no turn was stopped. So that notice ends «Then run /compact again.» in place

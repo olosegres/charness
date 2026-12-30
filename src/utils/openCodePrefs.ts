@@ -38,8 +38,12 @@ export function registerInheritedOpenCodeModelReader(reader: (key: SessionKey) =
 /** The model of the conversation a new one takes the place of (`openCodeHandover.ts`; `bot.ts` registers the reader). */
 let readFormerModel: ((key: SessionKey) => string | null) | null = null;
 
-export function registerFormerOpenCodeModelReader(reader: (key: SessionKey) => string | null): void {
+/** Whether there was such a conversation and nobody knows its model. */
+let readIsFormerModelUnknown: ((key: SessionKey) => boolean) | null = null;
+
+export function registerFormerOpenCodeModelReader(reader: (key: SessionKey) => string | null, checkIsUnknown: ((key: SessionKey) => boolean) | null = null): void {
   readFormerModel = reader;
+  readIsFormerModelUnknown = checkIsUnknown;
 }
 
 /**
@@ -48,6 +52,11 @@ export function registerFormerOpenCodeModelReader(reader: (key: SessionKey) => s
  */
 export function loadFormerModel(key: SessionKey): { providerID: string; modelID: string } | null {
   return splitModelLabel(readFormerModel?.(key) ?? null);
+}
+
+/** @description Whether the topic's conversation on OpenCode 1 ran a model that nobody knows, while the one that takes its place has not begun. */
+export function checkIsFormerModelUnknown(key: SessionKey): boolean {
+  return readIsFormerModelUnknown?.(key) ?? false;
 }
 
 function splitModelLabel(label: string | null): { providerID: string; modelID: string } | null {
