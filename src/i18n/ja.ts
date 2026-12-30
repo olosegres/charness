@@ -318,13 +318,13 @@ export const jaDict: Record<string, string> = {
   'openCodeSwitch.serverDownReason':
     'サーバーが起動しません',
   'openCodeSwitch.accountsUnreadableReason':
-    'OpenCode 1のサインイン情報を読み取れません',
+    'OpenCode 1 のアカウントを読み取れません',
   'openCodeSwitch.notWritableReason':
     'ボットが自分のフォルダーに書き込めません',
   'openCodeSwitch.activationUnreadableReason':
     'ファイル ACTIVE.json を読み取れません',
   'openCodeSwitch.restartNeededReason':
-    'ボットの再起動が必要です',
+    'ボットを手動で再起動してください',
   'openCodeSwitch.setupFailedReason':
     '問題が発生しました。詳細はボットのログにあります',
   'openCodeSwitch.commandTryAgainSoon':
@@ -336,15 +336,17 @@ export const jaDict: Record<string, string> = {
   'openCodeSwitch.screen.offHeading':
     'OpenCode 2：オフ',
   'openCodeSwitch.screen.topicsLine':
-    'OpenCode の各トピックは新しい会話で続き、エージェントは前回の会話の要約を受け取ります。Claude のトピックはそのままです。',
+    '切り替え後、OpenCode の各トピックは新しい会話で続き、エージェントは前回の会話の要約を受け取ります。Claude のトピックはそのままです。',
   'openCodeSwitch.screen.otherTopicsLine':
-    'OpenCode のほかのトピックは新しい会話で続き、エージェントは前回の会話の要約を受け取ります。Claude のトピックはそのままです。',
+    '切り替え後、OpenCode のほかのトピックは新しい会話で続き、エージェントは前回の会話の要約を受け取ります。Claude のトピックはそのままです。',
   'openCodeSwitch.screen.signInAgainHeading':
-    '切り替え後に再サインインが必要：',
+    '切り替え後に再サインインが必要なアカウント：',
   'openCodeSwitch.screen.durationLine':
-    '約 135 MB をダウンロードし、エージェントの作業が終わるのを待ってからボットを再起動します。',
+    'ボットは約 135 MB をダウンロードし、エージェントの作業が終わるのを待ってから再起動します。',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    'ボットはエージェントの作業が終わるのを待ってから再起動します。',
   'openCodeSwitch.screen.noWayBackLine':
-    'OpenCode 1 には戻せません。',
+    '元に戻すことはできません：OpenCode 1 には戻れなくなります。',
   'openCodeSwitch.screen.switchButtonLabel':
     'OpenCode 2 に切り替える',
   'openCodeSwitch.screen.switchAnywayButtonLabel':
@@ -376,11 +378,11 @@ export const jaDict: Record<string, string> = {
   'openCodeSwitch.screen.binaryStep':
     '約 135 MB をダウンロードしています',
   'openCodeSwitch.screen.binaryDone':
-    'ダウンロード済み',
+    'OpenCode 2 をダウンロードしました',
   'openCodeSwitch.screen.trialStep':
     'OpenCode 2 を試しに起動しています',
   'openCodeSwitch.screen.trialDone':
-    'このマシンで起動します',
+    'OpenCode 2 はこのマシンで起動します',
   'openCodeSwitch.screen.idleStep':
     'エージェントの作業が終わるのを待っています',
   'openCodeSwitch.screen.idleDone':
@@ -416,9 +418,11 @@ export const jaDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'ボットが途中で止められました',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 がここで起動しません。理由はボットのログにあります。そのトピックは要約なしで始まります。まだ何も変わっていません。',
+    '専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
+  'openCodeSwitch.screen.formerServersDown':
+    '{accounts} と、専用のアカウントがないトピックの OpenCode 1 が起動しません。理由はボットのログにあります。これらのトピックはすべて、前回の会話の要約なしで始まります。まだ何も変わっていません。',
   'openCodeSwitch.screen.formerAccountsDown':
-    '{accounts} の OpenCode 1 がここで起動しません。理由はボットのログにあります。これらのトピックは要約なしで始まります。まだ何も変わっていません。',
+    '{accounts} の OpenCode 1 が起動しません。理由はボットのログにあります。これらのアカウントのトピックは、前回の会話の要約なしで始まります。まだ何も変わっていません。',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2：オン',
   'openCodeSwitch.screen.onSinceHeading':
@@ -428,25 +432,25 @@ export const jaDict: Record<string, string> = {
   'openCodeSwitch.screen.settingUp':
     'アカウントとトピックを準備しています…',
   'openCodeSwitch.screen.onNotReady':
-    'OpenCode 2 はオンですが、準備できていません：{reason}。OpenCode のトピックは待機し、メッセージを保存しています。Claude は動いています。',
+    'OpenCode 2 はオンですが、準備できていません：{reason}。OpenCode のトピックは待機中で、送ったメッセージは保存されます。Claude は動いています。',
   'openCodeSwitch.screen.notReady':
-    'OpenCode は準備できていません：{reason}。OpenCode のトピックは待機し、メッセージを保存しています。Claude は動いています。',
+    'OpenCode は準備できていません：{reason}。OpenCode のトピックは待機中で、送ったメッセージは保存されます。Claude は動いています。',
   'openCodeSwitch.screen.deleteActivation':
     'ボットのデータフォルダーの opencode2/ACTIVE.json を削除し、ボットを再起動してください。',
   'openCodeSwitch.screen.accountSilent':
     '{account} は準備できていません：{reason}。そのトピックは待機しています。',
   'openCodeSwitch.screen.defaultLoginSilent':
-    'OpenCode 2 の既定のサインインは準備できていません：{reason}。そのトピックは待機しています。',
+    '専用のアカウントがないトピックは待機しています：{reason}。',
   'openCodeSwitch.screen.notSignedIn':
     '未サインイン：{accounts} — /accounts',
   'openCodeSwitch.screen.openKeys':
-    'まだ引き継げていない API キー：{accounts}',
+    'API キーを引き継げませんでした：{accounts}。«{button}» を押してください。',
   'openCodeSwitch.screen.unprovenServer':
     '{url} でボットが起動していない OpenCode サーバーが動いています。ボットはこれに触れません。',
   'openCodeSwitch.screen.unstoppedServers':
     'OpenCode 1 を停止できませんでした（プロセス {pids}）。ボットの次回起動時にもう一度試します。',
   'openCodeSwitch.screen.unreadRecords':
-    'OpenCode 1 のサーバーがまだ動いているかもしれません。記録を読み取れません：{files}',
+    'OpenCode 1 のサーバーがまだ動いているかもしれません。ボットがファイルを読み取れませんでした：{files}',
   'openCodeSwitch.screen.movedToAnotherMessage':
     'OpenCode 2 への切り替えは別のメッセージに表示しています。',
   'agent.no_session': 'エージェントが実行中ではありません。/claude または /opencode で起動。',

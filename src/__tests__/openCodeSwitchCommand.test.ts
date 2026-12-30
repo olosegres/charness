@@ -8,12 +8,13 @@
 
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { OpenCodeAccountTitle } from '../agentLogin/agentLogin';
 import { createOpenCodeSwitchScreen } from '../connectors/telegram/commands/openCodeSwitch';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { OpenCodeSwitch } from '../opencodeSwitch/openCodeSwitch';
 import { openCodeSwitchCallbacks } from '../utils/openCodeSwitchScreenPlan';
 import { createCommandHarness, harnessGroup, type CommandHarness } from './commandModuleHarness';
-import { createWorld, type Fault, type World } from './openCodeSwitchWorld';
+import { createWorld, type Fault, type PortName, type World } from './openCodeSwitchWorld';
 
 const shop = makeTelegramKey(harnessGroup.id, 11);
 const moved = 'The switch to OpenCode 2 is shown in another message now.';
@@ -22,8 +23,10 @@ const { start, startAnyway, dismiss, cancel, retry } = openCodeSwitchCallbacks;
 let harness: CommandHarness;
 let world: World;
 let bot: OpenCodeSwitch;
+let notSignedIn: OpenCodeAccountTitle[];
 
-async function startBot(fault?: Fault): Promise<void> {
+/** The bot's process up to where its start is still at work on OpenCode 2. */
+async function beginStart(fault?: Fault): Promise<{ finished: Promise<void> }> {
   bot = await world.start(fault);
   const screen = createOpenCodeSwitchScreen({
     ...harness.core,
@@ -31,18 +34,48 @@ async function startBot(fault?: Fault): Promise<void> {
     getGeneralKey: (chatId) => ({ ...harness.generalKey, space: chatId.toString() }),
     readAccounts: async () => ({
       signInAgain: [{ name: 'Work', providerName: 'OpenAI' }],
-      notSignedIn: [],
+      notSignedIn,
       getKeyTitle: ({ account, provider }) => ({ name: account ?? 'Main', providerName: provider }),
     }),
     getTopicName: (key) => (key === shop ? 'Shop' : key.thread),
     getAccountName: (account) => account,
+    checkIsDownloadNeeded: () => !world.isBinaryHere.value,
     formatTime: () => '4 Jan 14:05',
+    sleep: async () => {},
   });
   screen.registerOpenCodeSwitchCommands();
   screen.registerOpenCodeSwitchCallbacks();
   world.redraw.value = screen.redraw;
-  await bot.finish();
+  const finished = bot.finish();
   await world.settle();
+  return { finished };
+}
+
+async function startBot(fault?: Fault): Promise<void> {
+  const { finished } = await beginStart(fault);
+  await finished;
+  await world.settle();
+}
+
+/** `port` does nothing until the returned function is called. */
+function hold(port: PortName): () => Promise<void> {
+  let release = (): void => {};
+  world.gates.set(port, new Promise((resolve) => { release = resolve; }));
+  return async () => {
+    release();
+    world.gates.delete(port);
+    await world.settle(100);
+  };
+}
+
+/** The bot after its move, with the message it was asked for in. */
+async function switchOver(): Promise<number> {
+  await startBot();
+  const message = await open();
+  await tap(message, start);
+  await world.settle();
+  assert.ok(world.isGone(), 'it went through');
+  return message;
 }
 
 /** The operator's `/opencode2` in General; the id of the message it is answered with. */
@@ -67,6 +100,7 @@ const countSwitches = (): number => world.calls.filter((port) => port === 'insta
 beforeEach(async () => {
   harness = await createCommandHarness();
   world = createWorld();
+  notSignedIn = [];
 });
 
 afterEach(async () => {
@@ -99,10 +133,10 @@ describe('the switch in one message', () => {
     await startBot();
     world.busy.value = { topics: [shop] };
     const message = await open();
-    assert.match(read(message).text, /Sign in again afterwards:\n• «Work» \(OpenAI\)/);
+    assert.match(read(message).text, /After the switch, sign in again to:\n• «Work» \(OpenAI\)/);
     await tap(message, start);
     await world.settle();
-    assert.match(read(message).text, /^Switching to OpenCode 2…\n✓ downloaded\n✓ starts on this machine\n⏳ waiting until the agents finish: «Shop»$/);
+    assert.match(read(message).text, /^Switching to OpenCode 2…\n✓ OpenCode 2 is downloaded\n✓ OpenCode 2 starts on this machine\n⏳ waiting until the agents finish: «Shop»$/);
     assert.deepEqual(read(message).buttons, [cancel]);
     world.busy.value = null;
     await world.settle();
@@ -121,6 +155,26 @@ describe('the switch in one message', () => {
     await tap(await open(), start);
     assert.equal(harness.fakeTelegram.callbackAnswers.length, 1);
     assert.ok(bot.checkIsUnderWay());
+  });
+});
+
+describe('OpenCode 2 is on the disk already', () => {
+  it('neither the offer nor the steps speak of a download', async () => {
+    await startBot({ port: 'startTrialServer', kind: 'fail' });
+    const message = await open();
+    assert.match(read(message).text, /135 MB/);
+    await tap(message, start);
+    await world.settle();
+    assert.match(read(message).text, /^OpenCode 2 was not switched on: /);
+    assert.doesNotMatch(read(message).text, /135 MB|download/i, 'it was downloaded by the first try');
+
+    world.mend();
+    world.busy.value = { topics: [shop] };
+    harness.edits.length = 0;
+    await tap(message, start);
+    await world.settle();
+    assert.match(read(message).text, /waiting until the agents finish/);
+    for (const { text } of harness.edits) assert.doesNotMatch(text, /download/i);
   });
 });
 
@@ -219,6 +273,123 @@ describe('where it is shown', () => {
   });
 });
 
+describe('after the restart', () => {
+  const settingUp = /⏳ Getting the accounts and topics ready…$/;
+  const workKey = { account: 'work', provider: 'openai' };
+
+  it('the message says at once that OpenCode 2 is being set up, not that the bot restarts', async () => {
+    world.saved.formerKeys = [workKey];
+    const message = await switchOver();
+    const release = hold('bringServerUp');
+    await beginStart();
+    assert.match(read(message).text, settingUp);
+    await release();
+    assert.match(read(message).text, /^OpenCode 2: on since .*\nVersion [^\n]+$/);
+  });
+
+  it('asked for again while it is set up: the older message says where to look', async () => {
+    world.saved.formerKeys = [workKey];
+    const older = await switchOver();
+    const release = hold('bringServerUp');
+    await beginStart();
+    const newer = await open();
+    await world.settle();
+    assert.match(read(newer).text, settingUp);
+    assert.deepEqual(read(older), { text: moved, buttons: [] });
+    await release();
+    assert.doesNotMatch(read(newer).text, settingUp);
+  });
+
+  it('«Try again» on two messages: one shows it to its end, the other says so', async () => {
+    world.saved.formerKeys = [workKey];
+    await switchOver();
+    world.downAccounts.add('work');
+    await startBot();
+    const [first, second] = [await open(), await open()];
+    const release = hold('bringServerUp');
+    await tap(first, retry);
+    await world.settle();
+    assert.match(read(first).text, settingUp);
+    assert.deepEqual(read(second), { text: moved, buttons: [] });
+    await tap(second, retry);
+    await world.settle();
+    assert.match(read(second).text, settingUp);
+    assert.deepEqual(read(first), { text: moved, buttons: [] });
+    world.downAccounts.clear();
+    await release();
+    assert.match(read(second).text, /^OpenCode 2: on since .*\nVersion [^\n]+$/);
+    assert.equal(read(first).text, moved);
+  });
+
+  it('an account signed in is no longer named, whether it had a key or not', async () => {
+    const message = await switchOver();
+    notSignedIn = [{ name: 'Work', providerName: 'OpenAI' }];
+    await startBot();
+    const asked = await open();
+    for (const shown of [message, asked]) assert.match(read(shown).text, /Not signed in: «Work» \(OpenAI\)/);
+    notSignedIn = [];
+    bot.noteSignedIn(workKey);
+    await world.settle();
+    assert.doesNotMatch(read(asked).text, /Not signed in/);
+  });
+});
+
+describe('a message that cannot be drawn', () => {
+  it('deleted by hand: how it ended is told in a new one, once', async () => {
+    await startBot();
+    const message = await open();
+    await tap(message, start);
+    await world.settle();
+    harness.goneMessageIds.add(message);
+    notSignedIn = [{ name: 'Work', providerName: 'OpenAI' }];
+    await startBot();
+    assert.equal(harness.replies.length, 2);
+    const posted = harness.replies[1].messageId ?? 0;
+    assert.match(read(posted).text, /^OpenCode 2: on since .*Not signed in/s);
+    assert.equal(world.saved.screen?.message.messageId, posted, 'it is the one that is followed now');
+
+    harness.goneMessageIds.add(posted);
+    bot.noteSignedIn({ account: 'work', provider: 'openai' });
+    await world.settle();
+    assert.equal(harness.replies.length, 2, 'nobody has asked about a sign-in');
+    harness.goneMessageIds.add(await open());
+    bot.noteSignedIn({ account: 'work', provider: 'openai' });
+    await world.settle();
+    assert.equal(harness.replies.length, 3, 'nor after a look at the screen');
+  });
+
+  it('deleted while agents are waited for: a new one goes on, with the way to cancel', async () => {
+    await startBot();
+    world.busy.value = { topics: [shop] };
+    const message = await open();
+    await tap(message, start);
+    await world.settle();
+    harness.goneMessageIds.add(message);
+    world.busy.value = { topics: [] };
+    await world.settle();
+    assert.equal(harness.replies.length, 2);
+    const posted = harness.replies[1].messageId ?? 0;
+    assert.deepEqual(read(posted).buttons, [cancel]);
+    await tap(posted, cancel);
+    await world.settle();
+    assert.match(read(posted).text, /is cancelled/);
+  });
+
+  it('an end that Telegram did not take is drawn once more', async () => {
+    await startBot();
+    world.busy.value = { topics: [shop] };
+    const message = await open();
+    await tap(message, start);
+    await world.settle();
+    // «Cancelling…», which the end replaces anyway, and the end.
+    harness.failingEdits = 2;
+    await tap(message, cancel);
+    await world.settle();
+    assert.match(read(message).text, /is cancelled/);
+    assert.deepEqual(read(message).buttons, [start]);
+  });
+});
+
 describe('what went wrong', () => {
   it('a failed step says why, and the same button tries again', async () => {
     await startBot({ port: 'startTrialServer', kind: 'fail' });
@@ -264,6 +435,27 @@ describe('what went wrong', () => {
     assert.equal(countSwitches(), 1);
   });
 
+  it('other servers died meanwhile: «Switch anyway» asks again, and names them all', async () => {
+    await startBot();
+    world.deadAccounts.push('work');
+    const older = await open();
+    await tap(older, start);
+    await world.settle();
+    world.deadAccounts.push('second', null);
+    const newer = await open();
+    await tap(newer, start);
+    await world.settle();
+    assert.match(read(newer).text, /«work», «second»/);
+
+    await tap(older, startAnyway);
+    await world.settle();
+    assert.equal(countSwitches(), 0, 'this message has named one of three');
+    assert.match(read(older).text, /«work», «second»/);
+    await tap(older, startAnyway);
+    await world.settle();
+    assert.ok(world.isGone(), 'now it has named them all');
+  });
+
   it('not ready after the restart: «Try again» does the rest', async () => {
     await startBot();
     const message = await open();
@@ -293,5 +485,26 @@ describe('what went wrong', () => {
     assert.ok(world.isGone());
     await startBot();
     assert.match(read(shown).text, /^OpenCode 2: on since/);
+  });
+
+  it('ACTIVE.json is damaged: two taps restart the bot once, and it is seen that it restarts', async () => {
+    await startBot();
+    const message = await open();
+    await tap(message, start);
+    await world.settle();
+    world.saved.active = 'unreadable';
+    await startBot();
+    assert.match(read(message).text, /^OpenCode is not ready: /, 'not «restarting the bot» for good');
+    world.isWorkerReplaced.value = false;
+    const release = hold('restart');
+    await tap(message, retry);
+    await world.settle();
+    assert.deepEqual(read(message), { text: 'Switching to OpenCode 2…\n⏳ restarting the bot', buttons: [] });
+    await tap(message, retry);
+    await world.settle();
+    await release();
+    assert.equal(world.calls.filter((port) => port === 'restart').length, 1);
+    assert.match(read(message).text, /^OpenCode is not ready: the bot did not restart\./);
+    assert.deepEqual(read(message).buttons, [retry]);
   });
 });

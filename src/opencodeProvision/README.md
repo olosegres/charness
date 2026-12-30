@@ -10,7 +10,8 @@ calls these; `launch()` of the OpenCode 2 server still expects the binary to be 
   for a system with no build (all but Linux with glibc on x64 / arm64). A new pin needs `releaseSumsVersion` and new sums.
 - `getProcessLibc` asks Node's report with `excludeNetwork` on: else it looks up the name of every open connection.
 - `installOpenCodeBinary`: download into `DATA_DIR/tools/.staging` → sha256 → unpack → `--version` → rename to
-  `DATA_DIR/tools/opencode/<pin>/opencode`. A binary already there that answers with the pin is kept.
+  `DATA_DIR/tools/opencode/<pin>/opencode`. A binary already there that answers with the pin is kept;
+  `onDownload` is called only when a download begins.
 - A failure is an `OpenCodeInstallError` with a `kind`: `download`, `checksum`, `unpack`, `version`, `disk`, `cancelled`.
   Nothing is left at the binary's place; the next run clears what a killed one left.
 - `--version` runs with folders of its own, so it never opens the data of the OpenCode 1 in use.

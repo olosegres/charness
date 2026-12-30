@@ -11,11 +11,8 @@ import { checkIsNoSpaceError } from './setupFailure';
 import { nothingOpen, type OpenCodeSwitchMessage } from './switchFile';
 import type { SwitchFileKeeper } from './switchFileKeeper';
 import { createOpenCodeSwitchId } from './switchId';
-import { openCodeSwitchHotRestartLimitMs, openCodeSwitchIdleLimitMs, openCodeSwitchIdlePollMs } from './switchTiming';
+import { openCodeSwitchHotRestartLimitMs, openCodeSwitchIdleLimitMs, openCodeSwitchIdlePollMs, openCodeSwitchLastRedrawLimitMs } from './switchTiming';
 import type { OpenCodeSwitchFailure, OpenCodeSwitchPorts, OpenCodeSwitchStart, OpenCodeSwitchStatus, OpenCodeSwitchStep } from './switchTypes';
-
-/** The restart does not wait longer than this for the screen: Telegram may not answer. */
-const lastRedrawLimitMs = 5000;
 
 /** Ends the job; the bot goes on as it was. */
 class SwitchStoppedError extends Error {
@@ -42,6 +39,7 @@ export interface OpenCodeSwitchJob {
 interface RunningJob {
   request: OpenCodeSwitchStart;
   step: OpenCodeSwitchStep;
+  isWithDownload: boolean;
   cancellation: AbortController;
   isPastCancel: boolean;
   busy: NonNullable<OpenCodeSwitchStatus['job']>['busy'];
@@ -90,19 +88,22 @@ export function createOpenCodeSwitchJob(
     if (cancellation.signal.aborted) throw new SwitchStoppedError({ kind: 'cancelled' });
   }
 
-  async function check({ request: { isWithoutSummaries } }: RunningJob): Promise<void> {
+  async function check({ request: { withoutSummaries = [] } }: RunningJob): Promise<void> {
     await waitForStart();
     const problems = await listProblems();
     if (problems.length > 0) throw new SwitchStoppedError({ kind: 'refused', problems });
-    if (!isWithoutSummaries) {
-      const accounts = await ports.listDeadAccounts();
-      if (accounts.length > 0) throw new SwitchStoppedError({ kind: 'formerServerDown', accounts });
-    }
+    const accounts = await ports.listDeadAccounts();
+    // Another server may have died since the person agreed: what was said there would be lost with nobody told.
+    if (accounts.some((account) => !withoutSummaries.includes(account))) throw new SwitchStoppedError({ kind: 'formerServerDown', accounts });
   }
 
-  async function installBinary({ cancellation }: RunningJob): Promise<void> {
+  async function installBinary(running: RunningJob): Promise<void> {
+    const { cancellation } = running;
     try {
-      await ports.installBinary(cancellation.signal);
+      await ports.installBinary(cancellation.signal, () => {
+        running.isWithDownload = true;
+        void onChange();
+      });
     } catch (error) {
       if (cancellation.signal.aborted) throw new SwitchStoppedError({ kind: 'cancelled' });
       if (error instanceof OpenCodeInstallError) {
@@ -168,7 +169,7 @@ export function createOpenCodeSwitchJob(
 
     const shown = enter(running, 'restart');
     // Until the bot is back the screen says what it says now: no step that is over, and no button that does nothing any more.
-    await Promise.race([shown, ports.sleep(lastRedrawLimitMs)]);
+    await Promise.race([shown, ports.sleep(openCodeSwitchLastRedrawLimitMs)]);
     await ports.restart();
     await ports.sleep(hotRestartLimitMs);
     if (!isStopped) throw new SwitchStoppedError({ kind: 'restart' });
@@ -226,7 +227,7 @@ export function createOpenCodeSwitchJob(
     start: (request) => {
       if (job !== null || isStuck) return null;
       lastFailure = null;
-      job = { request, step: 'checks', cancellation: new AbortController(), isPastCancel: false, busy: null };
+      job = { request, step: 'checks', isWithDownload: false, cancellation: new AbortController(), isPastCancel: false, busy: null };
       void onChange();
       return runToEnd(job);
     },
@@ -239,6 +240,7 @@ export function createOpenCodeSwitchJob(
     getStatus: () => ({
       job: job === null ? null : {
         step: job.step,
+        isWithDownload: job.isWithDownload,
         isCancellable: !job.isPastCancel && !job.cancellation.signal.aborted,
         isCancelling: job.cancellation.signal.aborted,
         busy: job.step === 'idle' ? job.busy : null,

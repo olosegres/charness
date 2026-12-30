@@ -103,6 +103,8 @@ export class CommandHarness {
   readonly goneMessageIds = new Set<number>();
   /** The next sends into the topic end this way instead of landing, one each. */
   readonly nextSendFailures: Exclude<ThreadSendOutcome, { kind: 'sent' }>[] = [];
+  /** So many of the next edits fail, the message being there. */
+  failingEdits = 0;
   private lastSendFailure: Exclude<ThreadSendOutcome, { kind: 'sent' }> = { kind: 'failed', isRetryable: false };
   readonly cancelledRequestKeys: SessionKey[] = [];
   readonly pinnedStatusUpdateKeys: SessionKey[] = [];
@@ -159,6 +161,10 @@ export class CommandHarness {
       editThreadMessage: async (key, messageId, text, extra) => (await this.core.editThreadMessageDetailed(key, messageId, text, extra)) === 'edited',
       editThreadMessageDetailed: async (key, messageId, text, extra) => {
         if (this.goneMessageIds.has(messageId)) return 'gone';
+        if (this.failingEdits > 0) {
+          this.failingEdits -= 1;
+          return 'failed';
+        }
         this.edits.push({ key, messageId, text, extra });
         return 'edited';
       },

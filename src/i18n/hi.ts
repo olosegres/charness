@@ -316,15 +316,15 @@ export const hiDict: Record<string, string> = {
   'openCodeSwitch.noSpaceReason':
     'डिस्क पर जगह नहीं बची',
   'openCodeSwitch.serverDownReason':
-    'इसका सर्वर शुरू नहीं हो रहा',
+    'सर्वर शुरू नहीं हो रहा',
   'openCodeSwitch.accountsUnreadableReason':
-    'OpenCode 1 के साइन-इन पढ़े नहीं जा सकते',
+    'OpenCode 1 के खाते पढ़े नहीं जा सकते',
   'openCodeSwitch.notWritableReason':
     'बॉट को अपने फ़ोल्डर में लिखने की अनुमति नहीं है',
   'openCodeSwitch.activationUnreadableReason':
     'फ़ाइल ACTIVE.json पढ़ी नहीं जा सकती',
   'openCodeSwitch.restartNeededReason':
-    'बॉट को फिर से शुरू करना होगा',
+    'बॉट को खुद फिर से शुरू करें',
   'openCodeSwitch.setupFailedReason':
     'कुछ गड़बड़ हुई, विवरण बॉट के लॉग में है',
   'openCodeSwitch.commandTryAgainSoon':
@@ -336,15 +336,17 @@ export const hiDict: Record<string, string> = {
   'openCodeSwitch.screen.offHeading':
     'OpenCode 2: बंद',
   'openCodeSwitch.screen.topicsLine':
-    'OpenCode का हर टॉपिक नई बातचीत में आगे बढ़ेगा, और उसके एजेंट को पिछली बातचीत का सारांश मिलेगा। Claude के टॉपिक जैसे हैं वैसे ही रहेंगे।',
+    'बदलाव के बाद OpenCode का हर टॉपिक नई बातचीत में आगे बढ़ेगा, और उसके एजेंट को पिछली बातचीत का सारांश मिलेगा। Claude के टॉपिक जैसे हैं वैसे ही रहेंगे।',
   'openCodeSwitch.screen.otherTopicsLine':
-    'OpenCode के बाकी टॉपिक नई बातचीत में आगे बढ़ेंगे, और उनके एजेंटों को पिछली बातचीत का सारांश मिलेगा। Claude के टॉपिक जैसे हैं वैसे ही रहेंगे।',
+    'बदलाव के बाद OpenCode के बाकी टॉपिक नई बातचीत में आगे बढ़ेंगे, और उनके एजेंटों को पिछली बातचीत का सारांश मिलेगा। Claude के टॉपिक जैसे हैं वैसे ही रहेंगे।',
   'openCodeSwitch.screen.signInAgainHeading':
-    'इसके बाद फिर से साइन इन करना होगा:',
+    'बदलाव के बाद इन खातों में फिर से साइन इन करना होगा:',
   'openCodeSwitch.screen.durationLine':
     'बॉट लगभग 135 MB डाउनलोड करेगा, एजेंटों के काम पूरा करने का इंतज़ार करेगा और फिर से शुरू होगा।',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    'बॉट एजेंटों के काम पूरा करने का इंतज़ार करेगा और फिर से शुरू होगा।',
   'openCodeSwitch.screen.noWayBackLine':
-    'OpenCode 1 पर वापस नहीं जा सकते।',
+    'यह हमेशा के लिए है: OpenCode 1 पर वापस नहीं जा सकते।',
   'openCodeSwitch.screen.switchButtonLabel':
     'OpenCode 2 पर जाएँ',
   'openCodeSwitch.screen.switchAnywayButtonLabel':
@@ -376,11 +378,11 @@ export const hiDict: Record<string, string> = {
   'openCodeSwitch.screen.binaryStep':
     'लगभग 135 MB डाउनलोड हो रहा है',
   'openCodeSwitch.screen.binaryDone':
-    'डाउनलोड हो गया',
+    'OpenCode 2 डाउनलोड हो गया',
   'openCodeSwitch.screen.trialStep':
     'OpenCode 2 को जाँच के लिए शुरू किया जा रहा है',
   'openCodeSwitch.screen.trialDone':
-    'इस मशीन पर शुरू होता है',
+    'OpenCode 2 इस मशीन पर शुरू होता है',
   'openCodeSwitch.screen.idleStep':
     'एजेंटों के काम पूरा करने का इंतज़ार',
   'openCodeSwitch.screen.idleDone':
@@ -416,9 +418,11 @@ export const hiDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'बॉट को बीच में रोक दिया गया',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 यहाँ शुरू नहीं होता, कारण बॉट के लॉग में है। इसके टॉपिक बिना सारांश के शुरू होंगे। अभी तक कुछ नहीं बदला।',
+    'OpenCode 1 उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। वे पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
+  'openCodeSwitch.screen.formerServersDown':
+    'OpenCode 1 {accounts} के लिए और उन टॉपिक के लिए शुरू नहीं होता जिनका अपना खाता नहीं है, कारण बॉट के लॉग में है। ये सभी टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 यहाँ {accounts} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। ये टॉपिक बिना सारांश के शुरू होंगे। अभी तक कुछ नहीं बदला।',
+    'OpenCode 1 {accounts} के लिए शुरू नहीं होता, कारण बॉट के लॉग में है। इन खातों के टॉपिक पिछली बातचीत के सारांश के बिना शुरू होंगे। अभी तक कुछ नहीं बदला।',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: चालू',
   'openCodeSwitch.screen.onSinceHeading':
@@ -428,25 +432,25 @@ export const hiDict: Record<string, string> = {
   'openCodeSwitch.screen.settingUp':
     'खाते और टॉपिक तैयार हो रहे हैं…',
   'openCodeSwitch.screen.onNotReady':
-    'OpenCode 2 चालू है, पर तैयार नहीं: {reason}। OpenCode के टॉपिक इंतज़ार करते हैं और अपने संदेश सुरक्षित रखते हैं; Claude काम कर रहा है।',
+    'OpenCode 2 चालू है, पर तैयार नहीं: {reason}। OpenCode के टॉपिक इंतज़ार कर रहे हैं, उनमें आपके संदेश सुरक्षित रहते हैं। Claude काम कर रहा है।',
   'openCodeSwitch.screen.notReady':
-    'OpenCode तैयार नहीं है: {reason}। OpenCode के टॉपिक इंतज़ार करते हैं और अपने संदेश सुरक्षित रखते हैं; Claude काम कर रहा है।',
+    'OpenCode तैयार नहीं है: {reason}। OpenCode के टॉपिक इंतज़ार कर रहे हैं, उनमें आपके संदेश सुरक्षित रहते हैं। Claude काम कर रहा है।',
   'openCodeSwitch.screen.deleteActivation':
     'बॉट के डेटा फ़ोल्डर में opencode2/ACTIVE.json हटाएँ और बॉट को फिर से शुरू करें।',
   'openCodeSwitch.screen.accountSilent':
     '{account} तैयार नहीं है: {reason}। इसके टॉपिक इंतज़ार कर रहे हैं।',
   'openCodeSwitch.screen.defaultLoginSilent':
-    'OpenCode 2 का डिफ़ॉल्ट साइन-इन तैयार नहीं है: {reason}। इसके टॉपिक इंतज़ार कर रहे हैं।',
+    'जिन टॉपिक का अपना खाता नहीं है, वे इंतज़ार कर रहे हैं: {reason}।',
   'openCodeSwitch.screen.notSignedIn':
     'साइन इन नहीं है: {accounts} — /accounts',
   'openCodeSwitch.screen.openKeys':
-    'API कुंजी अभी नहीं लाई गई: {accounts}',
+    'API कुंजी नहीं लाई जा सकी: {accounts}। «{button}» दबाएँ।',
   'openCodeSwitch.screen.unprovenServer':
     '{url} पर एक OpenCode सर्वर चल रहा है जिसे बॉट ने शुरू नहीं किया। बॉट उसे नहीं छूता।',
   'openCodeSwitch.screen.unstoppedServers':
-    'OpenCode 1 रोका नहीं जा सका, प्रोसेस {pids}। बॉट अगली बार शुरू होने पर फिर कोशिश करेगा।',
+    'OpenCode 1 रोका नहीं जा सका (प्रोसेस {pids})। बॉट अगली बार शुरू होने पर फिर कोशिश करेगा।',
   'openCodeSwitch.screen.unreadRecords':
-    'हो सकता है OpenCode 1 का सर्वर अभी चल रहा हो, उसका रिकॉर्ड पढ़ा नहीं जा सकता: {files}',
+    'हो सकता है OpenCode 1 का सर्वर अभी चल रहा हो: बॉट यह फ़ाइल नहीं पढ़ सका: {files}',
   'openCodeSwitch.screen.movedToAnotherMessage':
     'OpenCode 2 पर जाना अब दूसरे संदेश में दिख रहा है।',
   'agent.no_session': 'कोई एजेंट नहीं चल रहा। /claude या /opencode से शुरू करें।',

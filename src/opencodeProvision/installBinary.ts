@@ -48,6 +48,8 @@ export interface InstallOpenCodeBinaryInput {
   asset: OpenCodeAsset;
   /** Cancels the download; a step already running ends first. */
   signal?: AbortSignal;
+  /** The pin is not here yet: its download begins. */
+  onDownload?: () => void;
   /** Test seams: the limits (120 s to the first answer, 15 min for the whole download) and the archive's file. */
   connectTimeoutMs?: number;
   totalTimeoutMs?: number;
@@ -67,6 +69,7 @@ export async function installOpenCodeBinary(input: InstallOpenCodeBinaryInput): 
     dataDirFs.mkdirSync(path.join(staging, 'tmp'), { mode: 0o700 });
     if (fs.existsSync(binary) && (await readBinaryVersion(binary, staging)) === pinnedOpenCodeV2Version) return binary;
 
+    input.onDownload?.();
     const archive = path.join(staging, asset.fileName);
     await downloadArchive(input, archive);
     assertNotCancelled(signal);

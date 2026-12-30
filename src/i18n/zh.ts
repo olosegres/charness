@@ -316,15 +316,15 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.noSpaceReason':
     '磁盘空间不足',
   'openCodeSwitch.serverDownReason':
-    '其服务器无法启动',
+    '服务器无法启动',
   'openCodeSwitch.accountsUnreadableReason':
-    '无法读取 OpenCode 1 的登录信息',
+    '无法读取 OpenCode 1 的账号',
   'openCodeSwitch.notWritableReason':
     '机器人无权写入自己的文件夹',
   'openCodeSwitch.activationUnreadableReason':
     '无法读取 ACTIVE.json 文件',
   'openCodeSwitch.restartNeededReason':
-    '需要重启机器人',
+    '请手动重启机器人',
   'openCodeSwitch.setupFailedReason':
     '出了点问题，详情见机器人日志',
   'openCodeSwitch.commandTryAgainSoon':
@@ -336,15 +336,17 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.screen.offHeading':
     'OpenCode 2：未启用',
   'openCodeSwitch.screen.topicsLine':
-    '每个 OpenCode 话题都会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
+    '切换后，每个 OpenCode 话题都会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
   'openCodeSwitch.screen.otherTopicsLine':
-    '其余 OpenCode 话题会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
+    '切换后，其余 OpenCode 话题会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
   'openCodeSwitch.screen.signInAgainHeading':
-    '之后需要重新登录：',
+    '切换后需要重新登录以下账号：',
   'openCodeSwitch.screen.durationLine':
     '机器人会下载约 135 MB，等代理完成工作，然后重启。',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    '机器人会等代理完成工作，然后重启。',
   'openCodeSwitch.screen.noWayBackLine':
-    '切换后无法回到 OpenCode 1。',
+    '此操作不可撤销：切换后无法回到 OpenCode 1。',
   'openCodeSwitch.screen.switchButtonLabel':
     '切换到 OpenCode 2',
   'openCodeSwitch.screen.switchAnywayButtonLabel':
@@ -376,11 +378,11 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.screen.binaryStep':
     '正在下载约 135 MB',
   'openCodeSwitch.screen.binaryDone':
-    '已下载',
+    'OpenCode 2 已下载',
   'openCodeSwitch.screen.trialStep':
     '正在试启动 OpenCode 2',
   'openCodeSwitch.screen.trialDone':
-    '可以在这台机器上启动',
+    'OpenCode 2 可以在这台机器上启动',
   'openCodeSwitch.screen.idleStep':
     '正在等待代理完成工作',
   'openCodeSwitch.screen.idleDone':
@@ -416,9 +418,11 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     '机器人在中途被停止',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 无法在这里启动，原因见机器人日志。它的话题将在没有摘要的情况下开始。目前什么都没有改变。',
+    '没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。这些话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
+  'openCodeSwitch.screen.formerServersDown':
+    '{accounts} 以及没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。所有这些话题都将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
   'openCodeSwitch.screen.formerAccountsDown':
-    '{accounts} 的 OpenCode 1 无法在这里启动，原因见机器人日志。这些话题将在没有摘要的情况下开始。目前什么都没有改变。',
+    '{accounts} 的 OpenCode 1 无法启动，原因见机器人日志。这些账号的话题将在没有上一次对话摘要的情况下开始。目前什么都没有改变。',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2：已启用',
   'openCodeSwitch.screen.onSinceHeading':
@@ -428,25 +432,25 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.screen.settingUp':
     '正在准备账号和话题…',
   'openCodeSwitch.screen.onNotReady':
-    'OpenCode 2 已启用，但尚未就绪：{reason}。OpenCode 话题正在等待并保留消息；Claude 正常工作。',
+    'OpenCode 2 已启用，但尚未就绪：{reason}。OpenCode 话题正在等待，其中的消息会保留。Claude 正常工作。',
   'openCodeSwitch.screen.notReady':
-    'OpenCode 尚未就绪：{reason}。OpenCode 话题正在等待并保留消息；Claude 正常工作。',
+    'OpenCode 尚未就绪：{reason}。OpenCode 话题正在等待，其中的消息会保留。Claude 正常工作。',
   'openCodeSwitch.screen.deleteActivation':
     '删除机器人数据文件夹中的 opencode2/ACTIVE.json，然后重启机器人。',
   'openCodeSwitch.screen.accountSilent':
     '{account} 尚未就绪：{reason}。它的话题正在等待。',
   'openCodeSwitch.screen.defaultLoginSilent':
-    'OpenCode 2 的默认登录尚未就绪：{reason}。它的话题正在等待。',
+    '没有单独账号的话题正在等待：{reason}。',
   'openCodeSwitch.screen.notSignedIn':
     '未登录：{accounts} — /accounts',
   'openCodeSwitch.screen.openKeys':
-    '尚未转移的 API 密钥：{accounts}',
+    '无法转移 API 密钥：{accounts}。请点按«{button}»。',
   'openCodeSwitch.screen.unprovenServer':
     '{url} 上运行着一个不是由机器人启动的 OpenCode 服务器。机器人不会动它。',
   'openCodeSwitch.screen.unstoppedServers':
-    '无法停止 OpenCode 1，进程 {pids}。机器人下次启动时会再试。',
+    '无法停止 OpenCode 1（进程 {pids}）。机器人下次启动时会再试。',
   'openCodeSwitch.screen.unreadRecords':
-    '可能仍有 OpenCode 1 服务器在运行，它的记录无法读取：{files}',
+    '可能仍有 OpenCode 1 服务器在运行：机器人无法读取文件 {files}',
   'openCodeSwitch.screen.movedToAnotherMessage':
     'OpenCode 2 的切换进度现在显示在另一条消息中。',
   'agent.no_session': '没有运行中的代理。运行 /claude 或 /opencode 启动。',

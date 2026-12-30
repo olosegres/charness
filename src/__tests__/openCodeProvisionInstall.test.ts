@@ -151,12 +151,16 @@ describe('installing the binary', () => {
   test('it lands where the server looks for it, runnable, with nothing left in staging; a second call downloads nothing', async () => {
     const dataDirectory = createDataDirectory();
     const asset = getAsset(serve(goodArchive));
-    const binary = await installOpenCodeBinary({ dataDirectory, asset });
+    let downloads = 0;
+    const onDownload = () => downloads++;
+    const binary = await installOpenCodeBinary({ dataDirectory, asset, onDownload });
+    assert.equal(downloads, 1);
     assert.equal(binary, getOpenCodeV2BinaryPath(dataDirectory));
     assert.equal(execFileSync(binary, ['--version'], { encoding: 'utf8' }), `opencode v${pinnedOpenCodeV2Version}\n`);
     assert.equal(fs.existsSync(path.join(dataDirectory, 'tools', '.staging')), false);
-    assert.equal(await installOpenCodeBinary({ dataDirectory, asset }), binary);
+    assert.equal(await installOpenCodeBinary({ dataDirectory, asset, onDownload }), binary);
     assert.equal(requested.length, 1);
+    assert.equal(downloads, 1, 'nothing is said of a download');
   });
 
   test('a file that cannot be opened is a disk failure, and the answer does not stay open', async () => {

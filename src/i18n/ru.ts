@@ -319,15 +319,15 @@ export const ruDict: Record<string, string> = {
   'openCodeSwitch.noSpaceReason':
     'на диске нет места',
   'openCodeSwitch.serverDownReason':
-    'его сервер не запускается',
+    'сервер не запускается',
   'openCodeSwitch.accountsUnreadableReason':
-    'не читаются входы OpenCode 1',
+    'не удалось прочитать аккаунты OpenCode 1',
   'openCodeSwitch.notWritableReason':
     'боту нельзя писать в его папку',
   'openCodeSwitch.activationUnreadableReason':
-    'не читается файл ACTIVE.json',
+    'не удалось прочитать файл ACTIVE.json',
   'openCodeSwitch.restartNeededReason':
-    'бота нужно перезапустить',
+    'перезапусти бота вручную',
   'openCodeSwitch.setupFailedReason':
     'что-то пошло не так, подробности в логе бота',
   'openCodeSwitch.commandTryAgainSoon':
@@ -339,15 +339,17 @@ export const ruDict: Record<string, string> = {
   'openCodeSwitch.screen.offHeading':
     'OpenCode 2: выключен',
   'openCodeSwitch.screen.topicsLine':
-    'Каждый топик OpenCode продолжит в новом разговоре, а его агент получит краткое содержание прошлого. Топики Claude останутся как есть.',
+    'После перехода каждый топик OpenCode продолжит в новом разговоре, а его агент получит краткое содержание прошлого. Топики Claude останутся как есть.',
   'openCodeSwitch.screen.otherTopicsLine':
-    'Остальные топики OpenCode продолжат в новом разговоре, а их агенты получат краткое содержание прошлого. Топики Claude останутся как есть.',
+    'После перехода остальные топики OpenCode продолжат в новом разговоре, а их агенты получат краткое содержание прошлого. Топики Claude останутся как есть.',
   'openCodeSwitch.screen.signInAgainHeading':
-    'После этого нужно войти заново:',
+    'После перехода нужно будет заново войти в аккаунты:',
   'openCodeSwitch.screen.durationLine':
     'Бот скачает около 135 МБ, дождётся, пока агенты закончат, и перезапустится.',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    'Бот дождётся, пока агенты закончат, и перезапустится.',
   'openCodeSwitch.screen.noWayBackLine':
-    'Вернуться на OpenCode 1 будет нельзя.',
+    'Это навсегда: вернуться на OpenCode 1 будет нельзя.',
   'openCodeSwitch.screen.switchButtonLabel':
     'Перейти на OpenCode 2',
   'openCodeSwitch.screen.switchAnywayButtonLabel':
@@ -379,11 +381,11 @@ export const ruDict: Record<string, string> = {
   'openCodeSwitch.screen.binaryStep':
     'скачиваю около 135 МБ',
   'openCodeSwitch.screen.binaryDone':
-    'скачан',
+    'OpenCode 2 скачан',
   'openCodeSwitch.screen.trialStep':
     'пробую запустить OpenCode 2',
   'openCodeSwitch.screen.trialDone':
-    'запускается на этой машине',
+    'OpenCode 2 здесь запускается',
   'openCodeSwitch.screen.idleStep':
     'жду, пока агенты закончат',
   'openCodeSwitch.screen.idleDone':
@@ -419,9 +421,11 @@ export const ruDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'бота остановили на полпути',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 здесь не запускается, причина в логе бота. Его топики начнут без краткого содержания. Пока ничего не изменилось.',
+    'OpenCode 1 не запускается для топиков без отдельного аккаунта, причина в логе бота. Они начнут без краткого содержания прошлого разговора. Пока ничего не изменилось.',
+  'openCodeSwitch.screen.formerServersDown':
+    'OpenCode 1 не запускается для {accounts} и для топиков без отдельного аккаунта, причина в логе бота. Все эти топики начнут без краткого содержания прошлого разговора. Пока ничего не изменилось.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 здесь не запускается для {accounts}, причина в логе бота. Эти топики начнут без краткого содержания. Пока ничего не изменилось.',
+    'OpenCode 1 не запускается для {accounts}, причина в логе бота. Топики этих аккаунтов начнут без краткого содержания прошлого разговора. Пока ничего не изменилось.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: включён',
   'openCodeSwitch.screen.onSinceHeading':
@@ -431,25 +435,25 @@ export const ruDict: Record<string, string> = {
   'openCodeSwitch.screen.settingUp':
     'Готовлю аккаунты и топики…',
   'openCodeSwitch.screen.onNotReady':
-    'OpenCode 2 включён, но не готов: {reason}. Топики OpenCode ждут и хранят сообщения, Claude работает.',
+    'OpenCode 2 включён, но не готов: {reason}. Топики OpenCode ждут, твои сообщения в них сохраняются. Claude работает.',
   'openCodeSwitch.screen.notReady':
-    'OpenCode не готов: {reason}. Топики OpenCode ждут и хранят сообщения, Claude работает.',
+    'OpenCode не готов: {reason}. Топики OpenCode ждут, твои сообщения в них сохраняются. Claude работает.',
   'openCodeSwitch.screen.deleteActivation':
     'Удали файл opencode2/ACTIVE.json в папке данных бота и перезапусти бота.',
   'openCodeSwitch.screen.accountSilent':
     'Аккаунт {account} не готов: {reason}. Его топики ждут.',
   'openCodeSwitch.screen.defaultLoginSilent':
-    'Основной вход OpenCode 2 не готов: {reason}. Его топики ждут.',
+    'Топики без отдельного аккаунта ждут: {reason}.',
   'openCodeSwitch.screen.notSignedIn':
     'Нужно войти: {accounts} — /accounts',
   'openCodeSwitch.screen.openKeys':
-    'API-ключ ещё не перенесён: {accounts}',
+    'Не удалось перенести API-ключ: {accounts}. Нажми «{button}».',
   'openCodeSwitch.screen.unprovenServer':
     'По адресу {url} работает сервер OpenCode, который запускал не бот. Бот его не трогает.',
   'openCodeSwitch.screen.unstoppedServers':
-    'OpenCode 1 не удалось остановить, процесс {pids}. Бот попробует снова при следующем запуске.',
+    'Не удалось остановить OpenCode 1 (процесс {pids}). Бот попробует снова при следующем запуске.',
   'openCodeSwitch.screen.unreadRecords':
-    'Возможно, сервер OpenCode 1 ещё работает, его запись не читается: {files}',
+    'Возможно, сервер OpenCode 1 ещё работает: бот не смог прочитать файл {files}',
   'openCodeSwitch.screen.movedToAnotherMessage':
     'Переход на OpenCode 2 теперь показан в другом сообщении.',
   'agent.no_session': 'Агент не запущен. /claude или /opencode — старт.',

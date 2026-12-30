@@ -31,7 +31,7 @@ export type OpenCodeSwitchStep = 'checks' | 'binary' | 'trial' | 'idle' | 'colle
 export type OpenCodeSwitchFailure =
   | { kind: 'cancelled' }
   | { kind: 'refused'; problems: OpenCodeSwitchProblem[] }
-  /** An OpenCode 1 server does not start, so its conversations cannot be read: `start` takes `isWithoutSummaries`. */
+  /** An OpenCode 1 server does not start, so its conversations cannot be read: `start` takes these accounts as `withoutSummaries`. */
   | { kind: 'formerServerDown'; accounts: Array<string | null> }
   | { kind: 'binary'; cause: OpenCodeInstallFailure }
   | { kind: 'trial' }
@@ -60,8 +60,8 @@ export interface OpenCodeSwitchStatus {
   runs: OpenCodeVersion | null;
   /** When the bot switched; `null`: it never did, or by the older file that a person writes. */
   switchedAtMs: number | null;
-  /** The switch being prepared. */
-  job: { step: OpenCodeSwitchStep; isCancellable: boolean; isCancelling: boolean; busy: OpenCodeSwitchBusy | null } | null;
+  /** The switch being prepared. `isWithDownload`: OpenCode 2 was not here yet, and is or was downloaded for it. */
+  job: { step: OpenCodeSwitchStep; isWithDownload: boolean; isCancellable: boolean; isCancelling: boolean; busy: OpenCodeSwitchBusy | null } | null;
   /** How the last try ended that did not happen, until the next one. */
   lastFailure: OpenCodeSwitchFailure | null;
   /** What this start does, or could not do, for OpenCode 2. */
@@ -81,8 +81,11 @@ export interface OpenCodeSwitchStatus {
 
 export interface OpenCodeSwitchStart {
   message: OpenCodeSwitchMessage | null;
-  /** The person knows that conversations cannot be read. */
-  isWithoutSummaries?: boolean;
+  /**
+   * The accounts whose conversations cannot be read, as far as the person was told and agreed (`null`: the login that is no account).
+   * One more, and the switch ends with `formerServerDown`.
+   */
+  withoutSummaries?: ReadonlyArray<string | null>;
 }
 
 /** Everything the switch does outside its own rules. Each is one effect, so a test can fail or end the process at any of them. */
@@ -99,7 +102,8 @@ export interface OpenCodeSwitchPorts {
   listProblems: () => Promise<OpenCodeSwitchProblem[]>;
   /** The accounts with conversations whose server does not start; each is started for that. */
   listDeadAccounts: () => Promise<Array<string | null>>;
-  installBinary: (signal: AbortSignal) => Promise<void>;
+  /** `onDownload`: OpenCode 2 is not here yet, and is downloaded now. */
+  installBinary: (signal: AbortSignal, onDownload: () => void) => Promise<void>;
   listSignInFirst: () => string[];
   startTrialServer: (signInFirst: readonly string[]) => Promise<OwnServer | null>;
   /** What keeps the bot from restarting; `null`: nothing. Read in one tick. */

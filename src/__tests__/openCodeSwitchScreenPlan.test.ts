@@ -14,20 +14,21 @@ import { buildOpenCodeSwitchScreen, openCodeSwitchCallbacks, type OpenCodeSwitch
 const shop = makeTelegramKey(-1001111111111, 11);
 const work = { name: 'Work', providerName: 'OpenAI' };
 const second = { name: 'Second', providerName: 'OpenAI' };
-const noWayBack = 'There is no way back to OpenCode 1.';
-const topicsLine = 'Every OpenCode topic goes on in a new conversation, and its agent gets a summary of the last one. Claude topics stay as they are.';
+const noWayBack = 'This is for good: there is no way back to OpenCode 1.';
+const topicsLine = 'After the switch every OpenCode topic goes on in a new conversation, and its agent gets a summary of the last one. Claude topics stay as they are.';
+const offer = { problems: [], signInAgain: [], isDownloadNeeded: true };
 const nothingInSetup: OpenCodeSwitchStatus['setup'] = { isRunning: false, failure: null, isRestartNeeded: false, silentAccounts: [], openKeys: [] };
 
 type StatusChange = Partial<Omit<OpenCodeSwitchStatus, 'setup' | 'leftover'>> & { setup?: Partial<OpenCodeSwitchStatus['setup']>; leftover?: Partial<OpenCodeSwitchStatus['leftover']> };
 
-function draw({ setup, leftover, ...status }: StatusChange = {}, input: Partial<OpenCodeSwitchScreenInput> = {}): { text: string; buttons: string[] } {
+function draw({ setup, leftover, ...status }: StatusChange = {}, input: Partial<OpenCodeSwitchScreenInput> = {}): { text: string; buttons: string[]; withoutSummaries: ReadonlyArray<string | null> | undefined } {
   const screen = buildOpenCodeSwitchScreen({
     status: {
       runs: 1, switchedAtMs: null, job: null, lastFailure: null, ...status,
       setup: { ...nothingInSetup, ...setup },
       leftover: { unprovenEndpoint: null, unreadRecords: [], failedPids: [], ...leftover },
     },
-    offer: { problems: [], signInAgain: [] },
+    offer,
     notSignedIn: [],
     isFailureDismissed: false,
     getTopicName: (key) => (key === shop ? 'Shop' : `#${key.thread}`),
@@ -38,7 +39,7 @@ function draw({ setup, leftover, ...status }: StatusChange = {}, input: Partial<
     formatTime: () => '4 Jan 14:05',
     ...input,
   });
-  return { text: screen.text, buttons: screen.rows.flat().map(({ label, data }) => `${label}|${data}`) };
+  return { text: screen.text, buttons: screen.rows.flat().map(({ label, data }) => `${label}|${data}`), withoutSummaries: screen.withoutSummaries };
 }
 
 const switchButton = `Switch to OpenCode 2|${openCodeSwitchCallbacks.start}`;
@@ -48,19 +49,25 @@ const cancelButton = `Cancel|${openCodeSwitchCallbacks.cancel}`;
 
 describe('before the switch', () => {
   it('says what happens to the topics, which accounts to sign in again and that there is no way back', () => {
-    const { text, buttons } = draw({}, { offer: { problems: [], signInAgain: [work, second] } });
+    const { text, buttons } = draw({}, { offer: { ...offer, problems: [], signInAgain: [work, second] } });
     assert.equal(text, [
       'OpenCode 2: off',
       topicsLine,
-      'Sign in again afterwards:\n• «Work» (OpenAI)\n• «Second» (OpenAI)',
-      'Downloads about 135 MB, waits until the agents finish, then restarts the bot.',
+      'After the switch, sign in again to:\n• «Work» (OpenAI)\n• «Second» (OpenAI)',
+      'The bot downloads about 135 MB, waits until the agents finish, and restarts.',
       `⚠️ ${noWayBack}`,
     ].join('\n\n'));
     assert.deepEqual(buttons, [switchButton]);
   });
 
+  it('with OpenCode 2 on the disk already it announces no download', () => {
+    const { text } = draw({}, { offer: { ...offer, isDownloadNeeded: false } });
+    assert.ok(text.includes('\n\nThe bot waits until the agents finish, and restarts.\n\n'), text);
+    assert.doesNotMatch(text, /download/i);
+  });
+
   it('leaves the list of accounts out when there is none', () => {
-    assert.doesNotMatch(draw().text, /Sign in/);
+    assert.doesNotMatch(draw().text, /sign in/i);
   });
 
   const problems: Array<[OpenCodeSwitchProblem, string]> = [
@@ -70,41 +77,41 @@ describe('before the switch', () => {
     [{ kind: 'noSpace', requiredBytes: 1024 ** 3 }, 'it needs 1 GB of free space on the disk'],
     [{ kind: 'remoteServer' }, 'the bot uses an OpenCode server on another machine (OPENCODE_URL)'],
     [{ kind: 'update' }, 'the bot is being updated, come back when that is done'],
-    [{ kind: 'accountsUnreadable' }, 'the sign-ins of OpenCode 1 cannot be read'],
+    [{ kind: 'accountsUnreadable' }, 'the accounts of OpenCode 1 cannot be read'],
     [{ kind: 'activationUnreadable' }, 'the file ACTIVE.json cannot be read'],
   ];
   for (const [problem, reason] of problems) {
     it(`${problem.kind}: the reason stands in place of the button`, () => {
-      const { text, buttons } = draw({}, { offer: { problems: [problem], signInAgain: [] } });
+      const { text, buttons } = draw({}, { offer: { ...offer, problems: [problem], signInAgain: [] } });
       assert.ok(text.endsWith(`\n\nNot possible now: ${reason}.`), text);
       assert.deepEqual(buttons, []);
     });
   }
 
   it('a bot that cannot restart itself on a new enough Node does not blame Node', () => {
-    const { text } = draw({}, { offer: { problems: [{ kind: 'restart' }], signInAgain: [] }, nodeVersion: '22.15.0' });
+    const { text } = draw({}, { offer: { ...offer, problems: [{ kind: 'restart' }], signInAgain: [] }, nodeVersion: '22.15.0' });
     assert.match(text, /Not possible now: the bot cannot restart itself here\.$/);
   });
 
   it('names every problem', () => {
-    const { text } = draw({}, { offer: { problems: [{ kind: 'noBuild' }, { kind: 'update' }], signInAgain: [] } });
+    const { text } = draw({}, { offer: { ...offer, problems: [{ kind: 'noBuild' }, { kind: 'update' }], signInAgain: [] } });
     assert.match(text, /Not possible now: there is no OpenCode 2 for this machine; the bot is being updated, come back when that is done\.$/);
   });
 });
 
 describe('while it is prepared', () => {
-  const cancellable = { isCancellable: true, isCancelling: false, busy: null };
+  const cancellable = { isWithDownload: true, isCancellable: true, isCancelling: false, busy: null };
   const steps: Array<[NonNullable<OpenCodeSwitchStatus['job']>, string[], string[]]> = [
     [{ step: 'checks', ...cancellable }, ['⏳ checking that it can work here'], [cancelButton]],
     [{ step: 'binary', ...cancellable }, ['⏳ downloading about 135 MB'], [cancelButton]],
-    [{ step: 'trial', ...cancellable }, ['✓ downloaded', '⏳ starting OpenCode 2 for a test'], [cancelButton]],
-    [{ step: 'idle', ...cancellable }, ['✓ downloaded', '✓ starts on this machine', '⏳ waiting until the agents finish'], [cancelButton]],
-    [{ step: 'idle', ...cancellable, busy: { topics: [shop] } }, ['✓ downloaded', '✓ starts on this machine', '⏳ waiting until the agents finish: «Shop»'], [cancelButton]],
-    [{ step: 'collect', ...cancellable }, ['✓ downloaded', '✓ starts on this machine', '✓ the agents have finished', '⏳ reading the conversations'], [cancelButton]],
-    [{ step: 'commit', isCancellable: false, isCancelling: false, busy: null },
-      ['✓ downloaded', '✓ starts on this machine', '✓ the agents have finished', '✓ the conversations are read', '⏳ restarting the bot'], []],
-    [{ step: 'restart', isCancellable: false, isCancelling: false, busy: null },
-      ['✓ downloaded', '✓ starts on this machine', '✓ the agents have finished', '✓ the conversations are read', '⏳ restarting the bot'], []],
+    [{ step: 'trial', ...cancellable }, ['✓ OpenCode 2 is downloaded', '⏳ starting OpenCode 2 for a test'], [cancelButton]],
+    [{ step: 'idle', ...cancellable }, ['✓ OpenCode 2 is downloaded', '✓ OpenCode 2 starts on this machine', '⏳ waiting until the agents finish'], [cancelButton]],
+    [{ step: 'idle', ...cancellable, busy: { topics: [shop] } }, ['✓ OpenCode 2 is downloaded', '✓ OpenCode 2 starts on this machine', '⏳ waiting until the agents finish: «Shop»'], [cancelButton]],
+    [{ step: 'collect', ...cancellable }, ['✓ OpenCode 2 is downloaded', '✓ OpenCode 2 starts on this machine', '✓ the agents have finished', '⏳ reading the conversations'], [cancelButton]],
+    [{ step: 'commit', isWithDownload: true, isCancellable: false, isCancelling: false, busy: null },
+      ['✓ OpenCode 2 is downloaded', '✓ OpenCode 2 starts on this machine', '✓ the agents have finished', '✓ the conversations are read', '⏳ restarting the bot'], []],
+    [{ step: 'restart', isWithDownload: true, isCancellable: false, isCancelling: false, busy: null },
+      ['✓ OpenCode 2 is downloaded', '✓ OpenCode 2 starts on this machine', '✓ the agents have finished', '✓ the conversations are read', '⏳ restarting the bot'], []],
   ];
   for (const [job, lines, expected] of steps) {
     it(`${job.step}${job.busy ? ', agents at work' : ''}: what is done and what goes on`, () => {
@@ -114,8 +121,14 @@ describe('while it is prepared', () => {
     });
   }
 
+  it('OpenCode 2 is on the disk already: no step speaks of a download', () => {
+    const getLines = (step: 'binary' | 'trial'): string[] => draw({ job: { ...cancellable, step, isWithDownload: false } }).text.split('\n').slice(1);
+    assert.deepEqual(getLines('binary'), ['⏳ checking that it can work here']);
+    assert.deepEqual(getLines('trial'), ['⏳ starting OpenCode 2 for a test']);
+  });
+
   it('a cancel is seen at once, and not offered twice', () => {
-    const { text, buttons } = draw({ job: { step: 'binary', isCancellable: false, isCancelling: true, busy: null } });
+    const { text, buttons } = draw({ job: { step: 'binary', isWithDownload: true, isCancellable: false, isCancelling: true, busy: null } });
     assert.equal(text, 'Cancelling the switch to OpenCode 2…');
     assert.deepEqual(buttons, []);
   });
@@ -162,7 +175,7 @@ describe('when it did not happen', () => {
 
   it('a problem that is still there is said once, and offers no button', () => {
     const problem: OpenCodeSwitchProblem = { kind: 'update' };
-    const { text, buttons } = draw({ lastFailure: { kind: 'refused', problems: [problem] } }, { offer: { problems: [problem], signInAgain: [] } });
+    const { text, buttons } = draw({ lastFailure: { kind: 'refused', problems: [problem] } }, { offer: { ...offer, problems: [problem], signInAgain: [] } });
     assert.equal(text.split('\n\n')[0], 'OpenCode 2: off');
     assert.equal(text.split('being updated').length, 2);
     assert.deepEqual(buttons, []);
@@ -171,15 +184,21 @@ describe('when it did not happen', () => {
   it('OpenCode 1 does not start: the topics would begin without a summary, and the person decides', () => {
     const anyway = `Switch anyway|${openCodeSwitchCallbacks.startAnyway}`;
     const dismiss = `Cancel|${openCodeSwitchCallbacks.dismiss}`;
-    const named = draw({ lastFailure: { kind: 'formerServerDown', accounts: ['work'] } });
-    assert.equal(named.text.split('\n\n')[0],
-      'OpenCode 1 does not start here for «Work», the bot\'s log says why. Its topics would begin without a summary. Nothing changed so far.');
-    assert.equal(named.text.split('\n\n')[1], 'The other OpenCode topics go on in a new conversation, and their agents get a summary of the last one. Claude topics stay as they are.',
-      'it must not promise every topic a summary right after');
-    assert.ok(named.text.endsWith(noWayBack));
-    assert.deepEqual(named.buttons, [anyway, dismiss]);
-    const all = draw({ lastFailure: { kind: 'formerServerDown', accounts: [null, 'work'] } });
-    assert.match(all.text, /^OpenCode 1 does not start here, the bot's log says why\. Its topics would begin/);
+    const cases: Array<[Array<string | null>, string]> = [
+      [['work'], 'OpenCode 1 does not start for «Work», the bot\'s log says why. The topics of these accounts would begin without a summary of the last conversation. Nothing changed so far.'],
+      [[null], 'OpenCode 1 does not start for the topics without an account of their own, the bot\'s log says why. They would begin without a summary of the last conversation. Nothing changed so far.'],
+      [[null, 'work', 'second'], 'OpenCode 1 does not start for «Work», «second» and for the topics without an account of their own, the bot\'s log says why. All these topics would begin without a summary of the last conversation. Nothing changed so far.'],
+    ];
+    for (const [accounts, first] of cases) {
+      const { text, buttons, withoutSummaries } = draw({ lastFailure: { kind: 'formerServerDown', accounts } });
+      const [failure, others] = text.split('\n\n');
+      assert.equal(failure, first, 'whoever loses the summary is named');
+      assert.equal(others, 'After the switch the other OpenCode topics go on in a new conversation, and their agents get a summary of the last one. Claude topics stay as they are.',
+        'it must not promise every topic a summary right after');
+      assert.ok(text.endsWith(noWayBack));
+      assert.deepEqual(buttons, [anyway, dismiss]);
+      assert.deepEqual(withoutSummaries, accounts, 'the button agrees to those named, and no other');
+    }
   });
 
   it('dismissed, that is the offer as before', () => {
@@ -193,7 +212,9 @@ describe('on OpenCode 2', () => {
   const on = { runs: 2, switchedAtMs: 1 } as const;
 
   it('says since when, and the version', () => {
-    assert.deepEqual(draw(on), { text: 'OpenCode 2: on since 4 Jan 14:05\nVersion 2.5.1', buttons: [] });
+    const { text, buttons } = draw(on);
+    assert.equal(text, 'OpenCode 2: on since 4 Jan 14:05\nVersion 2.5.1');
+    assert.deepEqual(buttons, []);
     assert.equal(draw({ runs: 2 }).text, 'OpenCode 2: on\nVersion 2.5.1');
   });
 
@@ -209,34 +230,34 @@ describe('on OpenCode 2', () => {
 
   it('not ready: why, what the topics do, and the way on', () => {
     const { text, buttons } = draw({ ...on, setup: { failure: 'no space left on the disk' } });
-    assert.equal(text, 'OpenCode 2 is on, but not ready: no space left on the disk. OpenCode topics wait and keep their messages; Claude works.');
+    assert.equal(text, 'OpenCode 2 is on, but not ready: no space left on the disk. OpenCode topics wait, your messages in them are kept. Claude works.');
     assert.deepEqual(buttons, [retryButton]);
   });
 
   it('an account whose server is down, and keys that could not be stored', () => {
     const { text, buttons } = draw({ ...on, setup: {
-      silentAccounts: [{ account: 'work', reason: 'its server does not start' }, { account: null, reason: 'its server does not start' }],
+      silentAccounts: [{ account: 'work', reason: 'the server does not start' }, { account: null, reason: 'the server does not start' }],
       openKeys: [{ account: 'second', provider: 'openai' }],
     } });
-    assert.match(text, /\n«Work» is not ready: its server does not start\. Its topics wait\.\n/);
-    assert.match(text, /\nThe default login of OpenCode 2 is not ready: its server does not start\. Its topics wait\.\n/);
-    assert.match(text, /\nAPI key not brought over yet: «second» \(openai\)$/);
+    assert.match(text, /\n«Work» is not ready: the server does not start\. Its topics wait\.\n/);
+    assert.match(text, /\nTopics without an account of their own wait: the server does not start\.\n/);
+    assert.match(text, /\nThe API key could not be brought over: «second» \(openai\)\. Tap «Try again»\.$/);
     assert.deepEqual(buttons, [retryButton]);
   });
 
   it('names what still runs of OpenCode 1', () => {
     const { text, buttons } = draw({ ...on, leftover: { unprovenEndpoint: 'http://127.0.0.1:4096', unreadRecords: ['opencode-profiles/work/server.json'], failedPids: [4711, 4712] } });
     assert.match(text, /\nAn OpenCode server that the bot did not start runs at http:\/\/127\.0\.0\.1:4096\. The bot leaves it alone\.\n/);
-    assert.match(text, /\nOpenCode 1 could not be stopped, process 4711, 4712\. The next start of the bot tries again\.\n/);
-    assert.match(text, /\nAn OpenCode 1 server may still run, its record cannot be read: opencode-profiles\/work\/server\.json$/);
+    assert.match(text, /\nOpenCode 1 could not be stopped \(process 4711, 4712\)\. The bot tries again at its next start\.\n/);
+    assert.match(text, /\nAn OpenCode 1 server may still run: the bot could not read the file opencode-profiles\/work\/server\.json$/);
     assert.deepEqual(buttons, []);
   });
 });
 
 describe('when neither version can go on', () => {
   it('only a restart helps: no button', () => {
-    const { text, buttons } = draw({ setup: { failure: 'the bot has to be restarted', isRestartNeeded: true } });
-    assert.equal(text, 'OpenCode is not ready: the bot has to be restarted. OpenCode topics wait and keep their messages; Claude works.');
+    const { text, buttons } = draw({ setup: { failure: 'restart the bot by hand', isRestartNeeded: true } });
+    assert.equal(text, 'OpenCode is not ready: restart the bot by hand. OpenCode topics wait, your messages in them are kept. Claude works.');
     assert.deepEqual(buttons, []);
   });
 
@@ -245,6 +266,12 @@ describe('when neither version can go on', () => {
     assert.match(text, /^OpenCode is not ready: the file ACTIVE\.json cannot be read\./);
     assert.doesNotMatch(text, /Delete/);
     assert.deepEqual(buttons, [retryButton]);
+  });
+
+  it('while it is written anew and the bot restarts, there is nothing to tap', () => {
+    const { text, buttons } = draw({ runs: null, setup: { isRunning: true, failure: 'the file ACTIVE.json cannot be read' } });
+    assert.equal(text, 'Switching to OpenCode 2…\n⏳ restarting the bot');
+    assert.deepEqual(buttons, []);
   });
 
   it('it does not know: what to do by hand', () => {

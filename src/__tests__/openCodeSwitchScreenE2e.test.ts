@@ -63,7 +63,8 @@ describe('/opencode2 in General: built charness, fake Bot API, stand-in servers 
     await flow.createDriver(home.threadId).sendAndAwaitReply('/opencode2', 'Only in General.');
     await open('OpenCode 2: off');
     assert.match(screen.text, /Every OpenCode topic goes on in a new conversation/);
-    assert.match(screen.text, /Sign in again afterwards:\n• «openai» \(OpenAI\)\n• «Work» \(OpenAI\)\n\n/, 'and not «Second», which has an API key');
+    assert.match(screen.text, /After the switch, sign in again to:\n• «openai» \(OpenAI\)\n• «Work» \(OpenAI\)\n\n/, 'and not «Second», which has an API key');
+    assert.match(screen.text, /downloads about 135 MB/);
     assert.ok(screen.text.includes(noWayBack));
     assert.deepEqual(getButtons(), [start]);
   });
@@ -93,6 +94,7 @@ describe('/opencode2 in General: built charness, fake Bot API, stand-in servers 
     await waitForScreen('another message', [], former);
     await general.tapAndAwaitAnswer(screen, cancel);
     await waitForScreen('is cancelled. Nothing changed.', [start]);
+    assert.doesNotMatch(screen.text, /135 MB/, 'OpenCode 2 is on the disk by now');
     flow.answerFormerPrompt(home, 'HOME:WORKING.');
     await flow.converse(home, 'HOME:AFTER-CANCEL.');
   });

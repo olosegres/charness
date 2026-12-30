@@ -23,11 +23,11 @@ export function createOpenCodeSwitchDiskPorts(getDataDirectory: () => string, pi
     readFile: () => readOpenCodeSwitchFile(getDataDirectory()),
     writeFile: (file) => writeOpenCodeSwitchFile(getDataDirectory(), file),
     deleteFile: () => deleteOpenCodeSwitchFile(getDataDirectory()),
-    installBinary: async (signal) => {
+    installBinary: async (signal, onDownload) => {
       const asset = pickAsset();
       // Refused by the checks already.
       if (asset === null) throw new Error('there is no build of OpenCode 2 for this system');
-      await installOpenCodeBinary({ dataDirectory: getDataDirectory(), asset, signal });
+      await installOpenCodeBinary({ dataDirectory: getDataDirectory(), asset, signal, onDownload });
     },
     listSignInFirst: listOpenCodeSignInFirstProviders,
     startTrialServer: (signInFirst) => startTrialServer({ dataDirectory: getDataDirectory(), signInFirst }),

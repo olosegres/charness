@@ -36,6 +36,8 @@ export interface OpenCodeSwitchScreenButton {
 export interface OpenCodeSwitchScreen {
   text: string;
   rows: OpenCodeSwitchScreenButton[][];
+  /** The accounts whose conversations it says cannot be read (`null`: the login that is no account): what «Switch anyway» agrees to. */
+  withoutSummaries?: ReadonlyArray<string | null>;
 }
 
 /** What an instance on OpenCode 1 can be told before it switches. */
@@ -44,6 +46,8 @@ export interface OpenCodeSwitchOffer {
   problems: readonly OpenCodeSwitchProblem[];
   /** The accounts whose sign-in stays behind. */
   signInAgain: readonly OpenCodeAccountTitle[];
+  /** OpenCode 2 is not on the disk yet. */
+  isDownloadNeeded: boolean;
 }
 
 export interface OpenCodeSwitchScreenInput {
@@ -129,11 +133,10 @@ function getInstallReason(cause: Exclude<OpenCodeInstallFailure, 'cancelled'>): 
 }
 
 function getFormerServerDownText(accounts: ReadonlyArray<string | null>, getAccountName: OpenCodeSwitchScreenInput['getAccountName']): string {
-  const names = accounts.flatMap((account) => (account === null ? [] : [quoteName(getAccountName(account))]));
-  // The default login has no name a person knows it by.
-  return names.length === accounts.length
-    ? t('openCodeSwitch.screen.formerAccountsDown', { accounts: names.join(', ') })
-    : t('openCodeSwitch.screen.formerServerDown');
+  const names = accounts.flatMap((account) => (account === null ? [] : [quoteName(getAccountName(account))])).join(', ');
+  // The default login has no name a person knows it by: its topics are named instead.
+  if (names === '') return t('openCodeSwitch.screen.formerServerDown');
+  return t(accounts.includes(null) ? 'openCodeSwitch.screen.formerServersDown' : 'openCodeSwitch.screen.formerAccountsDown', { accounts: names });
 }
 
 /** How the last try ended, in place of the heading. */
@@ -178,7 +181,7 @@ function getOfferRows(failure: OpenCodeSwitchFailure | null): OpenCodeSwitchScre
 }
 
 function buildOfferScreen(input: OpenCodeSwitchScreenInput): OpenCodeSwitchScreen {
-  const { status: { lastFailure }, offer: { problems, signInAgain }, isFailureDismissed, nodeVersion } = input;
+  const { status: { lastFailure }, offer: { problems, signInAgain, isDownloadNeeded }, isFailureDismissed, nodeVersion } = input;
   // A refusal whose reasons are still there is said below, once.
   const failure = isFailureDismissed || (lastFailure?.kind === 'refused' && problems.length > 0) ? null : lastFailure;
   const signInLines = signInAgain.map((title) => `• ${formatOpenCodeAccountTitle(title)}`);
@@ -187,11 +190,15 @@ function buildOfferScreen(input: OpenCodeSwitchScreenInput): OpenCodeSwitchScree
     // It has just said that some begin without a summary.
     t(failure?.kind === 'formerServerDown' ? 'openCodeSwitch.screen.otherTopicsLine' : 'openCodeSwitch.screen.topicsLine'),
     ...(signInLines.length === 0 ? [] : [[t('openCodeSwitch.screen.signInAgainHeading'), ...signInLines].join('\n')]),
-    t('openCodeSwitch.screen.durationLine'),
+    t(isDownloadNeeded ? 'openCodeSwitch.screen.durationLine' : 'openCodeSwitch.screen.durationWithoutDownloadLine'),
     `⚠️ ${t('openCodeSwitch.screen.noWayBackLine')}`,
     ...(problems.length === 0 ? [] : [t('openCodeSwitch.screen.notPossible', { reason: getProblemReasons(problems, nodeVersion) })]),
   ];
-  return { text: paragraphs.join('\n\n'), rows: problems.length === 0 ? getOfferRows(failure) : [] };
+  return {
+    text: paragraphs.join('\n\n'),
+    rows: problems.length === 0 ? getOfferRows(failure) : [],
+    ...(failure?.kind === 'formerServerDown' ? { withoutSummaries: failure.accounts } : {}),
+  };
 }
 
 // — While it is prepared —
@@ -199,12 +206,15 @@ function buildOfferScreen(input: OpenCodeSwitchScreenInput): OpenCodeSwitchScree
 /** The steps a person can follow; `commit` is a moment of the restart. */
 const shownSteps = ['checks', 'binary', 'trial', 'idle', 'collect', 'restart'] as const satisfies readonly OpenCodeSwitchStep[];
 
-function getStepLines(step: OpenCodeSwitchStep, busy: OpenCodeSwitchBusy | null, getTopicName: OpenCodeSwitchScreenInput['getTopicName']): string[] {
+function getStepLines({ step, isWithDownload, busy }: NonNullable<OpenCodeSwitchStatus['job']>, getTopicName: OpenCodeSwitchScreenInput['getTopicName']): string[] {
   const waiting = t('openCodeSwitch.screen.idleStep');
   const texts: Record<(typeof shownSteps)[number], { now: string; done: string | null }> = {
     // That it can work here is worth no line once it is known.
     checks: { now: t('openCodeSwitch.screen.checksStep'), done: null },
-    binary: { now: t('openCodeSwitch.screen.binaryStep'), done: t('openCodeSwitch.screen.binaryDone') },
+    // With OpenCode 2 on the disk this step only looks at it.
+    binary: isWithDownload
+      ? { now: t('openCodeSwitch.screen.binaryStep'), done: t('openCodeSwitch.screen.binaryDone') }
+      : { now: t('openCodeSwitch.screen.checksStep'), done: null },
     trial: { now: t('openCodeSwitch.screen.trialStep'), done: t('openCodeSwitch.screen.trialDone') },
     idle: { now: busy === null || busy.topics.length === 0 ? waiting : `${waiting}: ${formatTopics(busy, getTopicName)}`, done: t('openCodeSwitch.screen.idleDone') },
     collect: { now: t('openCodeSwitch.screen.collectStep'), done: t('openCodeSwitch.screen.collectDone') },
@@ -218,7 +228,7 @@ function getStepLines(step: OpenCodeSwitchStep, busy: OpenCodeSwitchBusy | null,
 function buildJobScreen(job: NonNullable<OpenCodeSwitchStatus['job']>, getTopicName: OpenCodeSwitchScreenInput['getTopicName']): OpenCodeSwitchScreen {
   if (job.isCancelling) return { text: t('openCodeSwitch.screen.cancelling'), rows: [] };
   return {
-    text: [t('openCodeSwitch.screen.switching'), ...getStepLines(job.step, job.busy, getTopicName)].join('\n'),
+    text: [t('openCodeSwitch.screen.switching'), ...getStepLines(job, getTopicName)].join('\n'),
     rows: job.isCancellable ? [[createButton(t('openCodeSwitch.screen.cancelButtonLabel'), openCodeSwitchCallbacks.cancel)]] : [],
   };
 }
@@ -243,7 +253,10 @@ function buildOnScreen({ status: { switchedAtMs, setup, leftover }, notSignedIn,
       ? t('openCodeSwitch.screen.defaultLoginSilent', { reason })
       : t('openCodeSwitch.screen.accountSilent', { account: quoteName(getAccountName(account)), reason }))),
     ...(notSignedIn.length === 0 ? [] : [t('openCodeSwitch.screen.notSignedIn', { accounts: formatTitles(notSignedIn) })]),
-    ...(setup.openKeys.length === 0 ? [] : [t('openCodeSwitch.screen.openKeys', { accounts: formatTitles(setup.openKeys.map(getKeyTitle)) })]),
+    ...(setup.openKeys.length === 0 ? [] : [t('openCodeSwitch.screen.openKeys', {
+      accounts: formatTitles(setup.openKeys.map(getKeyTitle)),
+      button: t('openCodeSwitch.screen.tryAgainButtonLabel'),
+    })]),
     ...(leftover.unprovenEndpoint === null ? [] : [t('openCodeSwitch.screen.unprovenServer', { url: leftover.unprovenEndpoint })]),
     ...(leftover.failedPids.length === 0 ? [] : [t('openCodeSwitch.screen.unstoppedServers', { pids: leftover.failedPids.join(', ') })]),
     ...(leftover.unreadRecords.length === 0 ? [] : [t('openCodeSwitch.screen.unreadRecords', { files: leftover.unreadRecords.join(', ') })]),
@@ -257,6 +270,8 @@ function buildOnScreen({ status: { switchedAtMs, setup, leftover }, notSignedIn,
 export function buildOpenCodeSwitchScreen(input: OpenCodeSwitchScreenInput): OpenCodeSwitchScreen {
   const { status, getTopicName } = input;
   if (status.job !== null) return buildJobScreen(status.job, getTopicName);
+  // «Try again» has written the damaged file anew.
+  if (status.runs === null && status.setup.isRunning) return { text: `${t('openCodeSwitch.screen.switching')}\n⏳ ${t('openCodeSwitch.screen.restartStep')}`, rows: [] };
   // Whatever failed is being tried again.
   if (status.setup.failure !== null && !(status.runs === 2 && status.setup.isRunning)) return buildNotReadyScreen(status);
   // Right at the start, before the file was looked at.

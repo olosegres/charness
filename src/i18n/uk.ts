@@ -321,15 +321,15 @@ export const ukDict: Record<string, string> = {
   'openCodeSwitch.noSpaceReason':
     'на диску немає місця',
   'openCodeSwitch.serverDownReason':
-    'його сервер не запускається',
+    'сервер не запускається',
   'openCodeSwitch.accountsUnreadableReason':
-    'не читаються входи OpenCode 1',
+    'не вдалося прочитати акаунти OpenCode 1',
   'openCodeSwitch.notWritableReason':
     'боту не можна писати в його теку',
   'openCodeSwitch.activationUnreadableReason':
-    'не читається файл ACTIVE.json',
+    'не вдалося прочитати файл ACTIVE.json',
   'openCodeSwitch.restartNeededReason':
-    'бота потрібно перезапустити',
+    'перезапусти бота вручну',
   'openCodeSwitch.setupFailedReason':
     'щось пішло не так, подробиці в лозі бота',
   'openCodeSwitch.commandTryAgainSoon':
@@ -341,15 +341,17 @@ export const ukDict: Record<string, string> = {
   'openCodeSwitch.screen.offHeading':
     'OpenCode 2: вимкнено',
   'openCodeSwitch.screen.topicsLine':
-    'Кожен топік OpenCode продовжить у новій розмові, а його агент отримає стислий зміст попередньої. Топіки Claude залишаться як є.',
+    'Після переходу кожен топік OpenCode продовжить у новій розмові, а його агент отримає стислий зміст попередньої. Топіки Claude залишаться як є.',
   'openCodeSwitch.screen.otherTopicsLine':
-    'Решта топіків OpenCode продовжить у новій розмові, а їхні агенти отримають стислий зміст попередньої. Топіки Claude залишаться як є.',
+    'Після переходу решта топіків OpenCode продовжить у новій розмові, а їхні агенти отримають стислий зміст попередньої. Топіки Claude залишаться як є.',
   'openCodeSwitch.screen.signInAgainHeading':
-    'Після цього потрібно увійти знову:',
+    'Після переходу потрібно буде знову увійти в акаунти:',
   'openCodeSwitch.screen.durationLine':
     'Бот завантажить близько 135 МБ, дочекається, поки агенти закінчать, і перезапуститься.',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    'Бот дочекається, поки агенти закінчать, і перезапуститься.',
   'openCodeSwitch.screen.noWayBackLine':
-    'Повернутися на OpenCode 1 буде неможливо.',
+    'Це назавжди: повернутися на OpenCode 1 буде неможливо.',
   'openCodeSwitch.screen.switchButtonLabel':
     'Перейти на OpenCode 2',
   'openCodeSwitch.screen.switchAnywayButtonLabel':
@@ -381,11 +383,11 @@ export const ukDict: Record<string, string> = {
   'openCodeSwitch.screen.binaryStep':
     'завантажую близько 135 МБ',
   'openCodeSwitch.screen.binaryDone':
-    'завантажено',
+    'OpenCode 2 завантажено',
   'openCodeSwitch.screen.trialStep':
     'пробую запустити OpenCode 2',
   'openCodeSwitch.screen.trialDone':
-    'запускається на цій машині',
+    'OpenCode 2 тут запускається',
   'openCodeSwitch.screen.idleStep':
     'чекаю, поки агенти закінчать',
   'openCodeSwitch.screen.idleDone':
@@ -421,9 +423,11 @@ export const ukDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'бота зупинили на півдорозі',
   'openCodeSwitch.screen.formerServerDown':
-    'OpenCode 1 тут не запускається, причина в лозі бота. Його топіки почнуть без стислого змісту. Поки що нічого не змінилося.',
+    'OpenCode 1 не запускається для топіків без окремого акаунта, причина в лозі бота. Вони почнуть без стислого змісту попередньої розмови. Поки що нічого не змінилося.',
+  'openCodeSwitch.screen.formerServersDown':
+    'OpenCode 1 не запускається для {accounts} і для топіків без окремого акаунта, причина в лозі бота. Усі ці топіки почнуть без стислого змісту попередньої розмови. Поки що нічого не змінилося.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'OpenCode 1 тут не запускається для {accounts}, причина в лозі бота. Ці топіки почнуть без стислого змісту. Поки що нічого не змінилося.',
+    'OpenCode 1 не запускається для {accounts}, причина в лозі бота. Топіки цих акаунтів почнуть без стислого змісту попередньої розмови. Поки що нічого не змінилося.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: увімкнено',
   'openCodeSwitch.screen.onSinceHeading':
@@ -433,25 +437,25 @@ export const ukDict: Record<string, string> = {
   'openCodeSwitch.screen.settingUp':
     'Готую акаунти й топіки…',
   'openCodeSwitch.screen.onNotReady':
-    'OpenCode 2 увімкнено, але він не готовий: {reason}. Топіки OpenCode чекають і зберігають повідомлення, Claude працює.',
+    'OpenCode 2 увімкнено, але він не готовий: {reason}. Топіки OpenCode чекають, твої повідомлення в них зберігаються. Claude працює.',
   'openCodeSwitch.screen.notReady':
-    'OpenCode не готовий: {reason}. Топіки OpenCode чекають і зберігають повідомлення, Claude працює.',
+    'OpenCode не готовий: {reason}. Топіки OpenCode чекають, твої повідомлення в них зберігаються. Claude працює.',
   'openCodeSwitch.screen.deleteActivation':
     'Видали файл opencode2/ACTIVE.json у теці даних бота і перезапусти бота.',
   'openCodeSwitch.screen.accountSilent':
     'Акаунт {account} не готовий: {reason}. Його топіки чекають.',
   'openCodeSwitch.screen.defaultLoginSilent':
-    'Основний вхід OpenCode 2 не готовий: {reason}. Його топіки чекають.',
+    'Топіки без окремого акаунта чекають: {reason}.',
   'openCodeSwitch.screen.notSignedIn':
     'Потрібно увійти: {accounts} — /accounts',
   'openCodeSwitch.screen.openKeys':
-    'API-ключ ще не перенесено: {accounts}',
+    'Не вдалося перенести API-ключ: {accounts}. Натисни «{button}».',
   'openCodeSwitch.screen.unprovenServer':
     'За адресою {url} працює сервер OpenCode, який запускав не бот. Бот його не чіпає.',
   'openCodeSwitch.screen.unstoppedServers':
-    'OpenCode 1 не вдалося зупинити, процес {pids}. Бот спробує знову під час наступного запуску.',
+    'Не вдалося зупинити OpenCode 1 (процес {pids}). Бот спробує знову під час наступного запуску.',
   'openCodeSwitch.screen.unreadRecords':
-    'Можливо, сервер OpenCode 1 ще працює, його запис не читається: {files}',
+    'Можливо, сервер OpenCode 1 ще працює: бот не зміг прочитати файл {files}',
   'openCodeSwitch.screen.movedToAnotherMessage':
     'Перехід на OpenCode 2 тепер показано в іншому повідомленні.',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',

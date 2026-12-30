@@ -318,13 +318,13 @@ export const ptDict: Record<string, string> = {
   'openCodeSwitch.serverDownReason':
     'o servidor não inicia',
   'openCodeSwitch.accountsUnreadableReason':
-    'não é possível ler os inícios de sessão do OpenCode 1',
+    'não é possível ler as contas do OpenCode 1',
   'openCodeSwitch.notWritableReason':
     'o bot não pode escrever na pasta dele',
   'openCodeSwitch.activationUnreadableReason':
     'não é possível ler o ficheiro ACTIVE.json',
   'openCodeSwitch.restartNeededReason':
-    'é preciso reiniciar o bot',
+    'reinicia o bot à mão',
   'openCodeSwitch.setupFailedReason':
     'algo correu mal, os detalhes estão no registo do bot',
   'openCodeSwitch.commandTryAgainSoon':
@@ -336,15 +336,17 @@ export const ptDict: Record<string, string> = {
   'openCodeSwitch.screen.offHeading':
     'OpenCode 2: desligado',
   'openCodeSwitch.screen.topicsLine':
-    'Cada tópico do OpenCode continua numa conversa nova, e o agente recebe um resumo da última. Os tópicos do Claude ficam como estão.',
+    'Depois da mudança, cada tópico do OpenCode continua numa conversa nova, e o agente recebe um resumo da última. Os tópicos do Claude ficam como estão.',
   'openCodeSwitch.screen.otherTopicsLine':
-    'Os outros tópicos do OpenCode continuam numa conversa nova, e os agentes recebem um resumo da última. Os tópicos do Claude ficam como estão.',
+    'Depois da mudança, os outros tópicos do OpenCode continuam numa conversa nova, e os agentes recebem um resumo da última. Os tópicos do Claude ficam como estão.',
   'openCodeSwitch.screen.signInAgainHeading':
-    'Depois é preciso voltar a iniciar sessão em:',
+    'Depois da mudança, volta a iniciar sessão em:',
   'openCodeSwitch.screen.durationLine':
-    'Transfere cerca de 135 MB, espera que os agentes terminem e reinicia o bot.',
+    'O bot transfere cerca de 135 MB, espera que os agentes terminem e reinicia.',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    'O bot espera que os agentes terminem e reinicia.',
   'openCodeSwitch.screen.noWayBackLine':
-    'Não há como voltar ao OpenCode 1.',
+    'É definitivo: não há como voltar ao OpenCode 1.',
   'openCodeSwitch.screen.switchButtonLabel':
     'Mudar para o OpenCode 2',
   'openCodeSwitch.screen.switchAnywayButtonLabel':
@@ -376,11 +378,11 @@ export const ptDict: Record<string, string> = {
   'openCodeSwitch.screen.binaryStep':
     'a transferir cerca de 135 MB',
   'openCodeSwitch.screen.binaryDone':
-    'transferido',
+    'OpenCode 2 transferido',
   'openCodeSwitch.screen.trialStep':
     'a iniciar o OpenCode 2 para teste',
   'openCodeSwitch.screen.trialDone':
-    'inicia nesta máquina',
+    'o OpenCode 2 inicia nesta máquina',
   'openCodeSwitch.screen.idleStep':
     'à espera que os agentes terminem',
   'openCodeSwitch.screen.idleDone':
@@ -416,9 +418,11 @@ export const ptDict: Record<string, string> = {
   'openCodeSwitch.screen.interruptedReason':
     'o bot foi parado a meio',
   'openCodeSwitch.screen.formerServerDown':
-    'O OpenCode 1 não inicia aqui, o motivo está no registo do bot. Os tópicos dele começariam sem resumo. Por agora nada mudou.',
+    'O OpenCode 1 não inicia para os tópicos sem conta própria, o motivo está no registo do bot. Eles começariam sem um resumo da última conversa. Por agora nada mudou.',
+  'openCodeSwitch.screen.formerServersDown':
+    'O OpenCode 1 não inicia para {accounts} nem para os tópicos sem conta própria, o motivo está no registo do bot. Todos esses tópicos começariam sem um resumo da última conversa. Por agora nada mudou.',
   'openCodeSwitch.screen.formerAccountsDown':
-    'O OpenCode 1 não inicia aqui para {accounts}, o motivo está no registo do bot. Esses tópicos começariam sem resumo. Por agora nada mudou.',
+    'O OpenCode 1 não inicia para {accounts}, o motivo está no registo do bot. Os tópicos dessas contas começariam sem um resumo da última conversa. Por agora nada mudou.',
   'openCodeSwitch.screen.onHeading':
     'OpenCode 2: ligado',
   'openCodeSwitch.screen.onSinceHeading':
@@ -428,25 +432,25 @@ export const ptDict: Record<string, string> = {
   'openCodeSwitch.screen.settingUp':
     'A preparar as contas e os tópicos…',
   'openCodeSwitch.screen.onNotReady':
-    'O OpenCode 2 está ligado, mas não está pronto: {reason}. Os tópicos do OpenCode esperam e guardam as mensagens; o Claude funciona.',
+    'O OpenCode 2 está ligado, mas não está pronto: {reason}. Os tópicos do OpenCode esperam e as tuas mensagens neles ficam guardadas. O Claude funciona.',
   'openCodeSwitch.screen.notReady':
-    'O OpenCode não está pronto: {reason}. Os tópicos do OpenCode esperam e guardam as mensagens; o Claude funciona.',
+    'O OpenCode não está pronto: {reason}. Os tópicos do OpenCode esperam e as tuas mensagens neles ficam guardadas. O Claude funciona.',
   'openCodeSwitch.screen.deleteActivation':
     'Apaga opencode2/ACTIVE.json na pasta de dados do bot e reinicia o bot.',
   'openCodeSwitch.screen.accountSilent':
     '{account} não está pronta: {reason}. Os tópicos dela esperam.',
   'openCodeSwitch.screen.defaultLoginSilent':
-    'O login predefinido do OpenCode 2 não está pronto: {reason}. Os tópicos dele esperam.',
+    'Os tópicos sem conta própria esperam: {reason}.',
   'openCodeSwitch.screen.notSignedIn':
     'Sem sessão iniciada: {accounts} — /accounts',
   'openCodeSwitch.screen.openKeys':
-    'Chave de API ainda não transferida: {accounts}',
+    'Não foi possível transferir a chave de API: {accounts}. Toca em «{button}».',
   'openCodeSwitch.screen.unprovenServer':
     'Em {url} há um servidor do OpenCode que o bot não iniciou. O bot não lhe toca.',
   'openCodeSwitch.screen.unstoppedServers':
-    'Não foi possível parar o OpenCode 1, processo {pids}. O bot tenta de novo no próximo arranque.',
+    'Não foi possível parar o OpenCode 1 (processo {pids}). O bot tenta de novo no próximo arranque.',
   'openCodeSwitch.screen.unreadRecords':
-    'Um servidor do OpenCode 1 pode ainda estar ativo, não é possível ler o registo dele: {files}',
+    'Um servidor do OpenCode 1 pode ainda estar ativo: o bot não conseguiu ler o ficheiro {files}',
   'openCodeSwitch.screen.movedToAnotherMessage':
     'A mudança para o OpenCode 2 aparece agora noutra mensagem.',
   'agent.no_session': 'Sem agente em execução. /claude ou /opencode para iniciar.',

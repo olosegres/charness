@@ -15020,6 +15020,7 @@ const { registerOpenCodeSwitchCommands, registerOpenCodeSwitchCallbacks, redraw:
   readAccounts: readOpenCodeSwitchAccounts,
   getTopicName: (key) => getGeneralTopicName(key) ?? getTopicNameOrFolder(state.getBinding(key), getFolderLabel) ?? key.thread,
   getAccountName: getOpenCodeAccountLabel,
+  checkIsDownloadNeeded: () => !checkIsOpenCodeV2Installed(resolveDataDir()),
   formatTime: formatRunnersTime,
 });
 

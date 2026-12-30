@@ -250,7 +250,9 @@ describe('the job', () => {
     const bot = await world.start();
     await bot.start({ message });
     assert.deepEqual(bot.getStatus().lastFailure, { kind: 'formerServerDown', accounts: [null] });
-    await Promise.race([bot.start({ message, isWithoutSummaries: true }), world.settle(80)]);
+    await bot.start({ message, withoutSummaries: ['work'] });
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'formerServerDown', accounts: [null] }, 'agreed to another account');
+    await Promise.race([bot.start({ message, withoutSummaries: [null] }), world.settle(80)]);
     assert.ok(world.isGone());
   });
 
