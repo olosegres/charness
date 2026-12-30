@@ -4,7 +4,7 @@
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
-import { afterEach, beforeEach, describe, test } from 'node:test';
+import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -34,7 +34,10 @@ describe('the output folder of a build', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'site-write-'));
     put('repo/docs/site.css', 'css');
   });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  afterEach(() => {
+    mock.restoreAll();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   test('a second build replaces the first: a page that is gone leaves no file and no empty folder', () => {
     build('out');
@@ -113,6 +116,37 @@ describe('the output folder of a build', () => {
     fs.rmSync(inRoot('out/index.html'));
     execFileSync('mkfifo', [inRoot('out/index.html')], { timeout: 10_000 });
     assert.throws(() => build('out'), /holds what no build wrote \(index\.html\)/);
+  });
+
+  /** A filesystem that takes `DOCS` and `docs` for one folder: macOS by default. */
+  const checkIsCaseBlind = (): boolean => fs.existsSync(inRoot('REPO'));
+
+  /**
+   * On a filesystem that tells the two apart, `alias` is made a folder of its own that reports `folder`'s device and inode, which is
+   * what a case-blind one answers for another spelling: the path stays as written, the folder is the same.
+   */
+  const spellAs = (folder: string, alias: string): void => {
+    if (checkIsCaseBlind()) return;
+    fs.mkdirSync(inRoot(alias), { recursive: true });
+    // The module's own object: an import of it holds getters, which `mock` cannot replace.
+    const nodeFs: typeof fs = require('node:fs');
+    const readStats = nodeFs.statSync;
+    mock.method(nodeFs, 'statSync', (target: fs.PathLike, options?: fs.StatSyncOptions) => readStats(target === inRoot(alias) ? inRoot(folder) : target, options));
+  };
+
+  test('another spelling of the docs, of a folder inside them or of the repository is the same folder', () => {
+    spellAs('repo/docs', 'repo/DOCS');
+    for (const output of ['repo/DOCS', 'repo/DOCS/generated', 'repo/DOCS/a/b']) assert.throws(() => build(output), /no folder to build into/, output);
+    assert.deepEqual(fs.readdirSync(inRoot('repo', 'docs')), ['site.css'], 'nothing was written into the sources');
+    mock.restoreAll();
+    spellAs('repo', 'REPO');
+    assert.throws(() => build('REPO'), /no folder to build into/);
+  });
+
+  test('a folder of its own that is only named alike is an output folder', (context) => {
+    if (checkIsCaseBlind()) return context.skip('this filesystem cannot hold both «docs» and «DOCS»');
+    assert.doesNotThrow(() => build('repo/DOCS/generated'));
+    assert.deepEqual(fs.readdirSync(inRoot('repo', 'docs')), ['site.css']);
   });
 
   test('the docs, the repository and a folder that holds it are no output folders', () => {

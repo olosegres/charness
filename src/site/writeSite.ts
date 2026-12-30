@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
-import { checkIsPathWithin, dataDirFs } from '../dataDirFs';
+import { dataDirFs } from '../dataDirFs';
 import type { SitePlan } from './planSite';
 import { SiteError } from './siteFacts';
 
@@ -45,6 +45,24 @@ function getRealPath(target: string): string {
   }
   if (missing.length > 0 && !fs.statSync(realPath).isDirectory()) throw new SiteError(`${target} is no folder to build into`);
   return path.join(realPath, ...missing);
+}
+
+/** Which folder or file is at `target`, however its path is spelled; `null` when there is none. */
+function getIdentity(target: string): string | null {
+  const stats = fs.statSync(target, { bigint: true, throwIfNoEntry: false });
+  return stats ? `${stats.dev}:${stats.ino}` : null;
+}
+
+/**
+ * Is `inner` the folder `folder` or inside it? Told by which folders are on the way, not by their spelling: a filesystem that
+ * ignores case takes `DOCS` for `docs`, and no comparison of paths would know.
+ */
+function checkIsInside(folder: string, inner: string): boolean {
+  const identity = getIdentity(folder);
+  if (identity === null) return false;
+  let current = inner;
+  while (getIdentity(current) !== identity && current !== path.dirname(current)) current = path.dirname(current);
+  return getIdentity(current) === identity;
 }
 
 /** Every entry under `directory` that is no folder, relative to it. A link is one, whatever it points at. */
@@ -96,7 +114,7 @@ export function writeSite(plan: SitePlan, folders: OutputFolders): void {
   const outputDir = getRealPath(folders.outputDir);
   const docsDir = getRealPath(folders.docsDir);
   const stats = fs.statSync(outputDir, { throwIfNoEntry: false });
-  const isUsable = !checkIsPathWithin(docsDir, outputDir) && !checkIsPathWithin(outputDir, getRealPath(folders.repositoryRoot)) && (stats?.isDirectory() ?? true);
+  const isUsable = !checkIsInside(docsDir, outputDir) && !checkIsInside(outputDir, getRealPath(folders.repositoryRoot)) && (stats?.isDirectory() ?? true);
   if (!isUsable) throw new SiteError(`${folders.outputDir} is no folder to build into`);
   dataDirFs.mkdirSync(outputDir, { recursive: true });
   removeEarlierBuild(outputDir);
