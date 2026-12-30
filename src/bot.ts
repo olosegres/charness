@@ -579,8 +579,7 @@ import { formatOpenCodeMoveWait } from './utils/openCodeMoveWait';
 import { formatRunningWork } from './utils/runningWorkText';
 import { createPendingOpenCodeMoves, getRungOfAccountTarget, type OpenCodeAccountTarget, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
 import {
-  clearEffortPref as clearOpenCodeEffortPref, clearModelPref, loadRecordedModel, loadSavedEffort as loadSavedOpenCodeEffort, registerFormerOpenCodeModelReader, registerInheritedOpenCodeModelReader,
-  saveEffortPref as saveOpenCodeEffortPref, saveModelPref,
+  clearModelPref, loadRecordedModel, registerFormerOpenCodeModelReader, registerInheritedOpenCodeModelReader, saveModelPref,
 } from './utils/openCodePrefs';
 import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './openCodeAccountRemoval';
 import { createOpenCodeSignInWaits, type OpenCodeSignInStanding } from './openCodeSignInWaits';
@@ -2270,7 +2269,7 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
   }),
   sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); }),
 });
-/** What the topics' agents are told of the conversations they cannot see once the bot runs the other OpenCode version (`openCodeHandover.ts`). */
+/** What the topics' agents are told of the conversations they cannot see once the bot runs OpenCode 2 (`openCodeHandover.ts`). */
 const openCodeHandovers = createOpenCodeHandovers({
   getState: () => state,
   getDataDirectory: () => resolveDataDir(),
@@ -2280,21 +2279,6 @@ const openCodeHandovers = createOpenCodeHandovers({
     return profile && getOpenCodeProfileAdapter(profile);
   },
   getWorkDir: (key) => getBoundWorkDir(key),
-  getPicks: (keyString) => {
-    const key = keyFromString(keyString);
-    return {
-      model: loadRecordedModel(key) ?? undefined,
-      effort: loadSavedOpenCodeEffort(key) ?? undefined,
-      choice: state.getTopicChoices(key).openCode,
-    };
-  },
-  restorePicks: (keyString, { model, effort }) => {
-    const key = keyFromString(keyString);
-    if (model === undefined) clearModelPref(key);
-    else saveModelPref(key, model);
-    if (effort === undefined) clearOpenCodeEffortPref(key);
-    else saveOpenCodeEffortPref(key, effort);
-  },
   tellTopic: (key, getText) => {
     // A tracker's issue is told nothing of the bot's own changes.
     if (checkIsTelegramKey(key)) void withThreadLocale(key, () => replyToThread(key, getText()));
@@ -4022,12 +4006,12 @@ function getPromptAfterSignIn(key: SessionKey, wait: OpenCodeSignInWaitRecord): 
 
 /**
  * @description {@link surfaceOpenCodeSignInNeeded} for an account that refused the topic. One nobody signed in to for OpenCode 2 yet was
- * never signed out: the first line says what it is for, until the topic had its first answer there.
+ * never signed out: the first line says what it is for, until the topic's conversation had its first answer there.
  */
 async function surfaceOpenCodeAccountSignedOut(key: SessionKey, provider: string, isTurnRefused: boolean): Promise<SignInNoticeOutcome> {
   const agent = state.getAgent(key);
   const hasAnsweredThere = agent?.opencodeSessionId !== undefined && agent.seenWatermark?.sessionId === agent.opencodeSessionId;
-  if (state.getOpenCodeSwitch()?.runs !== 2 || state.getOpenCodeOrigin(key) === null || hasAnsweredThere) {
+  if (state.getOpenCodeSwitch() === null || hasAnsweredThere) {
     return surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused });
   }
   const accountId = agent?.openCodeProfileId;
@@ -7258,7 +7242,7 @@ async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () 
     await state.setAgentStartedAt(key, formatIsoLocalOffset(Date.now()));
 
     // Ahead of the replay, whose answer it explains. It stands for the ready notice.
-    const isConversationLineTold = adapter.checkIsActive(key) && openCodeHandovers.tellTopicOfNewConversation(key, adapter.name);
+    const isConversationLineTold = adapter.checkIsActive(key) && openCodeHandovers.tellTopic(key, adapter.name);
 
     // Session is active now — replay anything the user typed while it booted,
     // in arrival order, through the normal forward path. Fire-and-forget so the
@@ -7553,7 +7537,7 @@ function getResumableSessionId(key: SessionKey): string | null {
 
 /**
  * @description The "is there something to wake" probe behind the prompt handlers and the commands that need a live agent: a session to
- * resume, or a conversation that goes on in a new one because the bot runs another OpenCode version (`openCodeHandover.ts`).
+ * resume, or a conversation that goes on in a new one because the bot runs OpenCode 2 now (`openCodeHandover.ts`).
  */
 function checkHasConversationToGoOnWith(key: SessionKey): boolean {
   return getResumableSessionId(key) !== null || openCodeHandovers.checkIsPending(key, getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name);
@@ -14982,7 +14966,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     closeSetAsideQuestionsInBackground(key);
     // The conversation a sign-in was awaited in is not the topic's any more.
     if (!isSameConversation) openCodeSignInWaits.end(key);
-    if (!isSameConversation) await openCodeHandovers.forgetAtPick(key, adapter.name);
+    if (!isSameConversation) openCodeHandovers.forgetAtPick(key, adapter.name);
     // Persist the PICKED id — without this the next restart re-attaches to
     // whatever id the last fresh start wrote, silently dropping the user's
     // pick (live incident 2026-06-10).

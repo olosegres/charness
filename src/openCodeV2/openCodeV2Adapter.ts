@@ -53,7 +53,7 @@ import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
   ClaudeAccountChange, ClaudeAccountConnectResult,
-  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, ConversationForHandover, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
 } from '../types';
@@ -90,7 +90,6 @@ import {
   buildOpenCodeV2Recap,
   getLatestOpenCodeV2Answer,
   getOpenCodeV2CompactionSummary,
-  getOpenCodeV2MessageModel,
   getOpenCodeV2MissedMessages,
   getOpenCodeV2SucceededTools,
   getOpenCodeV2Turns,
@@ -3474,36 +3473,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   /** Read for a hand-over to another agent: what the person sent and the model has not read yet belongs to it, as the last thing said. */
   async getRecentTurns(key: SessionKey, _workDir: string, sessionId: string, limit: number): Promise<RecentTurn[]> {
-    const waiting = this.listUnreadRecordsOf(key, sessionId);
-    return this.buildTurnsWithUnread(await this.readNewestMessages(sessionId) ?? [], waiting, limit);
-  }
-
-  async getSessionCompactionSummary(_key: SessionKey, _workDir: string, sessionId: string): Promise<string | null> {
-    return getOpenCodeV2CompactionSummary(await this.fetchNewestMessages(sessionId, 'compaction'));
-  }
-
-  async readConversationForHandover(key: SessionKey, _workDir: string, sessionId: string, turnLimit: number): Promise<ConversationForHandover> {
-    const waiting = this.listUnreadRecordsOf(key, sessionId);
-    const messages = await this.fetchNewestMessages(sessionId);
-    const compactions = await this.fetchNewestMessages(sessionId, 'compaction');
-    const answer = messages.find((message) => message.type === 'assistant' && getOpenCodeV2MessageModel(message) !== null);
-    return {
-      turns: this.buildTurnsWithUnread(messages, waiting, turnLimit),
-      compactionSummary: getOpenCodeV2CompactionSummary(compactions),
-      model: answer ? getOpenCodeV2MessageModel(answer) : null,
-    };
-  }
-
-  private listUnreadRecordsOf(key: SessionKey, sessionId: string): OpenCodePromptRecord[] {
-    return this.listUnreadRecords(key).filter((record) => record.sessionId === sessionId && !record.isNote);
-  }
-
-  private buildTurnsWithUnread(messages: readonly OpenCodeV2Message[], waiting: readonly OpenCodePromptRecord[], limit: number): RecentTurn[] {
+    const waiting = this.listUnreadRecords(key).filter((record) => record.sessionId === sessionId && !record.isNote);
+    const messages = await this.readNewestMessages(sessionId) ?? [];
     // One taken in while the history was read is in it already.
     const unread = waiting.filter((record) => !messages.some((message) => message.id === record.messageId));
     const turns = getOpenCodeV2Turns(messages, limit);
     // The limit is for what was said: every message still to be read goes along.
     return [...turns, ...unread.map((record): RecentTurn => ({ role: 'user', text: record.text }))].slice(-Math.max(limit, unread.length));
+  }
+
+  async getSessionCompactionSummary(_key: SessionKey, _workDir: string, sessionId: string): Promise<string | null> {
+    return getOpenCodeV2CompactionSummary(await this.fetchNewestMessages(sessionId, 'compaction'));
   }
 
   async getReattachRecap(key: SessionKey, _workDir: string, sessionId: string, watermark: SeenWatermark | null): Promise<ReattachRecap> {

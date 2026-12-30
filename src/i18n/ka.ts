@@ -296,13 +296,9 @@ export const kaDict: Record<string, string> = {
   'agent.ready_resumed': '{label} მზადაა {subdir}-ში — საუბარი გრძელდება\n{infoBlock}გამოგვიგზავნეთ შეტყობინება:',
   'agent.ready_model': '🧠 მოდელი: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: ახალი საუბარი. აგენტმა წინა საუბრის შეჯამება მიიღო.',
+    'OpenCode 2: ახალი საუბარი. აგენტმა წინა საუბრის შეჯამება მიიღო.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: ახალი საუბარი. წინა ვერ წავიკითხეთ — უთხარით აგენტს, სად გაჩერდით.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'ისევ OpenCode 1: ადრინდელი საუბარი გრძელდება. აგენტმა მას შემდეგ ნათქვამის შეჯამება მიიღო.',
-  'openCodeSwitch.earlierConversationUnread':
-    'ისევ OpenCode 1: ადრინდელი საუბარი გრძელდება. მას შემდეგ OpenCode 2-ზე ნათქვამი აკლია.',
+    'OpenCode 2: ახალი საუბარი. წინა ვერ წავიკითხეთ — უთხარით აგენტს, სად გაჩერდით.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2-ისთვის საჭიროა {account}-ში შესვლა.',
   'openCodeSwitch.notReady':

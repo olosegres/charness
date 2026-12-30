@@ -301,13 +301,9 @@ export const ukDict: Record<string, string> = {
   'agent.ready_resumed': '{label} готовий у {subdir} — розмова триває\n{infoBlock}Надішли повідомлення:',
   'agent.ready_model': '🧠 Модель: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: нова розмова. Агент отримав стислий зміст попередньої.',
+    'OpenCode 2: нова розмова. Агент отримав стислий зміст попередньої.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: нова розмова. Попередню прочитати не вдалося — напиши агенту, на чому ви зупинилися.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'Знову OpenCode 1: попередня розмова триває. Агент отримав стислий зміст того, що було сказано після.',
-  'openCodeSwitch.earlierConversationUnread':
-    'Знову OpenCode 1: попередня розмова триває. Сказаного після на OpenCode 2 в ній немає.',
+    'OpenCode 2: нова розмова. Попередню прочитати не вдалося — напиши агенту, на чому ви зупинилися.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 у {account} потрібно увійти знову.',
   'openCodeSwitch.notReady':

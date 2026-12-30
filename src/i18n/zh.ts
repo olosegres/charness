@@ -296,13 +296,9 @@ export const zhDict: Record<string, string> = {
   'agent.ready_resumed': '{label} 已就绪，在 {subdir} — 对话继续\n{infoBlock}发送消息：',
   'agent.ready_model': '🧠 模型：{model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}：新的对话。代理已收到上一次对话的摘要。',
+    'OpenCode 2：新的对话。代理已收到上一次对话的摘要。',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}：新的对话。上一次对话无法读取，请告诉代理你们进行到哪里了。',
-  'openCodeSwitch.earlierConversationWithSummary':
-    '回到 OpenCode 1：之前的对话继续。代理已收到此后内容的摘要。',
-  'openCodeSwitch.earlierConversationUnread':
-    '回到 OpenCode 1：之前的对话继续。此后在 OpenCode 2 上说的内容缺失。',
+    'OpenCode 2：新的对话。上一次对话无法读取，请告诉代理你们进行到哪里了。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 需要登录 {account}。',
   'openCodeSwitch.notReady':

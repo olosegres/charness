@@ -296,13 +296,9 @@ export const jaDict: Record<string, string> = {
   'agent.ready_resumed': '{label} が {subdir} で準備完了 — 会話は続きから再開します\n{infoBlock}メッセージを送信:',
   'agent.ready_model': '🧠 モデル: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}：新しい会話です。エージェントは前回の会話の要約を受け取りました。',
+    'OpenCode 2：新しい会話です。エージェントは前回の会話の要約を受け取りました。',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}：新しい会話です。前回の会話は読み取れませんでした。どこまで進んでいたかをエージェントに伝えてください。',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'OpenCode 1 に戻りました：以前の会話が続きます。エージェントはその後の会話の要約を受け取りました。',
-  'openCodeSwitch.earlierConversationUnread':
-    'OpenCode 1 に戻りました：以前の会話が続きます。その後 OpenCode 2 で話した内容は含まれていません。',
+    'OpenCode 2：新しい会話です。前回の会話は読み取れませんでした。どこまで進んでいたかをエージェントに伝えてください。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 では {account} へのサインインが必要です。',
   'openCodeSwitch.notReady':

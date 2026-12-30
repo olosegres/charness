@@ -152,11 +152,9 @@ test('bridge: what was said before is told above it, so the bridge without turns
   assert.ok(!prompt.includes('none of the previous conversation is available'), prompt);
 });
 
-test('hand-over to the other OpenCode version: what was said, to be used and not retold; the message below is answered', () => {
+test('hand-over to OpenCode 2: what was said, to be used and not retold; the message below is answered', () => {
   const block = buildUpgradeHandover({
-    conversations: [{ turns: [{ role: 'user', text: 'Add the retry test' }, { role: 'assistant', text: 'The work so far' }], compactionSummary: 'The work so far' }],
-    isPartMissing: false,
-    isConversationKept: false,
+    turns: [{ role: 'user', text: 'Add the retry test' }, { role: 'assistant', text: 'The work so far' }], compactionSummary: 'The work so far',
   });
   assert.match(block, /do not retell it, and answer the message below it/);
   assert.match(block, /User:\nAdd the retry test/);
@@ -165,17 +163,12 @@ test('hand-over to the other OpenCode version: what was said, to be used and not
   assert.equal(getUserPromptWithoutGlue(`${block}\n\nand the logout page?`), 'and the logout page?', 'the message is shown without it later');
 });
 
-test('hand-over: what cannot be read is said, alone or beside what could be', () => {
-  assert.match(buildUpgradeHandover({ conversations: [], isPartMissing: true, isConversationKept: false }), /It could not be read/);
-  const partly = buildUpgradeHandover({ conversations: [{ turns: [{ role: 'user', text: 'Add the retry test' }] }], isPartMissing: true, isConversationKept: false });
-  assert.match(partly, /A part of it could not be read[^]*Add the retry test/);
+test('hand-over: what cannot be read is said', () => {
+  assert.match(buildUpgradeHandover(null), /It could not be read/);
 });
 
-test('hand-over of a conversation that was itself told of an earlier one: a new session hears of both, the earlier one itself only of what it missed', () => {
-  const earlier = buildUpgradeHandover({ conversations: [{ turns: [{ role: 'user', text: 'Fix the login page' }] }], isPartMissing: false, isConversationKept: false });
-  const conversations = [{ turns: [{ role: 'user' as const, text: `${earlier}\n\nand the logout page?` }] }];
-  assert.match(buildUpgradeHandover({ conversations, isPartMissing: false, isConversationKept: false }), /Fix the login page[^]*and the logout page\?/);
-  const back = buildUpgradeHandover({ conversations, isPartMissing: false, isConversationKept: true });
-  assert.match(back, /and the logout page\?/);
-  assert.ok(!back.includes('Fix the login page'), back);
+test('bridge of a conversation that was itself told of an earlier one: the next agent hears of both', () => {
+  const earlier = buildUpgradeHandover({ turns: [{ role: 'user', text: 'Fix the login page' }] });
+  const prompt = buildFallbackBridgePrompt({ ...base, resetsAtText: null, turns: [{ role: 'user', text: `${earlier}\n\nand the logout page?` }] });
+  assert.match(prompt, /Fix the login page[^]*and the logout page\?/);
 });

@@ -44,7 +44,7 @@ export interface EnsureSessionPlanInput {
   /** Resume a sleeping session but never start a fresh one. */
   isResumeOnly: boolean;
   /**
-   * The conversation goes on in a new session, because the bot runs another OpenCode version (`openCodeHandover.ts`): starting it is no
+   * The conversation goes on in a new session, because the bot runs OpenCode 2 now (`openCodeHandover.ts`): starting it is no
    * fresh start — the next prompt tells it what was said —, so a resume-only caller starts it too.
    */
   isGoingOnInNewSession: boolean;

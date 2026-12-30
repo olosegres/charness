@@ -299,13 +299,9 @@ export const ruDict: Record<string, string> = {
   'agent.ready_resumed': '{label} готов в {subdir} — разговор продолжается\n{infoBlock}Отправь сообщение:',
   'agent.ready_model': '🧠 Модель: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: новый разговор. Агент получил краткое содержание прошлого.',
+    'OpenCode 2: новый разговор. Агент получил краткое содержание прошлого.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: новый разговор. Прошлый прочитать не удалось — напиши агенту, на чём вы остановились.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'Снова OpenCode 1: прежний разговор продолжается. Агент получил краткое содержание того, что было сказано после.',
-  'openCodeSwitch.earlierConversationUnread':
-    'Снова OpenCode 1: прежний разговор продолжается. Сказанного после на OpenCode 2 в нём нет.',
+    'OpenCode 2: новый разговор. Прошлый прочитать не удалось — напиши агенту, на чём вы остановились.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 в {account} нужно войти заново.',
   'openCodeSwitch.notReady':

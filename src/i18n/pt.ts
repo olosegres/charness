@@ -296,13 +296,9 @@ export const ptDict: Record<string, string> = {
   'agent.ready_resumed': '{label} pronto em {subdir} — a tua conversa continua\n{infoBlock}Envia uma mensagem:',
   'agent.ready_model': '🧠 Modelo: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: uma conversa nova. O agente recebeu um resumo da última.',
+    'OpenCode 2: uma conversa nova. O agente recebeu um resumo da última.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: uma conversa nova. Não foi possível ler a última — diz ao agente onde vocês ficaram.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'OpenCode 1 de novo: a conversa anterior continua. O agente recebeu um resumo do que foi dito depois.',
-  'openCodeSwitch.earlierConversationUnread':
-    'OpenCode 1 de novo: a conversa anterior continua. Falta o que foi dito depois no OpenCode 2.',
+    'OpenCode 2: uma conversa nova. Não foi possível ler a última — diz ao agente onde vocês ficaram.',
   'openCodeSwitch.signInNeeded':
     '{account} precisa de login para o OpenCode 2.',
   'openCodeSwitch.notReady':

@@ -233,7 +233,7 @@ describe('What is written while the bot changes its OpenCode version: built char
       await waitForKept(topic, manyCount);
     }
     await restart((state) => {
-      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1', runs: 2, carriedAccounts: [] }, Object.fromEntries(openCodeTopics.map((topic) => [getTopicKey(topic), {
+      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1' }, Object.fromEntries(openCodeTopics.map((topic) => [getTopicKey(topic), {
         turns: [{ role: 'user' as const, text: `${getTurnMark(topic)} build the shop` }], compactionSummary: null, model: null,
       }])));
       state.schedules = Object.fromEntries(scheduled.map((topic) => {

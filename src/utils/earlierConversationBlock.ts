@@ -1,6 +1,6 @@
 /**
- * @description The shape of the block that tells an agent of the conversation a topic had before its bot changed the OpenCode
- * version (`openCodeHandover.ts` decides when, `utils/fallbackBridge.ts` writes the text), and how it is taken off a stored prompt
+ * @description The shape of the block that tells an agent of the conversation a topic had before its bot moved to
+ * OpenCode 2 (`openCodeHandover.ts` decides when, `utils/fallbackBridge.ts` writes the text), and how it is taken off a stored prompt
  * again. Apart from both, because the readers that show or judge a stored prompt need only this: this module imports nothing.
  */
 

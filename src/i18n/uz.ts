@@ -296,13 +296,9 @@ export const uzDict: Record<string, string> = {
   'agent.ready_resumed': '{label} «{subdir}» da tayyor — suhbat davom etadi\n{infoBlock}Xabar yuboring:',
   'agent.ready_model': '🧠 Model: {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version}: yangi suhbat. Agent oldingi suhbatning qisqacha mazmunini oldi.',
+    'OpenCode 2: yangi suhbat. Agent oldingi suhbatning qisqacha mazmunini oldi.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version}: yangi suhbat. Oldingisini o‘qib bo‘lmadi — agentga qayerda to‘xtaganingizni yozing.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'Yana OpenCode 1: avvalgi suhbat davom etadi. Agent undan keyin aytilganlarning qisqacha mazmunini oldi.',
-  'openCodeSwitch.earlierConversationUnread':
-    'Yana OpenCode 1: avvalgi suhbat davom etadi. Undan keyin OpenCode 2 da aytilganlar yo‘q.',
+    'OpenCode 2: yangi suhbat. Oldingisini o‘qib bo‘lmadi — agentga qayerda to‘xtaganingizni yozing.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 uchun {account} hisobiga kirish kerak.',
   'openCodeSwitch.notReady':

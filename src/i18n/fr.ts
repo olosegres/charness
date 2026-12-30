@@ -296,13 +296,9 @@ export const frDict: Record<string, string> = {
   'agent.ready_resumed': '{label} prêt dans {subdir} — votre conversation continue\n{infoBlock}Envoyez un message :',
   'agent.ready_model': '🧠 Modèle : {model}',
   'openCodeSwitch.newConversationWithSummary':
-    'OpenCode {version} : une nouvelle conversation. L’agent a reçu un résumé de la dernière.',
+    'OpenCode 2 : une nouvelle conversation. L’agent a reçu un résumé de la dernière.',
   'openCodeSwitch.newConversationUnread':
-    'OpenCode {version} : une nouvelle conversation. La dernière n’a pas pu être lue — dites à l’agent où vous en étiez.',
-  'openCodeSwitch.earlierConversationWithSummary':
-    'De nouveau OpenCode 1 : la conversation précédente continue. L’agent a reçu un résumé de ce qui a été dit depuis.',
-  'openCodeSwitch.earlierConversationUnread':
-    'De nouveau OpenCode 1 : la conversation précédente continue. Ce qui a été dit depuis sur OpenCode 2 manque.',
+    'OpenCode 2 : une nouvelle conversation. La dernière n’a pas pu être lue — dites à l’agent où vous en étiez.',
   'openCodeSwitch.signInNeeded':
     '{account} : il faut se connecter pour OpenCode 2.',
   'openCodeSwitch.notReady':
