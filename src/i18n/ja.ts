@@ -1256,7 +1256,7 @@ export const jaDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude がログアウトしています — 続行するには /login を実行してください。',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: 認証情報が無効です — opencode サーバーを再起動してください。',
+    '⚠️ OpenCode にサインインしていません — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} にもう一度サインインしてください。',
   'apiRetry.goesOnAfterSignIn': 'サインインすると、このトピックは自動で再開します。',

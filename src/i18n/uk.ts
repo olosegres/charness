@@ -1267,7 +1267,7 @@ export const ukDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude вийшов із системи — виконай /login, щоб продовжити.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: неправильні облікові дані — перезапусти opencode-сервер.',
+    '⚠️ Вхід в OpenCode не виконано — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ У {account} треба увійти знову.',
   'apiRetry.goesOnAfterSignIn': 'Після входу цей топік продовжить сам.',

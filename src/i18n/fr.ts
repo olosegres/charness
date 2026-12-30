@@ -1262,7 +1262,7 @@ export const frDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude est déconnecté — lancez /login pour continuer.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode : identifiants invalides — redémarrez le serveur opencode.',
+    '⚠️ OpenCode n’est pas connecté — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Il faut se reconnecter à {account}.',
   'apiRetry.goesOnAfterSignIn': 'Ensuite, ce sujet reprend tout seul.',

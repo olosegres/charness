@@ -1262,7 +1262,7 @@ export const esDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude está desconectado — ejecuta /login para continuar.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: credenciales inválidas — reinicia el servidor opencode.',
+    '⚠️ No hay sesión iniciada en OpenCode — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Hay que volver a iniciar sesión en {account}.',
   'apiRetry.goesOnAfterSignIn': 'Después, este tema continúa solo.',

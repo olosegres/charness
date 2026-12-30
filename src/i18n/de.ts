@@ -1262,7 +1262,7 @@ export const deDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude ist abgemeldet — führe /login aus, um fortzufahren.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: ungültige Anmeldedaten — starte den opencode-Server neu.',
+    '⚠️ OpenCode ist nicht angemeldet — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Bei {account} ist eine neue Anmeldung nötig.',
   'apiRetry.goesOnAfterSignIn': 'Danach macht dieses Thema von selbst weiter.',

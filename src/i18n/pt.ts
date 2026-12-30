@@ -1263,7 +1263,7 @@ export const ptDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude está desconectado — executa /login para continuar.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: credenciais inválidas — reinicia o servidor opencode.',
+    '⚠️ Sem sessão iniciada no OpenCode — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ É preciso voltar a iniciar sessão em {account}.',
   'apiRetry.goesOnAfterSignIn': 'Depois disso, este tópico continua sozinho.',

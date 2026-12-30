@@ -1256,7 +1256,7 @@ export const zhDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude 已登出 — 运行 /login 继续。',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: 凭据无效 — 重启 opencode 服务器。',
+    '⚠️ OpenCode 未登录 — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ 需要重新登录 {account}。',
   'apiRetry.goesOnAfterSignIn': '登录后，本话题会自动继续。',

@@ -1265,7 +1265,7 @@ export const ruDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude разлогинен — отправь /login, чтобы продолжить.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: неверные учётные данные — перезапусти opencode-сервер.',
+    '⚠️ Вход в OpenCode не выполнен — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ В {account} нужно войти заново.',
   'apiRetry.goesOnAfterSignIn': 'После входа этот топик продолжит сам.',

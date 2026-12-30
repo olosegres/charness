@@ -1262,7 +1262,7 @@ export const kaDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude გამოსულია — გასაგრძელებლად გაუშვით /login.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: არასწორი ავტორიზაციის მონაცემები — გადატვირთეთ opencode სერვერი.',
+    '⚠️ OpenCode-ში შესვლა შესრულებული არ არის — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account}-ში თავიდან შესვლაა საჭირო.',
   'apiRetry.goesOnAfterSignIn': 'ამის შემდეგ ეს თემა თავად გააგრძელებს.',

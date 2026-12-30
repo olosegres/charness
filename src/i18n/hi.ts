@@ -1261,7 +1261,7 @@ export const hiDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude लॉगआउट है — जारी रखने के लिए /login चलाएँ।',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: अमान्य क्रेडेंशियल — opencode सर्वर पुनः प्रारंभ करें।',
+    '⚠️ OpenCode में साइन इन नहीं है — /connect',
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} में फिर से साइन इन करना होगा।',
   'apiRetry.goesOnAfterSignIn': 'उसके बाद यह टॉपिक अपने आप आगे बढ़ेगा।',
