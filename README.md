@@ -39,8 +39,6 @@ One topic is one AI pipeline: its own project folder, its own agent, its own sch
 - **News aggregation** — a morning digest in a topic: the agent collects the sources you list and posts them as one digest message.
 - **Tracking new research and publications** — arXiv, blogs, releases of the tools you depend on: a scheduled agent checks them and posts a short summary of what is new.
 
-In Telegram it may literally become your J.A.R.V.I.S. 😄 You talk — Charness does the rest. Send a voice note from the street — and an agent on your server opens the browser, calls your APIs, writes code, edits a video, drafts a post, generates an image, answers your email or messages someone for you, and sends you the result. It never sleeps: it keeps working while you do. Plug in a tool — and that becomes one more thing it can do.
-
 ## Quick start
 
 1. `npm install -g charness` (needs Node ≥ 22.12).
