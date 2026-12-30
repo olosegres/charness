@@ -23,7 +23,7 @@ import { connectOpenCodeV2ClaudeAgent, getOpenCodeV2SignInAnswer, listOpenCodeV2
 import { stopOpenCodeV2Conversations } from '../openCodeV2/stopRunning';
 import { getOpenCodeV2Store, getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { keyToString } from '../sessionKey';
-import { clearEffortPref, registerFormerOpenCodeModelReader } from '../utils/openCodePrefs';
+import { clearEffortPref, clearModelPref, registerFormerOpenCodeModelReader } from '../utils/openCodePrefs';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
 import { openAiModelIds } from './openCodeE2e/openAiModelIds';
 import { createServerStub } from './openCodeV2ServerStub';
@@ -559,10 +559,13 @@ describe('the sign-in of an OpenCode 2 account', () => {
       registerFormerOpenCodeModelReader(() => null);
       fake.setDefaultModel(undefined);
       fake.setConfigModel(null);
+      for (const dataHome of ['', getDataHome()]) fake.signIns.removeLogins(dataHome, 'fakeai');
+      clearModelPref(unpickedKey);
     });
 
-    async function startMoved(): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[]; getServerModel: () => string | undefined }> {
-      const { adapter, told } = createWatchedAdapter({ signInFirst: ['openai'] });
+    async function startMoved(signInFirst = ['openai']): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[]; getServerModel: () => string | undefined }> {
+      makeSignInFolder();
+      const { adapter, told } = createWatchedAdapter({ signInFirst, modelListRetryMs: 20 });
       await adapter.startSession(unpickedKey, folder);
       const sessionId = adapter.getOpenCodeSessionId(unpickedKey);
       return { adapter, told, getServerModel: () => fake.sessions.find((session) => session.id === sessionId)?.model?.providerID };
@@ -593,6 +596,141 @@ describe('the sign-in of an OpenCode 2 account', () => {
       adapter.sendInput(unpickedKey, 'as in the config');
       await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
       assert.deepEqual([getServerModel(), told], ['local', []]);
+    });
+
+    /** No model is one the topic may run on: the person picks one, and nothing was sent. */
+    const pickLine = { kind: 'auth', modelPickNeeded: { goneModel: null }, isNothingSent: true };
+    const listStarted = () => fake.inbox.filter((item) => item.resume);
+
+    /** Once the topic is told something, or a turn is asked for. */
+    async function assertHeld(told: unknown[], line: unknown): Promise<void> {
+      await waitUntil(() => told.length > 0 || listStarted().length > 0, 'the message to be dealt with');
+      assert.deepEqual([told, listStarted()], [[line], []]);
+    }
+
+    test('the logins are back but offer no model: it waits for a pick and then runs on that, with the message kept', async () => {
+      for (const dataHome of ['', getDataHome()]) fake.signIns.addLogin(dataHome, 'fakeai');
+      const { adapter, told, getServerModel } = await startMoved(['fakeai']);
+      adapter.sendInput(unpickedKey, 'kept');
+      await assertHeld(told, pickLine);
+      assert.equal(await adapter.setModel(unpickedKey, 'local/qwen'), null);
+      adapter.sendInput(unpickedKey, 'after the pick');
+      await waitUntil(() => listStarted().length > 0, 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), fake.inbox.map((item) => item.text), told.length], ['local', ['kept', 'after the pick'], 1]);
+    });
+
+    test('whether a login is there cannot be told: the message waits, and it is asked again', async () => {
+      const { databasePath } = getOpenCodeV2Store(getTestDataDir());
+      fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+      fs.writeFileSync(databasePath, 'not a database');
+      const { adapter, told } = await startMoved();
+      const stopFailing = fake.failCalls(/^GET \/api\/credential$/, 'unreachable');
+      try {
+        adapter.sendInput(unpickedKey, 'nobody can tell');
+        await sleep(settleMs);
+        assert.deepEqual([told, listStarted()], [[], []]);
+        stopFailing();
+        await assertHeld(told, heldOutLine);
+      } finally {
+        stopFailing();
+        fs.rmSync(databasePath, { force: true });
+      }
+    });
+
+    test('that nobody knows the model cannot be saved: no conversation starts, and none is left at the server', async () => {
+      const directory = path.join(getTestDataDir(), 'opencode2', 'unknown-former-models');
+      const sessionCount = fake.sessions.length;
+      fs.mkdirSync(directory, { recursive: true });
+      fs.chmodSync(directory, 0o500);
+      try {
+        await assert.rejects(startMoved(), /could not be saved/);
+      } finally {
+        fs.chmodSync(directory, 0o700);
+      }
+      assert.equal(fake.sessions.length, sessionCount);
+    });
+
+    test('what was saved of it is damaged: the topic waits all the same', async () => {
+      const { adapter, told } = await startMoved();
+      isModelUnknown = false;
+      const directory = path.join(getTestDataDir(), 'opencode2');
+      const saved = fs.readdirSync(directory, { recursive: true, encoding: 'utf8' }).filter((name) => name.includes('unknown-former-models') && name.endsWith('.json'));
+      assert.ok(saved.length > 0);
+      for (const name of saved) fs.writeFileSync(path.join(directory, name), '{');
+      adapter.sendInput(unpickedKey, 'who pays for this');
+      await assertHeld(told, heldOutLine);
+    });
+
+    test('the bot stops before the server took the model: it is still not known after the restart', async () => {
+      signIn();
+      const { adapter: former } = await startMoved();
+      isModelUnknown = false;
+      const sessionId = former.getOpenCodeSessionId(unpickedKey);
+      assert.ok(sessionId);
+      const stopFailing = fake.failCalls(/^POST \/api\/session\/[^/]+\/model$/, 'unreachable');
+      const before = fake.requests.length;
+      try {
+        former.sendInput(unpickedKey, 'the model does not get through');
+        await waitUntil(() => fake.requests.slice(before).some((request) => request.path.endsWith('/model')), 'the model to be sent');
+        await former.stopSessionAndWait(unpickedKey);
+      } finally {
+        stopFailing();
+      }
+      for (const dataHome of ['', getDataHome()]) fake.signIns.removeLogins(dataHome, 'openai');
+      const { adapter, told } = createWatchedAdapter({ signInFirst: ['openai'] });
+      await adapter.resumeSession(unpickedKey, folder, sessionId);
+      adapter.sendInput(unpickedKey, 'who pays for this');
+      await assertHeld(told, heldOutLine);
+    });
+
+    test('nobody had a login: a key that lies around does not pay unasked, what the config names does', async () => {
+      const { adapter, told, getServerModel } = await startMoved([]);
+      adapter.sendInput(unpickedKey, 'kept');
+      await assertHeld(told, pickLine);
+      fake.setConfigModel(stray);
+      adapter.sendInput(unpickedKey, 'as in the config');
+      await waitUntil(() => listStarted().length > 0, 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), told.length], ['local', 1]);
+    });
+
+    test('every login it waits for is named, until the last one is back', async () => {
+      const { adapter, told, getServerModel } = await startMoved(['openai', 'fakeai']);
+      assert.equal(adapter.listAwaitedFormerLogins(unpickedKey), null, 'not looked at yet');
+      adapter.sendInput(unpickedKey, 'first');
+      await assertHeld(told, heldOutLine);
+      assert.deepEqual(adapter.listAwaitedFormerLogins(unpickedKey), ['openai', 'fakeai']);
+      signIn();
+      adapter.sendInput(unpickedKey, 'second');
+      await waitUntil(() => told.length > 1, 'the topic to be told again');
+      assert.deepEqual([told[1], adapter.listAwaitedFormerLogins(unpickedKey)], [{ ...heldOutLine, signedOutProvider: 'fakeai' }, ['fakeai']]);
+      for (const dataHome of ['', getDataHome()]) fake.signIns.addLogin(dataHome, 'fakeai');
+      adapter.sendInput(unpickedKey, 'third');
+      await waitUntil(() => listStarted().length > 0, 'the turn to be asked for');
+      assert.deepEqual([getServerModel(), adapter.listAwaitedFormerLogins(unpickedKey)], ['openai', null]);
+    });
+
+    test('a login that OpenCode 2 has no sign-in for is not waited for', async () => {
+      signIn();
+      const { adapter, told, getServerModel } = await startMoved(['gone-ai', 'openai']);
+      adapter.sendInput(unpickedKey, 'on the other login');
+      await waitUntil(() => told.length > 0 || listStarted().length > 0, 'the message to be dealt with');
+      assert.deepEqual([getServerModel(), told], ['openai', []]);
+    });
+
+    test('only such a login was there: a pick is asked for, not a sign-in', async () => {
+      const { adapter, told } = await startMoved(['gone-ai']);
+      adapter.sendInput(unpickedKey, 'kept');
+      await assertHeld(told, pickLine);
+    });
+
+    test('a conversation on a known model of such a login asks for another model too', async () => {
+      isModelUnknown = false;
+      makeSignInFolder();
+      const { adapter, told } = createWatchedAdapter({ signInFirst: ['local'] });
+      assert.equal(await adapter.setModel(unpickedKey, 'local/qwen'), null);
+      await adapter.startSession(unpickedKey, folder);
+      adapter.sendInput(unpickedKey, 'kept');
+      await assertHeld(told, { ...pickLine, modelPickNeeded: { goneModel: 'local/qwen' } });
     });
 
     test('a topic that had no conversation there runs what the server chooses, as ever', async () => {

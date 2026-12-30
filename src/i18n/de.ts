@@ -306,6 +306,10 @@ export const deDict: Record<string, string> = {
     'OpenCode 2: ein neues Gespräch. Das letzte ließ sich nicht lesen — schreib dem Agenten, wo ihr wart.',
   'openCodeSwitch.signInNeeded':
     'Für OpenCode 2 ist bei {account} eine neue Anmeldung nötig.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Melde dich für OpenCode 2 bei allen diesen Konten neu an: {accounts}.',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ Es ließ sich nicht feststellen, mit welchem Modell dieses Thema bisher lief. Wähle eines: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} ist noch nicht bereit: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
@@ -746,6 +750,7 @@ export const deDict: Record<string, string> = {
   'compact.busy': '⚠️ Der Agent ist gerade beschäftigt — führe /compact erneut aus, sobald der aktuelle Vorgang fertig ist.',
   'compact.notFinished': '⚠️ Die Komprimierung des Kontexts ist nach {minutes} Minuten nicht abgeschlossen. Sie kann noch fertig werden; es folgt keine weitere Nachricht.',
   'compact.pluginMissing': 'das Charness-Plugin des OpenCode-Servers antwortet nicht',
+  'compact.modelNeeded': 'wähle zuerst ein Modell für dieses Thema: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN GERMAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Bei Leerlauf automatisch komprimiert, um Tokens über den Cache zu sparen.\n/compact_on_idle — abschalten oder die Zusammenfassung zeigen.',
@@ -1398,6 +1403,7 @@ export const deDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Bei {account} ist eine neue Anmeldung nötig.',
   'apiRetry.goesOnAfterSignIn': 'Danach macht dieses Thema von selbst weiter.',
+  'apiRetry.orPickModel': 'Oder mach ohne Anmeldung weiter: Wähle mit /model ein Modell und sende noch eine Nachricht.',
   'apiRetry.compactAgainAfterSignIn': 'Sende danach noch einmal /compact.',
   'apiRetry.signInButtonOutdated': 'Diese Schaltfläche ist veraltet — sende /login',
   'apiRetry.modelLeftBehind':

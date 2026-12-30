@@ -113,7 +113,8 @@ describe('/opencode2 in General: built charness, fake Bot API, stand-in servers 
     await waitForScreen('OpenCode 2 was not switched on: the bot was stopped in the middle. Nothing changed.', [start]);
     assert.deepEqual(general.getKeyboardLabels(screen), [['Try again']]);
     await flow.waitForStatus('the bot to be up again', ({ runs, job }) => runs === 1 && job === null);
-    assert.equal(fs.existsSync(flow.getSwitchFilePath()), false);
+    // The message comes first: a kill between the two must not leave the person untold.
+    await flow.waitFor('the file of the switch to go', () => !fs.existsSync(flow.getSwitchFilePath()));
     flow.answerFormerPrompt(home, 'HOME:INTERRUPTED.');
     await flow.converse(home, 'HOME:AFTER-RESTART.');
   });

@@ -309,6 +309,10 @@ export const ruDict: Record<string, string> = {
     'OpenCode 2: новый разговор. Прошлый прочитать не удалось — напиши агенту, на чём вы остановились.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 в {account} нужно войти заново.',
+  'openCodeSwitch.signInToAllNeeded':
+    'Для OpenCode 2 войди заново во все эти аккаунты: {accounts}.',
+  'openCodeSwitch.modelUnknown':
+    '⚠️ Не удалось узнать, на какой модели работал этот топик. Выбери модель: /model',
   'openCodeSwitch.notReady':
     'OpenCode {version} ещё не готов: {reason}.',
   'openCodeSwitch.notReadyMessageKept':
@@ -749,6 +753,7 @@ export const ruDict: Record<string, string> = {
   'compact.busy': '⚠️ Агент сейчас занят — запусти /compact снова, когда текущий ход завершится.',
   'compact.notFinished': '⚠️ Сжатие контекста не завершилось за {minutes} минут. Оно ещё может завершиться; других сообщений не будет.',
   'compact.pluginMissing': 'плагин Charness сервера OpenCode не отвечает',
+  'compact.modelNeeded': 'сначала выбери модель для этого топика: /model',
   'compact.closingSectionInstruction': 'After the summary, append a final section wrapped EXACTLY between a line containing only {startMarker} and a line containing only {endMarker}. Inside that section, write IN RUSSIAN: (1) one or two terse sentences on what we were doing and the immediate next step; (2) if you asked the user a question that is still unanswered, restate that question and list its answer options; (3) as the LAST part of the section, right before {endMarker}, the numbered what-to-do-next checklist that these instructions ask the summary to end with. Write nothing after {endMarker}.',
   'compactOnIdle.commandDescription': compactOnIdleDescription,
   'compactOnIdle.notice': '🧹 Контекст автоматически сжат при простое, чтобы сэкономить токены за счёт кэша.\n/compact_on_idle — отключить или показывать выжимку.',
@@ -1401,6 +1406,7 @@ export const ruDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ В {account} нужно войти заново.',
   'apiRetry.goesOnAfterSignIn': 'После входа этот топик продолжит сам.',
+  'apiRetry.orPickModel': 'Или продолжи без входа: выбери модель через /model и отправь ещё одно сообщение.',
   'apiRetry.compactAgainAfterSignIn': 'После этого запусти /compact ещё раз.',
   'apiRetry.signInButtonOutdated': 'Кнопка устарела — запусти /login',
   'apiRetry.modelLeftBehind':

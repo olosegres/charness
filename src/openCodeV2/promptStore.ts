@@ -9,8 +9,8 @@
  * Beside them `DATA_DIR/opencode2/left-behind.json`: by session, the ids of given-up messages until the server took them back. By
  * session, as any topic may come back to it. `kept-reports.json`: by session, what its sub-agents reported and no turn has read, of a
  * conversation whose account was removed; the topic that comes back to it takes them over. `told-missing-models.json`: by topic,
- * the picked model it was told is gone. And `unknown-former-models.json`: by topic, its conversation that took the place of one on
- * OpenCode 1 whose model nobody knows, until it has a model.
+ * the picked model it was told is gone. And `unknown-former-models/<session>.json`: a conversation that took the place of one on
+ * OpenCode 1 whose model nobody knows, until the server has a model for it. That the file is there says it all: a damaged one counts.
  */
 
 import * as fs from 'node:fs';
@@ -19,6 +19,7 @@ import { writeJsonFileAtomically } from '../configDirFile';
 import { checkMayWriteAt, dataDirFs } from '../dataDirFs';
 import { keyToString, tryKeyFromString, type SessionKey } from '../sessionKey';
 import { checkIsRecord } from '../utils/checkIsRecord';
+import { getCaughtErrnoCode } from '../utils/errnoCode';
 import type { OpenCodeV2SavedCompaction } from './compaction';
 import type { OpenCodePromptRecord } from './promptTracking';
 
@@ -57,7 +58,7 @@ export class OpenCodeV2PromptStore {
   private readonly leftBehindPath: string;
   private readonly keptReportsPath: string;
   private readonly toldMissingModelsPath: string;
-  private readonly unknownFormerModelsPath: string;
+  private readonly unknownModelDirectory: string;
 
   constructor(dataDirectory: string) {
     this.directory = path.join(dataDirectory, 'opencode2', 'prompts');
@@ -65,7 +66,7 @@ export class OpenCodeV2PromptStore {
     this.leftBehindPath = path.join(dataDirectory, 'opencode2', 'left-behind.json');
     this.keptReportsPath = path.join(dataDirectory, 'opencode2', 'kept-reports.json');
     this.toldMissingModelsPath = path.join(dataDirectory, 'opencode2', 'told-missing-models.json');
-    this.unknownFormerModelsPath = path.join(dataDirectory, 'opencode2', 'unknown-former-models.json');
+    this.unknownModelDirectory = path.join(dataDirectory, 'opencode2', 'unknown-former-models');
   }
 
   private getFilePath(key: SessionKey, directory = this.directory): string {
@@ -224,13 +225,37 @@ export class OpenCodeV2PromptStore {
     if (this.loadToldMissingModel(key) !== label) this.saveEntry(this.toldMissingModelsPath, keyToString(key), label);
   }
 
-  /** @description The topic's conversation that has yet to get a model in place of one nobody knows. */
-  loadSessionOfUnknownModel(key: SessionKey): string | null {
-    const sessionId = this.loadEntries(this.unknownFormerModelsPath)[keyToString(key)];
-    return typeof sessionId === 'string' ? sessionId : null;
+  private getUnknownModelPath(sessionId: string): string {
+    return path.join(this.unknownModelDirectory, `${encodeURIComponent(sessionId)}${savedWorkFileExtension}`);
   }
 
-  saveSessionOfUnknownModel(key: SessionKey, sessionId: string | null): void {
-    if (this.loadSessionOfUnknownModel(key) !== sessionId) this.saveEntry(this.unknownFormerModelsPath, keyToString(key), sessionId);
+  /** @description Has the conversation yet to get a model in place of one nobody knows? */
+  checkIsModelUnknown(sessionId: string): boolean {
+    return fs.existsSync(this.getUnknownModelPath(sessionId));
+  }
+
+  /** Throws when it cannot be saved: with it forgotten, a key somebody pays for could answer. */
+  addUnknownModel(sessionId: string): void {
+    const filePath = this.getUnknownModelPath(sessionId);
+    let reason = 'the data folder belongs to another instance';
+    try {
+      if (checkMayWriteAt(filePath)) {
+        writeJsonFileAtomically(filePath, {}, savedWorkFileMode);
+        return;
+      }
+    } catch (error) {
+      reason = getCaughtErrnoCode(error) ?? 'unknown error';
+    }
+    throw new Error(`the new conversation could not be saved (${reason})`);
+  }
+
+  /** Never throws: one that stays is asked about only while the conversation has no model. */
+  deleteUnknownModel(sessionId: string): void {
+    const filePath = this.getUnknownModelPath(sessionId);
+    try {
+      if (fs.existsSync(filePath) && checkMayWriteAt(filePath)) dataDirFs.rmSync(filePath, { force: true });
+    } catch (error) {
+      console.error(`[OpenCode 2] ${path.basename(filePath)} could not be deleted:`, error instanceof Error ? error.message : error);
+    }
   }
 }
