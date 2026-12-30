@@ -1801,3 +1801,16 @@ test('the bot answers in the language of the chat: no reply of its own is a text
   assert.match(source, /replyToThread\(key, t\('/, 'the replies are read');
   assert.deepEqual(source.match(/replyToThread\(\w+, ['"`](?!\$)[^\n]*/g) ?? [], []);
 });
+
+test('the help says of `/question_wait` what it does: when an unanswered question is withdrawn, not how long an agent waits — in every locale', () => {
+  const withdrawnWords: Record<Locale, RegExp> = {
+    en: /withdrawn/, ru: /снимается/, uk: /знімається/, de: /zurückgezogen/, es: /se retira/, fr: /est retirée/, pt: /é retirada/,
+    hi: /वापस/, ja: /取り下げ/, zh: /撤回/, ka: /იხსნება/, uz: /olib tashlanadi/,
+  };
+  for (const locale of localeCodes) {
+    for (const key of ['help.general', 'help.thread_bound']) {
+      const line = getKeyInLang(locale, key)?.split('\n').find((candidate) => candidate.startsWith('/question')) ?? '';
+      assert.match(line, withdrawnWords[locale], `${locale} ${key}: ${line}`);
+    }
+  }
+});

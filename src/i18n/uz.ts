@@ -77,7 +77,7 @@ export const uzDict: Record<string, string> = {
     '/stt — ovozni aniqlash sozlamalari\n' +
     '/update — bot yangilanishlari: avtomatik, faqat xabar, o‘chiq\n' +
     '/bot\\_skills — botning agentlar uchun skills’lari: yoqish / o‘chirish\n' +
-    '/question\\_wait — agent savoliga javobni qancha kutib, so‘ng davom etadi: barcha mavzular uchun standart\n' +
+    '/question\\_wait — agentning javobsiz savoli qancha vaqtdan keyin olib tashlanadi: barcha mavzular uchun standart\n' +
     '/limits\\_reminders — workers ishga tushiradigan agentlarga akkauntlar limitlari holati qanchalik tez-tez aytilishi: barcha mavzularning standarti\n' +
     '/workers — agentlar ishga tushiradigan workerlarning modeli va harakat darajasi, rollar bo‘yicha: butun bot uchun\n' +
     '/task\\_agents — tracker vazifalari bo‘yicha nechta agent bir vaqtda ishlashi mumkin\n' +
@@ -104,7 +104,7 @@ export const uzDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — siqish paytida agentning o‘z ishini tahlil qilishini yoqish yoki o‘chirish\n' +
     '/bot\\_skills — botning agentlar uchun skills’lari (bu mavzu uchun yoqish / o‘chirish)\n' +
-    '/question\\_wait — agent savoliga javobingizni qancha kutib, so‘ng davom etadi\n' +
+    '/question\\_wait — agentning javobsiz savoli qancha vaqtdan keyin olib tashlanadi\n' +
     '/topic\\_status — mavzu nomlari oxiridagi belgilar (savol, ishlamoqda, tugadi, uxlayapti)\n' +
     '/todo — agentning e\'lon qilingan vazifalar ro\'yxati va uning loyihasi\n' +
     '/limits — har bir hisob va provayderning sarfi; bu mavzuni almashtirish uchun birini bosing\n' +

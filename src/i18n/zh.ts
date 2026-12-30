@@ -77,7 +77,7 @@ export const zhDict: Record<string, string> = {
     '/stt — 语音识别设置\n' +
     '/update — 机器人更新：自动、仅通知、关闭\n' +
     '/bot\\_skills — 机器人提供给智能体的技能：开启 / 关闭\n' +
-    '/question\\_wait — 智能体等待其提问的回答多久后继续工作：所有话题的默认值\n' +
+    '/question\\_wait — 智能体无人回答的问题多久后撤回：所有话题的默认值\n' +
     '/limits\\_reminders — 启动 worker 的智能体多久被告知一次账号用量上限的情况：所有话题的默认值\n' +
     '/workers — 智能体启动的 worker 的模型和推理强度，按角色：适用于整个机器人\n' +
     '/task\\_agents — 可同时工作的跟踪器任务智能体数量\n' +
@@ -104,7 +104,7 @@ export const zhDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — 压缩时的智能体自我复盘（开关）\n' +
     '/bot\\_skills — 机器人提供给智能体的技能（本话题开启 / 关闭）\n' +
-    '/question\\_wait — 智能体等待你回答其提问多久后继续工作\n' +
+    '/question\\_wait — 智能体无人回答的问题多久后撤回\n' +
     '/topic\\_status — 主题名称末尾的标记（提问、工作中、已完成、休眠）\n' +
     '/todo — 智能体发布的任务列表及其所在项目\n' +
     '/limits — 各账号和提供方的用量；点按其中一个即可切换此话题\n' +

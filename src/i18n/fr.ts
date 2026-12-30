@@ -77,7 +77,7 @@ export const frDict: Record<string, string> = {
     '/stt — réglages de la reconnaissance vocale\n' +
     '/update — mises à jour du bot : automatiques, notifier seulement, désactivées\n' +
     '/bot\\_skills — skills du bot pour les agents : activer / désactiver\n' +
-    '/question\\_wait — combien de temps un agent attend une réponse à sa question avant de continuer : valeur par défaut de chaque sujet\n' +
+    '/question\\_wait — au bout de combien de temps la question sans réponse d’un agent est retirée : valeur par défaut de chaque sujet\n' +
     '/limits\\_reminders — à quelle fréquence les agents qui lancent des workers sont informés de l’état des limites des comptes : la valeur par défaut de tous les sujets\n' +
     '/workers — le modèle et l’effort des workers que lancent les agents, par rôle : pour tout le bot\n' +
     '/task\\_agents — combien d’agents de tâches du tracker peuvent travailler en même temps\n' +
@@ -104,7 +104,7 @@ export const frDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — l\'auto-analyse de l\'agent au compactage (bascule)\n' +
     '/bot\\_skills — skills du bot pour les agents (activer / désactiver pour ce sujet)\n' +
-    '/question\\_wait — combien de temps l’agent attend votre réponse à sa question avant de continuer\n' +
+    '/question\\_wait — au bout de combien de temps la question sans réponse de l’agent est retirée\n' +
     '/topic\\_status — marques à la fin des noms de sujets (question, travaille, terminé, en veille)\n' +
     '/todo — la liste de tâches publiée de l\'agent et son projet\n' +
     '/limits — usage de chaque compte et fournisseur ; touchez-en un pour y basculer ce sujet\n' +

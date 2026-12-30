@@ -77,7 +77,7 @@ export const jaDict: Record<string, string> = {
     '/stt — 音声認識の設定\n' +
     '/update — ボットの更新：自動、通知のみ、オフ\n' +
     '/bot\\_skills — エージェント向けボットのスキル：オン / オフ\n' +
-    '/question\\_wait — エージェントが質問への回答を待つ時間（すべてのトピックの既定値）\n' +
+    '/question\\_wait — エージェントの未回答の質問を取り下げるまでの時間（すべてのトピックの既定値）\n' +
     '/limits\\_reminders — worker を起動するエージェントにアカウント上限の状況を知らせる間隔：すべてのトピックの既定値\n' +
     '/workers — エージェントが起動するワーカーのモデルと推論レベル（ロールごと、ボット全体）\n' +
     '/task\\_agents — トラッカーのタスクエージェントを同時に動かせる数\n' +
@@ -104,7 +104,7 @@ export const jaDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — 圧縮時のエージェントの自己分析（切り替え）\n' +
     '/bot\\_skills — エージェント向けボットのスキル（このトピックのオン / オフ）\n' +
-    '/question\\_wait — エージェントが質問への回答を待ってから先へ進むまでの時間\n' +
+    '/question\\_wait — エージェントの未回答の質問を取り下げるまでの時間\n' +
     '/topic\\_status — トピック名の末尾のマーク（質問・作業中・完了・スリープ）\n' +
     '/todo — エージェントが公開したタスクリストとそのプロジェクト\n' +
     '/limits — 各アカウントとプロバイダーの使用状況。タップするとこのトピックを切り替えます\n' +

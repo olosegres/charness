@@ -77,7 +77,7 @@ export const deDict: Record<string, string> = {
     '/stt — Spracherkennung einstellen\n' +
     '/update — Bot-Updates: automatisch, nur benachrichtigen, aus\n' +
     '/bot\\_skills — Skills des Bots für Agenten: ein / aus\n' +
-    '/question\\_wait — wie lange ein Agent auf eine Antwort auf seine Frage wartet, bevor er weitermacht: Standard jedes Themas\n' +
+    '/question\\_wait — nach welcher Zeit die unbeantwortete Frage eines Agenten zurückgezogen wird: Standard jedes Themas\n' +
     '/limits\\_reminders — wie oft Agenten, die Worker starten, über den Stand der Konto-Limits informiert werden: der Standard jedes Themas\n' +
     '/workers — Modell und Aufwand der Worker, die Agenten starten, je Rolle: für den ganzen Bot\n' +
     '/task\\_agents — wie viele Tracker-Aufgaben-Agenten gleichzeitig arbeiten dürfen\n' +
@@ -104,7 +104,7 @@ export const deDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — Selbstanalyse des Agenten bei der Komprimierung (Umschalter)\n' +
     '/bot\\_skills — Skills des Bots für Agenten (ein / aus für dieses Thema)\n' +
-    '/question\\_wait — wie lange der Agent auf deine Antwort auf seine Frage wartet, bevor er weitermacht\n' +
+    '/question\\_wait — nach welcher Zeit die unbeantwortete Frage des Agenten zurückgezogen wird\n' +
     '/topic\\_status — Zeichen am Ende der Themennamen (Frage, arbeitet, fertig, schläft)\n' +
     '/todo — die veröffentlichte Aufgabenliste des Agenten und sein Projekt\n' +
     '/limits — Verbrauch aller Konten und Provider; tippe auf eines, um dieses Thema umzustellen\n' +

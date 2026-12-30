@@ -77,7 +77,7 @@ export const ptDict: Record<string, string> = {
     '/stt — configurações de reconhecimento de voz\n' +
     '/update — atualizações do bot: automáticas, só avisar, desligadas\n' +
     '/bot\\_skills — skills do bot para os agentes: ligar / desligar\n' +
-    '/question\\_wait — quanto tempo um agente espera pela resposta à pergunta antes de seguir: padrão de todos os tópicos\n' +
+    '/question\\_wait — depois de quanto tempo a pergunta sem resposta de um agente é retirada: padrão de todos os tópicos\n' +
     '/limits\\_reminders — com que frequência os agentes que lançam workers são avisados do estado dos limites das contas: o padrão de todos os tópicos\n' +
     '/workers — o modelo e o esforço dos workers que os agentes lançam, por papel: para todo o bot\n' +
     '/task\\_agents — quantos agentes de tarefas do tracker podem trabalhar ao mesmo tempo\n' +
@@ -104,7 +104,7 @@ export const ptDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — a autoanálise do agente na compactação (alternar)\n' +
     '/bot\\_skills — skills do bot para os agentes (ligar / desligar neste tópico)\n' +
-    '/question\\_wait — quanto tempo o agente espera pela sua resposta à pergunta antes de seguir\n' +
+    '/question\\_wait — depois de quanto tempo a pergunta sem resposta do agente é retirada\n' +
     '/topic\\_status — marcas no fim dos nomes dos tópicos (pergunta, trabalhando, concluído, dormindo)\n' +
     '/todo — a lista de tarefas publicada do agente e o seu projeto\n' +
     '/limits — uso de cada conta e fornecedor; toca num para trocar este tópico\n' +

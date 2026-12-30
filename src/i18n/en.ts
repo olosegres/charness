@@ -81,7 +81,7 @@ export const enDict: Record<string, string> = {
     '/stt — voice recognition settings\n' +
     '/update — bot updates: automatic, notify only, off\n' +
     '/bot\\_skills — the bot\'s own skills for agents: on / off\n' +
-    '/question\\_wait — how long an agent waits for an answer to its question before going on: the default of every topic\n' +
+    '/question\\_wait — after how long an agent\'s unanswered question is withdrawn: the default of every topic\n' +
     '/limits\\_reminders — how often agents that launch workers are told where the accounts\' limits stand: the default of every topic\n' +
     '/workers — the model and effort of the workers agents launch, per role: for the whole bot\n' +
     '/task\\_agents — how many tracker task agents may work at once\n' +
@@ -108,7 +108,7 @@ export const enDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — the agent\'s self-review on compaction (toggle)\n' +
     '/bot\\_skills — the bot\'s own skills for agents (on / off for this topic)\n' +
-    '/question\\_wait — how long the agent waits for your answer to its question before it goes on\n' +
+    '/question\\_wait — after how long the agent\'s unanswered question is withdrawn\n' +
     '/topic\\_status — marks at the end of topic names (question, working, finished, asleep)\n' +
     '/todo — the agent\'s published todo list and the project it shares a board with\n' +
     '/limits — usage of every account and provider; tap one to switch this topic\n' +

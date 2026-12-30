@@ -77,7 +77,7 @@ export const esDict: Record<string, string> = {
     '/stt — ajustes del reconocimiento de voz\n' +
     '/update — actualizaciones del bot: automáticas, solo avisar, apagadas\n' +
     '/bot\\_skills — skills del bot para los agentes: activar / desactivar\n' +
-    '/question\\_wait — cuánto espera un agente la respuesta a su pregunta antes de seguir: valor por defecto de cada tema\n' +
+    '/question\\_wait — en cuánto tiempo se retira la pregunta sin respuesta de un agente: valor por defecto de cada tema\n' +
     '/limits\\_reminders — cada cuánto se avisa a los agentes que lanzan workers del estado de los límites de las cuentas: el valor de todos los temas\n' +
     '/workers — el modelo y el esfuerzo de los workers que lanzan los agentes, por rol: para todo el bot\n' +
     '/task\\_agents — cuántos agentes de tareas del tracker pueden trabajar a la vez\n' +
@@ -104,7 +104,7 @@ export const esDict: Record<string, string> = {
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/compact\\_self\\_review — el autoanálisis del agente en la compactación (conmutador)\n' +
     '/bot\\_skills — skills del bot para los agentes (activar / desactivar en este tema)\n' +
-    '/question\\_wait — cuánto espera el agente tu respuesta a su pregunta antes de seguir\n' +
+    '/question\\_wait — en cuánto tiempo se retira la pregunta sin respuesta del agente\n' +
     '/topic\\_status — marcas al final de los nombres de los temas (pregunta, trabajando, terminado, dormido)\n' +
     '/todo — la lista de tareas publicada del agente y su proyecto\n' +
     '/limits — uso de cada cuenta y proveedor; toca uno para cambiar este tema\n' +
