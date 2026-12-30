@@ -28,7 +28,13 @@ const busyThreadId = 195;
 const idleThreadId = 196;
 const busyFolder = 'ocv2-owned';
 const idleFolder = 'ocv2-owned-idle';
-const flow = new OpenCodeV2Flow({ prefix: 'charness-ocv2srv-', folders: [busyFolder, idleFolder], isServerOwned: true });
+const flow = new OpenCodeV2Flow({
+  prefix: 'charness-ocv2srv-',
+  folders: [busyFolder, idleFolder],
+  isServerOwned: true,
+  // One more try, then the topics are told.
+  timings: { openCodeServerUpBudgetMs: 3_000 },
+});
 const lostReplyNotice = enDict['openCodeServer.restartedSessionRestoredNotice'];
 const unavailableNotice = enDict['agent.serverUnavailableNotice'].replace('{label}', 'OpenCode');
 let busy: TopicDriver;
@@ -108,13 +114,14 @@ describe('The bot\'s own OpenCode 2 server end to end: built charness, fake Bot 
   it('a server that cannot be started again: one line in each topic; once it can, the next message reaches the same conversation', async () => {
     const pid = flow.findServerPid();
     assert.ok(pid);
-    fs.rmSync(flow.getServerBinaryPath());
+    // Its program file stays: a lost one is downloaded again, which `openCodeSwitchTroubleE2e.test.ts` covers.
+    flow.breakServer();
     flow.killServer(pid);
     for (const topic of [busy, idle]) await topic.waitForMessage('the unavailable line', (message) => message.text.includes(unavailableNotice));
     assert.equal(countShown(busy, unavailableNotice), 1);
     assert.equal(countShown(idle, unavailableNotice), 1);
 
-    flow.writeServerBinary();
+    flow.mendServer();
     assert.equal(await flow.sendPrompt(busyThreadId, 'WORK-4 are you there'), busySessionId);
     assert.ok(flow.findServerPid(), 'the server is up again');
     flow.deliver(busySessionId, 'WORK-4');
