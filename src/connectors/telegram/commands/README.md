@@ -426,7 +426,8 @@ decides whose a text is:
 | What comes while the bot waits | What happens |
 |---|---|
 | A time within the limits | Saved; the screen shows it; «✅ after …» |
-| An attempt that is no time (a digit and at most 20 characters, or a reply to the prompt), or one out of the limits | A hint; the bot waits on; the words do not reach the agent |
+| A time out of the limits | A hint; the bot waits on; the words do not reach the agent |
+| An attempt that is no time: it starts with a number or is a reply to the prompt, and has at most one word besides numbers and units («6 чсов», «3 bugs») | The same; every hint says the agent did not get the text |
 | Any other text of that person, a reply to another message | To the agent as usual; the step ends |
 | Another person's message, a forward, a voice note, a file | As usual; the step stays |
 | Cancel, `/esc`, a command, 10 minutes, another typed step, a new question of the agent | The step ends; the screen takes its buttons back |

@@ -1,8 +1,9 @@
-import { parseWithdrawTime, type TypedWithdrawTime } from './parseWithdrawTime';
+import { checkIsTimeUnitWord, parseWithdrawTime, type TypedWithdrawTime } from './parseWithdrawTime';
 
-/** An attempt at a time is at most this long: anything longer is somebody's words for the agent. */
-const maxAttemptLength = 20;
-const digitRe = /\p{Nd}/u;
+/** An attempt at a time has at most this many words besides its numbers and units: more of them are words for the agent. */
+const maxAttemptWords = 1;
+const startingNumberRe = /^\s*\p{Nd}/u;
+const numberRe = /\p{Nd}+(?:[.,]\p{Nd}+)?/gu;
 
 /** @name OwnTimeTextInput @description A text that came while the bot waits for a typed «own time», and what it is read against. */
 export interface OwnTimeTextInput {
@@ -29,6 +30,12 @@ export type OwnTimeTextVerdict =
   | { kind: 'release' }
   | { kind: 'stays' };
 
+/** The words of `text` that are neither a number nor a unit of time, as `locale` splits them (Japanese and Chinese have no spaces). */
+function countOtherWords(text: string, locale: string): number {
+  const words = new Intl.Segmenter(locale, { granularity: 'word' }).segment(text.normalize('NFKC').replace(numberRe, ' '));
+  return [...words].filter(({ segment, isWordLike }) => isWordLike && !checkIsTimeUnitWord(segment.toLowerCase(), locale)).length;
+}
+
 /** @description Decide whom a text belongs to while `/question_wait` waits for a typed time (README of `connectors/telegram/commands`). */
 export function decideOwnTimeText({ text, locale, isFromAsker, isForwarded, isOtherStepArmed, replyToMessageId, promptMessageId }: OwnTimeTextInput): OwnTimeTextVerdict {
   // Another typed step is the newer question, whoever writes now.
@@ -39,6 +46,8 @@ export function decideOwnTimeText({ text, locale, isFromAsker, isForwarded, isOt
   if (replyToMessageId !== null && !isReplyToPrompt) return { kind: 'release' };
   const typed = parseWithdrawTime(text, locale);
   if (typed.kind === 'time') return { kind: 'apply', hours: typed.hours };
-  const isAttempt = typed.kind !== 'unreadable' || isReplyToPrompt || (digitRe.test(text) && [...text].length <= maxAttemptLength);
+  // A time the bot can read is one whatever it says; else it has to look like a mistyped one.
+  const isAttempt = typed.kind !== 'unreadable'
+    || ((isReplyToPrompt || startingNumberRe.test(text)) && countOtherWords(text, locale) <= maxAttemptWords);
   return isAttempt ? { kind: 'hint', problem: typed.kind } : { kind: 'release' };
 }
