@@ -872,7 +872,7 @@ export const deDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'Eigene Zeit',
   'questionWait.ownTimeValueButton': 'Eigene Zeit: {time}',
   'questionWait.inputPrompt': '⏳ Schreib, nach welcher Zeit eine unbeantwortete Frage zurückgezogen wird.\n\nZum Beispiel: 6h · 2d · 1d 12h\nEine Zahl allein sind Stunden. Von 1 Stunde bis 30 Tage.',
-  'questionWait.inputCancelButton': '✖️ Abbrechen',
+  'typedStep.cancelButton': '✖️ Abbrechen',
   'questionWait.inputUnclear': 'Das kann ich nicht als Zeit lesen, und der Agent hat es nicht bekommen. Schreib eine Zeit so: 6h, 2d oder 1d 12h.',
   'questionWait.inputTooShort': 'Das Kürzeste ist 1 Stunde, und nur ganze Stunden; der Agent hat es nicht bekommen. Schreib eine andere Zeit.',
   'questionWait.inputTooLong': 'Das Längste sind 30 Tage; der Agent hat es nicht bekommen. Für länger tippe auf „Abbrechen“, dann auf „Nie zurückziehen“.',

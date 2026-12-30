@@ -16,7 +16,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createQuestionWait, ownTimeInputTimeoutMs, type OwnTimeText } from '../connectors/telegram/commands/questionWait';
+import { createQuestionWait } from '../connectors/telegram/commands/questionWait';
+import { createTypedSteps, typedStepTimeoutMs, type TypedSteps, type TypedText } from '../connectors/telegram/commands/typedStep';
 import { createQuestionWithdrawSettingsReader, loadInstanceSettings, resetInstanceSettingsCache } from '../instanceSettings';
 import { resolveQuestionWithdrawHours } from '../utils/questionWithdrawHours';
 import type { SessionKey } from '../sessionKey';
@@ -29,22 +30,24 @@ const otherAdmin = { id: 515151, is_bot: false, first_name: 'Second admin' };
 let harness: CommandHarness;
 let settingsDir = '';
 let settingsPath = '';
-let questionWait: ReturnType<typeof createQuestionWait>;
+let typedSteps: TypedSteps;
 let exitedSteps: SessionKey[] = [];
 let isOtherStepAwaited = false;
 
+/** The module with typed steps of its own, as a bot just started has them. */
 function createModule(): ReturnType<typeof createQuestionWait> {
+  typedSteps = createTypedSteps({
+    ...harness.core,
+    exitOtherInputSteps: async (key) => { exitedSteps.push(key); },
+    checkIsOtherInputAwaited: () => isOtherStepAwaited,
+  });
   const readInstance = createQuestionWithdrawSettingsReader(() => settingsPath, () => {});
   return createQuestionWait({
     ...harness.core,
     readInstanceQuestionWithdrawHours: readInstance,
     readQuestionWithdrawHours: (key) => resolveQuestionWithdrawHours(harness.state.getQuestionWithdrawOverride(key), readInstance() ?? undefined),
     getSettingsPath: () => settingsPath,
-    exitOtherInputSteps: async (key) => {
-      exitedSteps.push(key);
-      await questionWait.endOwnTimeStep(key);
-    },
-    checkIsOtherInputAwaited: () => isOtherStepAwaited,
+    typedSteps,
   });
 }
 
@@ -58,8 +61,8 @@ const getEditedScreen = (): ReturnType<typeof readScreen> => readScreen(harness.
 const getLastToast = (): string | undefined => harness.fakeTelegram.callbackAnswers.at(-1);
 const getReplyTexts = (): string[] => harness.replies.map((reply) => reply.text);
 const tap = (data: string, from = harnessOperator): Promise<void> => harness.tapButton(screenMessageId, data, from);
-const type = (text: string, overrides: Partial<OwnTimeText> = {}): Promise<boolean> =>
-  questionWait.takeOwnTimeText(harness.key, { text, senderId: harnessOperator.id, replyToMessageId: null, isForwarded: false, ...overrides });
+const type = (text: string, overrides: Partial<TypedText> = {}): Promise<boolean> =>
+  typedSteps.takeText(harness.key, { text, senderId: harnessOperator.id, replyToMessageId: null, isForwarded: false, ...overrides });
 const getOwnHours = (): number | undefined => harness.state.getQuestionWithdrawOverride(harness.key);
 /** The screen's buttons are back: the last edit is the screen, not the prompt. */
 const assertScreenIsBack = (): void => {
@@ -74,7 +77,7 @@ describe('/question_wait, through the module', () => {
     harness = await createCommandHarness();
     settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'question-wait-'));
     settingsPath = path.join(settingsDir, 'settings.json');
-    questionWait = createModule();
+    const questionWait = createModule();
     questionWait.registerQuestionWaitCommands();
     questionWait.registerQuestionWaitCallbacks();
   });
@@ -89,7 +92,7 @@ describe('/question_wait, through the module', () => {
     harness.isGeneral = false;
     harness.isAuthorised = true;
     harness.failingEdits = 0;
-    await questionWait.endOwnTimeStep(harness.key);
+    await typedSteps.end(harness.key);
     fs.rmSync(settingsPath, { force: true, recursive: true });
     resetInstanceSettingsCache();
     await harness.state.setQuestionWithdrawOverride(harness.key, null);
@@ -203,7 +206,7 @@ describe('/question_wait, through the module', () => {
         assert.equal(getLastToast(), enDict['cb.access_denied']);
       }
       assert.equal(getOwnHours(), undefined);
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
+      assert.equal(typedSteps.checkIsAwaited(), false);
       assert.deepEqual(harness.edits, []);
     });
   });
@@ -219,7 +222,7 @@ describe('/question_wait, through the module', () => {
       assert.equal(prompt.text, enDict['questionWait.inputPrompt']);
       assert.deepEqual(prompt.data, [['qwd_cancel']]);
       assert.deepEqual(exitedSteps, [harness.key]);
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), true);
+      assert.equal(typedSteps.checkIsAwaited(), true);
     });
 
     it('a time within the limits is saved: the screen shows it, one short reply says it', async () => {
@@ -229,7 +232,7 @@ describe('/question_wait, through the module', () => {
       assertScreenIsBack();
       assert.deepEqual(getEditedScreen().labels.at(-2), ['My own time: 1 day 12 hr ✓']);
       assert.deepEqual(getReplyTexts(), ['✅ after 1 day 12 hr. The agent did not get your message.']);
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
+      assert.equal(typedSteps.checkIsAwaited(), false);
       assert.equal(await type('6'), false, 'the step is over: the next number is the agent\'s');
     });
 
@@ -245,7 +248,7 @@ describe('/question_wait, through the module', () => {
         harness.replies.length = 0;
         assert.equal(await type(text), true, text);
         assert.deepEqual(getReplyTexts(), [enDict[key]], text);
-        assert.equal(questionWait.checkIsOwnTimeAwaited(), true, text);
+        assert.equal(typedSteps.checkIsAwaited(), true, text);
       }
       harness.replies.length = 0;
       assert.equal(await type('some day', { replyToMessageId: screenMessageId }), true, 'a reply to the prompt is an attempt');
@@ -256,7 +259,7 @@ describe('/question_wait, through the module', () => {
     it('any other text of that person goes on to the agent; the step ends and the buttons are back', async () => {
       assert.equal(await type('now fix the failing test'), false);
 
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
+      assert.equal(typedSteps.checkIsAwaited(), false);
       await new Promise(setImmediate);
       assertScreenIsBack();
       assert.deepEqual(getReplyTexts(), []);
@@ -266,7 +269,7 @@ describe('/question_wait, through the module', () => {
       assert.equal(await type('6h', { senderId: otherAdmin.id }), false);
       assert.equal(await type('6h', { isForwarded: true }), false);
 
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), true);
+      assert.equal(typedSteps.checkIsAwaited(), true);
       assert.equal(getOwnHours(), undefined);
     });
 
@@ -274,7 +277,7 @@ describe('/question_wait, through the module', () => {
       isOtherStepAwaited = true;
       assert.equal(await type('6h'), false);
 
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
+      assert.equal(typedSteps.checkIsAwaited(), false);
       assert.equal(getOwnHours(), undefined);
     });
 
@@ -282,14 +285,14 @@ describe('/question_wait, through the module', () => {
       await tap('qwd_cancel');
 
       assertScreenIsBack();
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
+      assert.equal(typedSteps.checkIsAwaited(), false);
       assert.equal(await type('6'), false);
     });
 
     it('/esc, a command or a new question of the agent end it, the buttons back', async () => {
-      questionWait.endOwnTimeStepInBackground(harness.key);
+      typedSteps.endInBackground(harness.key);
 
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), false, 'gone at once, before the screen is redrawn');
+      assert.equal(typedSteps.checkIsAwaited(), false, 'gone at once, before the screen is redrawn');
       await new Promise(setImmediate);
       assertScreenIsBack();
     });
@@ -297,7 +300,7 @@ describe('/question_wait, through the module', () => {
     it('a tap on a value of another screen ends it too and redraws both', async () => {
       await harness.tapButton(screenMessageId + 1, 'qwd_h_1');
 
-      assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
+      assert.equal(typedSteps.checkIsAwaited(), false);
       assert.deepEqual(harness.edits.slice(-2).map((edit) => edit.messageId), [screenMessageId, screenMessageId + 1]);
     });
 
@@ -311,15 +314,15 @@ describe('/question_wait, through the module', () => {
 
     it('a text the bot\'s stop has already told as lost is taken and saves nothing', async () => {
       const lost = { checkIsLost: () => true, claimHandOver: () => false, noteRequest: () => {}, keepPastHandling: () => {}, settle: () => {} };
-      assert.equal(await questionWait.takeOwnTimeText(harness.key, { text: '6h', senderId: harnessOperator.id, replyToMessageId: null, isForwarded: false }, lost), true);
+      assert.equal(await typedSteps.takeText(harness.key, { text: '6h', senderId: harnessOperator.id, replyToMessageId: null, isForwarded: false }, lost), true);
 
       assert.equal(getOwnHours(), undefined);
     });
 
     it('after a restart the step is gone, and Cancel still redraws the screen', async () => {
-      const restarted = createModule();
-      assert.equal(await restarted.takeOwnTimeText(harness.key, { text: '6h', senderId: harnessOperator.id, replyToMessageId: null, isForwarded: false }), false);
-      await questionWait.endOwnTimeStep(harness.key, screenMessageId);
+      // The buttons are answered by the module of the bot that runs; only its memory of the step is lost.
+      await typedSteps.end(harness.key, screenMessageId);
+      assert.equal(await type('6h'), false);
       harness.edits.length = 0;
       await tap('qwd_cancel');
       assertScreenIsBack();
@@ -331,10 +334,10 @@ describe('/question_wait, through the module', () => {
       mock.timers.enable({ apis: ['setTimeout'] });
       try {
         await tap('qwd_own');
-        mock.timers.tick(ownTimeInputTimeoutMs - 1);
-        assert.equal(questionWait.checkIsOwnTimeAwaited(), true);
+        mock.timers.tick(typedStepTimeoutMs - 1);
+        assert.equal(typedSteps.checkIsAwaited(), true);
         mock.timers.tick(1);
-        assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
+        assert.equal(typedSteps.checkIsAwaited(), false);
       } finally {
         mock.timers.reset();
       }

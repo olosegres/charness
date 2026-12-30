@@ -872,7 +872,7 @@ export const kaDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'ჩემი დრო',
   'questionWait.ownTimeValueButton': 'ჩემი დრო: {time}',
   'questionWait.inputPrompt': '⏳ მომწერეთ, რამდენ ხანში მოიხსნას უპასუხო კითხვა.\n\nმაგალითად: 6 სთ · 2 დღე · 1 დღე 12 სთ\nმხოლოდ რიცხვი საათებს ნიშნავს. 1 საათიდან 30 დღემდე.',
-  'questionWait.inputCancelButton': '✖️ გაუქმება',
+  'typedStep.cancelButton': '✖️ გაუქმება',
   'questionWait.inputUnclear': 'დრო ვერ გავიგე და აგენტს არ გადაეცა. დაწერეთ ასე: 6 სთ, 2 დღე ან 1 დღე 12 სთ.',
   'questionWait.inputTooShort': 'ყველაზე ცოტა 1 საათია და მხოლოდ მთელი საათები; თქვენი შეტყობინება აგენტს არ გადაეცა. დაწერეთ სხვა დრო.',
   'questionWait.inputTooLong': 'ყველაზე მეტი 30 დღეა; თქვენი შეტყობინება აგენტს არ გადაეცა. უფრო ხანგრძლივისთვის ჯერ დააჭირეთ „გაუქმება“-ს, შემდეგ „არასდროს მოხსნა“-ს.',

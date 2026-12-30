@@ -456,14 +456,21 @@ agent never waits on its question. Admin-only.
 **Buttons** `qwd_h_<hours>`, `qwd_same`, `qwd_own`, `qwd_cancel`: a REPEATED-USE screen, one message re-rendered in place; the value is the
 button's own data, so a stale keyboard means what it says. A button of the retired screen (`qw_…`) only redraws.
 
-**The typed step** (`qwd_own`) lives in memory for 10 minutes and takes the next text of the person who tapped; `utils/decideOwnTimeText.ts`
-decides whose a text is:
+**The typed step** (`qwd_own`) is the shared one (`typedStep.ts`, below); `utils/decideOwnTimeText.ts` reads a text for it: a time within the limits is
+saved and answered with «✅ after …», which says the agent did not get the text; a time out of the limits, or an attempt that is no time (it starts with a
+number or is a reply to the prompt, and has at most one word besides numbers and units: «6 чсов», «3 bugs»), gets a hint; anything else is for the agent.
+
+## `typedStep.ts`
+
+A screen that takes a typed value («My own time» of `/question_wait`, «Type a name» of `/model`) opens ONE shared step: `bot.ts` builds
+`createTypedSteps` once and hands it to each screen. The screen's message becomes the prompt with «Cancel»; the step lives in memory for 10 minutes and
+looks at the next texts of the person who tapped. The screen brings the prompt, `read` (what a text means to it) and `redraw`; whom a text is for is
+decided here, so words meant for the agent are never swallowed without a word:
 
 | What comes while the bot waits | What happens |
 |---|---|
-| A time within the limits | Saved; the screen shows it; «✅ after …», which says the agent did not get the text |
-| A time out of the limits | A hint; the bot waits on; the words do not reach the agent |
-| An attempt that is no time: it starts with a number or is a reply to the prompt, and has at most one word besides numbers and units («6 чсов», «3 bugs») | The same; every hint says the agent did not get the text |
+| A text the screen takes | Applied; the screen shows the value; the answer, if the screen has one |
+| An attempt the screen cannot take | A hint that says the agent did not get the text; the bot waits on |
 | Any other text of that person, a reply to another message | To the agent as usual; the step ends |
 | Another person's message, a forward, a voice note, a file | As usual; the step stays |
 | Cancel, `/esc`, a command, 10 minutes, another typed step, a new question of the agent | The step ends; the screen takes its buttons back |

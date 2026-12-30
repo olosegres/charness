@@ -5,20 +5,17 @@
  * re-rendered in place on every tap, the typed step included. See README.md in this folder.
  */
 import { Markup, type Context } from 'telegraf';
-import { keyToString, type SessionKey } from '../../../sessionKey';
+import type { SessionKey } from '../../../sessionKey';
 import { getActiveLang, t } from '../../../i18n';
 import { saveInstanceSettingsChange } from '../../../instanceSettings';
-import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
-import { decideOwnTimeText, type OwnTimeTextVerdict } from '../../../utils/decideOwnTimeText';
+import { decideOwnTimeText } from '../../../utils/decideOwnTimeText';
 import { neverWithdrawHours, questionWithdrawButtonHours, resolveQuestionWithdrawHours } from '../../../utils/questionWithdrawHours';
 import { appendGeneralValueLine, buildSameAsGeneralButton } from '../../../utils/sameAsGeneralButton';
 import { formatHours } from '../../../utils/timeLengthText';
 import type { BotCore } from './botCore';
 import { getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
-
-/** How long the typed «own time» is waited for before the screen takes its buttons back. */
-export const ownTimeInputTimeoutMs = 10 * 60 * 1000;
+import type { TypedSteps } from './typedStep';
 
 /** The picker's buttons: `qwd_h_<hours>` (`0` = never), «as in General» (a topic only), «My own time» and its Cancel. */
 const callbackPrefix = 'qwd_';
@@ -41,23 +38,6 @@ const problemTextCodes = {
   tooLong: 'questionWait.inputTooLong',
 } as const;
 
-/** A text of the topic, as the typed step reads it. */
-export interface OwnTimeText {
-  text: string;
-  senderId: number | undefined;
-  /** The message it is genuinely a reply to, `null` for none. */
-  replyToMessageId: number | null;
-  isForwarded: boolean;
-}
-
-/** A topic whose next text of `userId` may be the time. */
-interface PendingOwnTime {
-  userId: number;
-  /** The screen message, which holds the prompt meanwhile. */
-  promptMessageId: number;
-  timer: NodeJS.Timeout;
-}
-
 /** What the module needs from the bot: the shared core and what only the composition root knows. */
 export interface QuestionWaitPorts extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'> {
   /** General's value as `settings.json` holds it; `null` when the file says nothing (the built-in default then applies). */
@@ -66,10 +46,8 @@ export interface QuestionWaitPorts extends Pick<BotCore, 'bot' | 'command' | 'ge
   readQuestionWithdrawHours: (key: SessionKey) => number;
   /** Where `settings.json` lives (the config directory of the instance's real env file). */
   getSettingsPath: () => string;
-  /** End whatever typed step another feature waits in, before this one is armed: a topic waits for one typed text. */
-  exitOtherInputSteps: (key: SessionKey) => Promise<void>;
-  /** Whether another feature's typed step takes the topic's next text. */
-  checkIsOtherInputAwaited: (key: SessionKey) => boolean;
+  /** The typed step all settings screens share. */
+  typedSteps: TypedSteps;
 }
 
 /**
@@ -79,10 +57,8 @@ export interface QuestionWaitPorts extends Pick<BotCore, 'bot' | 'command' | 'ge
 export function createQuestionWait(ports: QuestionWaitPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
-    readInstanceQuestionWithdrawHours, readQuestionWithdrawHours, getSettingsPath, exitOtherInputSteps, checkIsOtherInputAwaited,
+    readInstanceQuestionWithdrawHours, readQuestionWithdrawHours, getSettingsPath, typedSteps,
   } = ports;
-
-  const pendingSteps = new Map<string, PendingOwnTime>();
 
   const formatTime = (hours: number): string => formatHours(hours, getActiveLang());
 
@@ -132,91 +108,28 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
     await editThreadMessage(key, messageId, screen.text, screen.extra);
   }
 
-  // ── the typed «own time» ──
-
-  /** Drop the topic's step, if it has one, at once. */
-  function clearPendingStep(key: SessionKey): PendingOwnTime | undefined {
-    const threadKey = keyToString(key);
-    const pending = pendingSteps.get(threadKey);
-    if (pending) clearTimeout(pending.timer);
-    pendingSteps.delete(threadKey);
-    return pending;
-  }
-
-  /** End the topic's step: nothing more is read as a time, and the screen shows its buttons again. */
-  async function endOwnTimeStep(key: SessionKey, redrawnMessageId: number | null = null): Promise<void> {
-    const pending = clearPendingStep(key);
-    if (pending && pending.promptMessageId !== redrawnMessageId) await redrawScreen(key, pending.promptMessageId);
-  }
-
-  /** {@link endOwnTimeStep} for a path that must not wait for the edit: the step is gone on return. */
-  function endOwnTimeStepInBackground(key: SessionKey): void {
-    endOwnTimeStep(key).catch((error: unknown) => {
-      console.warn(`[question-wait] ${keyToString(key)}: the screen was not redrawn: ${error instanceof Error ? error.message : String(error)}`);
+  /** «My own time»: the screen asks for the time and reads the next text of the person who tapped (`typedStep.ts`). */
+  async function openOwnTimeStep(key: SessionKey, userId: number, messageId: number): Promise<void> {
+    await typedSteps.open(key, {
+      userId,
+      messageId,
+      buildPrompt: () => t('questionWait.inputPrompt'),
+      cancelCallback,
+      read: (text, { isReplyToPrompt }) => {
+        const verdict = decideOwnTimeText({ text, locale: getActiveLang(), isReplyToPrompt });
+        if (verdict.kind === 'release') return verdict;
+        if (verdict.kind === 'hint') return { kind: 'hint', text: t(problemTextCodes[verdict.problem]) };
+        return { kind: 'take', apply: () => saveOwnTime(key, verdict.hours) };
+      },
+      redraw: (promptMessageId) => redrawScreen(key, promptMessageId),
     });
   }
 
-  function armStep(key: SessionKey, userId: number, promptMessageId: number): void {
-    clearPendingStep(key);
-    const timer = setTimeout(() => endOwnTimeStepInBackground(key), ownTimeInputTimeoutMs);
-    timer.unref();
-    pendingSteps.set(keyToString(key), { userId, promptMessageId, timer });
-  }
-
-  /** The screen message becomes the prompt; a message that takes no edit is left and the prompt is sent. */
-  async function showPrompt(key: SessionKey, userId: number, messageId: number): Promise<void> {
-    await exitOtherInputSteps(key);
-    // Armed before the prompt is out, so that whatever ends the step meanwhile draws the screen after the prompt, not before it.
-    armStep(key, userId, messageId);
-    const { text, markup } = withThreadLocale(key, () => ({
-      text: t('questionWait.inputPrompt'),
-      markup: Markup.inlineKeyboard([[Markup.button.callback(t('questionWait.inputCancelButton'), cancelCallback)]]),
-    }));
-    if (await editThreadMessage(key, messageId, text, markup)) return;
-    const promptMessageId = await replyToThread(key, text, markup);
-    const pending = pendingSteps.get(keyToString(key));
-    if (promptMessageId !== null && pending?.promptMessageId === messageId) pending.promptMessageId = promptMessageId;
-  }
-
-  /**
-   * Read a text of the topic against its step: `true` — the text was the step's (a time, or an attempt at one) and goes no further;
-   * `false` — it goes its usual way, the step ended or not as {@link decideOwnTimeText} says. `arrival` is claimed for a text that is taken.
-   */
-  async function takeOwnTimeText(key: SessionKey, message: OwnTimeText, arrival?: ArrivingInputTicket): Promise<boolean> {
-    const pending = pendingSteps.get(keyToString(key));
-    if (!pending) return false;
-    const verdict: OwnTimeTextVerdict = withThreadLocale(key, () => decideOwnTimeText({
-      text: message.text,
-      locale: getActiveLang(),
-      isFromAsker: message.senderId === pending.userId,
-      isForwarded: message.isForwarded,
-      isOtherStepArmed: checkIsOtherInputAwaited(key),
-      replyToMessageId: message.replyToMessageId,
-      promptMessageId: pending.promptMessageId,
-    }));
-    if (verdict.kind === 'stays') return false;
-    if (verdict.kind === 'release') {
-      endOwnTimeStepInBackground(key);
-      return false;
-    }
-    if (arrival?.claimHandOver() === false) return true;
-    if (verdict.kind === 'hint') {
-      await replyToThread(key, withThreadLocale(key, () => t(problemTextCodes[verdict.problem])));
-      return true;
-    }
-    clearPendingStep(key);
-    const code = await saveHours(key, verdict.hours);
-    const reply = withThreadLocale(key, () => (code === null
-      ? t('questionWait.ownTimeApplied', { value: getValueName(verdict.hours) })
+  async function saveOwnTime(key: SessionKey, hours: number): Promise<string> {
+    const code = await saveHours(key, hours);
+    return withThreadLocale(key, () => (code === null
+      ? t('questionWait.ownTimeApplied', { value: getValueName(hours) })
       : t('update.cmd.writeFailed', { path: getSettingsPath(), code })));
-    await redrawScreen(key, pending.promptMessageId);
-    await replyToThread(key, reply);
-    return true;
-  }
-
-  /** Whether any topic waits for a typed time — a restart would drop it. */
-  function checkIsOwnTimeAwaited(): boolean {
-    return pendingSteps.size > 0;
   }
 
   // ── saving ──
@@ -251,7 +164,7 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
     }
     await answerCallbackWithFittedText(ctx, withThreadLocale(key, () => t('questionWait.appliedToast', { value: getValueText(key) })));
     const messageId = getCallbackMessageId(ctx);
-    await endOwnTimeStep(key, messageId);
+    await typedSteps.end(key, messageId);
     if (messageId !== null) await redrawScreen(key, messageId);
   }
 
@@ -261,7 +174,7 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
     await ctx.answerCbQuery();
     const messageId = getCallbackMessageId(ctx);
     const userId = ctx.from?.id;
-    if (messageId !== null && userId !== undefined) await showPrompt(key, userId, messageId);
+    if (messageId !== null && userId !== undefined) await openOwnTimeStep(key, userId, messageId);
   }
 
   /** Cancel, or a button of the retired screen: no value changes, the screen is drawn as it stands — after a restart too. */
@@ -270,7 +183,7 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
     if (!key) return;
     await ctx.answerCbQuery();
     const messageId = getCallbackMessageId(ctx);
-    await endOwnTimeStep(key, messageId);
+    await typedSteps.end(key, messageId);
     if (messageId !== null) await redrawScreen(key, messageId);
   }
 
@@ -290,5 +203,5 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
     bot.action(retiredCallbackRe, handleRedrawTap);
   }
 
-  return { registerQuestionWaitCommands, registerQuestionWaitCallbacks, takeOwnTimeText, endOwnTimeStep, endOwnTimeStepInBackground, checkIsOwnTimeAwaited };
+  return { registerQuestionWaitCommands, registerQuestionWaitCallbacks };
 }

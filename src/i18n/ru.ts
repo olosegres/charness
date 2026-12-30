@@ -875,7 +875,7 @@ export const ruDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'Своё время',
   'questionWait.ownTimeValueButton': 'Своё время: {time}',
   'questionWait.inputPrompt': '⏳ Напиши, через сколько снимать вопрос без ответа.\n\nНапример: 6ч · 2д · 1д 12ч\nПросто число — это часы. От 1 часа до 30 дней.',
-  'questionWait.inputCancelButton': '✖️ Отмена',
+  'typedStep.cancelButton': '✖️ Отмена',
   'questionWait.inputUnclear': 'Не получилось понять время, и агенту это не передано. Напиши так: 6ч, 2д или 1д 12ч.',
   'questionWait.inputTooShort': 'Самое меньшее — 1 час, и только целые часы; агенту это не передано. Напиши другое время.',
   'questionWait.inputTooLong': 'Самое большее — 30 дней; агенту это не передано. Для большего нажми «Отмена», потом «Никогда не снимать».',

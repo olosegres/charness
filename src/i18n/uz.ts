@@ -872,7 +872,7 @@ export const uzDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'O‘z vaqtim',
   'questionWait.ownTimeValueButton': 'O‘z vaqtim: {time}',
   'questionWait.inputPrompt': '⏳ Javobsiz savol qancha vaqtdan keyin olib tashlanishini yozing.\n\nMasalan: 6 soat · 2 kun · 1 kun 12 soat\nFaqat raqam — soatlar. 1 soatdan 30 kungacha.',
-  'questionWait.inputCancelButton': '✖️ Bekor qilish',
+  'typedStep.cancelButton': '✖️ Bekor qilish',
   'questionWait.inputUnclear': 'Vaqtni tushunmadim va u agentga yuborilmadi. Shunday yozing: 6 soat, 2 kun yoki 1 kun 12 soat.',
   'questionWait.inputTooShort': 'Eng kami 1 soat, faqat butun soatlar; xabaringiz agentga yuborilmadi. Boshqa vaqt yozing.',
   'questionWait.inputTooLong': 'Eng ko‘pi 30 kun; xabaringiz agentga yuborilmadi. Undan uzoq uchun avval «Bekor qilish», keyin «Olib tashlamaslik» tugmasini bosing.',

@@ -881,7 +881,7 @@ export const enDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'My own time',
   'questionWait.ownTimeValueButton': 'My own time: {time}',
   'questionWait.inputPrompt': '⏳ Send how long an unanswered question stays before it is withdrawn.\n\nFor example: 6h · 2d · 1d 12h\nA plain number means hours. From 1 hour to 30 days.',
-  'questionWait.inputCancelButton': '✖️ Cancel',
+  'typedStep.cancelButton': '✖️ Cancel',
   'questionWait.inputUnclear': 'That is not a time I can read, and the agent did not get it. Send a time like this: 6h, 2d or 1d 12h.',
   'questionWait.inputTooShort': 'The shortest is 1 hour, in whole hours, and the agent did not get your message. Send another time.',
   'questionWait.inputTooLong': 'The longest is 30 days, and the agent did not get your message. For longer, tap «Cancel», then «Never withdraw».',
