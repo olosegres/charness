@@ -7,8 +7,8 @@
  * spelled in the `fallback.switchedReset` / `fallback.switchedBack` texts).
  *
  * A Claude rung is named by its account alone — its display name (`«work»`) —, with the model added only when the switch changes it
- * (`«work» (sonnet)`); a switch that stays on the SAME account (the limit covered the model it ran, not the one picked)
- * says the model hit the limit: `Model claude-fable-5-1 hit its usage limit — this topic continues on «work» (sonnet)`;
+ * (`«work» (Sonnet)`); a switch that stays on the SAME account (the limit covered the model it ran, not the one picked)
+ * says the model hit the limit: `Model Fable 5.1 hit its usage limit — this topic continues on «work» (Sonnet)`;
  * an OpenCode rung by its backend and model (`OpenCode openai/gpt-5`) and, as the side that hit the limit, by its model
  * (`Model openai/gpt-5`) — a model name is never quoted. A Claude rung reached from
  * another backend says `Claude «work»`, since there is no account on the left to compare against.
@@ -18,6 +18,7 @@
  */
 
 import { t } from '../i18n';
+import { formatClaudeModelName } from './claudeModelPlan';
 import { getClaudeProfileLabel } from './claudeProfileLabels';
 import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName } from './openCodeProfiles';
 import { buildOpenCodeModelLabel, checkIsSameFallbackEntry, getFallbackModelToPin, type FallbackChainEntry } from './fallbackChain';
@@ -46,7 +47,7 @@ function formatSwitchTarget(from: FallbackChainEntry | null, to: FallbackChainEn
   }
   const account = from?.backend === 'claude' ? quoteName(to.profile) : `${t('fallback.backendClaude')} ${quoteName(to.profile)}`;
   const pinnedModel = getFallbackModelToPin(to, runningModel);
-  return pinnedModel === null ? account : `${account} (${pinnedModel})`;
+  return pinnedModel === null ? account : `${account} (${formatClaudeModelName(pinnedModel)})`;
 }
 
 /** The tail of the «switched» notice: when the exhausted rung resets (when known) and where to switch. */
@@ -85,7 +86,7 @@ export function buildFallbackSwitchedNotice(input: {
   if (from === null) return t('fallback.switchedUnknownSource', { to: target, tail });
   // Another model of the SAME account (the limit covered the model it ran, not the one picked): the model hit it, not the account.
   if (from.backend === 'claude' && to.backend === 'claude' && from.profile === to.profile && from.model !== null) {
-    return t('fallback.switchedModel', { from: from.model, to: target, tail });
+    return t('fallback.switchedModel', { from: formatClaudeModelName(from.model), to: target, tail });
   }
   if (from.backend === 'claude') return t('fallback.switched', { from: quoteName(from.profile), to: target, tail });
   // A named OpenCode login's limit is that login's: the account hit it (another login may run the same model on).

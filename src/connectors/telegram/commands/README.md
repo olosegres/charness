@@ -148,6 +148,21 @@ the key was asked gets nothing.
 
 An account that runs Claude Code (`claude-agent`, where the adapter has `connectClaudeAccount`: OpenCode 2) has no such menu: `claudeAgentPicker.ts`, below.
 
+**The Claude screens** (`utils/claudeModelScreenPlan.ts`, pure; a topic on Claude and General share them, OpenCode keeps
+the provider list). Scenarios: a person sees which version each short name stands for and picks one; picks an exact version that stays; types a name.
+
+| Button | Callback | What it does |
+|---|---|---|
+| `Opus · now 5.6` | `mdl_…` in a topic, `mdall_<name>` in General | the short name |
+| «Other version…», `Opus 5.5` | `mdlvers`, `mdlv_<id>` | the list of exact versions; the id itself is in the button, as the list moves on |
+| «Type a name» | `mdltype` | the typed step (`typedStep.ts`, below), read by `utils/readTypedModel.ts` |
+| «Back», «Cancel» | `mdlmain` | the first screen, also after a restart |
+
+The ✓ is on the PICK, never on what runs: `opus` and Opus 5.6 are different picks that run the same model today. With a value of General in force the last
+button has it. The screen is drawn from what `getClaudeModelsView` holds and never waits for a process. What the versions are read from, and how a refused or
+replaced pick is taken back: `src/claudeModels.ts` and `utils/claudeModelVersions.ts`. `/limits`, `/limits_autoswitch` and `/workers` stay with the short names
+and add one line, `model.versionsNow`; on `/limits` an exact version the topic holds is listed too, so its ✓ has a place.
+
 **A typed Claude model name** is always taken and kept, in a topic and in General: a gateway names its models itself, and Claude Code adds aliases (one with a
 space is refused: a sentence, not a name). For one
 `checkIsClaudeModelName` (`utils/claudeModelPlan.ts`) does not know, the answer gets one more line (`model.unknownClaude`). The exception is General with an
@@ -803,7 +818,7 @@ now. Ports beyond the core: `readWorkerRoles` / `saveWorkerRoles` / `getSettings
 
 The model page — one provider's models as full-width buttons, `modelPageSize` (10) to a page — shared by `/model`, the «add a fallback model» step, and the provider pages
 of `/limits` and `/accounts`. `buildModelPageButtons` draws only buttons: the screen hands in the `callback_data` of its own pick (an absolute index into the provider's
-list), page-arrow and back buttons (`ModelPageCallbacks`) and an optional per-model suffix (`formatOpenCodeModelLimitSuffix`: ` ⛔ 14:00`); the ✓ and the arrows and the
+list), page-arrow and back buttons (`ModelPageCallbacks`), optionally what a model is called (`formatModel`: «Opus 5.5») and a per-model suffix (`formatOpenCodeModelLimitSuffix`: ` ⛔ 14:00`); the ✓ and the arrows and the
 page pill (only with more than one page) are the page's. What a tap DOES stays the screen's, so one page cannot act on another screen's snapshot.
 
 The module also owns what the two screens that PICK A PROVIDER (`limitsBoard.ts`, `claudeAccounts.ts`) must decide identically, so a rule changes in one place:

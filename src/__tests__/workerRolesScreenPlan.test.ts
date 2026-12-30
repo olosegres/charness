@@ -88,20 +88,28 @@ describe('the overview', () => {
 
 describe('a role\'s screen', () => {
   it('no OpenCode provider connected → no OpenCode row; a changed role loses «(built-in)» and gains «Built-in»', () => {
-    const screen = buildWorkerRoleScreen({ role: 'builder', setting: { builder: { cli: 'claude', model: 'sonnet', effort: 'high' } }, openCodeModels: [], variants: [] });
+    const screen = buildWorkerRoleScreen({ role: 'builder', setting: { builder: { cli: 'claude', model: 'sonnet', effort: 'high' } }, openCodeModels: [], variants: [], claudeVersions: {} });
     assert.match(screen.text, /\n\nNow: Sonnet · high\n/);
     assert.deepEqual(labelsOf(screen), [['Fable', 'Opus', 'Sonnet ✓', 'Haiku'], ['low', 'medium', 'high ✓'], ['xhigh', 'max'], ['↩ Built-in', '← Back']]);
     assert.deepEqual(screen.rows.at(-1)?.map((button) => button.data), ['wkr_x0', 'wkr_o']);
   });
 
+  it('what the short names stand for now is one line, only while it is known; an exact version of a role reads as a person says it', () => {
+    const setting = { builder: { cli: 'claude' as const, model: 'claude-opus-5-5', effort: 'high' as const } };
+    const screen = buildWorkerRoleScreen({ role: 'builder', setting, openCodeModels: [], variants: [], claudeVersions: { opus: 'claude-opus-5-6', haiku: 'claude-haiku-5-5' } });
+    assert.match(screen.text, /\n\nNow: Opus 5\.5 · high\n/);
+    assert.ok(screen.text.endsWith('\n\nCurrent versions: Opus 5.6 · Haiku 5.5'), screen.text);
+    assert.deepEqual(labelsOf(screen)[0], ['Fable', 'Opus', 'Sonnet', 'Haiku'], 'no short name is what it runs');
+  });
+
   it('an OpenCode role: its model on the OpenCode row with ✓, «model\'s default» on a row of its own then the model\'s variants (indexes) — ✓ on the one in force — and none of them when it has no variants', () => {
-    const screen = buildWorkerRoleScreen({ role: 'reviewer', setting: openCodeReviewer, openCodeModels: catalog, variants: ['none', 'low', 'medium', 'high', 'xhigh'] });
+    const screen = buildWorkerRoleScreen({ role: 'reviewer', setting: openCodeReviewer, openCodeModels: catalog, variants: ['none', 'low', 'medium', 'high', 'xhigh'], claudeVersions: {} });
     assert.match(screen.text, /^🛠 Reviewer\n\nThe independent review of a task or commit\.\n\nNow: OpenCode · gpt-6-astra · medium\n/);
     assert.deepEqual(labelsOf(screen), [['Fable', 'Opus', 'Sonnet', 'Haiku'], ['🔌 OpenCode · gpt-6-astra ✓'], ['model\'s default'], ['none', 'low', 'medium ✓'], ['high', 'xhigh'], ['↩ Built-in', '← Back']]);
     assert.deepEqual(dataOf(screen).slice(2, 4), [['wkr_n3'], ['wkr_v3_0', 'wkr_v3_1', 'wkr_v3_2']]);
-    const onDefault = buildWorkerRoleScreen({ role: 'reviewer', setting: { reviewer: { cli: 'opencode', model: 'openai/gpt-6-astra', effort: null } }, openCodeModels: catalog, variants: ['low', 'high'] });
+    const onDefault = buildWorkerRoleScreen({ role: 'reviewer', setting: { reviewer: { cli: 'opencode', model: 'openai/gpt-6-astra', effort: null } }, openCodeModels: catalog, variants: ['low', 'high'], claudeVersions: {} });
     assert.deepEqual(labelsOf(onDefault).slice(2, 4), [['model\'s default ✓'], ['low', 'high']], 'no variant: the ✓ is on «model\'s default»');
-    const noVariants = buildWorkerRoleScreen({ role: 'reviewer', setting: { reviewer: { cli: 'opencode', model: 'openai/gpt-6-astra', effort: null } }, openCodeModels: [], variants: [] });
+    const noVariants = buildWorkerRoleScreen({ role: 'reviewer', setting: { reviewer: { cli: 'opencode', model: 'openai/gpt-6-astra', effort: null } }, openCodeModels: [], variants: [], claudeVersions: {} });
     assert.match(noVariants.text, /Now: OpenCode · gpt-6-astra · model's default\n/);
     assert.deepEqual(labelsOf(noVariants), [['Fable', 'Opus', 'Sonnet', 'Haiku'], ['🔌 OpenCode · gpt-6-astra ✓'], ['↩ Built-in', '← Back']], 'the OpenCode row stays even with the catalog unread');
   });
@@ -134,7 +142,7 @@ describe('every locale', () => {
     const build = (): WorkerRolesScreen[] => [
       buildWorkerRolesOverview({ setting: changed, openCodeModels: ['openai/gpt-5.6-sol'], isBotSkillsEnabled: false }),
       buildWorkerRolesOverview({ setting: openCodeReviewer, openCodeModels: ['anthropic/claude-x'], isBotSkillsEnabled: true }),
-      ...workerRoleIds.map((role) => buildWorkerRoleScreen({ role, setting: changed, openCodeModels: catalog, variants: ['low', 'medium'] })),
+      ...workerRoleIds.map((role) => buildWorkerRoleScreen({ role, setting: changed, openCodeModels: catalog, variants: ['low', 'medium'], claudeVersions: {} })),
       buildWorkerRoleProvidersScreen('reviewer', ['openai']),
     ];
     const english = build();

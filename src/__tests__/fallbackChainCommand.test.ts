@@ -309,6 +309,12 @@ describe('fallbackChain: /limits over its ports', () => {
       ['fbk_addcm_work_fable', 'fbk_addcm_work_opus', 'fbk_addcm_work_sonnet', 'fbk_addcm_work_haiku'],
       ['fbk_back'],
     ]);
+    assert.deepEqual(harness.getKeyboardLabels(step2)[1], ['Fable', 'Opus', 'Sonnet', 'Haiku']);
+    assert.doesNotMatch(step2?.text ?? '', /Current versions/, 'what the short names stand for on that account is not known yet');
+    harness.state.setClaudeModels({ accounts: { work: { claudeCodeVersion: null, isOtherProvider: false, versions: { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6' } } }, seen: [] });
+    await harness.tapButton(pickerId, 'fbk_addc_work');
+    assert.match(harness.edits.at(-1)?.text ?? '', /\nCurrent versions: Fable 5\.2 · Opus 5\.6$/);
+    harness.state.setClaudeModels({ accounts: {}, seen: [] });
     await harness.tapButton(pickerId, 'fbk_addcm_work_opus');
     assert.deepEqual(harness.state.getFallbackChain().at(-1), claude('work', 'opus'));
     await harness.tapButton(pickerId, 'fbk_add');
@@ -603,9 +609,9 @@ describe('fallbackChain: /limits over its ports', () => {
     topicPosition = claude('work', 'claude-opus-4-1');
     await harness.runCommand('fallback');
     const picker = harness.replies.at(-1);
-    assert.equal(harness.getKeyboardLabels(picker)[0][0], '✓ 1. Claude · work · opus', 'the ✓ opens the label of the rung the topic runs on');
+    assert.equal(harness.getKeyboardLabels(picker)[0][0], '✓ 1. Claude · work · Opus', 'the ✓ opens the label of the rung the topic runs on');
     assert.equal(harness.getKeyboardLabels(picker)[1][0], '2. OpenCode · openai/gpt-5');
-    assert.match(picker?.text ?? '', /^🔁 Automatic switching on a usage limit\nRuns on: Claude · work · claude-opus-4-1\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/);
+    assert.match(picker?.text ?? '', /^🔁 Automatic switching on a usage limit\nRuns on: Claude · work · Opus 4.1\n🔁 as in General · ⏳ as in General · 🔔 as in General\n\n🔔 Reminders — [^\n]*\n\n🪜 Fallback models, top first:$/);
     const revision = getFallbackChainRevision(harness.state.getFallbackChain());
     assert.deepEqual(harness.getKeyboardData(picker), [
       [`fbk_op_0_${revision}`],
@@ -753,7 +759,7 @@ describe('fallbackChain: /limits over its ports', () => {
       const labels = harness.getKeyboardLabels(picker);
       assert.equal(labels[0][0], '1. Claude · personal');
       // The reset is an hour away: `23:16` today, but `Sat 00:16` when that hour crosses midnight — the shape holds either way.
-      assert.match(labels[1][0], /^2\. Claude · work · opus ⛔ (?:[A-Z][a-z]{2} )?\d{2}:\d{2}$/, 'the model is named when the rung pins one; the limit mark carries its reset');
+      assert.match(labels[1][0], /^2\. Claude · work · Opus ⛔ (?:[A-Z][a-z]{2} )?\d{2}:\d{2}$/, 'the model is named when the rung pins one; the limit mark carries its reset');
       assert.equal(labels[2][0], '3. Claude · out 🔒');
       assert.equal(usageRefreshes.length, refreshesBefore + 1, 'the usage is refreshed when the screen opens');
     } finally {

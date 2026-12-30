@@ -10759,6 +10759,7 @@ const {
   registerModelCommands,
   registerModelCallbacks,
 } = createModelProviders({
+  typedSteps,
   onOpenCodeAccountSignedIn,
   noteOpenCodeModelPicked: (key, modelLabel) => {
     openCodeSignInWaits.endIfMovedAway(key, { provider: modelLabel.split('/')[0], account: state.getAgent(key)?.openCodeProfileId });

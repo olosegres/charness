@@ -17,6 +17,8 @@ import { t } from '../../../i18n';
 import type { InboundCommand } from '../../../platform/inbound';
 import { modelPickerNoopCallback } from '../../../utils/modelPickerPlan';
 import { formatClaudeUsageResetAt } from '../../../utils/claudeUsage';
+import { formatClaudeModelName } from '../../../utils/claudeModelPlan';
+import { formatClaudeVersionsNow } from '../../../utils/claudeModelVersions';
 import { getClaudeProfileLabel, shortenClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
 import { buildSkipArmedRetryCallbackData } from '../../../utils/autoContinueOnLimit';
 import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
@@ -132,7 +134,7 @@ const settingTextKeys: Record<LimitSettingId, { button: 'limits.switchButton' | 
 export interface FallbackChainPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral' | 'getClaudeModelsView'
   > {
   getInstanceTimezone: () => string;
   /**
@@ -190,7 +192,7 @@ interface AddSnapshot {
 /** @description Build the `/limits_autoswitch` feature over its ports: the command (+ the hidden aliases), its buttons, the limit-notice switch button. */
 export function createFallbackChain(ports: FallbackChainPorts) {
   const {
-    bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
+    bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, getClaudeModelsView,
     getInstanceTimezone, refreshClaudeUsage, detectFallbackOptions, getTopicPosition, takeSwitchOffer, applyAutoContinue, getArmedLimitRetryFireAt, reminders, peekOpenCodeProviderCatalog,
     readAccountLoadSettings, getSettingsPath,
   } = ports;
@@ -223,7 +225,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
   }
 
   /**
-   * A rung on its label button: `✓ 1. Claude · Work · opus` / `3. OpenCode · openai/gpt-6.1 🚫` — the program, then
+   * A rung on its label button: `✓ 1. Claude · Work · Opus` / `3. OpenCode · openai/gpt-6.1 🚫` — the program, then
    * the account (its display name, cut to fit a phone) or provider and the model when the rung names one (Telegram sizes and
    * truncates the button as it sees fit). The rung's state rides as a suffix (⛔ limited until, 🔒 not signed in, ❓ not offered any more, 💸 API
    * credits used up, 🚫 left out of switching) and ✓ at the start marks where the topic runs now. The one place the label is built: a two-row
@@ -232,7 +234,7 @@ export function createFallbackChain(ports: FallbackChainPorts) {
   function formatRowButtonLabel(index: number, entry: FallbackChainEntry, detection: FallbackDetection, current: FallbackChainEntry | null, nowMs: number): string {
     const words = getLabelWords();
     const base = entry.backend === 'claude'
-      ? `${words.claude} · ${shortenClaudeProfileLabel(words.profileLabel(entry.profile))}${entry.model === null ? '' : ` · ${entry.model}`}`
+      ? `${words.claude} · ${shortenClaudeProfileLabel(words.profileLabel(entry.profile))}${entry.model === null ? '' : ` · ${formatClaudeModelName(entry.model)}`}`
       : `${words.openCode} · ${formatOpenCodeRungAccount(entry, words.openCodeAccountName)}${buildOpenCodeModelLabel(entry)}`;
     const availability = getFallbackEntryAvailability(entry, detection, nowMs);
     let suffix = '';
@@ -456,9 +458,11 @@ export function createFallbackChain(ports: FallbackChainPorts) {
   /** Step 2 for a Claude profile: keep the topic's model, or pin one of the CLI aliases. */
   async function renderAddClaudeModelStep(key: SessionKey, messageId: number, profile: string): Promise<void> {
     const rows = [[Markup.button.callback(t('fallback.topicModelButton'), buildFallbackAddClaudeModelCallback(profile, null))]];
-    rows.push(fallbackClaudeModelAliases.map((model) => Markup.button.callback(model, buildFallbackAddClaudeModelCallback(profile, model))));
+    rows.push(fallbackClaudeModelAliases.map((model) => Markup.button.callback(formatClaudeModelName(model), buildFallbackAddClaudeModelCallback(profile, model))));
     rows.push(buildBackRow());
-    await editThreadMessage(key, messageId, t('fallback.pickModel', { account: `${getLabelWords().claude} · ${getClaudeProfileLabel(profile)}` }), Markup.inlineKeyboard(rows));
+    const heading = t('fallback.pickModel', { account: `${getLabelWords().claude} · ${getClaudeProfileLabel(profile)}` });
+    const versions = formatClaudeVersionsNow(getClaudeModelsView(profile).versions);
+    await editThreadMessage(key, messageId, versions === null ? heading : `${heading}\n${t('model.versionsNow', { list: versions })}`, Markup.inlineKeyboard(rows));
   }
 
   /** Step 2 for an OpenCode account: one page of its models (absolute indexes into the snapshot), limit marks on the limited ones — that login's. */

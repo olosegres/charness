@@ -11,6 +11,7 @@
 
 import { t } from '../i18n';
 import { checkIsClaudeBackend, openCodeAdapterName } from '../adapters/adapterNames';
+import { formatClaudeModelName } from './claudeModelPlan';
 import { getClaudeProfileLabel } from './claudeProfileLabels';
 import { getOpenCodeAccountLabel } from './openCodeProfiles';
 
@@ -100,7 +101,7 @@ export function formatBackendFamily(family: BackendFamily): string {
 export function formatBackendSwitchTarget(target: BackendSwitchTarget): string {
   if (target.backend === 'claude') {
     const account = `${t('fallback.backendClaude')} «${getClaudeProfileLabel(target.profile)}»`;
-    return target.model === null ? account : `${account} (${target.model})`;
+    return target.model === null ? account : `${account} (${formatClaudeModelName(target.model)})`;
   }
   const program = typeof target.account !== 'string' ? t('fallback.backendOpenCode') : `${t('fallback.backendOpenCode')} «${getOpenCodeAccountLabel(target.account)}»`;
   return target.modelLabel === null ? program : `${program} ${target.modelLabel}`;

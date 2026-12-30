@@ -47,22 +47,22 @@ describe('buildFallbackSwitchedNotice (English)', () => {
   it('names the model only when the switch changes it: `opus` against the running `claude-opus-5-5[1m]` is not a change', () => {
     const from = claude('personal', runningOpus);
     const sameModel = buildFallbackSwitchedNotice({ from, to: claude('work', 'opus'), resetTime, runningModel: runningOpus });
-    assert.ok(!sameModel.includes('(opus)'), sameModel);
+    assert.ok(!sameModel.includes('(Opus)'), sameModel);
     const otherModel = buildFallbackSwitchedNotice({ from, to: claude('work', 'sonnet'), resetTime, runningModel: runningOpus });
     assert.equal(
       otherModel,
-      '🔁 Account «personal» hit its usage limit — this topic continues on «work» (sonnet). The limit resets 2026-10-18 01:00. Switch: /limits',
+      '🔁 Account «personal» hit its usage limit — this topic continues on «work» (Sonnet). The limit resets 2026-10-18 01:00. Switch: /limits',
     );
   });
 
   it('another model of the SAME account (the limit covered the model it ran, not the one picked): the model hit the limit, the account is named once', () => {
     assert.equal(
       buildFallbackSwitchedNotice({ from: claude('personal', 'claude-fable-5-1'), to: claude('personal', 'sonnet'), resetTime, runningModel: 'claude-fable-5-1' }),
-      '🔁 Model claude-fable-5-1 hit its usage limit — this topic continues on «personal» (sonnet). The limit resets 2026-10-18 01:00. Switch: /limits',
+      '🔁 Model Fable 5.1 hit its usage limit — this topic continues on «personal» (Sonnet). The limit resets 2026-10-18 01:00. Switch: /limits',
     );
     assert.equal(
       buildFallbackSwitchedNotice({ from: claude('personal', null), to: claude('personal', 'sonnet'), resetTime: null, runningModel: null }),
-      '🔁 Account «personal» hit its usage limit — this topic continues on «personal» (sonnet). Switch: /limits',
+      '🔁 Account «personal» hit its usage limit — this topic continues on «personal» (Sonnet). Switch: /limits',
       'with no running model to name, the account wording stands',
     );
   });
@@ -71,7 +71,7 @@ describe('buildFallbackSwitchedNotice (English)', () => {
     const from = claude('personal');
     assert.ok(!buildFallbackSwitchedNotice({ from, to: claude('work'), resetTime, runningModel: runningOpus }).includes('('));
     // Unknown running model: the rung's pin WILL be applied (nothing says the session already runs it), so it is named.
-    assert.ok(buildFallbackSwitchedNotice({ from, to: claude('work', 'sonnet'), resetTime, runningModel: null }).includes('«work» (sonnet)'));
+    assert.ok(buildFallbackSwitchedNotice({ from, to: claude('work', 'sonnet'), resetTime, runningModel: null }).includes('«work» (Sonnet)'));
   });
 
   it('reset unknown: the reset clause is dropped, the switch-back command stays', () => {
@@ -114,7 +114,7 @@ describe('buildFallbackSwitchedNotice (English)', () => {
   it('OpenCode → Claude: with no account on the left the target says Claude, and a pinned model is named', () => {
     assert.equal(
       buildFallbackSwitchedNotice({ from: openCode('openai', 'gpt-5'), to: claude('work', 'opus'), resetTime, runningModel: null }),
-      '🔁 Model openai/gpt-5 hit its usage limit — this topic continues on Claude «work» (opus). The limit resets 2026-10-18 01:00. Switch: /limits',
+      '🔁 Model openai/gpt-5 hit its usage limit — this topic continues on Claude «work» (Opus). The limit resets 2026-10-18 01:00. Switch: /limits',
     );
   });
 
@@ -182,6 +182,21 @@ describe('getFallbackModelToPin', () => {
     assert.equal(getFallbackModelToPin(claude('work', 'opus'), null), 'opus');
   });
 
+  it('a version is that version alone, however its id is written', () => {
+    assert.equal(getFallbackModelToPin(claude('work', 'claude-opus-5'), 'claude-opus-5-5'), 'claude-opus-5');
+    assert.equal(getFallbackModelToPin(claude('work', 'claude-opus-5-5'), 'claude-opus-5-5-20260901'), null);
+  });
+
+  it('a person who picks the short name on a topic held on an older version gets the newest one; a limit move leaves the version', () => {
+    const running = 'claude-opus-5-5';
+    const pick = { versions: { opus: 'claude-opus-5-6' }, keptModel: running };
+    assert.equal(getFallbackModelToPin(claude('work', 'opus'), running), null, 'a limit move');
+    assert.equal(getFallbackModelToPin(claude('work', 'opus'), running, pick), 'opus');
+    assert.equal(getFallbackModelToPin(claude('work', 'opus'), running, { ...pick, versions: {} }), 'opus', 'what it stands for is not known, the version is a pick');
+    assert.equal(getFallbackModelToPin(claude('work', 'opus'), running, { versions: { opus: running }, keptModel: running }), null, 'the same model runs');
+    assert.equal(getFallbackModelToPin(claude('work', 'opus'), running, { versions: {}, keptModel: null }), null);
+  });
+
   it('pins nothing for a rung without a model and for an OpenCode rung', () => {
     assert.equal(getFallbackModelToPin(claude('work'), runningOpus), null);
     assert.equal(getFallbackModelToPin(openCode('openai', 'gpt-5'), null), null);
@@ -192,12 +207,12 @@ type SwitchedNoticeInput = Parameters<typeof buildFallbackSwitchedNotice>[0];
 
 /** Every case once, with the names each must write exactly once. */
 const noticeCases: Array<{ name: string; input: SwitchedNoticeInput; names: string[] }> = [
-  { name: 'claude → claude, reset', input: { from: claude('personal'), to: claude('work', 'sonnet'), resetTime, runningModel: runningOpus }, names: ['«personal»', '«work»', 'sonnet'] },
-  { name: 'claude → claude, no reset', input: { from: claude('personal'), to: claude('work', 'sonnet'), resetTime: null, runningModel: runningOpus }, names: ['«personal»', '«work»', 'sonnet'] },
+  { name: 'claude → claude, reset', input: { from: claude('personal'), to: claude('work', 'sonnet'), resetTime, runningModel: runningOpus }, names: ['«personal»', '«work»', 'Sonnet'] },
+  { name: 'claude → claude, no reset', input: { from: claude('personal'), to: claude('work', 'sonnet'), resetTime: null, runningModel: runningOpus }, names: ['«personal»', '«work»', 'Sonnet'] },
   { name: 'claude → opencode', input: { from: claude('personal'), to: openCode('openai', 'gpt-5'), resetTime, runningModel: runningOpus }, names: ['«personal»', 'OpenCode openai/gpt-5'] },
   { name: 'opencode → opencode', input: { from: openCode('openai', 'gpt-5'), to: openCode('google', 'gemini-2.5-pro'), resetTime: null, runningModel: null }, names: ['openai/gpt-5', 'OpenCode google/gemini-2.5-pro'] },
-  { name: 'opencode → claude', input: { from: openCode('openai', 'gpt-5'), to: claude('work', 'opus'), resetTime, runningModel: null }, names: ['openai/gpt-5', 'Claude «work»', 'opus'] },
-  { name: 'same account, another model', input: { from: claude('personal', 'claude-fable-5-1'), to: claude('personal', 'sonnet'), resetTime, runningModel: 'claude-fable-5-1' }, names: ['claude-fable-5-1', '«personal»'] },
+  { name: 'opencode → claude', input: { from: openCode('openai', 'gpt-5'), to: claude('work', 'opus'), resetTime, runningModel: null }, names: ['openai/gpt-5', 'Claude «work»', 'Opus'] },
+  { name: 'same account, another model', input: { from: claude('personal', 'claude-fable-5-1'), to: claude('personal', 'sonnet'), resetTime, runningModel: 'claude-fable-5-1' }, names: ['Fable 5.1', '«personal»'] },
   { name: 'unknown source', input: { from: null, to: claude('work'), resetTime: null, runningModel: null }, names: ['Claude «work»'] },
   { name: 'refused sign-in', input: { from: claude('personal'), to: claude('work'), resetTime: null, runningModel: runningOpus, reason: 'signIn' }, names: ['«personal»', '«work»'] },
 ];
@@ -227,7 +242,7 @@ for (const locale of localeCodes) {
         const text = run(() => buildFallbackDeferredNotice(claude('personal'), claude('work', 'sonnet'), reason));
         assert.equal(countOccurrences(text, '«personal»'), 1, text);
         assert.equal(countOccurrences(text, '«work»'), 1, text);
-        assert.ok(!text.includes('sonnet') && !text.includes('/limits') && !/\{\w+\}/.test(text), text);
+        assert.ok(!text.toLowerCase().includes('sonnet') && !text.includes('/limits') && !/\{\w+\}/.test(text), text);
       }
     });
 
@@ -268,7 +283,7 @@ describe('getFallbackNoticeSource: what the notice says hit the limit (TGC-143)'
   });
 
   it('another model of the account that hit the limit: the model hit it', () => {
-    assert.equal(buildNotice(claude('personal', runningOpus), claude('personal', 'sonnet')), `🔁 Model ${runningOpus} hit its usage limit — this topic continues on «personal» (sonnet). Switch: /limits`);
+    assert.equal(buildNotice(claude('personal', runningOpus), claude('personal', 'sonnet')), `🔁 Model Opus 5.5 1M hit its usage limit — this topic continues on «personal» (Sonnet). Switch: /limits`);
   });
 
   it('OpenCode: the same model is no source, another one or a Claude account is', () => {

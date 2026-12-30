@@ -45,6 +45,8 @@ export interface ModelPageInput {
   /** The id that carries the ✓; may match none. */
   current: string | null;
   callbacks: ModelPageCallbacks;
+  /** What a model is called on its button; its id without the provider when absent. */
+  formatModel?: (modelId: string) => string;
   /** Appended to a model's caption (` ⛔ 14:00`); `''` for none. */
   getSuffix?: (modelId: string) => string;
   /** Rows below the models, above the way back. */
@@ -68,7 +70,7 @@ export function buildModelPageButtons(input: ModelPageInput): ModelPageButtons {
   const { slice, currentPage, totalPages } = paginateList(models, input.page, modelPageSize);
   const firstIndexOnPage = currentPage * modelPageSize;
   const rows = slice.map((modelId, offset) => {
-    const caption = `${getModelShortLabel(modelId, provider)}${input.getSuffix?.(modelId) ?? ''}${modelId === input.current ? ' ✓' : ''}`;
+    const caption = `${input.formatModel?.(modelId) ?? getModelShortLabel(modelId, provider)}${input.getSuffix?.(modelId) ?? ''}${modelId === input.current ? ' ✓' : ''}`;
     return [Markup.button.callback(caption, callbacks.buildPick(firstIndexOnPage + offset))];
   });
   if (totalPages > 1) {
@@ -102,10 +104,13 @@ export interface ProviderModelPageInput {
   /** The model id that carries the ✓. */
   current: string | null;
   callbacks: ModelPageCallbacks;
+  formatModel?: ModelPageInput['formatModel'];
   getSuffix?: (modelId: string) => string;
   extraRows?: ModelPageInput['extraRows'];
   /** The page of General: its model is picked for all topics. */
   isForAllTopics?: boolean;
+  /** A line under the heading. */
+  note?: string | null;
 }
 
 /** @description A provider's model page: «<program> · <provider> — pick the model for this topic:» (in General «for all topics») over the shared buttons. */
@@ -116,11 +121,13 @@ export function buildProviderModelPage(input: ProviderModelPageInput): ProviderM
     page: input.page,
     current: input.current,
     callbacks: input.callbacks,
+    formatModel: input.formatModel,
     getSuffix: input.getSuffix,
     extraRows: input.extraRows,
   });
   const label = `${input.program} · ${input.providerName ?? input.providerId}`;
-  return { text: t(input.isForAllTopics ? 'limits.pickModelForAll' : 'limits.pickModel', { label }), keyboard: Markup.inlineKeyboard(rows) };
+  const heading = t(input.isForAllTopics ? 'limits.pickModelForAll' : 'limits.pickModel', { label });
+  return { text: input.note ? `${heading}\n${input.note}` : heading, keyboard: Markup.inlineKeyboard(rows) };
 }
 
 export interface OpenCodeProviderPageInput {

@@ -42,7 +42,7 @@ type WorkerRolesSnapshot =
   | { kind: 'models'; role: WorkerRoleId; providerId: string; models: string[] };
 
 /** What the module needs from the bot: the shared core and what only the composition root knows. */
-export interface WorkerRolesPorts extends Pick<BotCore, 'bot' | 'command' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale'> {
+export interface WorkerRolesPorts extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'getClaudeModelsView'> {
   /** The roles `settings.json` holds now (`{}` for none, or for a broken file — the built-in values then apply). */
   readWorkerRoles: () => WorkerRolesSetting;
   /** Write the roles into `settings.json`: `null` on success, else the errno code of the failed write. */
@@ -60,7 +60,7 @@ export interface WorkerRolesPorts extends Pick<BotCore, 'bot' | 'command' | 'rep
 /** @description Build `/workers` over its ports: the command, its buttons, and the opener `/bot_skills` calls. */
 export function createWorkerRoles(ports: WorkerRolesPorts) {
   const {
-    bot, command, replyToThread, editThreadMessage, authoriseContext, withThreadLocale,
+    bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, getClaudeModelsView,
     readWorkerRoles, saveWorkerRoles, getSettingsPath, listOpenCodeModels, getOpenCodeModelVariants, readIsBotSkillsEnabled,
   } = ports;
 
@@ -76,7 +76,7 @@ export function createWorkerRoles(ports: WorkerRolesPorts) {
   }
 
   /** A role's screen and the snapshot its variant buttons index into. */
-  async function buildRole(role: WorkerRoleId): Promise<{ screen: WorkerRolesScreen; snapshot: WorkerRolesSnapshot }> {
+  async function buildRole(key: SessionKey, role: WorkerRoleId): Promise<{ screen: WorkerRolesScreen; snapshot: WorkerRolesSnapshot }> {
     const setting = readWorkerRoles();
     const { value } = resolveWorkerRole(setting, role);
     const [openCodeModels, variants] = await Promise.all([
@@ -84,7 +84,7 @@ export function createWorkerRoles(ports: WorkerRolesPorts) {
       value.cli === 'opencode' ? getOpenCodeModelVariants(value.model) : Promise.resolve([]),
     ]);
     return {
-      screen: buildWorkerRoleScreen({ role, setting, openCodeModels, variants }),
+      screen: buildWorkerRoleScreen({ role, setting, openCodeModels, variants, claudeVersions: getClaudeModelsView(getState().resolveClaudeProfileName(key)).versions }),
       snapshot: { kind: 'role', role, model: value.cli === 'opencode' ? value.model : null, variants: [...variants] },
     };
   }
@@ -110,7 +110,7 @@ export function createWorkerRoles(ports: WorkerRolesPorts) {
   }
 
   async function showRole(key: SessionKey, messageId: number, role: WorkerRoleId): Promise<void> {
-    const { screen, snapshot } = await buildRole(role);
+    const { screen, snapshot } = await buildRole(key, role);
     await showScreen(key, messageId, screen, snapshot);
   }
 

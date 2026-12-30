@@ -1750,7 +1750,7 @@ test('Russian and Ukrainian speak to the user informally in choosing an earlier 
 test('the hint for a too long own time names the two buttons to tap, «Cancel» first: only it is on the screen then — in every locale', () => {
   for (const locale of localeCodes) {
     const hint = getKeyInLang(locale, 'questionWait.inputTooLong') ?? '';
-    const cancel = getKeyInLang(locale, 'questionWait.inputCancelButton')?.replace('✖️ ', '') ?? '';
+    const cancel = getKeyInLang(locale, 'typedStep.cancelButton')?.replace('✖️ ', '') ?? '';
     const never = getKeyInLang(locale, 'questionWait.neverButton') ?? '';
     const cancelAt = hint.indexOf(cancel);
     assert.ok(cancel !== '' && never !== '' && cancelAt >= 0 && hint.indexOf(never) > cancelAt, `${locale}: ${hint}`);

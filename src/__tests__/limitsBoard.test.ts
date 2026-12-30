@@ -422,12 +422,28 @@ describe('limitsBoard: /limits over its ports', () => {
     assert.deepEqual(claudePicks, [], 'the ✓ row is not a switch');
     const page = lastEdit();
     assert.equal(page.text, 'Claude · perf — pick the model for this topic:');
-    assert.deepEqual(page.labels, [['fable'], ['opus ✓'], ['sonnet'], ['haiku'], ['⬅️ Back']]);
+    assert.deepEqual(page.labels, [['Fable'], ['Opus ✓'], ['Sonnet'], ['Haiku'], ['⬅️ Back']]);
     assert.deepEqual(page.data, [['lim_m_0'], ['lim_m_1'], ['lim_m_2'], ['lim_m_3'], ['lim_back']]);
     await harness.tapButton(board.messageId, 'lim_m_2');
     assert.deepEqual(operatorSwitches, [{ key: harness.key, to: { backend: 'claude', profile: 'perf', model: 'sonnet' } }]);
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '✅ This topic runs on stub label.', 'the short locked toast, not the route\'s long line');
     assert.match(lastEdit().text, /Choose the active model:$/, 'back on the board');
+  });
+
+  it('a topic held on an exact version sees that version on the model page, with the ✓, and what the short names stand for now', async () => {
+    position = claudePerf('claude-opus-5-5');
+    await harness.state.setClaudeModelChoice(harness.key, 'claude-opus-5-5');
+    harness.state.setClaudeModels({ accounts: { perf: { claudeCodeVersion: null, isOtherProvider: false, versions: { opus: 'claude-opus-5-6', haiku: 'claude-haiku-5-5' } } }, seen: [] });
+    try {
+      const board = await openBoard();
+      await harness.tapButton(board.messageId, row(board.messageId, 'lim_c', 0));
+      const page = lastEdit();
+      assert.equal(page.text, 'Claude · perf — pick the model for this topic:\nCurrent versions: Opus 5.6 · Haiku 5.5');
+      assert.deepEqual(page.labels, [['Fable'], ['Opus'], ['Sonnet'], ['Haiku'], ['Opus 5.5 ✓'], ['⬅️ Back']]);
+    } finally {
+      await harness.state.setClaudeModelChoice(harness.key, null);
+      harness.state.setClaudeModels({ accounts: {}, seen: [] });
+    }
   });
 
   it('an OpenCode provider opens the shared model page: its models, the ⛔ mark on a limited one, ✓ on the topic\'s model; a pick switches and returns to the board', async () => {

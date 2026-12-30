@@ -14,7 +14,9 @@ import { Telegraf } from 'telegraf';
 import type { User } from 'telegraf/typings/core/types/typegram';
 import type { BotCore, CommandContext, RegisterCommand } from '../connectors/telegram/commands/botCore';
 import type { ModelProvidersPorts } from '../connectors/telegram/commands/modelProviders';
+import { createTypedSteps } from '../connectors/telegram/commands/typedStep';
 import { formatFolderLabel } from '../utils/folderLabel';
+import { buildClaudeModelsView } from '../utils/claudeModelVersions';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { SessionKey } from '../sessionKey';
 import { getStateStore, type StateStore } from '../state';
@@ -188,6 +190,7 @@ export class CommandHarness {
       authoriseSpeaker: async () => ({ key: this.foreignChatKey ?? this.key, role: 'admin' }),
       withThreadLocale: (_key, run) => run(),
       checkIsGeneral: () => this.isGeneral,
+      getClaudeModelsView: (account) => buildClaudeModelsView(this.state.getClaudeModels(), account, null),
       getFolderLabel: (subdir) => formatFolderLabel(subdir, harnessWorkRoot),
       updatePinnedStatus: async (key) => {
         this.pinnedStatusUpdateKeys.push(key);
@@ -309,6 +312,7 @@ export function createInertBotCore(): BotCore {
     authoriseSpeaker: async () => null,
     withThreadLocale: (_key, run) => run(),
     checkIsGeneral: () => false,
+    getClaudeModelsView: () => ({ versions: {}, exactModels: [] }),
     getFolderLabel: (subdir) => formatFolderLabel(subdir, harnessWorkRoot),
     updatePinnedStatus: async () => {},
     cancelConversationRequest: () => {},
@@ -319,6 +323,7 @@ export function createInertBotCore(): BotCore {
 /** @description The ports of `/model`, `/effort` and the provider sign-ins that are no part of the core, each doing nothing: a test names those it is about. */
 export function createInertModelProvidersPorts(): Omit<ModelProvidersPorts, keyof BotCore> {
   return {
+    typedSteps: createTypedSteps({ ...createInertBotCore(), exitOtherInputSteps: async () => {}, checkIsOtherInputAwaited: () => false }),
     awaitingModelSelection: new Set(),
     awaitingSessionSelection: new Set(),
     awaitingFolderName: new Set(),

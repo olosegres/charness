@@ -19,6 +19,8 @@ import { t } from '../../../i18n';
 import type { InboundCommand } from '../../../platform/inbound';
 import { buildSkipArmedRetryCallbackData } from '../../../utils/autoContinueOnLimit';
 import { buildAccountSignInCallback } from '../../../utils/claudeAccountPickerPlan';
+import { findClaudeModelInForce, formatClaudeModelName } from '../../../utils/claudeModelPlan';
+import { formatClaudeVersionsNow } from '../../../utils/claudeModelVersions';
 import { getClaudeProfileLabel } from '../../../utils/claudeProfileLabels';
 import type { ClaudeProfileUsageSource } from '../../../utils/claudeProfileUsageLines';
 import { getOpenCodeAccountName } from '../../../utils/openCodeProfiles';
@@ -98,7 +100,7 @@ const snapshotLimit = 50;
 export interface LimitsBoardPorts
   extends Pick<
     BotCore,
-    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'
+    'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral' | 'getClaudeModelsView'
   > {
   getInstanceTimezone: () => string;
   /** Bring the usage snapshots (Claude profiles and OpenCode subscriptions) up to date; never throws. */
@@ -148,7 +150,7 @@ type BoardSnapshot =
 /** @description Build the `/limits` board over its ports: the command, its buttons. */
 export function createLimitsBoard(ports: LimitsBoardPorts) {
   const {
-    bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
+    bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral, getClaudeModelsView,
     getInstanceTimezone, refreshUsage, detectFallbackOptions, getTopicPosition, getTopicOpenCodeLogin, pickClaudeAccount, switchTopicByOperator,
     listClaudeModels, runAutoSwitchCommand, getArmedLimitRetryFireAt, openRemindersPicker, getOpenCodeAccountUsage, startOpenCodeAccountSignIn, peekOpenCodeProviderCatalog,
     getAccountPlaces, setOpenCodeForAllTopics,
@@ -270,11 +272,11 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
     await editThreadMessage(key, messageId, board.text, board.keyboard);
   }
 
-  /** The Claude alias the running session's full model name stands for (`claude-opus-4-1` → `opus`); `null` when unknown. */
-  function findRunningClaudeAlias(rung: FallbackChainEntry | null, profile: string, aliases: readonly string[]): string | null {
-    if (rung?.backend !== 'claude' || rung.profile !== profile || rung.model === null) return null;
-    const running = rung.model.toLowerCase();
-    return aliases.find((alias) => running.includes(alias.toLowerCase())) ?? null;
+  /** The models of the ✓ Claude row's page: the short names, and the version a person keeps the topic on, so that it is named and marked. */
+  async function listClaudePageModels(key: SessionKey): Promise<string[]> {
+    const names = await listClaudeModels(key);
+    const kept = getState().getClaudeModel(key);
+    return kept === null || names.includes(kept) ? names : [...names, kept];
   }
 
   /** The model page of a row, in the message the board sits in: the shared page builder, the snapshot its buttons index. */
@@ -287,6 +289,8 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       noop: modelPickerNoopCallback,
       back: { label: t('fallback.backButton'), data: boardBackCallback },
     };
+    const { versions } = getClaudeModelsView(row.id);
+    const versionsNow = formatClaudeVersionsNow(versions);
     const shown: ProviderModelPage = row.kind === 'opencode'
       ? buildOpenCodeProviderPage({
         providerId: row.id,
@@ -310,8 +314,12 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
         providerName: getClaudeProfileLabel(row.id),
         models,
         page,
-        current: findRunningClaudeAlias(rung, row.id, models),
+        current: rung?.backend === 'claude' && rung.profile === row.id
+          ? findClaudeModelInForce(models, { runningModel: rung.model, keptModel: getState().getClaudeModel(key), versions })
+          : null,
         callbacks,
+        formatModel: formatClaudeModelName,
+        note: versionsNow === null ? null : t('model.versionsNow', { list: versionsNow }),
       });
     rememberSnapshot(key, messageId, { kind: 'page', row, models });
     await editThreadMessage(key, messageId, shown.text, shown.keyboard);
@@ -381,7 +389,7 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
       const current = isGeneral ? null : getTopicPosition(key);
       if (current?.backend === 'claude' && current.profile === row.id) {
         await answerCallbackQuerySafely(ctx);
-        await showModelPage(key, messageId, row, await listClaudeModels(key), 0);
+        await showModelPage(key, messageId, row, await listClaudePageModels(key), 0);
         return;
       }
       const line = await pickClaudeAccount(key, isGeneral, row.id);

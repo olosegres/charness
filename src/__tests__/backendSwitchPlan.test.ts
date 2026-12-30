@@ -66,7 +66,7 @@ describe('the question (English)', () => {
     );
     setClaudeProfileLabelReader(() => ({ work: { label: 'Alex.Example@work' } }));
     try {
-      assert.equal(formatBackendSwitchTarget({ backend: 'claude', profile: 'work', isProfilePicked: true, model: 'sonnet' }), 'Claude «Alex.Example@work» (sonnet)');
+      assert.equal(formatBackendSwitchTarget({ backend: 'claude', profile: 'work', isProfilePicked: true, model: 'sonnet' }), 'Claude «Alex.Example@work» (Sonnet)');
       assert.equal(formatBackendSwitchBridgeLabel({ backend: 'claude', profile: 'work', isProfilePicked: true, model: null }), 'Claude · work', 'the agent\'s bridge keeps the id');
     } finally {
       setClaudeProfileLabelReader(() => ({}));
@@ -99,7 +99,7 @@ describe('a target that names a model', () => {
   const pickedOpenCode = { backend: 'opencode', modelLabel: 'openrouter/gpt-5-mini', model: { providerId: 'openrouter', modelId: 'gpt-5-mini' } } as const;
 
   it('the question names the Claude model after the account and the OpenCode model by its label', () => {
-    assert.equal(formatBackendSwitchTarget(pickedClaude), 'Claude «work» (sonnet)');
+    assert.equal(formatBackendSwitchTarget(pickedClaude), 'Claude «work» (Sonnet)');
     assert.equal(
       buildBackendSwitchQuestion({ from: 'claude', target: pickedOpenCode }),
       `🔁 Switch this topic from Claude to OpenCode openrouter/gpt-5-mini?\n${handoverLine}`,

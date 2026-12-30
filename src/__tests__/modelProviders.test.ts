@@ -5,7 +5,7 @@
  * recording topic sends). The thread runs the default Claude backend, whose model list needs no process.
  * Pinned:
  *
- *   • WIRING — the commands and the sixteen buttons the module registers, in order;
+ *   • WIRING — the commands and the twenty buttons the module registers, in order;
  *   • the picker and its per-thread state, which the bot also reads (the numbered-pick arming) and clears
  *     (teardown) — owned by the bot and passed in;
  *   • the provider-credential flow's guards: a key that cannot be real is never taken for a secret, and
@@ -16,12 +16,13 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { after, before, describe, it, test } from 'node:test';
+import { after, before, beforeEach, describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { checkIsConnectMenuWaiting, createModelProviders, endWaitingConnectMenus, getWaitingStoreMenuProviders, takeConnectMenuMessages, type ConnectMethodSnapshot, type PendingProviderConnect } from '../connectors/telegram/commands/modelProviders';
+import { createTypedSteps, type TypedSteps } from '../connectors/telegram/commands/typedStep';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { getInstanceDefaultEffort, setInstanceDefaultEffortReader } from '../effortLevels';
 import { createInstanceDefaultEffortReader, resetInstanceSettingsCache } from '../instanceSettings';
@@ -46,9 +47,10 @@ import {
   providerPageCallbackRe,
   providerShowCallbackRe,
 } from '../utils/modelPickerPlan';
+import { claudeModelMainCallback, claudeVersionsCallback, exactModelCallbackRe, typeModelNameCallback } from '../utils/claudeModelScreenPlan';
 import { recentModelPickCallbackRe, recentModelsOpenCallback } from '../utils/modelRecentPlan';
 import { disconnectProviderCallbackRe } from '../utils/providerDisconnectPlan';
-import { createCommandHarness, harnessThreadId, type CommandHarness } from './commandModuleHarness';
+import { createCommandHarness, harnessOperator, harnessThreadId, type CommandHarness } from './commandModuleHarness';
 
 const expectedCommandNames = ['connect', 'disconnect', 'model', 'effort'];
 const expectedActionPatterns = [
@@ -56,6 +58,10 @@ const expectedActionPatterns = [
   String(modelPickCallbackRe),
   '/^mdall_(.+)$/',
   'mdsame',
+  String(exactModelCallbackRe),
+  claudeVersionsCallback,
+  claudeModelMainCallback,
+  typeModelNameCallback,
   'mdsameoc',
   recentModelsOpenCallback,
   String(recentModelPickCallbackRe),
@@ -131,6 +137,8 @@ const claudeAccountQuestions: string[] = [];
 const signInTakeovers: Array<{ step: string; isKeyAwaited: boolean; startingId: string | undefined }> = [];
 /** The wake port a pick awaits first (`wakeSleepingSession`): nothing to wake, unless a test puts a move behind it. */
 let wakeBeforePick: (key: SessionKey) => Promise<string | null> = async () => null;
+/** The typed step of «Type a name». */
+let typedSteps: TypedSteps;
 /** `settings.json` of the test instance: a throwaway dir, never the operator's config dir. */
 let settingsDir = '';
 let settingsPath = '';
@@ -143,6 +151,8 @@ function writeSettingsByHand(text: string): void {
   fs.renameSync(tempPath, settingsPath);
 }
 
+const unknownModelLine = 'I don\'t know this Claude model. If it is a typo, pick another: /model.';
+
 describe('modelProviders: the model, effort and provider flows over their ports', () => {
   before(async () => {
     harness = await createCommandHarness();
@@ -152,6 +162,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     settingsPath = path.join(settingsDir, 'settings.json');
     // The wiring `bot.ts` does at start-up: the instance default effort is read from `settings.json`.
     setInstanceDefaultEffortReader(createInstanceDefaultEffortReader(() => settingsPath, (line) => settingsLogLines.push(line)));
+    typedSteps = createTypedSteps({ ...harness.core, exitOtherInputSteps: async () => {}, checkIsOtherInputAwaited: () => false });
     modelProviders = createModelProviders({
       getTopicWorkDir: () => undefined,
       adoptInheritedOpenCode: async () => { openCodeCalls.push('adopt'); },
@@ -162,6 +173,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         topicOpenCodeLogin = openCodeMoveStatus === 'moved' ? loginId : topicOpenCodeLogin;
         return { status: openCodeMoveStatus, text: openCodeMoveStatus === 'asked' ? '' : `the move is ${openCodeMoveStatus}` };
       },
+      typedSteps,
       runInTransition: (key, step) => transitions.run(keyToString(key), step),
       runPersonPick: async (_key, pick) => {
         openCodePicksUnderWay += 1;
@@ -218,7 +230,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     await harness.stop();
   });
 
-  it('registers /connect /disconnect /model /effort and its sixteen buttons, in the order the bot has always had', () => {
+  it('registers /connect /disconnect /model /effort and its twenty buttons, in the order the bot has always had', () => {
     assert.deepEqual(harness.registeredCommandNames, expectedCommandNames);
     assert.deepEqual(harness.registeredActionPatterns, expectedActionPatterns);
   });
@@ -226,9 +238,13 @@ describe('modelProviders: the model, effort and provider flows over their ports'
   it('/model lists the backend\'s models and arms the numbered pick on the page it shows', async () => {
     await harness.runCommand('model');
     const picker = harness.replies.at(-1);
-    assert.match(picker?.text ?? '', /4 models/);
-    assert.match(picker?.text ?? '', /1\. fable\n2\. opus\n3\. sonnet\n4\. haiku/);
-    assert.deepEqual(harness.getKeyboardData(picker), [['mdl_0_0'], ['mdl_0_1'], ['mdl_0_2'], ['mdl_0_3'], ['mdsame']]);
+    assert.equal(picker?.text, [
+      '🧠 Model: default — as in General',
+      'A short name (Opus) moves to the new version when one comes out. An exact version stays.',
+      'Or send a number: 1 Fable · 2 Opus · 3 Sonnet · 4 Haiku',
+    ].join('\n\n'));
+    assert.deepEqual(harness.getKeyboardData(picker), [['mdl_0_0', 'mdl_0_1'], ['mdl_0_2', 'mdl_0_3'], ['mdlvers', 'mdltype'], ['mdsame']]);
+    assert.deepEqual(harness.getKeyboardLabels(picker), [['Fable', 'Opus'], ['Sonnet', 'Haiku'], ['Other version…', 'Type a name'], ['As in General (Claude decides) ✓']]);
     assert.deepEqual(threadModelLists.get(keyString), ['fable', 'opus', 'sonnet', 'haiku']);
     assert.equal(awaitingModelSelection.has(keyString), true, 'a bare digit now picks from this page');
   });
@@ -239,7 +255,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     const answersBefore = harness.fakeTelegram.callbackAnswers.length;
     await harness.tapButton(picker, 'mdl_0_1');
     assert.equal(harness.fakeTelegram.callbackAnswers.length, answersBefore + 1);
-    assert.match(harness.replies.at(-1)?.text ?? '', /Model saved: opus — applies on next agent start/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /Model saved: Opus — applies on next agent start/);
     assert.equal(harness.state.getClaudeModel(harness.key), 'opus');
     await harness.state.setClaudeModelChoice(harness.key, null);
   });
@@ -283,10 +299,9 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       await harness.runCommand('model');
       const picker = harness.replies.at(-1)?.messageId;
       assert.ok(picker);
-      // The picker page is re-edited straight through the Bot API (no port records it): count the calls.
-      const pageEditsBefore = harness.fakeTelegram.listCalls('editMessageText').length;
+      const pageEditsBefore = harness.edits.length;
       await harness.tapButton(picker, 'mdl_0_1');
-      assert.ok(harness.fakeTelegram.listCalls('editMessageText').length > pageEditsBefore, 'the picker page was re-rendered with the ✓ on the model just picked');
+      assert.ok(harness.edits.length > pageEditsBefore, 'the picker page was re-rendered with the ✓ on the model just picked');
       // The legacy button posts the backend's own confirmation after the toast.
       const repliesBefore = harness.replies.length;
       await harness.tapButton(picker, 'model_sonnet');
@@ -308,7 +323,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         const pageEditsBefore = harness.fakeTelegram.listCalls('editMessageText').length;
         await harness.tapButton(picker, callbackData);
         assert.equal(harness.state.getHiddenModelProviders().includes(provider), isHidden, `${callbackData}: the filter was stored`);
-        assert.ok(harness.fakeTelegram.listCalls('editMessageText').length > pageEditsBefore, `${callbackData}: the provider level was re-rendered after the refused toast`);
+        assert.ok(harness.edits.length > pageEditsBefore, `${callbackData}: the provider level was re-rendered after the refused toast`);
       }
     } finally {
       harness.fakeTelegram.isCallbackAnswerExpired = false;
@@ -320,7 +335,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     threadModelLists.set(keyString, ['sonnet', 'opus', 'haiku']);
     await harness.runCommand('model', '3');
     assert.equal(awaitingModelSelection.has(keyString), false, 'a typed pick disarms, or the next plain "3" would be swallowed');
-    assert.match(harness.replies.at(-1)?.text ?? '', /Model saved: haiku/);
+    assert.match(harness.replies.at(-1)?.text ?? '', /Model saved: Haiku/);
     await harness.state.setClaudeModelChoice(harness.key, null);
 
     await harness.runCommand('model', '99');
@@ -332,16 +347,16 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     await harness.asGeneral(async () => {
       await harness.runCommand('model');
       const picker = harness.replies.at(-1);
-      assert.equal(picker?.text, '🧠 Model for all topics\nClaude: decides itself\nTopics with a model of their own keep it.');
-      assert.deepEqual(getGeneralData(), [['mdall_fable', 'mdall_opus'], ['mdall_sonnet', 'mdall_haiku'], ['mdall_-']]);
+      assert.equal(picker?.text, '🧠 Model for all topics\nClaude: decides itself\nTopics with a model of their own keep it.\n\nA short name (Opus) moves to the new version when one comes out. An exact version stays.');
+      assert.deepEqual(getGeneralData(), [['mdall_fable', 'mdall_opus'], ['mdall_sonnet', 'mdall_haiku'], ['mdlvers', 'mdltype'], ['mdall_-']]);
       assert.equal(harness.getKeyboardLabels(picker).flat().at(-1), 'Claude decides ✓');
       assert.ok(picker?.messageId);
 
       await harness.tapButton(picker.messageId, 'mdall_opus');
       const answer = harness.replies.at(-1)?.text ?? '';
-      assert.match(answer, /^✅ Claude model for all topics: opus\n/);
+      assert.match(answer, /^✅ Claude model for all topics: Opus\n/);
       assert.doesNotMatch(answer, /already runs on it/, 'General has no agent running');
-      assert.ok(harness.getKeyboardLabels(harness.edits.at(-1)).flat().includes('opus ✓'));
+      assert.ok(harness.getKeyboardLabels(harness.edits.at(-1)).flat().includes('Opus ✓'));
     });
     assert.equal(harness.state.getClaudeModel(harness.key), 'opus', 'a topic with no choice follows');
 
@@ -363,9 +378,9 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     await harness.runCommand('model', 'opus');
     await harness.runCommand('model');
     const picker = harness.replies.at(-1);
-    assert.match(picker?.text ?? '', /opus — set for this topic/);
-    assert.equal(harness.getKeyboardLabels(picker).flat().at(-1), 'As in General (sonnet)');
-    assert.ok(harness.getKeyboardLabels(picker).flat().includes('opus ✓'));
+    assert.match(picker?.text ?? '', /Opus — set for this topic/);
+    assert.equal(harness.getKeyboardLabels(picker).flat().at(-1), 'As in General (Sonnet)');
+    assert.ok(harness.getKeyboardLabels(picker).flat().includes('Opus ✓'));
     assert.ok(picker?.messageId);
 
     await harness.tapButton(picker.messageId, 'mdl_0_1');
@@ -373,12 +388,155 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'As in General');
     assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
     assert.equal(harness.state.getClaudeModel(harness.key), 'sonnet');
-    assert.equal(harness.replies.at(-1)?.text, 'Model saved: sonnet — applies on next agent start.');
-    assert.match(String(harness.fakeTelegram.listCalls('editMessageText').at(-1)?.payload.text), /sonnet — as in General/);
+    assert.equal(harness.replies.at(-1)?.text, 'Model saved: Sonnet — applies on next agent start.');
+    assert.match(harness.edits.at(-1)?.text ?? '', /Sonnet — as in General/);
+    assert.equal(harness.getKeyboardLabels(harness.edits.at(-1)).flat().at(-1), 'As in General (Sonnet) ✓');
 
     await harness.tapButton(picker.messageId, 'mdall_fable');
     assert.equal(harness.state.getTopicDefaults().claudeModel, 'sonnet', 'only General sets the model for all topics');
     await harness.asGeneral(() => harness.state.setClaudeModelForAllTopics(harness.generalKey, null));
+  });
+
+  describe('an exact Claude version', () => {
+    const versions = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5' };
+    const getEditLabels = (): string[] => harness.getKeyboardLabels(harness.edits.at(-1)).flat();
+    const openScreen = async (): Promise<number> => {
+      await harness.runCommand('model');
+      const messageId = harness.replies.at(-1)?.messageId;
+      assert.ok(messageId);
+      return messageId;
+    };
+    const type = (text: string, replyToMessageId: number | null = null, key = harness.key): Promise<boolean> =>
+      typedSteps.takeText(key, { text, senderId: harnessOperator.id, replyToMessageId, isForwarded: false });
+
+    before(() => { harness.state.setClaudeModels({ accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: false, versions } }, seen: [] }); });
+    after(() => { harness.state.setClaudeModels({ accounts: {}, seen: [] }); });
+    beforeEach(async () => {
+      await typedSteps.end(harness.key);
+      await harness.state.setClaudeModelChoice(harness.key, null);
+      await harness.state.setClaudeModelForAllTopics(harness.generalKey, null);
+      harness.edits.length = 0;
+    });
+
+    it('is picked from the list of versions, and the short name of the same model stays another pick', async () => {
+      const screen = await openScreen();
+      assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).slice(0, 2), [['Fable · now 5.2', 'Opus · now 5.6'], ['Sonnet · now 5.6', 'Haiku · now 5.5']]);
+      assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), true);
+
+      await harness.tapButton(screen, 'mdlvers');
+      assert.ok(getEditLabels().includes('Opus 5.5') && getEditLabels().at(-1) === '⬅️ Back', getEditLabels().join());
+      assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), false, 'the list of versions has no numbers: «3» is the agent\'s again');
+
+      await harness.tapButton(screen, 'mdlv_claude-opus-5-6');
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, 'claude-opus-5-6');
+      assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), 'Model: Opus 5.6');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^Model saved: Opus 5\.6 — applies on next agent start\./);
+      assert.equal(harness.edits.at(-1)?.messageId, screen);
+      assert.match(harness.edits.at(-1)?.text ?? '', /^🧠 Model: Opus 5\.6 — set for this topic\n/);
+      assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Other version: Opus 5.6 ✓']);
+
+      await harness.tapButton(screen, 'mdl_0_1');
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, 'opus');
+      assert.match(harness.edits.at(-1)?.text ?? '', /^🧠 Model: Opus 5\.6 — set for this topic\n/, 'the same model runs');
+      assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Opus · now 5.6 ✓']);
+    });
+
+    it('«Back» of the versions gives the first screen, its numbers off', async () => {
+      const screen = await openScreen();
+      await harness.tapButton(screen, 'mdlvers');
+      await harness.tapButton(screen, 'mdlmain');
+      assert.equal(getEditLabels()[0], 'Fable · now 5.2');
+      assert.doesNotMatch(harness.edits.at(-1)?.text ?? '', /send a number/);
+      assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), false);
+    });
+
+    it('is typed as a person says it; the numbers are off while the bot waits', async () => {
+      const screen = await openScreen();
+      await harness.tapButton(screen, 'mdltype');
+      assert.match(harness.edits.at(-1)?.text ?? '', /^⌨️ Send the model's name/);
+      assert.deepEqual(harness.getKeyboardData(harness.edits.at(-1)), [['mdlmain']]);
+      assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), false);
+
+      assert.equal(await type('5.5'), true);
+      assert.match(harness.replies.at(-1)?.text ?? '', /^That is not a model name, and the agent did not get it\./);
+      assert.equal(await type('Opus 5.5'), true);
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, 'claude-opus-5-5');
+      assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Other version: Opus 5.5 ✓']);
+      assert.match(harness.replies.at(-1)?.text ?? '', /^Model saved: Opus 5\.5 — applies on next agent start\./);
+    });
+
+    it('a typed name the bot does not know is taken from a reply to the prompt, with the line that says so', async () => {
+      const screen = await openScreen();
+      await harness.tapButton(screen, 'mdltype');
+      assert.equal(await type('team-prod', screen), true);
+      assert.ok(harness.replies.at(-1)?.text.endsWith(unknownModelLine), harness.replies.at(-1)?.text);
+      assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Type a name: team-prod ✓']);
+    });
+
+    it('Cancel, words for the agent and a pick on another screen end the typing, the buttons back', async () => {
+      const screen = await openScreen();
+      await harness.tapButton(screen, 'mdltype');
+      await harness.tapButton(screen, 'mdlmain');
+      assert.equal(getEditLabels()[0], 'Fable · now 5.2');
+      assert.equal(typedSteps.checkIsAwaited(), false);
+
+      await harness.tapButton(screen, 'mdltype');
+      assert.equal(await type('now fix the failing test'), false);
+      await new Promise(setImmediate);
+      assert.equal(getEditLabels()[0], 'Fable · now 5.2');
+
+      await harness.tapButton(screen, 'mdltype');
+      const other = await openScreen();
+      await harness.tapButton(other, 'mdl_0_1');
+      assert.equal(typedSteps.checkIsAwaited(), false);
+      assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, 'opus');
+    });
+
+    it('in General it is the model of all topics, picked or typed', async () => {
+      await harness.asGeneral(async () => {
+        const screen = await openScreen();
+        await harness.tapButton(screen, 'mdlvers');
+        await harness.tapButton(screen, 'mdlv_claude-opus-5-5');
+        assert.equal(harness.state.getTopicDefaults().claudeModel, 'claude-opus-5-5');
+        assert.match(harness.replies.at(-1)?.text ?? '', /^✅ Claude model for all topics: Opus 5\.5\n/);
+        assert.match(harness.edits.at(-1)?.text ?? '', /\nClaude: Opus 5\.5\n/);
+        assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Other version: Opus 5.5 ✓']);
+
+        await harness.tapButton(screen, 'mdltype');
+        assert.equal(await type('sonnet 4.6', null, harness.generalKey), true);
+        assert.equal(harness.state.getTopicDefaults().claudeModel, 'claude-sonnet-4-6');
+        assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Other version: Sonnet 4.6 ✓']);
+      });
+      await harness.runCommand('model');
+      assert.match(harness.replies.at(-1)?.text ?? '', /^🧠 Model: Sonnet 4\.6 — as in General\n/);
+      assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).flat().filter((label) => label.includes('✓')), ['As in General (Sonnet 4.6) ✓']);
+    });
+
+    it('an account behind a gateway shows no version and offers none', async () => {
+      harness.state.setClaudeModels({ accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: true, versions: {} } }, seen: [] });
+      try {
+        await openScreen();
+        assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).slice(0, 3), [['Fable', 'Opus'], ['Sonnet', 'Haiku'], ['Type a name']]);
+      } finally {
+        harness.state.setClaudeModels({ accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: false, versions } }, seen: [] });
+      }
+    });
+
+    it('the buttons of a Claude screen pick nothing once the topic runs another agent', async () => {
+      const screen = await openScreen();
+      await harness.tapButton(screen, 'mdltype');
+      setThreadAdapter(harness.key, terminalAdapterName);
+      try {
+        assert.equal(await type('Opus 5.5'), false, 'the words go their usual way');
+        for (const data of ['mdlv_claude-opus-5-5', 'mdlvers', 'mdlmain', 'mdltype']) {
+          await harness.tapButton(screen, data);
+          assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), enDict['cb.model_provider_gone'], data);
+        }
+        assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+      } finally {
+        setThreadAdapter(harness.key, claudeJsonStreamAdapterName);
+      }
+    });
   });
 
   it('General\'s /model names OpenCode\'s account and model for all topics, only while an OpenCode account is connected', async () => {
@@ -591,8 +749,6 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     });
   });
 
-  const unknownModelLine = 'I don\'t know this Claude model. If it is a typo, pick another: /model.';
-
   it('a Claude model the bot does not know is taken with no agent running and in General, and the answer says so', async () => {
     await harness.runCommand('model', 'gpt-9');
     const topicAnswer = harness.replies.at(-1)?.text ?? '';
@@ -662,7 +818,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
 
   it('a name Claude Code or a cloud provider has for a model is taken without that line, in a topic and in General', async () => {
     const claudeModelNames = [
-      'default', 'best', 'Opus', 'sonnet[1m]', 'claude-opus-5-5', 'claude-sonnet-4-5@20250929', 'us.anthropic.claude-opus-4-8-v1:0', 'claude-3-5-sonnet-20241022', 'claude-haiku-4-5', bedrockArn,
+      'default', 'best', 'opus', 'sonnet[1m]', 'claude-opus-5-5', 'claude-sonnet-4-5@20250929', 'us.anthropic.claude-opus-4-8-v1:0', 'claude-3-5-sonnet-20241022', 'claude-haiku-4-5', bedrockArn,
     ];
     const applied = await recordAppliedModels(async () => {
       for (const model of claudeModelNames) {
@@ -689,11 +845,11 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     try {
       await harness.state.setClaudeModelChoice(harness.key, 'default');
       await harness.runCommand('model');
-      assert.match(harness.replies.at(-1)?.text ?? '', /claude-opus-5-5 — set for this topic/);
+      assert.match(harness.replies.at(-1)?.text ?? '', /Opus 5\.5 — set for this topic/);
       await harness.state.setClaudeModelChoice(harness.key, 'haiku');
       await harness.runCommand('model');
-      assert.match(harness.replies.at(-1)?.text ?? '', /haiku — set for this topic \(from the next start; still claude-opus-5-5 now\)/);
-      assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).flat().filter((label) => label.includes('✓')), ['haiku ✓'], 'the mark is on the chosen model');
+      assert.match(harness.replies.at(-1)?.text ?? '', /Haiku — set for this topic \(from the next start; still Opus 5\.5 now\)/);
+      assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).flat().filter((label) => label.includes('✓')), ['Haiku ✓'], 'the mark is on the chosen model');
     } finally {
       adapter['sessions'].delete(keyString);
       await harness.state.setClaudeModelChoice(harness.key, null);
@@ -729,7 +885,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     });
     assert.deepEqual(applied, []);
     await harness.asGeneral(async () => {
-      await harness.runCommand('model', 'claude opus');
+      await harness.runCommand('model', 'claude opus please');
       assert.equal(harness.replies.at(-1)?.text, refusal);
       assert.equal(harness.state.getTopicDefaults().claudeModel, undefined);
     });
@@ -844,7 +1000,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       try {
         await withFailingRestart(harness.generalKey, () => harness.asGeneral(() => harness.runCommand('model', 'opus')));
         const answer = harness.replies.at(-1)?.text ?? '';
-        assert.match(answer, /^✅ Claude model for all topics: opus\n/);
+        assert.match(answer, /^✅ Claude model for all topics: Opus\n/);
         assert.ok(answer.endsWith(`\n⚠️ The agent in General did not start again: ${startError}\nThe next message there starts it on this model.`), answer);
         assert.equal(harness.state.getTopicDefaults().claudeModel, 'opus');
       } finally {

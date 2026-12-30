@@ -11,6 +11,8 @@
 
 import { t } from '../i18n';
 import { claudeWorkerEffortLevels, type ClaudeWorkerEffortLevel } from '../effortLevels';
+import { formatClaudeModelName, type ClaudeModelVersions } from './claudeModelPlan';
+import { formatClaudeVersionsNow } from './claudeModelVersions';
 import { fallbackClaudeModelAliases, listOpenCodeProviders, parseOpenCodeModelLabel } from './fallbackChain';
 import { getModelShortLabel } from './modelPickerPlan';
 import { checkHasChangedWorkerRole, resolveWorkerRole, workerRoleIds, type WorkerRoleId, type WorkerRoleValue, type WorkerRolesSetting } from './workerRoles';
@@ -115,11 +117,6 @@ export function formatWorkerRoleName(role: WorkerRoleId): string {
   return t(`workerRoles.role.${role}`);
 }
 
-/** A Claude alias as a button shows it (`opus` → `Opus`); any other id as it is. */
-function formatClaudeModel(model: string): string {
-  return fallbackClaudeModelAliases.includes(model) ? `${model.charAt(0).toUpperCase()}${model.slice(1)}` : model;
-}
-
 /** The model id of an OpenCode `provider/model` without its provider, as the model page shortens it. */
 function formatOpenCodeModel(model: string): string {
   const parsed = parseOpenCodeModelLabel(model);
@@ -128,7 +125,7 @@ function formatOpenCodeModel(model: string): string {
 
 /** @description A role's value in words: `Opus · medium`, `OpenCode · gpt-6-astra · medium` (`model's default` without a variant). */
 export function formatWorkerRoleValue(value: WorkerRoleValue): string {
-  if (value.cli === 'claude') return `${formatClaudeModel(value.model)} · ${value.effort}`;
+  if (value.cli === 'claude') return `${formatClaudeModelName(value.model)} · ${value.effort}`;
   return `${t('fallback.backendOpenCode')} · ${formatOpenCodeModel(value.model)} · ${value.effort ?? t('workerRoles.modelDefault')}`;
 }
 
@@ -186,6 +183,8 @@ export interface WorkerRoleScreenInput {
   openCodeModels: readonly string[] | null;
   /** The variants of the role's OpenCode model, in the order the variant buttons index; ignored for a Claude role. */
   variants: readonly string[];
+  /** What the short names stand for now; empty while not known. */
+  claudeVersions: ClaudeModelVersions;
 }
 
 /** `items` cut into rows of `size`. */
@@ -204,14 +203,16 @@ export function buildWorkerRoleScreen(input: WorkerRoleScreenInput): WorkerRoles
   const { role } = input;
   const { value, isBuiltIn } = resolveWorkerRole(input.setting, role);
   const valueWords = formatWorkerRoleValue(value);
+  const versionsNow = formatClaudeVersionsNow(input.claudeVersions);
   const text = [
     t('workerRoles.roleTitle', { role: formatWorkerRoleName(role) }),
     t(`workerRoles.roleDescription.${role}`),
     `${t('workerRoles.nowLine', { value: isBuiltIn ? t('workerRoles.builtInMark', { value: valueWords }) : valueWords })}\n${t('workerRoles.ownInstructionsWin')}`,
+    ...(versionsNow === null ? [] : [t('model.versionsNow', { list: versionsNow })]),
   ].join('\n\n');
   const mark = (isCurrent: boolean): string => (isCurrent ? currentMark : '');
   const modelButtons = fallbackClaudeModelAliases.map((model) => ({
-    label: `${formatClaudeModel(model)}${mark(value.cli === 'claude' && value.model === model)}`,
+    label: `${formatClaudeModelName(model)}${mark(value.cli === 'claude' && value.model === model)}`,
     data: buildWorkerRolesCallbackData({ kind: 'claudeModel', role, model }),
   }));
   const rows: WorkerRolesButton[][] = splitIntoRows(modelButtons, claudeModelButtonsPerRow);

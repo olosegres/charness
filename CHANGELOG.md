@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**`/model` lets you pick an exact Claude version, such as Opus 5.5, with a button.** The short names now say which version they stand for («Opus · now 5.6») and move to the new one when it comes out; an exact version under «Other version…» stays as it is. «Type a name» takes any other name, also one of your gateway's. In General the same buttons set the model for all topics. Sending the number of a short name works as before.
+
+**When Claude Code does not take the model you picked, the topic goes back to the one before and the agent goes on with your message.** The topic says so. It also says so when Claude Code quietly runs another version in place of an old one you asked for.
+
+**`/limits`, `/limits_autoswitch` and `/workers` show which versions Opus, Fable, Sonnet and Haiku stand for now.** When an account behind a gateway, on Bedrock or on Vertex is used, no version is shown.
+
 **An agent no longer stands still on its question.** It used to stop there for up to 30 minutes, and a message of yours that was no answer closed the question and cut off what the agent was doing. Now the question comes with its buttons and its pin as before, and the agent goes on at once with what does not depend on your answer. Tap an option, or reply to the question with text or voice, seconds or hours later: the agent gets your answer as a new message, also when it sleeps. A question that was open when the bot was updated can still be answered.
 
 **You can answer an agent's question in your own words, without replying to it.** Right below the question an option's number or name is enough, typed or said. Anything else you write goes to the agent as a normal message, together with a reminder of which questions are still open, so it can take the answer from there. It then closes the question itself, and the topic shows «✅ Answered in your message». A number you type after the agent wrote something else no longer goes to an older question.
