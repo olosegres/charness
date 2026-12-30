@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.17.1 — 2026-12-30
+
 **When the agent has answered you in plain text, the bot no longer tells it to send that answer once more.** You write while the agent works, and it often answers in the last text of its turn. The bot then asked it to send the answer all the same, because such a text may as well speak only of the work before your message, and mostly the same text came a second time. Now the bot tells the agent that you already have its text and asks only for what is not answered there. A promise to answer later does not count as an answer, unless you asked to leave it for later: the agent is asked for the answer itself. Whether something is still open is the agent's judgement, so it can still repeat itself now and then. A message nobody answered is asked for as before.
 
 **Code and bold text of an answer no longer lose their look when Telegram cannot be reached for a moment.** When a message did not get through, the bot tried it a second time at once as plain text, also when only the network was down or Telegram asked it to wait. If that second try arrived, you saw loose backticks and asterisks instead of a code block; a question of the agent could lose its bold text the same way. Now the message goes out again as it was, and plain text is only the answer to a message Telegram refuses.
