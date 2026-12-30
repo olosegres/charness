@@ -285,7 +285,8 @@ describe('loading and updating the Charness plugin', { skip: binary.skipReason, 
     assert.ok(inNewFolder.loadError);
     for (const directory of [server.projects[0], third]) await assertCompactsWithOurPrompt(directory);
 
-    await sleep(Math.max(0, written + pluginPickUpWindowMs - Date.now()));
+    // By the clock, not one sleep of what is left: a timer may fire up to 1 ms early by `Date.now()`.
+    await waitUntil(async () => Date.now() - written >= pluginPickUpWindowMs, 'the end of the time a new build has to be picked up');
     assert.deepEqual(
       getPluginUpdateAction({ expectedBuild: broken.buildHash, ping: answered, isSetupFailed: false, waitedMs: Date.now() - written, isRestartedForBuild: false }),
       { action: 'keepServer', reason: 'loadError' },
