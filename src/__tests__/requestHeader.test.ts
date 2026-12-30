@@ -19,7 +19,9 @@ import {
   buildWakeUpReminder,
   getWakeUpMessage,
   getPromptsNotTakenIn,
+  plainTextShownSentence,
 } from '../requests/requestHeader';
+import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
 import type { OpenRequestState } from '../requests/types';
 
 function createOpenRequest(id: string, prompt: string | undefined, isPromptTakenIn: boolean | undefined): OpenRequestState {
@@ -66,6 +68,18 @@ describe('buildRequestHeader', () => {
     assert.match(header, /does not see your plain text output or your thinking — only what you send through answer_request reaches them\./);
   });
 
+  it('where the requester sees the plain text too, the answer is asked for in answer_request ONLY, with nothing left to write after it (TGC-139)', () => {
+    const header = buildRequestHeader({ requestId: 'req_AbCd1234', originDescription: 'a message in this topic', isPlainTextHidden: false });
+    assert.ok(header.includes(`\n${plainTextShownSentence}\n`));
+    assert.match(plainTextShownSentence, /also sees your plain text/);
+    assert.match(plainTextShownSentence, /ONLY through answer_request/);
+    assert.match(plainTextShownSentence, /neither before the call nor after it/);
+    // Claude Code ends no turn without visible text: the phrase the bot hides is what is left to write.
+    assert.ok(plainTextShownSentence.includes(`\`${answeredViaMcpFinalText}\``));
+    const hidden = buildRequestHeader({ requestId: 'req_AbCd1234', originDescription: 'PROJ-123 assigned to you', isPlainTextHidden: true });
+    assert.ok(!hidden.includes(plainTextShownSentence));
+  });
+
   it('names the replaced requests and asks for only what this one adds, honest in both timings', () => {
     const header = buildRequestHeader({
       requestId: 'req_Cccc3333',
@@ -74,8 +88,9 @@ describe('buildRequestHeader', () => {
       supersededRequestIds: ['req_Aaaa1111', 'req_Bbbb2222'],
     });
     const lines = header.trimEnd().split('\n');
-    assert.equal(lines.length, 4);
+    assert.equal(lines.length, 5);
     const supersededLine = lines[3];
+    assert.equal(lines[4], plainTextShownSentence);
     assert.equal(supersededLine, buildSupersededRequestsLine(['req_Aaaa1111', 'req_Bbbb2222']));
     assert.match(supersededLine, /earlier requests req_Aaaa1111, req_Bbbb2222\./);
     // The agent may have answered them already (a message written mid-turn reaches it only after the turn

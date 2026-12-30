@@ -41,6 +41,8 @@ account's own server, asked every second how it stands, in the same flow with th
   `claude auth login --console` (`buildClaudeAuthLoginArgs`) — the subcommand always CREATES an API key and keeps it
   in the profile's own `.claude.json`; it never takes the keyless Console sign-in, which lives outside
   `CLAUDE_CONFIG_DIR` and signs the subscriptions out. Its paste may be an existing API key instead of the code.
+  `/login` names no profile; the optional `checkIsMainAccountApiBilled` port makes it this sign-in when the main login is an API
+  account. That one's link message offers no key to paste: a pasted key is kept only in an added account's own directory.
 - **Any text that carries an Anthropic credential (`sk-ant-…`, also inside `ANTHROPIC_API_KEY=…` or a sentence — such
   a text would otherwise pass as a code or be left in the topic) is a secret in EVERY Claude sign-in:** the message
   is deleted before anything else and never typed into the pty. An API account hands the one usable key it carries

@@ -9,7 +9,8 @@
  * unit-testable without the Telegraf machinery (same pattern as
  * `thinkingRender.ts`).
  */
-import type { DisplayVerbosityMode } from '../types';
+import type { DisplayVerbosityMode, ToolResultEvent } from '../types';
+import { checkIsAnswerTool } from './midTurnAnswerWatch';
 
 // Mode options / type guard / normalization live in the shared
 // `utils/displayVerbosity.ts` — the vocabulary is unified across the three
@@ -42,6 +43,15 @@ export type ToolResultRenderAction = 'full' | 'truncated' | 'drop';
 export function getToolResultRenderAction(mode: DisplayVerbosityMode): ToolResultRenderAction {
   if (mode === 'minimal') return 'drop';
   return mode === 'short' ? 'truncated' : 'full';
+}
+
+/**
+ * @description Whether a tool's result may be shown at all, whatever the mode. What a call of one of the bot's own answer tools
+ * (`answer_request`, `send_messages_to_user`, `send_file_to_user`) put into the topic is all the user needs of it: the tool's word to the
+ * agent («Delivered. Request … is now closed») means nothing to them. A call that failed put nothing there, so its result stays.
+ */
+export function checkIsToolResultShown(result: Pick<ToolResultEvent, 'tool' | 'isError'>): boolean {
+  return result.isError === true || !checkIsAnswerTool(result.tool);
 }
 
 /** Result of {@link getTruncatedToolResult}: the (possibly capped) body and

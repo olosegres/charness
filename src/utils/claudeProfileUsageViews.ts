@@ -14,6 +14,7 @@ import { checkIsClaudeProfileKnownUnusable, getClaudeProfileSignedIn, type Claud
 import { resolveClaudeProfileDir } from './claudeProfiles';
 import { resolveClaudeProfileLabel } from './claudeProfileLabels';
 import { checkIsClaudeApiCreditMarkCurrent, getClaudeApiCreditEstimate, type ClaudeApiCreditAnchor, type ClaudeApiCreditAnchors, type ClaudeApiCreditEstimate } from './claudeApiCredit';
+import type { OwnChoice } from './stoppedWorkMove';
 import { buildClaudeProfilesReport, type ClaudeLaunchChainScope, type ClaudeProfileReportEntry, type ClaudeProfilesReportOptions, type ClaudeProfilesReport, type ClaudeProfileUsageView } from './claudeUsage';
 
 /** @description One profile's view: its record's usage, marks and spend, plus the operator's credit figure (what `/accounts` and `/limits` render). */
@@ -131,18 +132,25 @@ export function resolveClaudeProfileForLaunch(input: ClaudeConversationPickConte
  * @description What the CLI's refusal of the account a conversation runs on leads to: `isMarked` — the account is to be marked
  * refused (`refused` names a Claude account, and the error is not one replayed from before the boot: the login may have been fixed
  * since); `to` — the account the conversation moves to, {@link pickClaudeProfileInstead} read as if the mark were already there;
- * `null` = nowhere (the logged-out notice, as before).
+ * `null` = nowhere (the logged-out notice, as before); `ownChoices` — that account and the ones the pick would name after it, best first.
  */
 export function planClaudeAuthRefusalMove(input: ClaudeConversationPickContext & {
   /** The Claude account the conversation runs on; `null` for any other backend. */
   refused: string | null;
   refusal: ClaudeAuthRefusal;
   isReplayed: boolean;
-}): { isMarked: boolean; to: string | null } {
+}): { isMarked: boolean; to: string | null; ownChoices: OwnChoice[] } {
   const { refused } = input;
-  if (refused === null || input.isReplayed) return { isMarked: false, to: null };
+  if (refused === null || input.isReplayed) return { isMarked: false, to: null, ownChoices: [] };
   const views = input.views.map((view): ClaudeProfileUsageView => (view.name === refused ? { ...view, loggedIn: false, authRefusal: input.refusal } : view));
-  return { isMarked: true, to: pickClaudeProfileInstead({ ...input, views, currentProfile: refused }) };
+  const names: string[] = [];
+  const pickNext = (): string | null => pickClaudeProfileInstead({ ...input, views: views.filter((view) => !names.includes(view.name)), currentProfile: refused });
+  for (let next = pickNext(); next !== null; next = pickNext()) names.push(next);
+  const ownChoices = names.map((name): OwnChoice => ({
+    to: { backend: 'claude', profile: name, model: null },
+    isPaidPerRequest: views.some((view) => view.name === name && view.billing === 'api'),
+  }));
+  return { isMarked: true, to: names[0] ?? null, ownChoices };
 }
 
 /** What the bot can tell of an API account's credit now; `null` for any other account and when it knows nothing worth a line. */

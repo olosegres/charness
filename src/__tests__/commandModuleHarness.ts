@@ -83,11 +83,14 @@ export class CommandHarness {
   readonly settingsPath = path.join(this.flagRoot, 'settings.json');
   /** The compaction module's settings ports over {@link settingsPath}, the user-idle window and its settle as a test sets them. */
   readonly compactionSettingsPorts: {
+    /** Nothing the agent wrote is on its way. */
+    landStreamedOutput: (key: SessionKey) => Promise<void>;
     readCompactionSettings: () => CompactionSettings;
     getSettingsPath: () => string;
     userIdleWindowOverrideMs: number | null;
     userIdleSettleMs: number;
   } = {
+    landStreamedOutput: async () => {},
     readCompactionSettings: createCompactionSettingsReader(() => this.settingsPath, (line) => { throw new Error(`the harness settings are invalid: ${line}`); }),
     getSettingsPath: () => this.settingsPath,
     userIdleWindowOverrideMs: null,

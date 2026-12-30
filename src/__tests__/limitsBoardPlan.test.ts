@@ -384,6 +384,12 @@ describe('formatLimitsUsageBlock', () => {
     assert.match(ofFresh, /^Fresh — ⛔ at its limit until /);
   });
 
+  it('a ChatGPT login nobody could read since its windows reset shows «?», never 0 %', () => {
+    const usage = snapshot([{ ...bucket('session', 60), resetsAt: inHours(-2) }, { ...bucket('weekly_all', 98), resetsAt: inHours(-1) }], true);
+    const block = buildBlock({ detection: detectionOf([], ['openai/gpt-5']), openCodeUsage: { 'default/openai': usage } });
+    assert.deepEqual(readBlockLines(block), ['Usage (% used)', 'openai (ChatGPT) — ⏱ 5h ? · week ? (stale)']);
+  });
+
   it('a signed-in ChatGPT login whose models cannot be read (its server did not start) keeps its usage entry; only its row goes', () => {
     const detection: FallbackDetection = {
       ...detectionOf([], ['openai/gpt-5']),

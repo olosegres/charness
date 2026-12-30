@@ -4,7 +4,7 @@ import type { AgentRuntimeInfo } from '../types';
 import { getCheckShownName, getCheckStatusElapsedText } from '../scheduler/checkStatus';
 import type { TopicWorkers } from '../scheduler/workerWatch';
 import { formatPastInstantAt, type ClaudeProfileUsageView, type ClaudeUsageSnapshot } from './claudeUsage';
-import { formatClaudeProfileUsageLines } from './claudeProfileUsageLines';
+import { formatClaudeProfileUsageLines, formatOpenCodeAccountUsageLines } from './claudeProfileUsageLines';
 import { checkIsClaudeAccountNeverProbed, formatClaudeAccountDetail, formatClaudeMachineSignInLines } from './accountsScreenPlan';
 import type { ClaudeMachineSignIn } from './claudeAccountSettings';
 import { formatUnusableMark } from './limitsBoardPlan';
@@ -194,7 +194,7 @@ function formatClaudeAccountLines({ view, machineSignIn, pendingName }: ThreadSt
 
 /** An OpenCode account's usage lines by how the bot knows its limits; the limit mark with them while it holds. */
 function formatOpenCodeUsageLines({ usageReader, usage, limitedUntil }: ThreadStatusOpenCodeAccount, timezone: string, nowMs: number): string[] {
-  if (usageReader === 'polled') return getFiguresOrNoneYet(formatClaudeProfileUsageLines({ usage, limitedUntil }, timezone, nowMs));
+  if (usageReader === 'polled') return getFiguresOrNoneYet(formatOpenCodeAccountUsageLines({ usage, limitedUntil }, timezone, nowMs));
   const limitLines = formatClaudeProfileUsageLines({ limitedUntil }, timezone, nowMs);
   return usageReader === 'notRead' ? [t('status.usageNotRead'), ...limitLines] : limitLines;
 }

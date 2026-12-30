@@ -1856,3 +1856,34 @@ test('the messages a stop lost survive the restart for the next bot, as copies n
   await nextStore.flush();
   assert.ok(!('lostInputs' in JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))));
 });
+
+test('changes that never pause are saved within two seconds, again and again: a kill of a busy bot loses only the last ones', async (context) => {
+  const store = createStore();
+  await store.init();
+  await store.flush();
+  const changeGapMs = 350; // shorter than the save's own wait, as on a busy bot
+  const readHeartbeat = (): number | undefined => (JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8')) as { lastHeartbeatAt?: number }).lastHeartbeatAt;
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  for (let round = 0; round < 3; round++) {
+    const roundStartedAt = Date.now();
+    for (let elapsed = 0; elapsed <= 2_000; elapsed += changeGapMs) {
+      store.touchHeartbeat();
+      context.mock.timers.tick(changeGapMs);
+    }
+    // The write itself is real: give it real turns of the loop.
+    const writeDeadline = performance.now() + 5_000;
+    while ((readHeartbeat() ?? 0) < roundStartedAt && performance.now() < writeDeadline) await new Promise((resolve) => setImmediate(resolve));
+    assert.ok((readHeartbeat() ?? 0) >= roundStartedAt, `round ${round + 1}: a change of the last two seconds is on disk while changes go on`);
+  }
+});
+
+test('one change is written once: the longest wait does not write the same state again', async (context) => {
+  const store = createStore();
+  await store.init();
+  await store.flush();
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const flush = context.mock.method(store, 'flush');
+  store.touchHeartbeat();
+  context.mock.timers.tick(10_000);
+  assert.equal(flush.mock.callCount(), 1);
+});

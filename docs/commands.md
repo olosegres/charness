@@ -143,7 +143,7 @@ A mode you pick in a topic is the topic's own; «As in General (⚡ JSON-stream)
 
 ### `/login`
 
-Signs in the agent the topic runs. On Claude it works on all three Claude Code backends; the json-stream backends run the sign-in out-of-band, posting the link into the topic and taking the pasted code back — see [Claude Code backends](backends.md#claude-code-backends-claude_mode). On the json-stream backends it always signs in «Main», the login in `~/.claude`, also when the topic runs on another account: sign that one in from [`/accounts`](#accounts). A stopped topic goes by the mode it will wake in, its own or General's. On OpenCode it opens the sign-in menu of the topic's account, which is General's while the topic has none of its own: the provider of its named login, else of its model (OpenAI when neither is known) — the same menu a 🔑 in [`/accounts`](#accounts) opens. A finished sign-in by link or code, or a new key of a named login, restarts the OpenCode server it belongs to, so turns running on that server are cut. On both, a step still waiting for your next message (an API key, a name) is cancelled first. Only one sign-in waits in a topic at a time, however it was started: a new one cancels the earlier one and the topic says so, so what you paste always goes to the newest. More accounts are added from [`/accounts`](#accounts).
+Signs in the agent the topic runs. On Claude it works on all three Claude Code backends; the json-stream backends run the sign-in out-of-band, posting the link into the topic and taking the pasted code back — see [Claude Code backends](backends.md#claude-code-backends-claude_mode). On the json-stream backends it always signs in «Main», the login in `~/.claude`, also when the topic runs on another account: sign that one in from [`/accounts`](#accounts). When «Main» pays per request, the link is the Claude Console's, not the subscription's. A stopped topic goes by the mode it will wake in, its own or General's. On OpenCode it opens the sign-in menu of the topic's account, which is General's while the topic has none of its own: the provider of its named login, else of its model (OpenAI when neither is known) — the same menu a 🔑 in [`/accounts`](#accounts) opens. A finished sign-in by link or code, or a new key of a named login, restarts the OpenCode server it belongs to, so turns running on that server are cut. On both, a step still waiting for your next message (an API key, a name) is cancelled first. Only one sign-in waits in a topic at a time, however it was started: a new one cancels the earlier one and the topic says so, so what you paste always goes to the newest. More accounts are added from [`/accounts`](#accounts).
 
 With OpenCode 2, a topic that stopped because its account's sign-in ran out gets one pinned notice with **🔑 Sign in again**, and goes on by itself once the account is signed in: the agent is told to continue where it was stopped, or gets the messages you wrote meanwhile. Instead of signing in you can also pick a model of another account with `/model` and send one more message. A command the agent left running in the background keeps running. A topic you moved, quit, started anew or put to sleep in between is left alone, also right after the sign-in. If only a `/compact` was refused, nothing goes on by itself: the notice asks you to run it again.
 
@@ -408,7 +408,8 @@ so one account's usage limit does not stop every topic.
   next period ends — never as the old figure with a reset «in 1m»: an account no CLI runs on (a used-up one waiting
   for its reset) has an expired token, so its last reading would otherwise stay at 100 % for good. `0%` means the old
   window is over; what the account has used since, through a login on another machine or another host user, is not
-  visible to the bot (`(stale)` says the figures were not re-read). The recommendation, the `claude_profiles`
+  visible to the bot (`(stale)` says the figures were not re-read). On an OpenCode account such a window reads `?`
+  instead: a ChatGPT account is often used elsewhere too, so nobody can tell. The recommendation, the `claude_profiles`
   figures and the switch of a topic read the same way. A profile whose session was refused on a window is marked
   `⛔ at its limit until …` and is skipped by the recommendation below.
 - **Another account takes over on a limit.** When a topic's account hits a
@@ -543,7 +544,10 @@ so one account's usage limit does not stop every topic.
   were read, and a profile whose usage poll was given up on (it ran past 30
   seconds; its request is cancelled) is marked stale until the next poll succeeds.
   `/accounts` and the switch of a topic that hit a usage limit wait for the same
-  refresh two seconds at most, like `/limits`. The same answer from a shell, for a worker without
+  refresh two seconds at most, like `/limits`.
+  A ChatGPT account that was refused for its usage limit counts as used up, for all its models, until its reset or until its figures can
+  be read again: agents see it marked `✗ … limited until …` and are told to launch nothing on it, and one whose usage reads `?` is
+  offered only when no other is left. When it was an agent's own worker that was refused, the agent reports it, and only agents are kept off. The same answer from a shell, for a worker without
   MCP: `charness claude-profiles [--best] [--model <name>] [--current <name>
   [--stopped-by-limit] [--last-run-ended-at <ISO>]] [--resume-session <session-id>] [--json]` — a hand-over prints
   a `hand over: …` line (on stderr with `--best`, `resume` in `--json`) instead of the
@@ -775,7 +779,7 @@ Chain-of-thought display: `full` keeps the reasoning under a "💭 thought for N
 
 ### `/tool_results`
 
-Completed tool-call output: `full` whole body, `short` capped (15 lines / 1200 chars), `minimal` transient 🔧 status only. That status line goes in every mode when the next text comes, at the latest when the turn ends.
+Completed tool-call output: `full` whole body, `short` capped (15 lines / 1200 chars), `minimal` transient 🔧 status only. That status line goes in every mode when the next text comes, at the latest when the turn ends. What the bot's own answer tools say to the agent is not shown (the answer itself stands in the topic), unless the answer could not be delivered.
 
 ### `/subagent`
 
@@ -791,7 +795,7 @@ Rename the current live session (OpenCode; Claude transcripts have no title).
 
 ### `/quit`, `/q`
 
-End the session — Claude: graceful double Ctrl+C; OpenCode/terminal: `stopSession`. Releases the persisted session id, so a bot restart won't auto-reattach it (resume later via `/sessions`). A topic whose agent process is gone but whose session is kept (it "sleeps": the next message, file, voice note, `/compact`, `/model` or `/effort` resumes it by itself) is released the same way. After it, `/claude` or `/opencode` starts a fresh session. A message sent to the topic while `/quit`, `/quitall`, `/new`, leaving the folder or a switch to the other backend is ending or replacing the conversation is not delivered and starts nothing: the topic says it did not reach the agent, so you can send it again once that is done. A message the agent had not read yet when you quit — written behind a turn it was still working on, or still waiting in the bot — is said not to have reached the agent, so you can send it again; one it had read is not.
+End the session — Claude: graceful double Ctrl+C; OpenCode/terminal: `stopSession`. Releases the persisted session id, so a bot restart won't auto-reattach it (resume later via `/sessions`). A topic whose agent process is gone but whose session is kept (it "sleeps": the next message, file, voice note, `/compact`, `/model` or `/effort` resumes it by itself) is released the same way. After it, `/claude` or `/opencode` starts a fresh session. A message sent to the topic while `/quit`, `/quitall`, `/new`, leaving the folder or a switch to the other backend is ending or replacing the conversation is not delivered and starts nothing: the topic says it did not reach the agent, so you can send it again once that is done. A message the agent had not read yet when you quit — written behind a turn it was still working on, or still waiting in the bot — is said not to have reached the agent, so you can send it again; one it had read is not. Nothing goes on by itself afterwards either: a move to another account or a resume after a usage limit that was under way sends the agent nothing more, and the same holds for `/new`, `/quitall`, `/sleep`, leaving the folder and a conversation picked from `/sessions`.
 
 ### `/sleep`
 
@@ -1076,7 +1080,7 @@ Forwarded to the agent (Claude wipes context; OpenCode plain text) — not a bot
 
 ### `/compact`
 
-Compact the agent's context — a real, confirmed compaction on OpenCode and on the default (stream) Claude backend; the tmux Claude backend has the literal command forwarded (its TUI compacts); terminal: not supported. While it runs, a bare [`/limits`](#limits), `/status`, `/whoami` or `/help` still answers; any other message waits for it. On OpenCode it waits for 30 seconds at most, so `/esc` can stop a slow compaction; a prompt sent after that is read once the compaction is over, and another `/compact` is told that the context is still being compacted. However long the model takes, the compaction is called failed only when it failed; one you interrupted yourself is reported as stopped.
+Compact the agent's context — a real, confirmed compaction on OpenCode and on the default (stream) Claude backend; the tmux Claude backend has the literal command forwarded (its TUI compacts); terminal: not supported. The topic says that a compaction starts only when it does, below what the agent wrote before it; while the agent works you only read that it is busy. While it runs, a bare [`/limits`](#limits), `/status`, `/whoami` or `/help` still answers; any other message waits for it. On OpenCode it waits for 30 seconds at most, so `/esc` can stop a slow compaction; a prompt sent after that is read once the compaction is over, and another `/compact` is told that the context is still being compacted. However long the model takes, the compaction is called failed only when it failed; one you interrupted yourself is reported as stopped.
 
 ### `/compact_on_idle`
 
@@ -1303,7 +1307,10 @@ The setup of automatic switching on a usage limit, with a short text: a title, w
   an hour), skips entries that are limited, not signed in or no longer offered,
   and takes the first remaining one. A topic whose account or model was picked
   by hand (`/accounts`, `/model`) is left alone until it hits its own limit —
-  then the chain decides, from the top. The «🔁 Auto switch»
+  then the chain decides, from the top. An account you pick while the bot is
+  still deciding comes ahead of the chain; when it does not start, the bot
+  goes to its own choice once and says so — with auto switch ON, and never to
+  an account paid per request: then the topic waits and says why. The «🔁 Auto switch»
   setting (auto switch to a fallback model) applies: OFF puts «🔁 Switch to …» buttons on the
   limit notice, ON (the default) switches by itself. No entry available → the wait
   (when «⏳ Wait for reset» is ON) — **for the entry that

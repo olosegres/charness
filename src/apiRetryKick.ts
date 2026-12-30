@@ -81,7 +81,7 @@ export type ApiRetryTopicNotice =
   | { kind: 'resuming'; retryKind: AgentApiErrorClass['kind'] };
 
 /** The resume as the topic's other moves know it (`utils/topicMoves.ts` `TopicMove`): a person's pick made meanwhile outranks it. */
-export type ApiRetryKickMove = Pick<TopicMove<object>, 'checkIsLeading' | 'takeOver' | 'end' | 'isPlacePicked'>;
+export type ApiRetryKickMove = Pick<TopicMove<object>, 'checkIsLeading' | 'takeOver' | 'end' | 'isPlacePicked' | 'conversationEnd'>;
 
 /**
  * @name ApiRetryKickDeps
@@ -247,7 +247,7 @@ export async function runApiRetryKick<TMove extends ApiRetryKickMove = ApiRetryK
   const move = deps.beginMove?.(key, entry.kind);
   const checkIsGivingWay = async (): Promise<boolean> => {
     if (move === undefined || await move.checkIsLeading()) return false;
-    console.log(`[apiRetry] ${k}: a person's pick carries the work on — nothing is resumed here`);
+    console.log(`[apiRetry] ${k}: ${move.conversationEnd === null ? "a person's pick carries the work on" : 'a command ended the conversation meanwhile'} — nothing is resumed here`);
     return true;
   };
   // The same error on the probe's resume confirms the limit — across a restart too (`restoreFiredLimitProbes`).
@@ -266,7 +266,7 @@ export async function runApiRetryKick<TMove extends ApiRetryKickMove = ApiRetryK
     if (entry.resumeOn && entry.kind === 'usageLimit' && deps.resumeOnRung && checkIsLimitSwitchPossible(isTelegram, entry.resumeOn)) {
       const rung = entry.resumeOn.backend === 'claude' && admittedAccount !== null ? { ...entry.resumeOn, profile: admittedAccount } : entry.resumeOn;
       const outcome = await deps.resumeOnRung(key, rung, move);
-      if (outcome === 'moved' && isTelegram) deps.postTopicNotice(key, { kind: 'resuming', retryKind: entry.kind });
+      if (outcome === 'moved' && isTelegram && (move?.conversationEnd ?? null) === null) deps.postTopicNotice(key, { kind: 'resuming', retryKind: entry.kind });
       // Waiting again, a new record replaced this one: nothing resumes now, and the `finally` below leaves that record alone.
       if (outcome !== 'notMoved') return;
     }

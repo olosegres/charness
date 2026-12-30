@@ -139,11 +139,12 @@ test('a backend switch closes the open questions only when the operator chose it
   const resumeOnRungEnd = botSource.indexOf('clearSavedRetry: clearSavedApiRetry,', resumeOnRungStart);
   assert.ok(resumeOnRungStart >= 0 && resumeOnRungEnd > resumeOnRungStart, 'the retry kick\'s resumeOnRung port');
   assert.match(botSource.slice(resumeOnRungStart, resumeOnRungEnd), /switchTopicToFallbackEntry\(key,\s*from,\s*rung,\s*\{\s*isAnnounced:\s*true,\s*isAutomatic:\s*true,\s*move\s*\}\)/, 'the wait that ends on another rung');
-  assert.match(getFunctionBody('announceUsageLimitOrSwitch'), /switchTopicToFallbackEntry\(key, [^\n]*, to, \{ isAnnounced: true, isAutomatic: true, move, picked \}\)/, 'a usage limit');
-  assert.match(getFunctionBody('decideAfterUsedUpBalance'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, ending, move, picked \}\)/, 'a used-up balance, which hands its hold on the conversation along');
-  assert.match(getFunctionBody('moveOffRefusedClaudeAccount'), /switchTopicToFallbackEntry\(key, [^\n]*, to, \{ isAnnounced: true, isAutomatic: true, reason: 'signIn', move, picked: [^\n]* \}\)/, 'the move off an account the CLI refused');
+  assert.match(getFunctionBody('moveInterruptedWork'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, reason, ending, move, picked, isFailedPickLeftToCaller: true \}\)/, 'the bot\'s own move of stopped work');
+  assert.match(getFunctionBody('announceUsageLimitOrSwitch'), /await moveInterruptedWork\(key, plan, move\)/, 'after a usage limit');
+  assert.match(getFunctionBody('decideAfterUsedUpBalance'), /await moveInterruptedWork\(key, plan, move, /, 'after a used-up balance');
+  assert.match(getFunctionBody('moveOffRefusedClaudeAccount'), /await moveInterruptedWork\(key, plan, move, \{\s*reason: 'signIn',/, 'off an account the CLI refused');
   // … and an operator's own move (a pick, a tapped offer, `/claude` · `/opencode`) does not.
-  assert.equal(botSource.match(/await switchTopicToFallbackEntry\([^\n]*\bisAutomatic\b/g)?.length, 4, 'four automatic callers, no more');
+  assert.equal(botSource.match(/await switchTopicToFallbackEntry\([^\n]*\bisAutomatic\b/g)?.length, 2, 'two automatic callers, no more');
   assert.doesNotMatch(getFunctionBody('executeBackendSwitch'), /isConversationKept/, 'the operator\'s manual switch ends the conversation it leaves');
 });
 

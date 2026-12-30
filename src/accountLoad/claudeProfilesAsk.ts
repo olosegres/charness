@@ -2,7 +2,7 @@ import type { ClaudeWorkerLaunch } from '../utils/claudeAccountSettings';
 import type { AccountLoadSettings } from '../instanceSettings';
 import type { ClaudeLaunchPlaces, ClaudeProfilesReport } from '../utils/claudeUsage';
 import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
-import type { OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
+import { getUsedUpProviderUntil, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
 import { resolveWorkerRole, type WorkerRoleId, type WorkerRoleReport, type WorkerRolesSetting } from '../utils/workerRoles';
 import { conversationMarkEnvName, getConversationMark } from './conversationMark';
 import type { Occupancy, OccupancyAsk, OccupancyReservation } from './occupancy';
@@ -18,7 +18,8 @@ import type { Occupancy, OccupancyAsk, OccupancyReservation } from './occupancy'
  * @name ClaudeProfilesAskKind
  * @description An ask's kind: an OPENCODE ask — its `role` resolves to OpenCode, or its `model` is `<provider>/<model>` (`openCodeModel`) —
  * needs no Claude account: it ranks without places, its `model` is never read as a Claude model and the Claude-only resume inputs
- * (`currentProfile`, `isStoppedByLimit`, `lastRunEndedAtMs`) are ignored; only the workers cap applies to it.
+ * (`currentProfile`, `isStoppedByLimit`, `lastRunEndedAtMs`) are ignored by the pick ({@link getOpenCodeLoginStoppedByAgent} reads them);
+ * only the workers cap applies to it.
  */
 export interface ClaudeProfilesAskKind {
   openCodeModel: string | null;
@@ -44,6 +45,15 @@ export interface ClaudeResumeInputs {
 export function getClaudeResumeInputs(inputs: ClaudeResumeInputs, kind: Pick<ClaudeProfilesAskKind, 'isOpenCodeAsk'>): ClaudeResumeInputs {
   if (kind.isOpenCodeAsk) return { currentProfile: null, isStoppedByLimit: false, lastRunEndedAtMs: null };
   return { currentProfile: inputs.currentProfile, isStoppedByLimit: inputs.isStoppedByLimit, lastRunEndedAtMs: inputs.lastRunEndedAtMs };
+}
+
+/**
+ * @description The OpenCode account an agent says its worker was stopped on by a usage limit: an ask by an OpenCode `model` whose
+ * `currentProfile` is that account's id. `null` for any other ask.
+ */
+export function getOpenCodeLoginStoppedByAgent(inputs: Pick<ClaudeResumeInputs, 'currentProfile' | 'isStoppedByLimit'>, kind: Pick<ClaudeProfilesAskKind, 'openCodeModel'>): { id: string; provider: string } | null {
+  const provider = kind.openCodeModel === null ? undefined : parseOpenCodeModelLabel(kind.openCodeModel)?.providerId;
+  return provider === undefined || !inputs.isStoppedByLimit || inputs.currentProfile === null ? null : { id: inputs.currentProfile, provider };
 }
 
 /**
@@ -133,7 +143,7 @@ export function composeClaudeProfilesAnswer(report: ClaudeProfilesReport, input:
  * launches from holds one: a Claude pick (a resume's: its account) on its account, owned by the asker (no owner: any new worker on that
  * account uses it up); an OpenCode ask with no Claude place, owned by the asker (no owner: nothing to hold). Nothing for no pick, a busy
  * answer (`accountsBusy`, `workersBusy`), `worker.unavailable` (the re-ask with the fallback model holds), an OpenCode ask where no
- * OpenCode worker can run (so does its re-ask) or a hand-over (the NEW worker's own ask holds). A resume names the worker it replaces.
+ * OpenCode worker can run or every account of the model's provider is used up (so does its re-ask) or a hand-over (the NEW worker's own ask holds). A resume names the worker it replaces.
  */
 export function planClaudeProfilesReservation(answer: ClaudeProfilesReport, input: {
   mark: string | null;
@@ -144,6 +154,8 @@ export function planClaudeProfilesReservation(answer: ClaudeProfilesReport, inpu
   if (answer.worker?.unavailable !== undefined && answer.worker.unavailable !== null) return null;
   if (answer.resume?.verdict === 'handOver') return null;
   if (input.isOpenCodeAsk && answer.isWithoutOpenCodeWorkers === true) return null;
+  const openCodeProvider = answer.openCodeModel === undefined ? null : parseOpenCodeModelLabel(answer.openCodeModel)?.providerId ?? null;
+  if (openCodeProvider !== null && getUsedUpProviderUntil(answer.openCodeAccounts ?? [], openCodeProvider) !== null) return null;
   if (input.isOpenCodeAsk) return input.mark === null ? null : { account: null, mark: input.mark, replaces: input.resumeSessionId };
   const account = answer.resume?.verdict === 'resume' ? answer.resume.profile : answer.recommended;
   return account === null ? null : { account, mark: input.mark, replaces: input.resumeSessionId };

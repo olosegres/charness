@@ -72,6 +72,11 @@ Numeric bounds are named constants in the files below; this README says only wha
   agent has by then answered the replaced request (the answer is delivered — content is never dropped) and must
   not redo the work (`adapters/README.md` § Unconsumed input). `getPromptsNotTakenIn` is
   the re-post text of a conversation's untaken prompts (one per requester at most), with the ids of the requests it carries.
+- **One line says whether the requester sees the agent's plain text**, for a scheduled run's header too. Hidden (a tracker, «Answers
+  only») → only `answer_request` reaches them. Shown («Stream + answers») → the answer goes through `answer_request` ONLY, never in plain
+  text as well, and a turn with nothing more to say ends on the phrase the bot hides: the same answer written before or after the call
+  stood in the topic twice (TGC-139). It is wording, not a filter: the bot cannot tell a repeat in other words from narration. What the
+  answer tool then says to the agent is not posted as a tool result, unless the call failed (`utils/toolResultRender.ts`).
 - **How an answer is written is ONE sentence, `answerStyle.ts`**: like for a manager or QA, brief and to
   the point. Every surface that asks for an `answer_request` answer joins that constant — the header, the
   wake-up and answer-tail reminders, the bot MCP's instructions, `answer_request`'s description, its `body` field and its

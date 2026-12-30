@@ -12,6 +12,22 @@
 
 **On OpenCode 2 a tool server's request is always open for 30 minutes.** It used to follow `/question_wait`, which now sets something else. The tool server itself waits for this answer, so the request cannot be answered later.
 
+**After a failed switch to another OpenCode account a topic without a model of its own stays without one.** The switch was undone, but the model the topic happened to run on was kept as if you had picked it, so the topic no longer followed General or the account's default.
+
+**An account you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another account while the bot was still deciding where to go on, and that account did not start, the topic waited for the reset although another one was free. Now the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case: the topic then waits and says why.
+
+**`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
+
+**A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
+
+**With «Stream + answers» an answer no longer comes twice, and the line of the bot's own answer tool is gone.** The agent often wrote its answer into the stream and then sent the same words as the pinned answer, and at the levels «short» and «full» a line like `🔧 mcp__charness__answer_request → Delivered…` stood between them. Now the agent is told to write the answer only once, and that line shows only when the answer could not be delivered.
+
+**What you change while the bot is very busy is no longer lost when it is killed.** The bot saved its state only after half a second without changes, and with many topics at work there was no such pause: a killed bot could forget a model you picked, a folder you bound or a reminder. Now it saves at the latest two seconds after a change.
+
+**`/login` in a topic no longer offers the subscription's link when the main Claude account pays per request.** It opens the Claude Console sign-in, as 🔑 in `/accounts` does. The message for that account also no longer offers to paste an API key, which the bot then refused to store.
+
+**A ChatGPT account that is used up no longer looks free.** When the bot could not read an account's usage, for example because its sign-in had run out, `/limits`, `/accounts` and the list agents choose an account from showed 0 % once the old reset had passed, and agents launched work on an account that refused it. Now such a window shows «?», and an account that was refused for its usage limit is marked as used up until its reset. It also counts as used up when ChatGPT itself says so although its windows look empty.
+
 **When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
 
 **`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait a few seconds and then show what the bot knows by itself.

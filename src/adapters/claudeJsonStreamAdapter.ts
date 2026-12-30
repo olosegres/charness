@@ -24,6 +24,7 @@ import type {
   SubagentStatusEvent,
   SurfaceOpenQuestionOutcome,
   ThinkingEvent,
+  ToolResultEvent,
   TurnEndedEvent,
 } from '../types';
 import { unnumberedProcessGeneration } from '../types';
@@ -1789,6 +1790,16 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     return this.sessions.get(keyToString(key))?.sessionId ?? null;
   }
 
+  getCompactionRefusal(key: SessionKey): string | null {
+    const session = this.sessions.get(keyToString(key));
+    if (!session?.isActive) return t('compact.start_agent_first');
+    if (session.pendingCompaction) return t('compact.failed', { reason: 'a compaction is already running' });
+    // A background task that has just ended gets its own turn first, ahead of a `/compact` written now: the end of that turn would be
+    // taken for the compaction's and its answer dropped. What says so may not have been polled yet.
+    this.refreshWorkingState(key);
+    return session.isBusy || this.checkIsTurnOnItsWay(key) ? t('compact.busy') : null;
+  }
+
   /**
    * @description Real, CONFIRMED compaction on the json-stream backend (F3):
    * send `/compact` (or `/compact <instruction>` for F2's closing section) as a
@@ -1802,15 +1813,10 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    * really compacted.
    */
   async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
+    const refusal = this.getCompactionRefusal(key);
+    if (refusal !== null) return { ok: false, error: refusal };
     const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive) return { ok: false, error: t('compact.start_agent_first') };
-    if (session.pendingCompaction) {
-      return { ok: false, error: t('compact.failed', { reason: 'a compaction is already running' }) };
-    }
-    // A background task that has just ended gets its own turn first, ahead of a `/compact` written now: the end of that turn would be
-    // taken for the compaction's and its answer dropped. What says so may not have been polled yet.
-    this.refreshWorkingState(key);
-    if (session.isBusy || this.checkIsTurnOnItsWay(key)) return { ok: false, error: t('compact.busy') };
+    if (!session) return { ok: false, error: t('compact.start_agent_first') };
 
     const trimmed = instruction?.trim();
     const text = trimmed ? `/compact ${trimmed}` : '/compact';
@@ -2557,7 +2563,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.trackScheduledJob(session, tool, action.output);
     if (!action.output.trim()) return;
     // Mode-agnostic emit — the bot applies the per-thread `/tool_results` pref.
-    this.emit('toolResult', session.key, { tool, output: action.output });
+    this.emit('toolResult', session.key, { tool, output: action.output, ...(action.isError ? { isError: true } : {}) } satisfies ToolResultEvent);
   }
 
   /** A `CronCreate` / `CronDelete` / `ScheduleWakeup` result changes the session-only jobs the process holds. */

@@ -315,3 +315,41 @@ describe('holdForLastPick: two picks of one topic made within a moment, the olde
     assert.deepEqual(holds, [false, true]);
   });
 });
+
+describe('a command ends the conversation while moves of its topic are under way (TGC-178)', () => {
+  it("the bot's own move is off for good, and lets go of what it held", async () => {
+    const moves = createMoves();
+    const move = moves.begin(topic, byBot);
+    let released = 0;
+    move.onOvertaken(() => { released += 1; });
+    assert.equal(move.conversationEnd, null);
+    moves.endConversation(topic, 'quit');
+    assert.deepEqual([move.conversationEnd, move.checkIsAlone(), await peek(move.checkIsLeading()), released], ['quit', false, false, 1]);
+  });
+
+  it("a person's pick still changes where the topic runs, and knows that nothing of the old conversation goes on there", async () => {
+    const moves = createMoves();
+    const pick = moves.begin(topic, byPerson);
+    moves.endConversation(topic, 'replaced');
+    assert.deepEqual([pick.conversationEnd, pick.checkIsAlone(), await peek(pick.checkIsLeading())], ['replaced', true, true]);
+    moves.endConversation(topic, 'quit');
+    assert.equal(pick.conversationEnd, 'quit', 'the last command counts');
+  });
+
+  it('a move that begins afterwards goes on as ever, and finds nothing the moves before it left', async () => {
+    const moves = createMoves();
+    const before = moves.begin(topic, byBot);
+    before.shared.limitedAccount = 'work';
+    moves.endConversation(topic, 'quit');
+    const after = moves.begin(topic, byBot);
+    assert.deepEqual([after.conversationEnd, await peek(after.checkIsLeading()), after.shared.limitedAccount], [null, true, undefined]);
+    assert.equal(before.shared.limitedAccount, 'work', 'they still tell each other');
+  });
+
+  it('another topic goes on, and one with no move under way is left alone', () => {
+    const moves = createMoves();
+    const other = moves.begin(otherTopic, byBot);
+    moves.endConversation(topic, 'quit');
+    assert.deepEqual([other.conversationEnd, other.checkIsAlone()], [null, true]);
+  });
+});

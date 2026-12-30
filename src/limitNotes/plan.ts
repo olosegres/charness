@@ -254,6 +254,12 @@ function getChatGptUsage(openCodeUsage: OpenCodeProviderUsages): ClaudeUsageSnap
   return openCodeUsage[chatGptProviderId]?.usage;
 }
 
+/** Until when the ChatGPT login is refused for its usage limit; `null` when it is not known to be. */
+function getChatGptRefusedUntil(openCodeUsage: OpenCodeProviderUsages, nowMs: number): string | null {
+  const until = openCodeUsage[chatGptProviderId]?.refusal?.until;
+  return until !== undefined && Date.parse(until) > nowMs ? until : null;
+}
+
 /** The ChatGPT weekly figure; `null` = «usage unknown» (stale, no weekly window). Call only when {@link getChatGptUsage} found a snapshot. */
 function getChatGptWeeklyFigure(usage: ClaudeUsageSnapshot, nowMs: number): WeeklyFigure | null {
   const bucket = usage.isStale === true ? null : getClaudeUsageBucket(usage, 'weekly_all');
@@ -279,7 +285,7 @@ function getWeeklyStep(figure: WeeklyFigure | null): string {
  * @description The limits picture as a short stable string; two notes differ in content only when two fingerprints differ: the
  * account that would be recommended; for every account the operator's list offers its weekly use in 10-point steps (`?` unknown,
  * `-` an API account), whether it is usable now (`u` / `x`) and whether its five-hour window is past the launch ceiling (`f` / `o`);
- * the ChatGPT weekly use in 10-point steps (`-` none recorded).
+ * the ChatGPT weekly use in 10-point steps (`-` none recorded), with an `x` while it is refused for its limit.
  */
 export function buildLimitNoteFingerprint(report: ClaudeProfilesReport, openCodeUsage: OpenCodeProviderUsages, nowMs: number): string {
   const accounts = listOfferedEntries(report).map((entry) => {
@@ -288,7 +294,8 @@ export function buildLimitNoteFingerprint(report: ClaudeProfilesReport, openCode
   });
   const chatGptUsage = getChatGptUsage(openCodeUsage);
   const chatGptStep = chatGptUsage === undefined ? claudeUsageNoWindowStep : getWeeklyStep(getChatGptWeeklyFigure(chatGptUsage, nowMs));
-  return [`rec=${report.recommended ?? 'none'}`, ...accounts, `gpt=${chatGptStep}`].join('|');
+  const refusedMark = getChatGptRefusedUntil(openCodeUsage, nowMs) === null ? '' : 'x';
+  return [`rec=${report.recommended ?? 'none'}`, ...accounts, `gpt=${chatGptStep}${refusedMark}`].join('|');
 }
 
 // ── the texts ──
@@ -312,6 +319,7 @@ function listNextAccountEntries(report: ClaudeProfilesReport): ClaudeProfileRepo
 }
 
 const usageUnknownWords = 'usage unknown';
+const atLimitWords = 'at its limit';
 
 /** What the bot estimates is left of an API account's credit (`≈ $61.20 left`); `null` when the operator gave it no figure. */
 function formatApiCreditLeft(entry: ClaudeProfileReportEntry): string | null {
@@ -355,6 +363,8 @@ function formatReminderPickLine(report: ClaudeProfilesReport, nowMs: number): st
 
 /** The reminder's ChatGPT sentence: `ChatGPT: week 40 %, resets in 3 d.`; `null` when no ChatGPT subscription usage is recorded. */
 function formatReminderChatGptSentence(openCodeUsage: OpenCodeProviderUsages, nowMs: number): string | null {
+  const refusedUntil = getChatGptRefusedUntil(openCodeUsage, nowMs);
+  if (refusedUntil !== null) return `${limitNoteChatGptPrefix}${atLimitWords}, resets in ${formatClaudeUsageRelativeReset(refusedUntil, nowMs, limitNoteResetWords)}.`;
   const usage = getChatGptUsage(openCodeUsage);
   if (usage === undefined) return null;
   const weekly = getChatGptWeeklyFigure(usage, nowMs);
@@ -379,13 +389,20 @@ function formatSummaryEntry(entry: ClaudeProfileReportEntry, isPick: boolean, no
   return `${entry.name} ${figures}${isPick ? ' → next new worker' : ''}`;
 }
 
+/** The summary's ChatGPT item, if there is one: `ChatGPT 55 % (3 d)`, `ChatGPT at its limit (3 d)`. */
+function formatSummaryChatGpt(openCodeUsage: OpenCodeProviderUsages, nowMs: number): string[] {
+  const refusedUntil = getChatGptRefusedUntil(openCodeUsage, nowMs);
+  if (refusedUntil !== null) return [`ChatGPT ${atLimitWords} (${formatClaudeUsageRelativeReset(refusedUntil, nowMs, limitNoteResetWords)})`];
+  const usage = getChatGptUsage(openCodeUsage);
+  return usage === undefined ? [] : [`ChatGPT ${formatSummaryFigure(getChatGptWeeklyFigure(usage, nowMs), false)}`];
+}
+
 function buildSummaryText(report: ClaudeProfilesReport, openCodeUsage: OpenCodeProviderUsages, nowMs: number): string {
   const picked = report.profiles.find((entry) => entry.name === report.recommended);
-  const chatGptUsage = getChatGptUsage(openCodeUsage);
   const items = [
     picked === undefined ? noWorkerAccountClause : formatSummaryEntry(picked, true, nowMs),
     ...listNextAccountEntries(report).map((entry) => formatSummaryEntry(entry, false, nowMs)),
-    ...(chatGptUsage === undefined ? [] : [`ChatGPT ${formatSummaryFigure(getChatGptWeeklyFigure(chatGptUsage, nowMs), false)}`]),
+    ...formatSummaryChatGpt(openCodeUsage, nowMs),
   ];
   return `${items.join('; ')}.`;
 }

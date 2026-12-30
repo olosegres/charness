@@ -103,7 +103,7 @@ import {
   type ClaudeProfileLabelProblem,
   type ClaudeProfileNameEntry,
 } from '../../../utils/claudeProfileLabels';
-import { formatClaudeProfileUsageLines, type ClaudeProfileUsageSource } from '../../../utils/claudeProfileUsageLines';
+import { formatClaudeProfileUsageLines, formatOpenCodeAccountUsageLines, type ClaudeProfileUsageSource } from '../../../utils/claudeProfileUsageLines';
 import { recordClaudeProfileStatus, type ClaudeProfileSyncResult } from '../../../utils/claudeProfileSync';
 import { refreshUsageWithinBudget } from '../../../utils/usageRefreshBudget';
 import type { ClaudeProfileUsageView } from '../../../utils/claudeUsage';
@@ -597,7 +597,7 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
         account,
         isActive: getRunningModelOfAccount(rung, account.provider, accountId) !== null,
         topicCount: topicCounts.get(`${account.id}/${account.provider}`) ?? 0,
-        usageLines: account.isSignedIn ? readUsageLines(getOpenCodeAccountUsage(account)) : [],
+        usageLines: account.isSignedIn ? formatOpenCodeAccountUsageLines(getOpenCodeAccountUsage(account), getInstanceTimezone(), Date.now()) : [],
       };
     });
   }

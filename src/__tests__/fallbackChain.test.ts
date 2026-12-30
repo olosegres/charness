@@ -28,6 +28,7 @@ import {
   buildFallbackMoveUpCallback,
   buildFallbackSwitchCallbackData,
   addClaudeAccountLimits,
+  addOpenCodeLoginRefusals,
   buildOpenCodeLimitKey,
   checkIsSameFallbackAccount,
   checkIsSameFallbackEntry,
@@ -674,6 +675,17 @@ test('named login: availability reads the login — gone or of another provider 
   assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'o3-mini'), detection, nowMs).status, 'missing', 'in the store\'s catalog, not in the login\'s');
   assert.equal(getFallbackEntryAvailability(openCodeOn('copilot', 'github-copilot', 'gpt-5'), detection, nowMs).status, 'available', 'a provider the store does not have');
   assert.equal(getFallbackEntryAvailability(openCodeOn('second', 'openai', 'gpt-5'), buildDetection(), nowMs).status, 'missing', 'no login known');
+});
+
+test('a ChatGPT login that was refused is limited for every model of it, and only that login', () => {
+  const until = '2026-10-12T15:00:00.000Z';
+  const openCodeAccounts = [{ id: 'second', provider: 'openai', isSignedIn: true, models: ['openai/gpt-5', 'openai/gpt-5-mini'] }];
+  const openCodeLimits = addOpenCodeLoginRefusals({ 'second:openai/gpt-5': '2026-10-12T14:00:00.000Z' }, [{ provider: 'openai', account: 'second', until }]);
+  const detection = buildDetection({ openCodeModels: ['openai/gpt-5'], openCodeAccounts, openCodeLimits });
+  const readStatus = (modelId: string) => getFallbackEntryAvailability(openCodeOn('second', 'openai', modelId), detection, nowMs);
+  assert.deepEqual([readStatus('gpt-5'), readStatus('gpt-5-mini')], [{ status: 'limited', until }, { status: 'limited', until }]);
+  assert.deepEqual(getFallbackEntryAvailability({ backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }, detection, nowMs), { status: 'available' });
+  assert.equal(getOpenCodeAccountLimitedUntil(openCodeLimits, { provider: 'openai', account: 'second' }), until, 'what /limits and /accounts show under it');
 });
 
 test('an OpenCode account on a Claude account shares its limits, both ways: neither takes the work over from the other', () => {

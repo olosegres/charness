@@ -131,29 +131,37 @@ describe('the move after a refused turn', () => {
     const records = buildBugRecords({ default: { loggedIn: true, usage: buildUsage({ session: 1, weekly: 1 }) } });
     assert.deepEqual(
       planClaudeAuthRefusalMove({ ...buildContext(records), refused: 'default', refusal: refusal('signedOut'), isReplayed: false }),
-      { isMarked: true, to: 'second' },
+      { isMarked: true, to: 'second', ownChoices: [{ to: { backend: 'claude', profile: 'second', model: null }, isPaidPerRequest: false }] },
     );
+  });
+
+  it('names every account the conversation may go to, best first, and which of them is paid per request: what is left when a picked one fails (TGC-149)', () => {
+    const records = { ...buildBugRecords({ default: { loggedIn: true } }), console: buildRecord({ createdAt: '2026-11-12T00:00:00.000Z', billing: 'api', usage: undefined }) };
+    const listed: ClaudeLaunchChainScope = { enabledNames: new Set(['console', 'second']), disabledNames: new Set() };
+    const { to, ownChoices } = planClaudeAuthRefusalMove({ ...buildContext(records, listed), refused: 'default', refusal: refusal('signedOut'), isReplayed: false });
+    assert.equal(to, 'console');
+    assert.deepEqual(ownChoices.map((choice) => [choice.to.backend === 'claude' && choice.to.profile, choice.isPaidPerRequest]), [['console', true], ['second', false]]);
   });
 
   it('the only account: marked, nowhere to go — the logged-out notice as before', () => {
     const records = { default: buildRecord() };
     assert.deepEqual(
       planClaudeAuthRefusalMove({ ...buildContext(records), refused: 'default', refusal: refusal('orgDisabled'), isReplayed: false }),
-      { isMarked: true, to: null },
+      { isMarked: true, to: null, ownChoices: [] },
     );
   });
 
   it('a refusal replayed from before the boot, or a conversation on no Claude account, marks nothing and moves nothing', () => {
     const records = buildBugRecords({ default: { loggedIn: true } });
-    assert.deepEqual(planClaudeAuthRefusalMove({ ...buildContext(records), refused: 'default', refusal: refusal('signedOut'), isReplayed: true }), { isMarked: false, to: null });
-    assert.deepEqual(planClaudeAuthRefusalMove({ ...buildContext(records), refused: null, refusal: refusal('signedOut'), isReplayed: false }), { isMarked: false, to: null });
+    assert.deepEqual(planClaudeAuthRefusalMove({ ...buildContext(records), refused: 'default', refusal: refusal('signedOut'), isReplayed: true }), { isMarked: false, to: null, ownChoices: [] });
+    assert.deepEqual(planClaudeAuthRefusalMove({ ...buildContext(records), refused: null, refusal: refusal('signedOut'), isReplayed: false }), { isMarked: false, to: null, ownChoices: [] });
   });
 
   it('a second refusal moves on from the account it moved to, never back to the first one', () => {
     const records = { ...buildBugRecords({ default: { loggedIn: true, authRefusal: refusal('signedOut') } }), third: buildRecord({ createdAt: '2026-11-12T00:00:00.000Z' }) };
     assert.deepEqual(
       planClaudeAuthRefusalMove({ ...buildContext(records), refused: 'second', refusal: refusal('rejected'), isReplayed: false }),
-      { isMarked: true, to: 'third' },
+      { isMarked: true, to: 'third', ownChoices: [{ to: { backend: 'claude', profile: 'third', model: null }, isPaidPerRequest: false }] },
     );
   });
 });

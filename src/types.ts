@@ -749,6 +749,8 @@ export interface ToolResultEvent {
   title?: string;
   /** The tool's output body, untruncated. Non-empty by adapter contract. */
   output: string;
+  /** The call failed and `output` says why (Claude over stream-json; OpenCode shows a failure in the tool's status line). */
+  isError?: true;
 }
 
 /**
@@ -1432,6 +1434,12 @@ export interface AgentAdapter extends EventEmitter {
    * the "not supported" reply.
    */
   compactContext?(key: SessionKey, instruction?: string): Promise<CompactionResult>;
+
+  /**
+   * Why {@link compactContext} called now would refuse at once, in the words for the user; `null` when it would start. The bot asks it right
+   * before it tells the topic that a compaction starts. Absent: nothing to refuse for that the backend knows ahead.
+   */
+  getCompactionRefusal?(key: SessionKey): string | null | Promise<string | null>;
 
   /**
    * Whether this backend's own compaction prompt already receives the

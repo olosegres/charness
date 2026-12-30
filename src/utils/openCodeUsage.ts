@@ -45,9 +45,57 @@ export type OpenCodeAuthKind = 'subscription' | 'apiKey' | 'unknown';
 export interface OpenCodeProviderUsageRecord {
   authKind: OpenCodeAuthKind;
   usage?: ClaudeUsageSnapshot;
+  /** The provider refused the account for its usage limit; ended by the next figures that could be read. */
+  refusal?: OpenCodeLoginRefusal;
   /** V1 answered after a worker refusal. Only that exact worker token is bypassed. */
   rejectedWorkerTokenHash?: string;
 }
+
+/** A usage limit a login was refused for: until when it counts as used up. */
+export interface OpenCodeLoginRefusal {
+  /** ISO instant. */
+  until: string;
+  /** {@link getOpenCodeLoginKey} of the sign-in that was refused: another one signed in since is not limited by it. */
+  loginKey: string;
+  /** An agent said so of its worker. The bot did not see the refusal itself, so it keeps agents off the account and moves no topic. */
+  isReportedByAgent?: true;
+}
+
+/** @description A stored refusal read back from `state.json`; `undefined` when it is not one. */
+export function readOpenCodeLoginRefusal(value: unknown): OpenCodeLoginRefusal | undefined {
+  if (!checkIsRecord(value) || typeof value.until !== 'string' || typeof value.loginKey !== 'string') return undefined;
+  return { until: value.until, loginKey: value.loginKey, ...(value.isReportedByAgent === true ? { isReportedByAgent: true } : {}) };
+}
+
+/** @description Until when `refusal` holds for the sign-in `loginKey`; `undefined`: none, over, or another sign-in's. */
+export function getOpenCodeRefusedUntil(refusal: OpenCodeLoginRefusal | undefined, loginKey: string | null, nowMs: number): string | undefined {
+  return refusal !== undefined && refusal.loginKey === loginKey && Date.parse(refusal.until) > nowMs ? refusal.until : undefined;
+}
+
+/** @description The latest reset ahead among the windows of `usage` that are used up; `undefined` when none is, or its reset is not known. */
+export function getUsedUpWindowReset(usage: ClaudeUsageSnapshot | undefined, nowMs: number): string | undefined {
+  const usedUp = listResetsAhead(usage, nowMs).filter((bucket) => bucket.percent >= usedUpPercent);
+  return usedUp.at(-1)?.resetsAt;
+}
+
+/** The windows of `usage` whose reset is ahead, the soonest first. */
+function listResetsAhead(usage: ClaudeUsageSnapshot | undefined, nowMs: number): { percent: number; resetsAt: string }[] {
+  return (usage?.buckets ?? [])
+    .flatMap(({ percent, resetsAt }) => (resetsAt !== null && Date.parse(resetsAt) > nowMs ? [{ percent, resetsAt }] : []))
+    .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
+}
+
+/**
+ * @description Until when a login refused at `nowMs` counts as used up: the reset the refusal named, else that of its used-up window,
+ * else the soonest reset it was last read with, else `fallbackMs` from now.
+ */
+export function resolveOpenCodeRefusedUntil(input: { resetAtMs: number | undefined; usage: ClaudeUsageSnapshot | undefined; nowMs: number; fallbackMs: number }): string {
+  const { resetAtMs, usage, nowMs } = input;
+  if (resetAtMs !== undefined && resetAtMs > nowMs) return new Date(resetAtMs).toISOString();
+  return getUsedUpWindowReset(usage, nowMs) ?? listResetsAhead(usage, nowMs)[0]?.resetsAt ?? new Date(nowMs + input.fallbackMs).toISOString();
+}
+
+const usedUpPercent = 100;
 
 /** A window up to this long counts as the short (5-hour) one, a longer window as the weekly one. */
 const shortWindowMaxSeconds = 24 * 3600;
@@ -197,7 +245,8 @@ function readResetsAt(window: Record<string, unknown>, nowMs: number): string | 
  * @description The windows of a ChatGPT usage response as Claude-shaped buckets. A window is the 5-hour `session` when
  * its length (`limit_window_seconds`) is a day or less, else the weekly one; a window that names no length is read by
  * its place (primary = 5-hour, secondary = weekly). An account with one window only (a weekly-only plan) yields that
- * bucket. A body of another shape yields none.
+ * bucket. A body of another shape yields none. When the body says the account is refused now (`limit_reached`, or not `allowed`)
+ * and no window stands at 100 %, the fullest one counts as used up: a workspace out of credits is refused with empty windows.
  */
 export function parseChatGptUsageResponse(body: unknown, nowMs: number): ClaudeUsageBucket[] {
   const rateLimit = checkIsRecord(body) ? body.rate_limit : null;
@@ -211,6 +260,10 @@ export function parseChatGptUsageResponse(body: unknown, nowMs: number): ClaudeU
     if (buckets.some((bucket) => bucket.kind === kind)) continue;
     buckets.push({ kind, percent: clampPercent(window.used_percent), resetsAt: readResetsAt(window, nowMs), scopeModel: null });
   }
+  const isRefused = rateLimit.limit_reached === true || rateLimit.allowed === false;
+  const fullestPercent = Math.max(...buckets.map((bucket) => bucket.percent));
+  const fullest = buckets.find((bucket) => bucket.percent === fullestPercent);
+  if (isRefused && fullest !== undefined) fullest.percent = usedUpPercent;
   return buckets;
 }
 
@@ -268,7 +321,7 @@ export interface OpenCodeUsagePollerDeps {
 
 export interface OpenCodeUsagePoller {
   /**
-   * Poll every provider `auth.json` lists; with `maxAgeMs`, only the subscriptions whose snapshot is older (or stale). A poll
+   * Poll every provider `auth.json` lists; with `maxAgeMs`, only the subscriptions whose snapshot is older (or stale, or followed by a refusal). A poll
    * whose `signal` was aborted saves nothing: its caller has given up on it, and its late answer must not overwrite a newer one.
    */
   refreshAll: (options?: { maxAgeMs?: number; signal?: AbortSignal }) => Promise<void>;
@@ -310,7 +363,9 @@ export function createOpenCodeUsagePoller(deps: OpenCodeUsagePollerDeps): OpenCo
     }
     const markStale = (reason: string): void => {
       logFailureOnce(providerId, previous, reason);
-      saveIfChanged(providerId, previous, { ...previous, authKind: 'subscription', usage: markClaudeUsageSnapshotStale(previous?.usage, reason, now()) });
+      // Read again: a refusal noted while the endpoint was asked must not be written over.
+      const current = deps.getRecord(providerId);
+      saveIfChanged(providerId, current, { ...current, authKind: 'subscription', usage: markClaudeUsageSnapshotStale(current?.usage, reason, now()) });
     };
     if (credential.accessToken === null) { markStale('not signed in'); return; }
     if (credential.expiresAtMs !== null && credential.expiresAtMs <= now()) { markStale('token expired'); return; }
@@ -334,7 +389,7 @@ export function createOpenCodeUsagePoller(deps: OpenCodeUsagePollerDeps): OpenCo
   }
 
   function checkNeedsPoll(previous: OpenCodeProviderUsageRecord | undefined, maxAgeMs: number | undefined): boolean {
-    if (maxAgeMs === undefined || !previous?.usage || previous.usage.isStale) return true;
+    if (maxAgeMs === undefined || !previous?.usage || previous.usage.isStale || previous.refusal) return true;
     return now() - Date.parse(previous.usage.fetchedAt) >= maxAgeMs;
   }
 

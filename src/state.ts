@@ -131,6 +131,12 @@ export const STATE_SCHEMA_VERSION = 1;
 /** Default debounce window (ms) for batched saves. Overridable via the store constructor for tests. */
 export const DEFAULT_SAVE_DEBOUNCE_MS = 500;
 
+/**
+ * The longest a change waits for its save while newer changes keep putting the save off. A busy bot changes its state more often than
+ * the debounce window, and without this limit a kill lost everything since the last pause.
+ */
+const longestSaveDelayMs = 2_000;
+
 // The locked display-preference default (`minimal` for all three prefs) lives
 // in `utils/displayVerbosity.ts` (`defaultDisplayVerbosityMode`) — one place
 // shared with the adapters' pre-wiring fallback.
@@ -1399,6 +1405,8 @@ export class StateStore {
   private legacyMigrationPath: string | null = null;
 
   private saveTimer: NodeJS.Timeout | null = null;
+  /** Runs from the first unsaved change and is not put off by newer ones ({@link longestSaveDelayMs}). */
+  private saveLimitTimer: NodeJS.Timeout | null = null;
   /** Tail of the chained writes so two flushes don't try to rename simultaneously. */
   private writeChain: Promise<unknown> = Promise.resolve();
 
@@ -5014,14 +5022,15 @@ export class StateStore {
 
   // ── persistence ──
 
-  /** Schedule a save in `saveDebounceMs`. Repeated calls reset the timer. */
+  /** Schedule a save in `saveDebounceMs`. Repeated calls put it off, but never past {@link longestSaveDelayMs} after the first unsaved change. */
   private scheduleSave(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
-      this.saveTimer = null;
-      // Errors are logged inside flush; we don't want to crash the timer chain.
+    // `flush` clears both timers. Its errors must not crash the timer chain.
+    const saveInBackground = (): void => {
       this.flush().catch(e => console.error('[state] background flush failed:', e));
-    }, this.saveDebounceMs);
+    };
+    this.saveTimer = setTimeout(saveInBackground, this.saveDebounceMs);
+    this.saveLimitTimer ??= setTimeout(saveInBackground, Math.max(longestSaveDelayMs, this.saveDebounceMs));
   }
 
   /**
@@ -5039,6 +5048,10 @@ export class StateStore {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
+    }
+    if (this.saveLimitTimer) {
+      clearTimeout(this.saveLimitTimer);
+      this.saveLimitTimer = null;
     }
     // A test or a script started from an agent's shell carries the bot's DATA_DIR: the state there is the running instance's.
     if (!checkMayWriteAt(this.statePath)) {

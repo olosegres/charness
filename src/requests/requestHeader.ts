@@ -1,4 +1,5 @@
 import { answerStyleInstruction } from './answerStyle';
+import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
 import { refreshStoredPrompt } from './storedPromptRefresh';
 import type { OpenRequestState, RequestWakeUpReason } from './types';
 import { ownWorkHoldMaxMs } from './wakeUpRules';
@@ -16,8 +17,8 @@ import { ownWorkHoldMaxMs } from './wakeUpRules';
  * @name RequestHeaderOptions
  * @description `originDescription` says where the request came from in a few
  * words ("a message in this topic", "PROJ-123 assigned to you by …").
- * `isPlainTextHidden` adds the line that the requester never sees the agent's
- * ordinary output or its thinking. `supersededRequestIds` are the same requester's earlier
+ * `isPlainTextHidden` picks the line on the agent's ordinary output: the requester never sees it
+ * ({@link plainTextHiddenSentence}), or sees it too ({@link plainTextShownSentence}). `supersededRequestIds` are the same requester's earlier
  * requests this one replaced while they were still open (`requestGroup.ts`);
  * when given, the header names them and asks for only what THIS request adds.
  * The line holds in both timings (owner decision 2026-10-05): the agent reads it
@@ -48,6 +49,15 @@ export function buildResultOnlyAnswerLine(requestId: string): string {
 /** The line that tells the agent its requester sees only its answers (a Telegram topic's answers-only view). */
 export const plainTextHiddenSentence = 'The requester does not see your plain text output or your thinking — only what you send through answer_request reaches them.';
 
+/**
+ * The line for a view that shows the agent's plain text as well (a topic's «Stream + answers»): the answer written there too, before or
+ * after the call, reaches the requester twice (TGC-139). Claude Code ends no turn without visible text, so the line also says what is
+ * left to write: the phrase the bot hides (`utils/answeredPhraseFilter.ts`).
+ */
+export const plainTextShownSentence =
+  'The requester also sees your plain text: send the answer ONLY through answer_request, never in plain text as well — neither before the call nor after it, ' +
+  `not shortened, not reworded. Nothing more to say after it → your whole final text is exactly \`${answeredViaMcpFinalText}\``;
+
 /** @description The header's line naming the requests this one replaced; empty when it replaced none. */
 export function buildSupersededRequestsLine(supersededRequestIds: readonly string[]): string {
   if (supersededRequestIds.length === 0) return '';
@@ -70,7 +80,7 @@ export function buildRequestHeader(options: RequestHeaderOptions): string {
   ];
   const supersededLine = isAnswerOnlyWithResult ? '' : buildSupersededRequestsLine(options.supersededRequestIds ?? []);
   if (supersededLine !== '') lines.push(supersededLine);
-  if (options.isPlainTextHidden) lines.push(plainTextHiddenSentence);
+  lines.push(options.isPlainTextHidden ? plainTextHiddenSentence : plainTextShownSentence);
   return `${lines.join('\n')}\n\n`;
 }
 

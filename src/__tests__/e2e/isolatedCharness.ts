@@ -648,9 +648,20 @@ export function writeFakeClaudeLauncher(layout: IsolatedInstanceLayout, platform
     ...(platform === null ? [] : [`export ${fakeClaudePlatformEnvName}='${platform}'`]),
     ...(options.slowTurnMs === undefined ? [] : [`export ${fakeClaudeSlowTurnMsEnvName}='${options.slowTurnMs}'`]),
     ...(options.queuedWaitMaxMs === undefined ? [] : [`export ${fakeClaudeQueuedWaitMaxMsEnvName}='${options.queuedWaitMaxMs}'`]),
+    `if [ -e '${getBrokenAccountPath(layout)}' ] && [ "$CLAUDE_CONFIG_DIR" = "$(cat '${getBrokenAccountPath(layout)}')" ]; then exit 1; fi`,
     `exec '${process.execPath}' --import '${pathToFileURL(tsxLoaderPath).href}' '${fakeClaudePath}' "$@"`,
   ]);
   return claudeBin;
+}
+
+function getBrokenAccountPath(layout: IsolatedInstanceLayout): string {
+  return path.join(layout.fakeStateDir, 'broken-account');
+}
+
+/** @description Every start of the instance's `claude` on the account in `configDir` fails from here; `null`: none does any more. */
+export function setBrokenFakeClaudeAccount(layout: IsolatedInstanceLayout, configDir: string | null): void {
+  if (configDir === null) fs.rmSync(getBrokenAccountPath(layout), { force: true });
+  else fs.writeFileSync(getBrokenAccountPath(layout), configDir);
 }
 
 /** @description Every start of the instance's `claude` fails from here, until a working launcher is written again ({@link writeFakeClaudeLauncher}). */

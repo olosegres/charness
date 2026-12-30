@@ -29,6 +29,7 @@ import {
   readProcessErrorStdout,
   type ClaudeAuthStatus,
   type ClaudeProfileBilling,
+  defaultClaudeProfileName,
 } from '../utils/claudeProfiles';
 import { getClaudeAuthStatusCommand } from '../utils/claudeAccountSettings';
 import {
@@ -213,6 +214,12 @@ export function buildClaudeAuthLoginArgs(profile: ClaudeLoginProfile | null): st
   return ['auth', 'login', profile?.billing === 'api' ? '--console' : '--claudeai'];
 }
 
+/** The link message of a profile's sign-in. A pasted API key is kept in an added account's own directory, so the main login's message offers none. */
+function getProfileLinkTextKey(profile: ClaudeLoginProfile): 'account.login_url' | 'account.login_url_api' | 'account.login_url_apiMain' {
+  if (profile.billing !== 'api') return 'account.login_url';
+  return profile.configDir === null ? 'account.login_url_apiMain' : 'account.login_url_api';
+}
+
 /** An OpenCode account's API-key step that waited in a topic for its key: `profile` absent = OpenCode's own store. */
 export interface EndedApiKeyStep {
   profile?: OpenCodeProfile;
@@ -246,6 +253,11 @@ export interface AgentLoginPorts {
    * add it there (`fallbackChain.ts` `checkIsClaudeProfileMissingFromChain`). Absent: no note.
    */
   checkIsProfileMissingFromLimitsList?: (profileName: string) => boolean;
+  /**
+   * Whether the main login (`~/.claude`) is billed to API credits: `/login` in a topic then signs it in as the API account it is, as its
+   * 🔑 in `/accounts` does. Absent: a subscription.
+   */
+  checkIsMainAccountApiBilled?: () => boolean;
   /**
    * What the sign-in messages call the OpenCode account of `providerId` (`profile` absent = OpenCode's own store). Absent, or
    * failing: the login's own label / the provider id.
@@ -382,7 +394,10 @@ export function createAgentLogin(ports: AgentLoginPorts) {
    * account's sign-in is `--console` ({@link buildClaudeAuthLoginArgs}) and its link
    * message offers pasting an existing API key instead.
    */
-  async function startClaudeAuthLogin(key: SessionKey, profile: ClaudeLoginProfile | null = null): Promise<void> {
+  async function startClaudeAuthLogin(key: SessionKey, requestedProfile: ClaudeLoginProfile | null = null): Promise<void> {
+    const profile: ClaudeLoginProfile | null = requestedProfile === null && ports.checkIsMainAccountApiBilled?.() === true
+      ? { name: defaultClaudeProfileName, configDir: null, billing: 'api' }
+      : requestedProfile;
     const k = keyToString(key);
     const reportEndedSignIns = endPendingSignIns(key);
 
@@ -429,7 +444,7 @@ export function createAgentLogin(ports: AgentLoginPorts) {
           current.urlRelayed = true;
           clearTimeout(current.timeoutTimer);
           const linkText = current.profile
-            ? t(current.profile.billing === 'api' ? 'account.login_url_api' : 'account.login_url', { name: getClaudeProfileLabel(current.profile.name), url })
+            ? t(getProfileLinkTextKey(current.profile), { name: getClaudeProfileLabel(current.profile.name), url })
             : t('agent.login_url', { url });
           void replyToThread(key, appendEscToCancelHint(linkText));
         }

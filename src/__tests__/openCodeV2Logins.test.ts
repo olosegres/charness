@@ -80,6 +80,7 @@ function createChatGptRow(email: string, serial = 1, expires = Date.now() + hour
 function createAccounts(directory: string, records: Record<string, OpenCodeAccountUsageRecord>, percent: () => number) {
   let store: OpenCodeProviderUsageRecord | undefined;
   return createOpenCodeWorkerAccounts({
+    saveStoreUsage: () => undefined,
     getDataDir: () => directory,
     getDefaultEnv: () => ({ XDG_DATA_HOME: getOpenCodeDefaultDataHome(directory) }),
     getStoreUsage: () => store,

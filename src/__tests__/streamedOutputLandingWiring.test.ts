@@ -43,6 +43,8 @@ test('every wait of a post on the streamed text goes through the landing limit',
   // port of the one line they stand in, which wraps it (`utils/toolSendLine.ts`).
   const callers = getCodeLines(botSource).filter((line) => line.includes('landStreamedOutputOfThread') && !line.includes('async function landStreamedOutputOfThread'));
   assert.deepEqual(callers.map((line) => line.trim()), [
+    // Ahead of a compaction's first line (`commands/compaction.ts`).
+    'landStreamedOutput: (key) => landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key)),',
     // Ahead of a tool server's request and of the web search question (`agentRequestPorts`).
     'await landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));',
     'const streamedOutputLanding = landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));',

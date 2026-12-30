@@ -578,7 +578,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(unbind.indexOf('await releaseConversationIds(key);') > unbind.indexOf('await ending.run('));
     assert.match(unbind, /if \(adapter\.stopSessionAndWait\) await adapter\.stopSessionAndWait\(key\);\n\s*else adapter\.stopSession\(key\);/, 'it waits for the exit (review 23 nit 4)');
     const quitAll = getBody("command('quitall'", "command(['quit', 'q']");
-    assert.match(quitAll, /await Promise\.all\(conversations\.map\(async \(\{ key: bKey \}\) => \{\n\s*cancelEndingConversationRequests\(bKey\);\n\s*const result = await conversationEndings\.hold\(bKey\)\.run\(async \(\) => \{/, '/quitall: each topic marked and queued, side by side (review 23 nit 4)');
+    assert.match(quitAll, /await Promise\.all\(conversations\.map\(async \(\{ key: bKey \}\) => \{\n(?:\s*(?!await)[^\n]*;\n)*?\s*cancelEndingConversationRequests\(bKey\);\n\s*const result = await conversationEndings\.hold\(bKey\)\.run\(async \(\) => \{/, '/quitall: each topic marked and queued, side by side (review 23 nit 4)');
     assert.match(quitAll, /const swept = await stopAndWaitAllAdaptersFor\(bKey\);/, 'each waits for its exits');
     assert.match(getBody('async function moveTopicToOtherBackend(', 'async function resumeTopicOnNewSession('), /await ending\.run\(\(\) => switchThreadAdapter\(/, 'a move across backends, under the hold its caller took ahead of the bridge');
     const start = getBody('async function handleAgentStart(', 'function handleStartCommand(');
@@ -663,9 +663,10 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(indexIn(crossBackend, 'let ending = heldEnding ?? conversationEndings.hold(key);') < indexIn(crossBackend, 'const text = await buildFallbackBridge('), 'the limit move onto the other backend: held ahead of its bridge, unless its caller held it already');
     assert.match(fallback, /\} else if \(to\.backend === 'opencode' && !checkIsFallbackMoveAcrossBackends\(key, from, to\)\) \{/, 'the ways are told apart by the one predicate the callers read too');
     const balance = getBody('async function decideAfterUsedUpBalance(', 'function retargetLimitWait(');
-    const balanceMove = balance.slice(indexIn(balance, 'if (target !== null) {'));
-    assert.ok(indexIn(balanceMove, 'const ending = checkIsFallbackMoveAcrossBackends(key, from, to) ? conversationEndings.hold(key) : undefined;') < indexIn(balanceMove, 'if (checkIsTelegramKey(key)) await replyToThread(key, notice);'), 'a used-up balance\'s move onto the other backend: held ahead of its paced notice (own pass)');
-    assert.match(balanceMove, /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, ending, move, picked \}\)/);
+    assert.match(balance, /moveInterruptedWork\(key, plan, move, \{ beforeMove: postNoticeOnce \}\)/);
+    const interrupted = getBody('async function moveInterruptedWork(', 'async function switchTopicToFallbackEntry(');
+    assert.ok(indexIn(interrupted, 'const ending = beforeMove !== undefined && checkIsFallbackMoveAcrossBackends(key, from, to) ? conversationEndings.hold(key) : undefined;') < indexIn(interrupted, 'await beforeMove?.(to);'), 'a used-up balance\'s move onto the other backend: held ahead of its paced notice (own pass)');
+    assert.match(interrupted, /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, reason, ending, move, picked, isFailedPickLeftToCaller: true \}\)/);
     // Every `await` before the branches, at any depth: only the loop that waits for a pick under way, during which nothing is held.
     const opening = "options: FallbackMoveOptions & { move: TopicMove<SharedMoveState> },\n): Promise<FallbackMoveOutcome | { pickedMeanwhile: PickedPlace }> {";
     const beforeBranches = fallback.slice(indexIn(fallback, opening) + opening.length, indexIn(fallback, "if (from?.backend === 'claude' && to.backend === 'claude') {"));
@@ -710,7 +711,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a move\'s first prompt that reached no session tracks no continuation: nothing is reset, lifted or watched for a turn that never starts (review 19 nit 4)', () => {
     const resume = getBody('async function resumeTopicOnNewSession(', 'function getTopicBackendFamily(');
     assert.match(resume, /delivery = await deliverPromptOrBuffer\(key, firstPrompt\.text, \(outcome\) => \{\n\s*if \(outcome === 'replayed'\) \{\n\s*trackContinuation\(firstPrompt\)\.catch\(/, 'a buffered first prompt is tracked at its replay, and only then (review 20 #1)');
-    assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 4, 'a message only the first prompt carried is told lost on each way it reaches no session: no start, a dropped window, a failure on the way, no session');
+    assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 5, 'a message only the first prompt carried is told lost on each way it reaches no session: a command that ended the conversation, no start, a dropped window, a failure on the way, no session');
     assert.match(resume, /\n  try \{\n\s*const ensured = await ensureAgentSession\(key\);[^]*?await getThreadAdapter\(key\)\.setModel\?\.\([^]*?delivery = await deliverPromptOrBuffer\([^]*?\n  \} catch \(e\) \{\n[^\n]*\n\s*tellCarriedMessageLost\(\);\n\s*throw e;\n  \}/, 'also when the model\'s re-spawn throws, between the start and the delivery');
     assert.match(resume, /if \(delivery === 'noSession'\) \{\n[^]*?return false;\n\s*\}\n(?:\s*\/\/[^\n]*\n)*\s*if \(delivery !== 'buffered'\) await trackContinuation\(prompt\);\n\s*return true;\n\}/, 'one forwarded at once, or kept for OpenCode, is tracked at once; one that reached no session, never');
     assert.ok(resume.includes('requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds })'), 'the requests it carries, named as it was built (review 21 nit 3)');

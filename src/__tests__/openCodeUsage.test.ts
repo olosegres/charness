@@ -108,6 +108,21 @@ describe('parseChatGptUsageResponse', () => {
     assert.deepEqual(parseChatGptUsageResponse(body, nowMs).map((bucket) => [bucket.kind, bucket.percent]), [['weekly_all', 33]]);
   });
 
+  it('a refused account (`limit_reached`, or not `allowed`) never reads as free: with no window at 100 % the fullest one counts as used up', () => {
+    // A Team seat whose workspace ran out answers like this: its windows look empty while every request is refused.
+    const readRefused = (sessionPercent: number, weeklyPercent: number, flags: object) => parseChatGptUsageResponse({
+      rate_limit: {
+        ...flags,
+        primary_window: { ...bothWindows.rate_limit.primary_window, used_percent: sessionPercent },
+        secondary_window: { ...bothWindows.rate_limit.secondary_window, used_percent: weeklyPercent },
+      },
+    }, nowMs).map((bucket) => bucket.percent);
+    assert.deepEqual(readRefused(0, 0, { allowed: false, limit_reached: true }), [100, 0]);
+    assert.deepEqual(readRefused(3, 98, { allowed: true, limit_reached: true }), [3, 100]);
+    assert.deepEqual(readRefused(20, 10, { allowed: false }), [100, 10]);
+    assert.deepEqual(readRefused(40, 100, { allowed: false, limit_reached: true }), [40, 100], 'the used-up window is known: the other keeps its figure');
+  });
+
   it('a percent past the ends is clamped; an unknown shape yields no windows', () => {
     const clamped = parseChatGptUsageResponse({ rate_limit: { primary_window: { used_percent: 140 } } }, nowMs);
     assert.equal(clamped[0].percent, 100);

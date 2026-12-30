@@ -3643,14 +3643,11 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * Waits as long as OpenCode works on it ({@link waitForBotCompaction}): a slow model is no failure.
    */
   async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
-    const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive) return { ok: false, error: t('compact.start_agent_first') };
-    if (session.isBotCompactionInFlight) {
-      return { ok: false, error: t('compact.failed', { reason: 'a compaction is already running' }) };
-    }
-
-    const modelRef = session.modelOverride ?? (await this.getProspectiveModelRef(key));
-    if (!modelRef) return { ok: false, error: t('compact.model_unresolved') };
+    const plan = await this.planCompaction(key);
+    if ('refusal' in plan) return { ok: false, error: plan.refusal };
+    const { session, modelRef } = plan;
+    // Another one asked for at the same time may have begun while this one was planned.
+    if (session.isBotCompactionInFlight) return { ok: false, error: this.getRunningCompactionRefusal() };
 
     // The fork's summarize endpoint appends `instruction` to its baked
     // compaction prompt (F2/S6) — only send it when non-empty so an ordinary
@@ -3666,6 +3663,24 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       modelID: modelRef.modelID,
       ...(trimmedInstruction ? { instruction: trimmedInstruction } : {}),
     }));
+  }
+
+  async getCompactionRefusal(key: SessionKey): Promise<string | null> {
+    const plan = await this.planCompaction(key);
+    return 'refusal' in plan ? plan.refusal : null;
+  }
+
+  private getRunningCompactionRefusal(): string {
+    return t('compact.failed', { reason: 'a compaction is already running' });
+  }
+
+  /** The session a compaction asked for now runs in and its model, or why it cannot start. */
+  private async planCompaction(key: SessionKey): Promise<{ session: OpenCodeSession; modelRef: OpenCodeModelOverride } | { refusal: string }> {
+    const session = this.sessions.get(keyToString(key));
+    if (!session?.isActive) return { refusal: t('compact.start_agent_first') };
+    if (session.isBotCompactionInFlight) return { refusal: this.getRunningCompactionRefusal() };
+    const modelRef = session.modelOverride ?? (await this.getProspectiveModelRef(key));
+    return modelRef ? { session, modelRef } : { refusal: t('compact.model_unresolved') };
   }
 
   /** OpenCode sessions a compaction of the bot is followed on: a server restart takes the conversation up again under that wait. */
