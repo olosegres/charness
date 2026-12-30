@@ -79,6 +79,8 @@ export interface TelegramUser {
   is_bot: boolean;
   first_name: string;
   username?: string;
+  /** The language of the person's Telegram app, as each of their messages and taps carries it. */
+  language_code?: string;
 }
 
 interface TelegramChat {

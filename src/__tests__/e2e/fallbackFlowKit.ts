@@ -50,6 +50,8 @@ export interface PersistedState {
   claudeModelRuns?: Record<string, string>;
   /** The topics General's last OpenCode change has still to reach. */
   openCodeOwed?: string[];
+  /** A topic's own «withdraw an unanswered question after», in hours. */
+  questionWithdrawOverrides?: Record<string, number>;
   /** The topics a lost OpenCode 2 sign-in stopped. */
   openCodeSignInWaits?: OpenCodeSignInWaitRecord[];
   /** What the operator was told of the accounts' sign-ins (`utils/claudeAccountAlert.ts`). */
