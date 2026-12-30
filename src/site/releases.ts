@@ -6,7 +6,7 @@
  * the «New» group and the summaries live in `releases.json` and the link between an entry and its guide lives in the guide.
  */
 import { z } from 'zod';
-import { getChangelogEntries, type ChangelogEntry } from '../changelogEntries';
+import { getChangelogEntries, getHeadings, listMarkerPattern, type ChangelogEntry } from '../changelogEntries';
 import { getEntryHeadline } from '../selfUpdate/releaseNotes';
 import { compareVersionTexts } from '../selfUpdate/semver';
 import { SiteError } from './siteFacts';
@@ -51,10 +51,8 @@ const addressWordCount = 8;
 const versionPattern = /^\d+\.\d+\.\d+$/;
 const versionSectionPattern = /^## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})\s*$/;
 const earlierSectionPattern = /^## Earlier changes, shipped in the (\d+\.\d+\.x) packages\s*$/;
+const sectionLevel = 2;
 const sectionPrefix = '## ';
-const headingPattern = /^#{1,6}\s/;
-const fencePattern = /^(?:```|~~~)/;
-const listMarkerPattern = /^(?:[-*+]|\d+[.)])\s+/;
 const boldLeadPattern = /^\*\*(?=\S)([\s\S]*?\S)\*\*\s*/;
 const sentenceClosePattern = /[.!?…]["»)`]*$/;
 
@@ -66,30 +64,20 @@ const releaseRecordSchema = z.strictObject({
 
 export type ReleaseRecord = z.infer<typeof releaseRecordSchema>;
 
+const releaseRecordsSchema = z.record(z.string(), releaseRecordSchema);
+
 export type ReleaseRecords = Record<string, ReleaseRecord>;
 
 /** @description The records of `releases.json`, checked: a malformed file stops with the field it got wrong. */
 export function parseReleaseRecords(text: string, fileName: string): ReleaseRecords {
-  let json: unknown;
+  let parsed;
   try {
-    json = JSON.parse(text);
+    parsed = releaseRecordsSchema.safeParse(JSON.parse(text));
   } catch (error) {
     throw new SiteError(`${fileName}: not JSON (${error instanceof Error ? error.message : 'unreadable'})`);
   }
-  const parsed = z.record(z.string(), releaseRecordSchema).safeParse(json);
   if (!parsed.success) throw new SiteError(`${fileName}: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
-}
-
-/** The index of every line that is a heading outside a fenced block. */
-function getHeadingLineIndexes(lines: readonly string[]): number[] {
-  const indexes: number[] = [];
-  let isInFence = false;
-  lines.forEach((line, index) => {
-    if (fencePattern.test(line)) isInFence = !isInFence;
-    else if (!isInFence && headingPattern.test(line)) indexes.push(index);
-  });
-  return indexes;
 }
 
 /** The lines of one entry as written, its list marker and the indent under it removed. */
@@ -117,10 +105,13 @@ function getFreeAddress(address: string, taken: ReadonlySet<string>): string {
 export function getReleaseEntries(sectionBody: string): ReleaseEntry[] {
   const lines = sectionBody.split('\n');
   const found: ChangelogEntry[] = getChangelogEntries(sectionBody);
-  const boundaries = [...found.map((entry) => entry.leadLineIndex), ...getHeadingLineIndexes(lines), lines.length].sort((left, right) => left - right);
+  const boundaries = [...found.map((entry) => entry.leadLineIndex), ...getHeadings(lines).map((heading) => heading.lineIndex), lines.length].sort((left, right) => left - right);
+  let boundaryIndex = 0;
   const taken = new Set<string>();
   return found.map((entry) => {
-    const end = boundaries.find((boundary) => boundary > entry.leadLineIndex) ?? lines.length;
+    // Entries come in the order of their lines, so the next boundary is never behind the one before.
+    while (boundaries[boundaryIndex] <= entry.leadLineIndex) boundaryIndex += 1;
+    const end = boundaries[boundaryIndex];
     const source = getEntrySource(lines.slice(entry.leadLineIndex, end));
     const bold = boldLeadPattern.exec(source);
     // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.
@@ -140,12 +131,7 @@ export function getReleaseEntries(sectionBody: string): ReleaseEntry[] {
 /** @description The released sections of the CHANGELOG, in its order; `Unreleased` is never one of them. */
 export function parseChangelog(changelogText: string, fileName: string): Release[] {
   const lines = changelogText.split('\n');
-  const starts: number[] = [];
-  let isInFence = false;
-  lines.forEach((line, index) => {
-    if (fencePattern.test(line)) isInFence = !isInFence;
-    else if (!isInFence && line.startsWith(sectionPrefix)) starts.push(index);
-  });
+  const starts = getHeadings(lines).filter((heading) => heading.level === sectionLevel).map((heading) => heading.lineIndex);
   return starts.flatMap((start, position): Release[] => {
     const heading = lines[start];
     if (heading.trimEnd() === `${sectionPrefix}${unreleasedTitle}`) return [];
@@ -194,14 +180,14 @@ export function checkIsTaggedVersion(version: string): boolean {
  */
 export function createEntryGroups(entries: readonly ReleaseEntry[], newAddresses: readonly string[], longestOpenGroup: number): EntryGroup[] {
   const checkIsUpgrading = (entry: ReleaseEntry): boolean => entry.subsection?.toLowerCase() === upgradingTitle.toLowerCase();
-  const fresh = newAddresses.flatMap((address) => entries.filter((entry) => entry.address === address && !checkIsUpgrading(entry)));
-  const rest = entries.filter((entry) => !checkIsUpgrading(entry) && !fresh.includes(entry));
-  const headings = [...new Set(rest.flatMap((entry) => (entry.subsection === null ? [] : [entry.subsection])))];
+  const newEntries = newAddresses.flatMap((address) => entries.filter((entry) => entry.address === address && !checkIsUpgrading(entry)));
+  const remainingEntries = entries.filter((entry) => !checkIsUpgrading(entry) && !newEntries.includes(entry));
+  const headings = [...new Set(remainingEntries.flatMap((entry) => (entry.subsection === null ? [] : [entry.subsection])))];
   const groups: { title: string | null; entries: ReleaseEntry[] }[] = [
     { title: upgradingTitle, entries: entries.filter(checkIsUpgrading) },
-    { title: newGroupTitle, entries: fresh },
-    { title: fresh.length > 0 ? otherChangesGroupTitle : null, entries: rest.filter((entry) => entry.subsection === null) },
-    ...headings.map((heading) => ({ title: heading, entries: rest.filter((entry) => entry.subsection === heading) })),
+    { title: newGroupTitle, entries: newEntries },
+    { title: newEntries.length > 0 ? otherChangesGroupTitle : null, entries: remainingEntries.filter((entry) => entry.subsection === null) },
+    ...headings.map((heading) => ({ title: heading, entries: remainingEntries.filter((entry) => entry.subsection === heading) })),
   ];
   return groups
     .filter((group) => group.entries.length > 0)

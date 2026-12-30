@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { z } from 'zod';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
@@ -1793,11 +1794,14 @@ async function runQueueTurn(argv: readonly string[], sessionId: string, content:
   endTurn(sessionId, 'Decided.');
 }
 
+/** The script file, checked: the light half of the fake must not load `zod`, so the schema is the session's. */
+const scriptedAnswersSchema: z.ZodType<FakeClaudeScriptedAnswer[]> = z.array(z.strictObject({ prompt: z.string().min(1), answer: z.string() }));
+
 /** The answer the state dir's script gives the prompt (`fakeClaudeScriptedAnswersFileName`); the bot's preambles stand before it. */
 function findScriptedAnswer(content: string): string | undefined {
   const scriptPath = path.join(getStateDir(), fakeClaudeScriptedAnswersFileName);
   if (!fs.existsSync(scriptPath)) return undefined;
-  const answers = JSON.parse(fs.readFileSync(scriptPath, 'utf8')) as FakeClaudeScriptedAnswer[];
+  const answers = scriptedAnswersSchema.parse(JSON.parse(fs.readFileSync(scriptPath, 'utf8')));
   return answers.find((entry) => content.trimEnd().endsWith(entry.prompt))?.answer;
 }
 

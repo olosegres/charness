@@ -32,12 +32,21 @@ export function getRootPrefix(pagePath: PagePath): string {
   return '../'.repeat(pagePath.split('/').length - 1);
 }
 
-export function getLinkAddress(link: SiteLink, rootPrefix: string): string {
+function getLinkAddress(link: SiteLink, rootPrefix: string): string {
   return 'url' in link ? link.url : `${rootPrefix}${link.path}`;
 }
 
-function renderLinkList(links: readonly SiteLink[], rootPrefix: string, getAttributes: (link: SiteLink) => string): string {
-  return `<ul>${links.map((link) => `<li><a href="${escapeHtml(getLinkAddress(link, rootPrefix))}"${getAttributes(link)}>${link.label}</a></li>`).join('')}</ul>`;
+/** @description The `<li>` of each link; `getCurrent` gives the `aria-current` value of the one that is current. */
+export function renderLinkItems(links: readonly SiteLink[], rootPrefix: string, getCurrent: (link: SiteLink) => string | null): string[] {
+  return links.map((link) => {
+    const current = getCurrent(link);
+    const attribute = current === null ? '' : ` aria-current="${current}"`;
+    return `<li><a href="${escapeHtml(getLinkAddress(link, rootPrefix))}"${attribute}>${link.label}</a></li>`;
+  });
+}
+
+function renderLinkList(links: readonly SiteLink[], rootPrefix: string, getCurrent: (link: SiteLink) => string | null): string {
+  return `<ul>${renderLinkItems(links, rootPrefix, getCurrent).join('')}</ul>`;
 }
 
 /** JSON inside a `<script>`: no `<` can close the element. */
@@ -64,8 +73,10 @@ export function renderPage(page: Page): string {
   const address = `${siteBaseUrl}${page.path}`;
   const title = escapeHtml(`${page.title} | ${productName}`);
   const description = escapeHtml(page.description);
-  const getMenuAttributes = (link: SiteLink): string =>
-    link.label === page.section ? ` aria-current="${page.isSectionList ? 'page' : 'true'}"` : '';
+  const getMenuCurrent = (link: SiteLink): string | null => {
+    if (link.label !== page.section) return null;
+    return page.isSectionList ? 'page' : 'true';
+  };
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -85,11 +96,11 @@ export function renderPage(page: Page): string {
   ${visitCounterScript}
 </head>
 <body>
-  <nav class="site-nav" aria-label="Site">${renderLinkList(menuLinks, rootPrefix, getMenuAttributes)}</nav>
+  <nav class="site-nav" aria-label="Site">${renderLinkList(menuLinks, rootPrefix, getMenuCurrent)}</nav>
   <main>
 ${page.body}
   </main>
-  <footer class="site-footer">${renderLinkList(footerLinks, rootPrefix, () => '')}</footer>
+  <footer class="site-footer">${renderLinkList(footerLinks, rootPrefix, () => null)}</footer>
 </body>
 </html>
 `;

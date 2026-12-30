@@ -14,9 +14,31 @@ export type ChangelogEntry = {
 
 const headingPattern = /^(#{1,6})\s+(.*)$/;
 const subsectionHeadingLevel = 3;
-const listMarkerPattern = /^(?:[-*+]|\d+[.)])\s+/;
+export const listMarkerPattern = /^(?:[-*+]|\d+[.)])\s+/;
 const fencePattern = /^(?:```|~~~)/;
 const boldLeadPattern = /^\*\*(?=\S)[\s\S]*?\S\*\*/;
+
+/** A heading outside a fenced block. */
+export type MarkdownHeading = {
+  lineIndex: number;
+  level: number;
+  title: string;
+};
+
+/** @description The headings of `lines`; a `#` line inside a fenced block is none. */
+export function getHeadings(lines: readonly string[]): MarkdownHeading[] {
+  const headings: MarkdownHeading[] = [];
+  let isInFence = false;
+  lines.forEach((line, lineIndex) => {
+    if (fencePattern.test(line)) {
+      isInFence = !isInFence;
+      return;
+    }
+    const heading = isInFence ? null : headingPattern.exec(line);
+    if (heading) headings.push({ lineIndex, level: heading[1].length, title: heading[2].trim() });
+  });
+  return headings;
+}
 
 /**
  * @description Splits the body of a CHANGELOG section into its entries.

@@ -1,5 +1,5 @@
 /** The Changelog list and a page per version. Pure. */
-import { createMarkdownRenderer, escapeHtml, type MarkdownRenderer } from './markdown';
+import { createMarkdownRenderer, escapeHtml, getLinkKind, type MarkdownRenderer } from './markdown';
 import { checkIsTaggedVersion, createEntryGroups, type Release, type ReleaseEntry, type ReleaseRecords } from './releases';
 import { formatDate, renderPage, type PagePath } from './renderPage';
 import { longestHeadlineList, longestOpenEntryGroup, npmPackageUrl, productName, repositoryUrl } from './siteFacts';
@@ -24,8 +24,6 @@ export interface ChangelogSources {
 export const changelogPath = 'changelog/';
 const noSectionText = `The CHANGELOG has no section for this version.`;
 const earlierTitle = 'Earlier changes, shipped in the 2.0.x packages';
-const externalLinkPattern = /^(?:https?:|mailto:)/i;
-const schemePattern = /^[a-z][a-z0-9+.-]*:/i;
 
 export function getVersionPagePath(version: string): PagePath {
   return `${changelogPath}${version}/`;
@@ -44,8 +42,8 @@ export function createEntryLinkResolver(version: string, getFileAnchors: Changel
   const isTagged = checkIsTaggedVersion(version);
   const reference = isTagged ? `v${version}` : 'main';
   return (href) => {
-    if (externalLinkPattern.test(href)) return href;
-    if (schemePattern.test(href) || href.startsWith('//')) return null;
+    const kind = getLinkKind(href);
+    if (kind !== 'relative') return kind === 'external' ? href : null;
     const [filePath, anchor] = href.split('#', 2);
     const path = filePath.replace(/^(?:\.?\/)+/, '') || 'CHANGELOG.md';
     const isAnchorKept = anchor !== undefined && (isTagged || (getFileAnchors(path)?.has(anchor) ?? false));

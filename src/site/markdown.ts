@@ -22,6 +22,15 @@ export interface MarkdownRenderer {
   renderInline: (markdown: string) => string;
 }
 
+const externalLinkPattern = /^(?:https?:|mailto:)/i;
+const schemePattern = /^[a-z][a-z0-9+.-]*:/i;
+
+/** `external`: a web or mail address; `relative`: a path or an anchor; `unsafe`: another scheme or `//host`, never linked. */
+export function getLinkKind(href: string): 'external' | 'relative' | 'unsafe' {
+  if (externalLinkPattern.test(href)) return 'external';
+  return schemePattern.test(href) || href.startsWith('//') ? 'unsafe' : 'relative';
+}
+
 export function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }

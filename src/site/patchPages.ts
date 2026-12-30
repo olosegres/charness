@@ -2,7 +2,7 @@
  * The pages kept in `docs/` work without the new sections, so what is in git never has a dead link. Only the built copies get the
  * menu and footer of the whole site and, on the home page, the two lines of «Links», all from the one list in `siteFacts.ts`. Pure.
  */
-import { getLinkAddress, getRootPrefix } from './renderPage';
+import { getRootPrefix, renderLinkItems } from './renderPage';
 import { footerLinks, homeSectionLinks, menuLinks, SiteError, type SiteLink } from './siteFacts';
 
 const menuPattern = /(<nav class="site-nav"[^>]*>\s*<ul>)([\s\S]*?)(\s*<\/ul>)/;
@@ -17,8 +17,8 @@ function replaceOnce(html: string, pattern: RegExp, replace: (...parts: string[]
 }
 
 function renderItems(links: readonly SiteLink[], rootPrefix: string, currentLabel: string | null): string {
-  return links
-    .map((link) => `${itemIndent}<li><a href="${getLinkAddress(link, rootPrefix)}"${link.label === currentLabel ? ' aria-current="page"' : ''}>${link.label}</a></li>`)
+  return renderLinkItems(links, rootPrefix, (link) => (link.label === currentLabel ? 'page' : null))
+    .map((item) => `${itemIndent}${item}`)
     .join('');
 }
 

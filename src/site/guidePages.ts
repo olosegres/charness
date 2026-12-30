@@ -1,7 +1,7 @@
 /** The Guides list and a page per guide. Pure. */
 import { changelogPath } from './changelogPages';
 import { readNextTitle, type Guide, type NextLink } from './guides';
-import { createMarkdownRenderer, escapeHtml, type MarkdownImage } from './markdown';
+import { createMarkdownRenderer, escapeHtml, getLinkKind, type MarkdownImage } from './markdown';
 import { formatDate, renderPage, type PagePath } from './renderPage';
 import { guideGroups, longestGuideListWithoutGroupLinks, npmPackageName, productName, siteBaseUrl } from './siteFacts';
 
@@ -13,8 +13,6 @@ export interface PictureSize {
 export const guidesPath = 'guides/';
 /** The pictures are shot at two pixels to a point. */
 const pictureDensity = 2;
-const externalLinkPattern = /^(?:https?:|mailto:)/i;
-const schemePattern = /^[a-z][a-z0-9+.-]*:/i;
 
 export function getGuidePagePath(slug: string): PagePath {
   return `${guidesPath}${slug}/`;
@@ -31,7 +29,7 @@ function renderNextLink(link: NextLink, titles: ReadonlyMap<string, string>): st
 
 export function renderGuidePage(guide: Guide, titles: ReadonlyMap<string, string>, getPictureSize: (file: string) => PictureSize): string {
   const markdown = createMarkdownRenderer({
-    resolveLink: (href) => (externalLinkPattern.test(href) || !schemePattern.test(href) ? href : null),
+    resolveLink: (href) => (getLinkKind(href) === 'unsafe' ? null : href),
     renderImage: ({ src, alt }: MarkdownImage) => {
       const size = getPictureSize(src);
       return `<img class="shot" src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="${Math.round(size.width / pictureDensity)}" height="${Math.round(size.height / pictureDensity)}" />`;
