@@ -280,7 +280,7 @@ interface OpenCodeV2Session {
   serverModel: OpenCodeV2ModelRef | null;
   /** The model the topic picked, or the conversation ran, was not in the folder's list: the next prompt looks once more. */
   isModelOpen: boolean;
-  /** How many `/model` and `/effort` picks have ended since it is awake: a prompt made ready before one is made ready again. */
+  /** How many `/model` and `/effort` picks have taken effect since it is awake: a prompt made ready before one is made ready again. */
   pickCount: number;
   /** What the topic takes for its model: named by a line, or by no line where nothing changed. A step on another one is told. */
   toldModel: string | null;
@@ -1664,7 +1664,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       }
       const providerWithNoModel = await this.findProviderWithNoModel(client, session, isFolderLoaded);
       if (providerWithNoModel !== null) return hold(providerWithNoModel);
-      if (this.checkIsPickedEffortLeft(client, session)) {
+      if (this.checkIsPickedEffortUntaken(client, session)) {
         // One that cannot be made out costs the effort, never the message.
         await this.takeServerChoice(client, session, isFolderLoaded).catch((error: unknown) => {
           console.warn(`[OpenCode 2] the effort of ${keyToString(session.key)} waits for the first answer's model:`, error instanceof Error ? error.message : error);
@@ -1691,7 +1691,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   /** An effort a person picked that no plugin took, where the server chooses the model: only a model that is set carries it then. */
-  private checkIsPickedEffortLeft(client: OpenCodeV2Client, session: OpenCodeV2Session): boolean {
+  private checkIsPickedEffortUntaken(client: OpenCodeV2Client, session: OpenCodeV2Session): boolean {
     return !this.profile && session.isActive && session.model === null && loadSavedEffort(session.key) !== null && !this.checkAreFlagsSent(client, session);
   }
 
@@ -3676,38 +3676,33 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return providers.some((provider) => provider.id === named.providerId) ? named : null;
   }
 
-  /** A `/model` or `/effort` pick, in the turn of {@link picks}. By the time it is confirmed, a prompt still being made ready knows of it. */
-  private runPick<TResult>(key: SessionKey, pick: () => Promise<TResult>): Promise<TResult> {
-    return this.picks.run(keyToString(key), async () => {
-      try {
-        return await pick();
-      } finally {
-        const session = this.sessions.get(keyToString(key));
-        if (session) session.pickCount += 1;
-      }
-    });
-  }
-
-  /** A pick takes effect, in the turn of {@link starts}. */
+  /** A pick takes effect, in the turn of {@link starts}; a prompt still being made ready knows of it from then on. */
   private applyPick<TResult>(key: SessionKey, apply: (session: OpenCodeV2Session | undefined) => TResult): Promise<TResult> {
-    return this.starts.run(keyToString(key), async () => apply(this.sessions.get(keyToString(key))));
+    return this.starts.run(keyToString(key), async () => {
+      const session = this.sessions.get(keyToString(key));
+      if (session) session.pickCount += 1;
+      return apply(session);
+    });
   }
 
   /**
    * {@link applyPick} of an effort, with the model it is for. That one is looked up again where the topic runs another one by then: a
-   * resume has brought the conversation's own, or its first answer began on another one than the default.
+   * resume has brought the conversation's own, its first answer began on another one than the default, or a new conversation, whose
+   * model is not known yet, took the place of the one it was looked up for.
    */
   private async applyEffortPick<TResult>(key: SessionKey, apply: (found: OpenCodeV2TopicModel, session: OpenCodeV2Session | undefined) => TResult): Promise<TResult> {
+    const runningBefore = this.getRunningModelLabel(key);
     const found = await this.findTopicModel(key);
     const applied = await this.applyPick(key, (session) => {
       const running = this.getRunningModelLabel(key);
-      return running === null || running === found.label ? { result: apply(found, session) } : null;
+      const isSameModel = running === null ? runningBefore === null : running === found.label;
+      return isSameModel ? { result: apply(found, session) } : null;
     });
     return applied ? applied.result : this.applyEffortPick(key, apply);
   }
 
   setModel(key: SessionKey, modelId: string): Promise<string | null> {
-    return this.runPick(key, async () => {
+    return this.picks.run(keyToString(key), async () => {
       const models = await this.listEnabledChatModels(this.getTopicFolder(key), modelId);
       const found = findOpenCodeV2Model(modelId, models);
       if (found) {
@@ -3782,7 +3777,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   setEffort(key: SessionKey, level: string): Promise<EffortSetOutcome> {
-    return this.runPick(key, () => this.applyEffortPick(key, ({ label, model }, session): EffortSetOutcome => {
+    return this.picks.run(keyToString(key), () => this.applyEffortPick(key, ({ label, model }, session): EffortSetOutcome => {
       if (model === null || model.variants.length === 0) return { status: 'refused', reason: t('effort.not_supported', { model: label ?? '?' }) };
       const available = model.variants.map((variant) => variant.id);
       if (!available.includes(level)) return { status: 'refused', reason: t('effort.invalid_level', { level, valid: available.join(', ') }) };
@@ -3794,7 +3789,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   clearEffort(key: SessionKey): Promise<void> {
-    return this.runPick(key, async () => {
+    return this.picks.run(keyToString(key), async () => {
       const isModelSet = await this.applyPick(key, (session) => {
         clearEffortPref(key);
         return session !== undefined && session.model !== null;

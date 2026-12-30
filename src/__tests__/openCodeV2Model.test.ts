@@ -838,14 +838,20 @@ describe('model and effort on OpenCode 2', () => {
       assert.deepEqual(getServerModel(sessionId), { ...model, ...(effort === undefined ? {} : { variant: effort }) }, 'what the message runs');
     }
 
-    /** A conversation that ran `model` with nothing picked, and sleeps; the folder's default is another one by now. */
-    async function startSleepingOn(model: { providerID: string; id: string }): Promise<string> {
+    /** A conversation that ran `model` with nothing picked; the folder's default is another one by now. */
+    async function startAnsweredOn(model: { providerID: string; id: string }): Promise<string> {
       fake.setDefaultModel(model);
       const sessionId = await start();
       await send(sessionId, 'first');
       beginStep(sessionId, 'msg_a0', model);
       await waitUntilTakenOver();
       fake.setDefaultModel(defaultModel);
+      return sessionId;
+    }
+
+    /** {@link startAnsweredOn}, and the conversation sleeps. */
+    async function startSleepingOn(model: { providerID: string; id: string }): Promise<string> {
+      const sessionId = await startAnsweredOn(model);
       await adapter.stopSessionForResume(key);
       return sessionId;
     }
@@ -875,6 +881,38 @@ describe('model and effort on OpenCode 2', () => {
       await pickModel(mini);
       await adapter.setEffort(key, 'low');
       await actDuring(createCall, start, () => adapter.clearEffort(key));
+      await assertNextRuns(mini, 'medium');
+    });
+
+    test('several picks made while the conversation is created take effect in their order, and a wrong one changes nothing', async () => {
+      createTopic();
+      const outcomes = await actDuring(createCall, start, () => Promise.all([
+        pickModel(plain), adapter.setModel(key, 'openai/gpt-nothing'), pickModel(mini), adapter.setEffort(key, 'low'), adapter.setEffort(key, 'xhigh'),
+      ]));
+      assert.deepEqual(outcomes, [
+        null, 'Model "openai/gpt-nothing" not found. Use /model to see available models.', null,
+        applied, { status: 'refused', reason: t('effort.invalid_level', { level: 'xhigh', valid: 'low, medium' }) },
+      ]);
+      await assertNextRuns(mini, 'low');
+    });
+
+    test('a model picked while a conversation is created that is quit at once is what the one after it runs', async () => {
+      createTopic();
+      await actDuring(createCall, () => adapter.startSession(key, folder), () => {
+        const picked = pickModel(mini);
+        const over = adapter.stopSessionAndWait(key);
+        return Promise.all([picked, over, start(), adapter.setEffort(key, 'low')]);
+      });
+      await assertNextRuns(mini, 'low');
+    });
+
+    test('a start that fails keeps the model picked meanwhile for the next one', async () => {
+      createTopic();
+      const succeedAgain = fake.failCalls(createCall, 500, { count: 1 });
+      const outcomes = await Promise.all([start().then(() => 'started', () => 'failed'), pickModel(mini)]);
+      succeedAgain();
+      assert.deepEqual(outcomes, ['failed', null]);
+      await start();
       await assertNextRuns(mini, 'medium');
     });
 
@@ -952,6 +990,27 @@ describe('model and effort on OpenCode 2', () => {
         const outcome = await actDuring(route, () => adapter.resumeSession(key, folder, sessionId), () => adapter.setEffort(key, 'xhigh'));
         assert.equal(outcome.status, 'refused');
         await assertNextRuns(mini, 'medium');
+      });
+    }
+
+    for (const { what, level, outcome } of [
+      { what: 'is refused where the new one lacks it', level: 'medium', outcome: { status: 'refused', reason: t('effort.invalid_level', { level: 'medium', valid: 'low, high, xhigh' }) } },
+      { what: 'is taken where the new one has it', level: 'low', outcome: applied },
+    ]) {
+      test(`an effort looked up for the model of a conversation that a new one replaces meanwhile ${what}`, async () => {
+        createTopic();
+        await startAnsweredOn(mini);
+        let picked: unknown;
+        await actDuring(listCall, async () => {
+          picked = await adapter.setEffort(key, level);
+        }, start);
+        assert.deepEqual(picked, outcome);
+        const sessionId = adapter.getOpenCodeSessionId(key);
+        assert.ok(sessionId);
+        await send(sessionId, 'after the pick');
+        beginStep(sessionId, 'msg_b0', defaultModel);
+        await waitUntilTakenOver();
+        assert.deepEqual(getServerModel(sessionId), { ...defaultModel, variant: defaultEffort });
       });
     }
 

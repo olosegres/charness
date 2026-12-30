@@ -439,7 +439,7 @@ Built, on an instance with the activation file:
   topic's pick, and no turn starts without a model of the account (`findProviderWithNoModel`).
   The Charness plugin stores what the server chose, with the topic's effort, before the first call; the bot takes it over at the
   first step, and stores it itself on a server without the plugin (the first call then has no effort, unless a person picked one: the
-  bot sets the server's choice with it ahead of the turn, `checkIsPickedEffortLeft`; an effort picked or dropped
+  bot sets the server's choice with it ahead of the turn, `checkIsPickedEffortUntaken`; an effort picked or dropped
   while the server stores it goes out with the next prompt). Until the bot has it the choice is open (`isModelOpen`), so where the list
   lacks the model at that step, or a call fails, the next prompt sets it with the effort of then. A picked or stored model
   missing from the list is not given up: the session stays as it is (`isModelOpen`), and the next prompt goes in with
@@ -495,8 +495,8 @@ Built, on an instance with the activation file:
 - **A pick at any moment.** A topic's picks go one at a time (`picks`), so that one that looks twice never undoes a later one. A pick
   looks its model up freely and takes effect in turn with the topic's starts (`starts`, `applyPick`): a session being made has read the
   picks already and is not there yet to be told. So a start never waits for a pick, a pick waits for the start. An effort is looked up again
-  when the topic runs another model by then (`applyEffortPick`). A prompt being made ready is made ready again when a pick ended
-  meanwhile (`pickCount`); one the server has got runs as it went out.
+  when the topic runs another model by then, or a new conversation whose model is not known yet (`applyEffortPick`). A prompt being made
+  ready is made ready again when a pick took effect meanwhile (`pickCount`); one the server has got runs as it went out.
 - **What the plugin is told and asked besides `compact`**: the self-review setting, and the efforts for a session with no model of its
   own, when a session is created or taken up and when they change, again before a prompt if it did not take them (a new server process
   is told again); the note of a skill given twice at
