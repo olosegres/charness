@@ -146,10 +146,11 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
     flow.fakeTelegram.pushOperatorMessage(home.threadId, 'HOME:ASKS.');
     const sessionId = await flow.assertArrived(home, ['HOME:ASKS.'], { isToldBefore: false });
     flow.deliver(sessionId, 'HOME:ASKS.');
-    const formId = flow.fake.askForm({
+    const askQuestion = (): string => flow.fake.askForm({
       sessionID: sessionId, title: 'Questions', metadata: { kind: 'question', tool: { messageID: 'msg_q', id: 'call_q' } },
       fields: [{ key: 'q0', title: 'Color', description: 'Which color?', type: 'string', custom: true, options: [{ value: 'red', label: 'red', description: 'Warm.' }, { value: 'blue', label: 'blue', description: 'Cold.' }] }],
     }, path.join(flow.getLayout().workRoot, home.folder));
+    const formId = askQuestion();
     const driver = flow.createDriver(home.threadId);
     const checkIsQuestion = (message: FakeTelegramMessage): boolean => message.text.includes('Which color?');
     const question = await driver.waitForMessage('the question', checkIsQuestion);
@@ -161,7 +162,12 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
 
     const serverPids = flow.listNewServerPids();
     assert.ok(serverPids.length >= 2, 'a server for each account');
-    await startWith('STOPPED', () => { for (const pid of serverPids) process.kill(pid, 'SIGSTOP'); }, (state) => {
+    let formAskedAgain = '';
+    await startWith('STOPPED', () => {
+      // While no bot runs the agent asks the same again, and stands on it.
+      formAskedAgain = askQuestion();
+      for (const pid of serverPids) process.kill(pid, 'SIGSTOP');
+    }, (state) => {
       state.fallbackChain = [{ backend: 'claude', profile: 'default', model: null }, getRung('default'), getRung('second')];
     });
     await flow.sendKept(second, 'SECOND:STOPPED.');
@@ -181,6 +187,8 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
 
     for (const pid of serverPids) process.kill(pid, 'SIGCONT');
     await flow.answer(second, await flow.assertArrived(second, ['SECOND:STOPPED.'], { isToldBefore: false }), ['SECOND:STOPPED.']);
+    await flow.waitFor('the agent to go on after the question it stands on', () => flow.fake.formEnds.has(formAskedAgain));
+    assert.match(JSON.stringify(flow.fake.formEnds.get(formAskedAgain)), /The user has answered this question/);
     assert.equal(await flow.assertArrived(home, [answerHeader], { isToldBefore: false }), sessionId, 'the conversation that asked');
     assert.equal(new Set(flow.listPrompts().filter(({ text }) => text.includes(answerHeader)).map(({ id }) => id)).size, 1, 'told once');
     await flow.answer(home, sessionId, [answerHeader]);

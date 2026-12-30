@@ -323,6 +323,9 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   never a claim that the agent waits now, which no signal could take back reliably). A later telling that is taken removes the note.
   `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow. A question that is answered or closed before its agent could be told is
   remembered by its request (`untoldQuestions`, in memory): raised again, it is not posted anew, the agent reads how it ended (`getQuestionOverText`).
+- **A conversation the start left unopened** (`openCodeReopening.ts`: its OpenCode server is silent): its questions can be answered, but whether its agent
+  still stands on one is not known. What ends there meanwhile is remembered by its words (`questionsEndedUnopened`, in memory) until the conversation is
+  open (`forgetQuestionsEndedUnopened`): raised then, it is no new question, the agent reads how it ended.
 - **While a question is in work** (`checkIsQuestionInWork`: from the ask to the outcome of the telling) nothing needs to free the agent's turn.
 - **Buttons**: `qs_<record id>_<option>`, and `_<question index>` behind it for a later question of a call. Record ids come from a per-topic counter that
   only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question, and a button counts on whichever message it is while its

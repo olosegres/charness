@@ -2673,6 +2673,7 @@ const openCodeReopening = createOpenCodeReopening({
     await reopenOpenCodeConversation(key, sessionId);
   },
   onSettled: (key) => {
+    forgetQuestionsEndedUnopened(key);
     restoreOpenQuestionsOf(key);
     toolRequests.showWaitingRequests((other) => keyToString(other) === keyToString(key))
       .catch((error) => console.error('[toolRequest] showing the saved requests failed:', error));
@@ -8708,6 +8709,7 @@ function readQuestionWithdrawHours(key: SessionKey): number {
 
 const {
   handleQuestionAsked,
+  forgetQuestionsEndedUnopened,
   checkIsQuestionInWork,
   registerOpenQuestionCallbacks,
   answerOpenQuestionByReply,
@@ -8743,6 +8745,7 @@ const {
   getRequestWorkedOn,
   noteAskedUnderRequest,
   checkIsWithdrawnInTime: (key) => readQuestionWithdrawHours(key) !== neverWithdrawHours,
+  checkIsConversationUnopened: openCodeReopening.checkIsLeft,
   retryDelayMs: ENV.testTimings.questionTellRetryMs,
 });
 

@@ -109,6 +109,8 @@ interface HarnessOptions {
   requestWorkedOn?: string;
   /** The setting says «never». */
   isNeverWithdrawn?: boolean;
+  /** The start of the bot left the conversation unopened, as long as it says so. */
+  checkIsUnopened?: () => boolean;
   /** The messages that are not in the topic any more. */
   goneMessageIds?: number[];
 }
@@ -228,6 +230,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     getRequestWorkedOn: () => options.requestWorkedOn,
     noteAskedUnderRequest: async (_key, requestId) => { events.push('noteRequest'); requestNotes.push(requestId); },
     checkIsWithdrawnInTime: () => options.isNeverWithdrawn !== true,
+    checkIsConversationUnopened: () => options.checkIsUnopened?.() === true,
     retryDelayMs: options.retryDelayMs,
   };
   const settle = async (): Promise<void> => { await queue.run(async () => {}); await sleep(0); };
@@ -871,6 +874,68 @@ describe('an agent whose side does not hold the question, or did not take the wo
 
     assert.deepEqual(harness.replies, []);
     assert.ok(warnings.every((warning) => warning.includes('try 1 of 3')), 'the count started again: ' + warnings.join('\n'));
+  });
+});
+
+describe('a conversation the start of the bot left unopened (its OpenCode server is silent)', () => {
+  /** The question `1` stands in the topic, its agent on it still; `end` ends it, then the server answers and the conversation is opened. */
+  async function openAfter(end: (harness: Harness) => Promise<void>, { isRaised }: { isRaised: boolean }): Promise<Harness> {
+    let isUnopened = true;
+    const harness = createHarness({ existingRecords: [createRecord('1', 501)], checkIsUnopened: () => isUnopened });
+    await end(harness);
+    assert.deepEqual(getSaved(harness), [], 'precondition: the question is over');
+    if (isRaised) harness.questions.handleQuestionAsked(key, createAsk('req_a'));
+    isUnopened = false;
+    // In the tick the conversation is open, ahead of what the question's queue does with the raised one.
+    harness.questions.forgetQuestionsEndedUnopened(key);
+    await harness.settle();
+    return harness;
+  }
+  const answer = async (harness: Harness): Promise<void> => {
+    await harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 501 }, answer: ['Push now'], isTapped: true });
+  };
+
+  it('a question answered meanwhile is not asked a second time: its agent is told that the answer is on the way', async () => {
+    const harness = await openAfter(answer, { isRaised: true });
+
+    assert.deepEqual(harness.sentQuestions, []);
+    assert.deepEqual(harness.pins, []);
+    assert.deepEqual(harness.adapterCalls.map(({ requestId, text }) => [requestId, text]), [['req_a', getQuestionOverText('answered')]]);
+    assert.equal(harness.delivered.length, 1);
+  });
+
+  it('nor is one that was closed meanwhile', async () => {
+    const harness = await openAfter(async ({ questions }) => { await questions.closeQuestionByAgent(key, { reason: 'not_needed' }); }, { isRaised: true });
+
+    assert.deepEqual(harness.sentQuestions, []);
+    assert.deepEqual(harness.adapterCalls.map(({ text }) => text), [getQuestionOverText('closed')]);
+  });
+
+  it('a server that did not take the word is told the same at the next try', async () => {
+    const harness = await openAfter(answer, { isRaised: true });
+    await captureWarnings(async () => { harness.adapterCalls[0].onSettled?.(false); });
+
+    await ask(harness, createAsk('req_a'));
+
+    assert.deepEqual(harness.sentQuestions, []);
+    assert.equal(harness.adapterCalls[1].text, getQuestionOverText('answered'));
+  });
+
+  it('once the conversation is open the same question is a new one: its agent did not stand on it', async () => {
+    const harness = await openAfter(answer, { isRaised: false });
+
+    await ask(harness, createAsk('req_b'));
+
+    assert.equal(harness.sentQuestions.length, 1);
+  });
+
+  it('in a conversation that is open, a question asked again after its answer is a new one', async () => {
+    const harness = createHarness({ existingRecords: [createRecord('1', 501)] });
+    await answer(harness);
+
+    await ask(harness, createAsk('req_b'));
+
+    assert.equal(harness.sentQuestions.length, 1);
   });
 });
 
