@@ -112,6 +112,8 @@ interface HarnessOptions {
   requestWorkedOn?: string;
   /** The setting says «never». */
   isNeverWithdrawn?: boolean;
+  /** The start of the bot left the conversation unopened, as long as it says so. */
+  checkIsUnopened?: () => boolean;
   /** The messages that are not in the topic any more. */
   goneMessageIds?: number[];
 }
@@ -235,6 +237,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     getRequestWorkedOn: () => options.requestWorkedOn,
     noteAskedUnderRequest: async (_key, requestId) => { events.push('noteRequest'); requestNotes.push(requestId); },
     checkIsWithdrawnInTime: () => options.isNeverWithdrawn !== true,
+    checkIsConversationUnopened: () => options.checkIsUnopened?.() === true,
     hourMs: 3_600_000,
     retryDelayMs: options.retryDelayMs,
   };
@@ -1122,6 +1125,98 @@ describe('the bot stops while an agent was not told to go on yet', () => {
   });
 });
 
+describe('a conversation the start of the bot left unopened (its OpenCode server is silent)', () => {
+  /** The question `1` stands in the topic, its agent went on; the bot starts, and `end` ends the question ahead of the conversation's opening. */
+  async function endUnopened(end: (harness: Harness) => Promise<void>, checkIsUnopened: () => boolean = () => true): Promise<Harness> {
+    const harness = createHarness({ existingRecords: [createRecord('1', 501)], checkIsUnopened });
+    await harness.questions.postUnpostedQuestions(key);
+    await end(harness);
+    assert.deepEqual(getSaved(harness), [], 'precondition: the question is over');
+    return harness;
+  }
+  const answer = async (harness: Harness): Promise<void> => {
+    await harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 501 }, answer: ['Push now'], isTapped: true });
+  };
+  /** The server answers: the conversation is opened, which raises what its agent stands on, `asked` — asked while no bot ran. */
+  async function open(harness: Harness, asked: OpenCodePendingQuestion | null, setOpened: () => void): Promise<void> {
+    if (asked) harness.questions.handleQuestionAsked(key, asked);
+    setOpened();
+    // In the tick the conversation is open, ahead of what the question's queue does with the raised one.
+    await harness.questions.postUnpostedQuestions(key);
+    await harness.settle();
+  }
+  async function openAfter(end: (harness: Harness) => Promise<void>, asked: OpenCodePendingQuestion | null): Promise<Harness> {
+    let isUnopened = true;
+    const harness = await endUnopened(end, () => isUnopened);
+    await open(harness, asked, () => { isUnopened = false; });
+    return harness;
+  }
+
+  it('a question answered meanwhile is not asked a second time: its agent is told that the answer is on the way', async () => {
+    const harness = await openAfter(answer, createAsk('req_a'));
+
+    assert.deepEqual(harness.sentQuestions, []);
+    assert.deepEqual(harness.pins, []);
+    assert.deepEqual(harness.adapterCalls.map(({ requestId, text }) => [requestId, text]), [['req_a', getQuestionOverText('answered')]]);
+    assert.equal(harness.delivered.length, 1);
+  });
+
+  it('nor after one more restart, while the server is still silent', async () => {
+    let isUnopened = true;
+    const next = startAnew(await endUnopened(answer), { checkIsUnopened: () => isUnopened });
+    await next.questions.postUnpostedQuestions(key);
+    await open(next, createAsk('req_a'), () => { isUnopened = false; });
+
+    assert.deepEqual(next.sentQuestions, []);
+    assert.deepEqual(next.adapterCalls.map(({ text }) => text), [getQuestionOverText('answered')]);
+  });
+
+  it('nor is one that was closed meanwhile', async () => {
+    const harness = await openAfter(async ({ questions }) => { await questions.closeQuestionByAgent(key, { reason: 'not_needed' }); }, createAsk('req_a'));
+
+    assert.deepEqual(harness.sentQuestions, []);
+    assert.deepEqual(harness.adapterCalls.map(({ text }) => text), [getQuestionOverText('closed')]);
+  });
+
+  it('a server that did not take the word is told the same at the next try, after a restart too', async () => {
+    const harness = await openAfter(answer, createAsk('req_a'));
+    await captureWarnings(async () => { harness.adapterCalls[0].onSettled?.(false); });
+
+    await ask(harness, createAsk('req_a'));
+    const next = startAnew(harness);
+    await ask(next, createAsk('req_a'));
+
+    assert.deepEqual([harness.sentQuestions, next.sentQuestions], [[], []]);
+    assert.deepEqual([harness.adapterCalls[1].text, next.adapterCalls[0].text], [getQuestionOverText('answered'), getQuestionOverText('answered')]);
+  });
+
+  it('once the conversation is open the same question is a new one: its agent did not stand on it', async () => {
+    const harness = await openAfter(answer, null);
+    assert.deepEqual(getSavedUntold(harness), []);
+
+    await ask(harness, createAsk('req_b'));
+
+    assert.equal(harness.sentQuestions.length, 1);
+  });
+
+  it('a start that opens the conversation at once ends that as well', async () => {
+    const next = startAnew(await endUnopened(answer));
+    await next.questions.postUnpostedQuestions(key);
+    await ask(next, createAsk('req_b'));
+
+    assert.equal(next.sentQuestions.length, 1);
+  });
+
+  it('in a conversation that is open, a question asked again after its answer is a new one', async () => {
+    const harness = createHarness({ existingRecords: [createRecord('1', 501)] });
+    await answer(harness);
+
+    await ask(harness, createAsk('req_b'));
+
+    assert.equal(harness.sentQuestions.length, 1);
+  });
+});
+
 describe('the topic\'s messages were deleted', () => {
   it('an open question whose message went with them is posted again, silently, and is answered there; one that is still there stays', async () => {
     const harness = createHarness({
@@ -1209,6 +1304,32 @@ describe('what an older version of the bot left', () => {
     assert.deepEqual(getSaved(harness).map((record) => [record.messageId, record.originalMessageId]), [[520, 500]]);
     assert.deepEqual(harness.closes, [{ messageId: 500, ending: 'askedAgain' }]);
     assert.deepEqual(harness.pins, [{ messageId: 520, isSilent: true }]);
+  });
+
+  it('a question asked again while its copy was still saved is ONE open question: the copy closes and loses its pin', async () => {
+    const harness = createHarness();
+    harness.waiting[keyString] = { data: { requestId: 'req_a', questions: [deployQuestion] }, messageId: 530, answers: [null], currentIndex: 0, askedAt };
+    harness.reAsked[keyString] = { question: deployQuestion, messageId: 520, predecessorMessageId: 500, isPredecessorClosed: true };
+
+    await harness.questions.convertSavedQuestions(getServedKey);
+    await harness.questions.showConvertedQuestions();
+
+    assert.deepEqual(harness.reAsked, {});
+    assert.deepEqual(getSaved(harness).map((record) => record.messageId), [530]);
+    assert.deepEqual(harness.closes, [{ messageId: 520, ending: 'askedAgain' }]);
+    assert.deepEqual(harness.unpins, [520]);
+  });
+
+  it('a copy of another question than the one that waits is an open question of its own', async () => {
+    const harness = createHarness();
+    harness.waiting[keyString] = { data: { requestId: 'req_a', questions: [deployQuestion] }, messageId: 530, answers: [null], currentIndex: 0, askedAt };
+    harness.reAsked[keyString] = { question: docsQuestion, messageId: 520 };
+
+    await harness.questions.convertSavedQuestions(getServedKey);
+
+    const records = getSaved(harness);
+    assert.deepEqual(records.map((record) => record.messageId), [520, 530]);
+    assert.equal(new Set(records.map((record) => record.id)).size, 2, 'a button of one never answers the other');
   });
 
   it('a conversation of a platform this instance does not serve is left as it is', async () => {

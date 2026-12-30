@@ -8,7 +8,7 @@
  */
 
 import { getOptionLabelByNumber, migratePendingQuestionState } from '../openCodeQuestionFlow';
-import type { OpenCodeQuestion, PendingQuestionState, QuestionOver, ReAskedQuestionRecord, OpenQuestionRecord } from '../types';
+import type { OpenCodeQuestion, PendingQuestionState, QuestionCall, QuestionOver, ReAskedQuestionRecord, OpenQuestionRecord } from '../types';
 import { neutraliseHeaderLookalikes } from './authorMark';
 import { formatLocalClockWithDateIfNotToday } from './localClock';
 
@@ -262,7 +262,7 @@ function getQuestionMatchKey(question: OpenCodeQuestion): string {
 }
 
 /** @description What {@link getOpenQuestionAskedAgain} found. */
-export interface OpenQuestionAskedAgain<TRecord extends OpenQuestionRecord = OpenQuestionRecord> {
+export interface OpenQuestionAskedAgain<TRecord extends QuestionCall = OpenQuestionRecord> {
   record: TRecord;
   /** One slot per question of the call the agent asks now: what the owner answered before, `null` for a question still open. */
   answers: (string[] | null)[];
@@ -274,7 +274,7 @@ export interface OpenQuestionAskedAgain<TRecord extends OpenQuestionRecord = Ope
  * already gave ride along — or as the questions the record still has open (the rest of a call the owner answered in part, asked
  * again alone). The newest such record; `null` for a question that is new.
  */
-export function getOpenQuestionAskedAgain<TRecord extends OpenQuestionRecord>(records: readonly TRecord[], questions: OpenCodeQuestion[]): OpenQuestionAskedAgain<TRecord> | null {
+export function getOpenQuestionAskedAgain<TRecord extends QuestionCall>(records: readonly TRecord[], questions: OpenCodeQuestion[]): OpenQuestionAskedAgain<TRecord> | null {
   if (questions.length === 0) return null;
   const askedKeys = questions.map(getQuestionMatchKey);
   const checkIsAsked = (candidates: OpenCodeQuestion[]): boolean =>

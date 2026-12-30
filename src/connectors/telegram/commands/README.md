@@ -326,6 +326,9 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   `state.json` `untoldQuestions` holds such requests: the entry is saved with the record, gets the question's ending in the save that ends it, and goes once
   the agent's side took the word or holds no such question. Raised again after its question ended, it is not posted anew: the agent reads how it ended
   (`getQuestionOverText`). At most `maxUntoldQuestions` per conversation, the newest.
+- **A conversation the start left unopened** (`openCodeReopening.ts`: its OpenCode server is silent): its questions can be answered, but its agent may have
+  asked the same again while no bot ran, with a request nobody has seen. What ends there is kept by its words too (`asked` in the same list) until the
+  conversation is open (`postUnpostedQuestions`): raised by then, it is no new question, the agent reads how it ended.
 - **While a question is in work** (`checkIsQuestionInWork`: from the ask to the outcome of the telling) nothing needs to free the agent's turn.
 - **Buttons**: `qs_<record id>_<option>`, and `_<question index>` behind it for a later question of a call. Record ids come from a per-topic counter that
   only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question, and a button counts on whichever message it is while its

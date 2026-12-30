@@ -41,6 +41,8 @@ test('the boot: what an older bot saved is converted ahead of the reattach, whic
   assert.match(botSource, /reattachSessions: async \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*await convertSavedQuestions\(getServedConversationKey\);[^}]*return reattachExistingSessions\(/);
   const restore = getFunctionBody('restoreOpenQuestions');
   const restoreOne = getFunctionBody('restoreOpenQuestionsOf');
+  assert.match(restore, /state\.getOpenQuestions\(\)[^\n]*state\.getWithdrawnQuestions\(\)[^\n]*state\.getUntoldQuestions\(\)/);
+  assert.match(botSource, /checkIsConversationUnopened: openCodeReopening\.checkIsLeft,/);
   assert.match(restore, /if \(key === null\) continue;\s*restoreOpenQuestionsOf\(key\);/);
   assert.match(restoreOne, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)\)\s*\{\s*postUnpostedQuestions\(key\)/, 'one that can be resumed keeps them, and one the bot died on before it was in the topic goes there');
   assert.match(restoreOne, closeCall);

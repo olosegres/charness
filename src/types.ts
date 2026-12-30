@@ -401,12 +401,18 @@ export type QuestionOver = 'answered' | 'closed' | 'withdrawn';
  * and one whose question ended meanwhile must not be asked anew.
  */
 export interface UntoldQuestionRecord {
-  requestId: string;
+  /** Absent for a question that ended in a conversation the start had not opened yet: what its agent stands on is raised later, and `asked` tells it. */
+  requestId?: string;
   /** The id of its {@link OpenQuestionRecord}. */
   recordId: string;
   /** Absent while the question is open. */
   ending?: QuestionOver;
+  /** The question as it stood when it ended, until the conversation is open. */
+  asked?: QuestionCall;
 }
+
+/** @description What tells whether a question is asked again: a call's questions, and which of them have an answer. */
+export type QuestionCall = Pick<OpenQuestionRecord, 'questions' | 'answers'>;
 
 /**
  * @description A question nobody answered in time (`commands/questionWithdrawal.ts`): its buttons and its pin are gone, a late answer still

@@ -8760,6 +8760,7 @@ const {
   getRequestWorkedOn,
   noteAskedUnderRequest,
   checkIsWithdrawnInTime: (key) => readQuestionWithdrawHours(key) !== neverWithdrawHours,
+  checkIsConversationUnopened: openCodeReopening.checkIsLeft,
   hourMs: ENV.testTimings.questionHourMs ?? questionHourMs,
   retryDelayMs: ENV.testTimings.questionTellRetryMs,
 });
@@ -20580,7 +20581,7 @@ async function healOpenCodeAdapter(adapter: AgentAdapter): Promise<void> {
  * activity is known. A platform this instance does not serve is left alone.
  */
 function restoreOpenQuestions(): void {
-  for (const keyString of new Set([...Object.keys(state.getOpenQuestions()), ...Object.keys(state.getWithdrawnQuestions())])) {
+  for (const keyString of new Set([...Object.keys(state.getOpenQuestions()), ...Object.keys(state.getWithdrawnQuestions()), ...Object.keys(state.getUntoldQuestions())])) {
     const key = getServedConversationKey(keyString);
     if (key === null) continue;
     restoreOpenQuestionsOf(key);
