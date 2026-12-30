@@ -33,6 +33,8 @@ export const conversationReadTimeoutMs = 10_000;
 
 const handoverDirectoryParts = ['opencode2', 'handovers'];
 const ownerOnlyDirectoryMode = 0o700;
+/** In a switch's folder once {@link OpenCodeHandovers.carryOver} is saved: until then nothing names its files, and they are still needed. */
+const takenOverMarkName = 'taken-over';
 /** A switch's id names a folder. */
 const switchIdPattern = /^[\w-]+$/;
 
@@ -40,8 +42,9 @@ export interface OpenCodeHandoverPorts {
   /** Asked at each call: the bot's store is created at its start. */
   getState: () => Pick<
     StateStore,
-    | 'listOpenCodeConversations' | 'carryOpenCodeConversationsOver' | 'getOpenCodeSwitch' | 'getOpenCodeHandover' | 'listOpenCodeHandoverKeys'
-    | 'markOpenCodeHandoverTold' | 'noteOpenCodeConversationLost' | 'deleteOpenCodeHandover' | 'clearOpenCodePast' | 'flush'
+    | 'listOpenCodeConversations' | 'carryOpenCodeConversationsOver' | 'getOpenCodeSwitch' | 'getOpenCodeHandover' | 'getOpenCodeOrigin'
+    | 'checkHasOpenCodeConversation' | 'listOpenCodeUntoldFiles' | 'markOpenCodeHandoverTold' | 'noteOpenCodeConversationLost'
+    | 'deleteOpenCodeHandover' | 'clearOpenCodePast' | 'flush'
   >;
   getDataDirectory: () => string;
   /** The adapter of the version that runs now, for the default login or a named account; `undefined`: there is no such account. */
@@ -76,6 +79,11 @@ export interface OpenCodeHandovers {
   discardCollected: (switchId: string) => void;
   /** Take all topics over to `openCodeSwitch.runs` with what was collected under its id, in one save. Rejects with nothing changed. */
   carryOver: (openCodeSwitch: OpenCodeSwitchRecord) => Promise<void>;
+  /**
+   * Delete what was read and is told by now. At a start, ahead of the first prompt: until the bot ends, `/sleep` may take a prompt back
+   * and have it told again. What was collected for a change that is not made yet stays.
+   */
+  removeToldFiles: () => void;
   /** Whether the agent `adapterName` in `key`'s topic goes on, in a new conversation, from one it cannot see. */
   checkIsPending: (key: SessionKey, adapterName: string | null | undefined) => boolean;
   /** {@link checkIsPending}, and there is something to tell. */
@@ -109,7 +117,9 @@ function readCollectedFile(filePath: string): (ConversationForHandover & { keySt
       model: typeof saved.model === 'string' ? saved.model : null,
     };
   } catch (error) {
-    console.warn('[openCodeHandover] what was read of a conversation cannot be read back:', error instanceof Error ? error.message : error);
+    // The message of a parse error quotes the text around it: people's words.
+    const reason = error instanceof SyntaxError ? 'its file is damaged' : error;
+    console.warn('[openCodeHandover] what was read of a conversation cannot be read back:', reason instanceof Error ? reason.message : reason);
     return null;
   }
 }
@@ -184,17 +194,37 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
     }));
   }
 
-  /** The files no handover names any more: told, dropped, or of a topic with nothing said. */
-  function removeUnusedFiles(): void {
-    const state = getState();
-    const used = new Set(state.listOpenCodeHandoverKeys().flatMap((key) => state.getOpenCodeHandover(key)?.files ?? []));
+  /** The folder of a change that was saved, by its mark, or by the state when the bot ended ahead of the mark. */
+  function checkIsTakenOver(switchId: string): boolean {
+    return getState().getOpenCodeSwitch()?.id === switchId || fs.existsSync(path.join(getRootDirectory(), switchId, takenOverMarkName));
+  }
+
+  /** The files nobody is to be told of any more: told, dropped, or of a topic with nothing said. */
+  function removeToldFiles(): void {
     const root = getRootDirectory();
-    for (const switchId of fs.readdirSync(root)) {
-      const directory = path.join(root, switchId);
-      const fileNames = fs.readdirSync(directory);
-      const unused = fileNames.filter((fileName) => !used.has(path.join(switchId, fileName)));
-      if (unused.length === fileNames.length) dataDirFs.rmSync(directory, { recursive: true, force: true });
-      else for (const fileName of unused) dataDirFs.rmSync(path.join(directory, fileName), { force: true });
+    if (!fs.existsSync(root)) return;
+    try {
+      const used = new Set(getState().listOpenCodeUntoldFiles());
+      for (const switchId of fs.readdirSync(root).filter(checkIsTakenOver)) {
+        const directory = path.join(root, switchId);
+        const fileNames = fs.readdirSync(directory).filter((fileName) => fileName !== takenOverMarkName);
+        const unused = fileNames.filter((fileName) => !used.has(path.join(switchId, fileName)));
+        if (unused.length === fileNames.length) dataDirFs.rmSync(directory, { recursive: true, force: true });
+        else for (const fileName of unused) dataDirFs.rmSync(path.join(directory, fileName), { force: true });
+      }
+    } catch (error) {
+      console.warn('[openCodeHandover] what was told already could not be removed:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  /** Without the mark the files of this change would only stay longer than needed. */
+  function markTakenOver(switchId: string): void {
+    const directory = getSwitchDirectory(switchId);
+    if (!fs.existsSync(directory)) return;
+    try {
+      dataDirFs.writeFileSync(path.join(directory, takenOverMarkName), '');
+    } catch (error) {
+      console.warn('[openCodeHandover] the files of a change could not be marked as taken over:', error instanceof Error ? error.message : error);
     }
   }
 
@@ -209,11 +239,8 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
       undo();
       throw error;
     }
-    try {
-      if (fs.existsSync(getRootDirectory())) removeUnusedFiles();
-    } catch (error) {
-      console.warn('[openCodeHandover] the files of former switches could not be removed:', error instanceof Error ? error.message : error);
-    }
+    markTakenOver(openCodeSwitch.id);
+    removeToldFiles();
   }
 
   function getDue(key: SessionKey, adapterName: string | null | undefined): OpenCodeHandoverRecord | null {
@@ -247,7 +274,7 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
         const state = getState();
         state.deleteOpenCodeHandover(key, record);
         inFlight.delete(record);
-        // At once: a bot that dies now must not tell it again. The files stay until the next switch, should the prompt be taken back.
+        // At once: a bot that dies now must not tell it again. The files stay until the next start, should the prompt be taken back.
         state.flush().catch((error) => console.error(`[openCodeHandover] ${keyToString(key)}: saving that the agent was told failed:`, error instanceof Error ? error.message : error));
       },
       release: () => { inFlight.delete(record); },
@@ -275,7 +302,8 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
   }
 
   function tellTopicOfNewConversation(key: SessionKey, adapterName: string): boolean {
-    if (getDue(key, adapterName)?.isConversationKept) getState().noteOpenCodeConversationLost(key);
+    // A new conversation of Claude does not take the place of the one that waits for OpenCode.
+    if (adapterName === openCodeAdapterName && getDue(key, adapterName)?.isConversationKept) getState().noteOpenCodeConversationLost(key);
     return tellTopic(key, adapterName);
   }
 
@@ -289,16 +317,25 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
     if (record !== null) getState().deleteOpenCodeHandover(key, record);
   }
 
+  function getFormerModel(key: SessionKey): string | null {
+    const state = getState();
+    const untoldModel = state.getOpenCodeHandover(key)?.model;
+    if (untoldModel !== undefined) return untoldModel;
+    // Claude was told of the conversation meanwhile, or another one was picked there.
+    return state.checkHasOpenCodeConversation(key) ? null : state.getOpenCodeOrigin(key)?.model ?? null;
+  }
+
   return {
     collect,
     discardCollected,
     carryOver,
+    removeToldFiles,
     checkIsPending: (key, adapterName) => getDue(key, adapterName) !== null,
     checkHasNews,
     take,
     tellTopic,
     tellTopicOfNewConversation,
     forgetAtPick,
-    getFormerModel: (key) => getState().getOpenCodeHandover(key)?.model ?? null,
+    getFormerModel,
   };
 }

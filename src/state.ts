@@ -69,7 +69,7 @@ import type { StoredTrackerPriority, TaskAgentWaitEntry } from './trackers/types
 import type { LostWorkRecord } from './utils/lostWork';
 import type { SleepNoteRecord } from './utils/sleepPlan';
 import {
-  carryOpenCodeConversationsOver, listOpenCodePlaces, type OpenCodeCarryOver, type OpenCodeHandoverRecord, type OpenCodeOriginRecord, type OpenCodePicks, type OpenCodeSwitchRecord,
+  carryOpenCodeConversationsOver, getOpenCodePlace, listOpenCodePlaces, type OpenCodeCarryOver, type OpenCodeHandoverRecord, type OpenCodeOriginRecord, type OpenCodePicks, type OpenCodeSwitchRecord,
 } from './utils/openCodeCarryOver';
 import { requestGroupKeyToString, type RequestGroupKey } from './requests/requestGroup';
 import type { Locale } from './i18n';
@@ -2018,11 +2018,15 @@ export class StateStore {
     return this.state.openCodeHandovers?.[keyToString(key)] ?? null;
   }
 
-  listOpenCodeHandoverKeys(): SessionKey[] {
-    return Object.keys(this.state.openCodeHandovers ?? {}).flatMap((keyString) => {
-      const key = tryKeyFromString(keyString);
-      return key === null ? [] : [key];
-    });
+  /** @description Whether the topic has an OpenCode conversation of the running version, set aside behind another agent or not. */
+  checkHasOpenCodeConversation(key: SessionKey): boolean {
+    return getOpenCodePlace(this.state, keyToString(key)) !== null;
+  }
+
+  /** @description The files of everything an agent is still to be told, also of a conversation that waits for the way back. */
+  listOpenCodeUntoldFiles(): string[] {
+    const origins = Object.values(this.state.openCodeOrigins ?? {});
+    return [...Object.values(this.state.openCodeHandovers ?? {}), ...origins.flatMap(({ untold }) => untold ?? [])].flatMap(({ files }) => files);
   }
 
   /** @description The topic has its line about the change. Synchronous in memory. */

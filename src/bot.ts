@@ -22604,6 +22604,8 @@ export async function startBot(): Promise<void> {
   }
   // Ahead of any agent: the notices of the topics that wait for a sign-in are up already.
   openCodeSignInWaits.restore();
+  // Ahead of any prompt: one of this process may still be taken back and told again.
+  openCodeHandovers.removeToldFiles();
 
   // The topic isolation, before anything acts: a broken `settings.json` keeps the one the last process had; with none known and the
   // file naming one, the start is refused — it would answer in every topic, which is what the setting is there to prevent.

@@ -39,19 +39,27 @@ export interface OpenCodeOriginRecord {
   /** The named account it ran on; absent: the default login. */
   account?: string;
   picks: OpenCodePicks;
+  /** The model it last ran: a new conversation starts on it as long as the topic has none, whoever was told of the old one. */
+  model?: string;
+  /** What it was itself still to be told when the version changed: it does not know that, and is told when it goes on. */
+  untold?: UntoldOpenCodeConversations;
   seenWatermark?: SeenWatermark;
   startedAt?: string;
+}
+
+/** What was read of conversations an agent has not been told of yet. */
+export interface UntoldOpenCodeConversations {
+  /** What was read, oldest first, one file each (`openCodeHandover.ts`). */
+  files: string[];
+  /** A conversation, or a part of it, could not be read. */
+  isPartMissing?: true;
 }
 
 /**
  * What the topic's agent is still to be told of a conversation it cannot see (`StateV1.openCodeHandovers`). With no file and nothing
  * missing, nothing was said there: such a topic still has a conversation to go on with, a new one.
  */
-export interface OpenCodeHandoverRecord {
-  /** What was read, oldest first, one file each (`openCodeHandover.ts`). */
-  files: string[];
-  /** A conversation, or a part of it, could not be read. */
-  isPartMissing?: true;
+export interface OpenCodeHandoverRecord extends UntoldOpenCodeConversations {
   /** The way back: the topic goes on in the conversation it had, and is told what was said since. */
   isConversationKept?: true;
   /** The topic ran another agent: that one knows nothing of it, and the handover waits for OpenCode. */
@@ -136,10 +144,18 @@ export function carryOpenCodeConversationsOver(
     undos.push(buildRecordUndo(state, keyString));
 
     if (origin !== undefined) {
-      putOriginBack(state, keyString, origin);
+      const isBack = putOriginBack(state, keyString, origin);
       restoredPicks.push({ keyString, picks: origin.picks });
-      // What the switch had to tell of this very conversation was never told; the conversation itself knows it.
-      if (handover !== null && (handover.files.length > 0 || handover.isPartMissing)) handovers[keyString] = { ...handover, isConversationKept: true };
+      // `pending` tells of this very conversation, which knows itself. What it was not told before it was left, it does not know.
+      const untold = joinUntold(origin.untold, handover);
+      if (isBack && checkIsAnythingUntold(untold)) {
+        handovers[keyString] = {
+          ...untold,
+          isConversationKept: true,
+          ...(agent?.name === openCodeAdapterName ? {} : { isParked: true }),
+          ...(handover?.model === undefined ? {} : { model: handover.model }),
+        };
+      }
       continue;
     }
     if (place === undefined) {
@@ -152,17 +168,15 @@ export function carryOpenCodeConversationsOver(
         sessionId: place.sessionId,
         ...(place.record.openCodeProfileId === undefined ? {} : { account: place.record.openCodeProfileId }),
         picks: getPicks(keyString),
+        ...(handover?.model === undefined ? {} : { model: handover.model }),
+        ...(pending !== undefined && checkIsAnythingUntold(pending) ? { untold: joinUntold(pending) } : {}),
         ...(agent?.seenWatermark?.sessionId === place.sessionId ? { seenWatermark: agent.seenWatermark } : {}),
         ...(!place.isParked && agent?.startedAt !== undefined ? { startedAt: agent.startedAt } : {}),
       };
     }
     delete (place.isParked ? state.parkedSessions?.[keyString] : agent)?.opencodeSessionId;
     // What the conversation itself was still to be told is told to the one that takes its place, after what the conversation knew.
-    if (handover !== null) {
-      handovers[keyString] = pending === undefined
-        ? handover
-        : { ...handover, files: [...handover.files, ...pending.files], ...(pending.isPartMissing ? { isPartMissing: true } : {}) };
-    }
+    if (handover !== null) handovers[keyString] = { ...handover, ...joinUntold(handover, pending) };
   }
 
   setOptionalMap(state, 'openCodeOrigins', origins);
@@ -181,8 +195,23 @@ function buildHandover(place: OpenCodePlace, read: CollectedOpenCodeConversation
   };
 }
 
-/** The topic's former conversation again, where the topic is now: with its OpenCode agent, else behind the agent it runs. */
-function putOriginBack(state: OpenCodeCarryOverState, keyString: string, origin: OpenCodeOriginRecord): void {
+/** What `parts` tell, in their order. */
+function joinUntold(...parts: ReadonlyArray<UntoldOpenCodeConversations | null | undefined>): UntoldOpenCodeConversations {
+  return {
+    files: parts.flatMap((part) => part?.files ?? []),
+    ...(parts.some((part) => part?.isPartMissing) ? { isPartMissing: true } : {}),
+  };
+}
+
+function checkIsAnythingUntold({ files, isPartMissing }: UntoldOpenCodeConversations): boolean {
+  return files.length > 0 || isPartMissing === true;
+}
+
+/**
+ * The topic's former conversation again, where the topic is now: with its OpenCode agent, else behind the agent it runs. `false`: there
+ * is no place for it.
+ */
+function putOriginBack(state: OpenCodeCarryOverState, keyString: string, origin: OpenCodeOriginRecord): boolean {
   const agent = state.agents[keyString];
   if (agent?.name === openCodeAdapterName) {
     const { openCodeProfileId: _account, startedAt: _startedAt, seenWatermark: _seenWatermark, ...kept } = agent;
@@ -196,7 +225,7 @@ function putOriginBack(state: OpenCodeCarryOverState, keyString: string, origin:
   } else {
     const parked = state.parkedSessions?.[keyString];
     // The slot of a shell's topic may hold the conversation of the agent it left last, and that is not OpenCode's.
-    if (parked !== undefined && parked.adapterName !== openCodeAdapterName) return;
+    if (parked !== undefined && parked.adapterName !== openCodeAdapterName) return false;
     const { openCodeProfileId: _account, ...kept } = parked ?? { adapterName: openCodeAdapterName, parkedAt: new Date().toISOString() };
     (state.parkedSessions ??= {})[keyString] = { ...kept, opencodeSessionId: origin.sessionId, ...(origin.account === undefined ? {} : { openCodeProfileId: origin.account }) };
   }
@@ -204,6 +233,7 @@ function putOriginBack(state: OpenCodeCarryOverState, keyString: string, origin:
   const restored: TopicChoices = origin.picks.choice === undefined ? choices : { ...choices, openCode: origin.picks.choice };
   if (Object.keys(restored).length > 0) (state.topicChoices ??= {})[keyString] = restored;
   else delete state.topicChoices?.[keyString];
+  return true;
 }
 
 /** What puts a topic's records back; only what the change writes, as the rest may have moved on until then. */

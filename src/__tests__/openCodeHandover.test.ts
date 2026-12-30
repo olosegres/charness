@@ -19,7 +19,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { StateStore } from '../state';
 import type { ConversationForHandover } from '../types';
 import type { LostWorkRecord } from '../utils/lostWork';
-import type { OpenCodePicks } from '../utils/openCodeCarryOver';
+import type { OpenCodePicks, OpenCodeSwitchRecord } from '../utils/openCodeCarryOver';
 import { removeStoreFolder } from './stateStoreTestKit';
 
 const chatId = -1001111111111;
@@ -77,7 +77,7 @@ describe('openCodeHandovers: the topics when the bot changes its OpenCode versio
 
   const topicOf = (keyString: string): SessionKey => [topic, other, behindClaude].find((key) => keyToString(key) === keyString) ?? topic;
 
-  async function change(openCodeSwitch: typeof there | typeof back): Promise<void> {
+  async function change(openCodeSwitch: OpenCodeSwitchRecord): Promise<void> {
     await handovers.collect(openCodeSwitch.id);
     // The bot restarts on the other version in between: only what is on the disk goes on.
     await store.flush();
@@ -236,6 +236,80 @@ describe('openCodeHandovers: the topics when the bot changes its OpenCode versio
     assert.equal(store.getOpenCodeOrigin(topic)?.sessionId, 'ses_one');
   });
 
+  describe('there, back and there again, with nobody writing in between: what the earlier conversation was still to be told', () => {
+    const third = { ...there, id: 'switch-3' };
+    const fourth = { ...back, id: 'switch-4' };
+    beforeEach(async () => {
+      await change(there);
+      await begin(topic, 'ses_new', said('And the logout page?', 'Done as well'));
+      await change(back);
+      await change(third);
+    });
+
+    it('is told when it goes on, also when nobody wrote there', async () => {
+      await change(fourth);
+      assert.equal(store.getAgent(topic)?.opencodeSessionId, 'ses_one');
+      const block = handovers.take(topic, openCodeAdapterName)?.block ?? '';
+      assert.match(block, /And the logout page\?[^]*Done as well/);
+      assert.doesNotMatch(block, /Fix the login page/, 'its own conversation has that');
+      handovers.tellTopic(topic, openCodeAdapterName);
+      assert.match(told.at(-1)?.text ?? '', /the earlier conversation goes on\. The agent got a summary/);
+    });
+
+    it('is told ahead of what was said there', async () => {
+      const block = handovers.take(topic, openCodeAdapterName)?.block ?? '';
+      await begin(topic, 'ses_third', said(`${block}\n\nAnd the profile page?`, 'The profile page too'));
+      await change(fourth);
+      const again = handovers.take(topic, openCodeAdapterName)?.block ?? '';
+      assert.match(again, /And the logout page\?[^]*And the profile page\?/);
+      assert.doesNotMatch(again, /Fix the login page/);
+    });
+
+    it('that a part of it could not be read is not forgotten either', async () => {
+      fs.rmSync(path.join(dataDir, 'opencode2', 'handovers', back.id), { recursive: true });
+      await change(fourth);
+      assert.match(handovers.take(topic, openCodeAdapterName)?.block ?? '', /could not be read/);
+    });
+
+    it('waits for OpenCode in a topic that runs Claude by then', async () => {
+      await store.setAgent(topic, { name: claudeJsonStreamAdapterName, claudeSessionId: 'claude-1' });
+      await change(fourth);
+      assert.equal(store.getParkedSession(topic)?.opencodeSessionId, 'ses_one');
+      assert.equal(handovers.checkIsPending(topic, claudeJsonStreamAdapterName), false);
+      assert.match(handovers.take(topic, openCodeAdapterName)?.block ?? '', /And the logout page/);
+    });
+  });
+
+  it('back, and the topic starts Claude before its first message: Claude is told all of it, and nothing is said to be missing', async () => {
+    await change(there);
+    await begin(topic, 'ses_new', said('And the logout page?', 'Done as well'));
+    await change(back);
+    const before = structuredClone(store.getOpenCodeHandover(topic));
+    assert.equal(handovers.tellTopicOfNewConversation(topic, claudeJsonStreamAdapterName), false);
+    assert.deepEqual(store.getOpenCodeHandover(topic), before);
+    assert.doesNotMatch(handovers.take(topic, claudeJsonStreamAdapterName)?.block ?? '', /could not be read/);
+  });
+
+  it('the model of the conversation outlives a detour through Claude, until OpenCode has begun one', async () => {
+    await change(there);
+    handovers.take(topic, claudeJsonStreamAdapterName)?.markDelivered();
+    await store.setAgent(topic, { name: claudeJsonStreamAdapterName, claudeSessionId: 'claude-1' });
+    assert.equal(handovers.getFormerModel(topic), 'openai/gpt-6.2-sol');
+    await store.flush();
+    store = await openStore();
+    assert.equal(createHandovers().getFormerModel(topic), 'openai/gpt-6.2-sol', 'also after a restart');
+    await begin(topic, 'ses_new', said('And the logout page?', 'Done as well'));
+    assert.equal(handovers.getFormerModel(topic), null, 'from here the new conversation knows its own');
+  });
+
+  it('nor does a conversation begun on OpenCode 2 and set aside behind Claude take the model of the one before', async () => {
+    await change(there);
+    await begin(topic, 'ses_new', said('And the logout page?', 'Done as well'));
+    await store.setAgent(topic, { name: claudeJsonStreamAdapterName, claudeSessionId: 'claude-1' });
+    await store.setParkedSession(topic, { adapterName: openCodeAdapterName, opencodeSessionId: 'ses_new', parkedAt: '2026-12-01T10:00:00.000Z' });
+    assert.equal(handovers.getFormerModel(topic), null);
+  });
+
   it('a topic that moves to Claude first takes it along; one that ran Claude already keeps it for OpenCode', async () => {
     await store.setAgent(behindClaude, { name: claudeJsonStreamAdapterName, claudeSessionId: 'claude-1' });
     await store.setParkedSession(behindClaude, { adapterName: openCodeAdapterName, opencodeSessionId: 'ses_parked', openCodeProfileId: 'work', parkedAt: '2026-12-01T10:00:00.000Z' });
@@ -307,6 +381,67 @@ describe('openCodeHandovers: the topics when the bot changes its OpenCode versio
     handovers.discardCollected(back.id);
     assert.deepEqual(fs.readdirSync(root), []);
     await assert.rejects(handovers.collect('../../elsewhere'));
+  });
+
+  describe('at a start', () => {
+    const listFiles = (switchId: string): string[] => {
+      const directory = path.join(dataDir, 'opencode2', 'handovers', switchId);
+      return fs.existsSync(directory) ? fs.readdirSync(directory).filter((fileName) => fileName.endsWith('.json')) : [];
+    };
+
+    it('what was told goes, what is still to be told stays', async () => {
+      await store.setAgent(other, { name: openCodeAdapterName, opencodeSessionId: 'ses_two' });
+      sessions.set('ses_two', said('Rename the button', 'Renamed'));
+      await change(there);
+      assert.equal(listFiles(there.id).length, 2);
+      handovers.removeToldFiles();
+      assert.equal(listFiles(there.id).length, 2);
+
+      await begin(topic, 'ses_new', said('And the logout page?', 'Done as well'));
+      assert.equal(listFiles(there.id).length, 2, 'the prompt may still be taken back');
+      createHandovers().removeToldFiles();
+      assert.equal(listFiles(there.id).length, 1);
+      assert.match(handovers.take(other, openCodeAdapterName)?.block ?? '', /Rename the button/);
+      handovers.take(other, openCodeAdapterName)?.markDelivered();
+      createHandovers().removeToldFiles();
+      assert.equal(fs.existsSync(path.join(dataDir, 'opencode2', 'handovers', there.id)), false);
+    });
+
+    it('what was read for a change that has not happened yet stays', async () => {
+      await change(there);
+      await begin(topic, 'ses_new', said('And the logout page?', 'Done as well'));
+      await handovers.collect(back.id);
+      createHandovers().removeToldFiles();
+      assert.deepEqual([listFiles(there.id).length, listFiles(back.id).length], [0, 1]);
+      await handovers.carryOver(back);
+      assert.match(handovers.take(topic, openCodeAdapterName)?.block ?? '', /And the logout page/);
+    });
+
+    it('what an earlier conversation is still to be told stays while the bot runs the other version', async () => {
+      await change(there);
+      await begin(topic, 'ses_new', said('And the logout page?', 'Done as well'));
+      await change(back);
+      await change({ ...there, id: 'switch-3' });
+      handovers.take(topic, openCodeAdapterName)?.markDelivered();
+      createHandovers().removeToldFiles();
+      assert.deepEqual([listFiles(back.id).length, listFiles('switch-3').length], [1, 0]);
+    });
+
+    it('a bot that never switched has nothing to clean up', () => {
+      handovers.removeToldFiles();
+      assert.equal(fs.existsSync(path.join(dataDir, 'opencode2')), false);
+    });
+  });
+
+  it('a damaged file is named in the log without a word of what it holds', async (context) => {
+    await change(there);
+    const directory = path.join(dataDir, 'opencode2', 'handovers', there.id);
+    const fileName = fs.readdirSync(directory).find((name) => name.endsWith('.json')) ?? '';
+    fs.writeFileSync(path.join(directory, fileName), '{"text": private words');
+    const warn = context.mock.method(console, 'warn', () => {});
+    assert.match(handovers.take(topic, openCodeAdapterName)?.block ?? '', /could not be read/);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.doesNotMatch(warn.mock.calls.flatMap((call) => call.arguments).join(' '), /private/);
   });
 
   it('the bot runs OpenCode 1 and the state says 2 (put back by hand): the earlier conversations again, a part missing once', async () => {
