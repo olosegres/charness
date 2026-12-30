@@ -28,6 +28,8 @@
 
 **An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.
 
+**A new list for switching at a limit never switches topics to a paid key by itself, also when the OpenCode server is slow.** «🔄 Fill from connected» puts accounts you pay for per use last and off. An account whose key comes from the environment was taken for a free one while the server did not answer in time, so a limit could have moved your topics to it. Now such an account stays off until you turn it on.
+
 ## 4.17.1 — 2026-12-30
 
 **When the agent has answered you in plain text, the bot no longer tells it to send that answer once more.** You write while the agent works, and it often answers in the last text of its turn. The bot then asked it to send the answer all the same, because such a text may as well speak only of the work before your message, and mostly the same text came a second time. Now the bot tells the agent that you already have its text and asks only for what is not answered there. A promise to answer later does not count as an answer, unless you asked to leave it for later: the agent is asked for the answer itself. Whether something is still open is the agent's judgement, so it can still repeat itself now and then. A message nobody answered is asked for as before.

@@ -744,7 +744,8 @@ once. «🔄 Fill from connected» keeps its own confirmation; when the draft ho
 its text gains the same `handover.note` line. The draft (`proposeFallbackChain`) puts the PAID rungs last and 🚫 unless the
 list being replaced had that account in automatic switching: a Claude account billed to API credits, and an OpenCode account billed per use
 (`checkIsOpenCodeAccountMetered`: signed in with an API key — OpenRouter included — or a store login whose key comes from the environment; the
-detection's `meteredOpenCodeProviders` and `openCodeAccounts[].isMetered`). A ChatGPT subscription is drafted like any other rung.
+detection's `meteredOpenCodeProviders` and `openCodeAccounts[].isMetered`). A ChatGPT subscription is drafted like any other rung. While the server's own
+list is not there (slow or down), a provider without a stored login counts as billed per use too: only the server knows a key from the environment.
 
 ## `limitsBoard.ts`
 

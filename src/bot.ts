@@ -719,6 +719,7 @@ import {
   type FallbackDetection,
   type FallbackSwitchPlan,
 } from './utils/fallbackChain';
+import { listMeteredOpenCodeStoreProviders } from './utils/listMeteredOpenCodeStoreProviders';
 import { buildFallbackBridgePrompt, fallbackBridgeTurnLimit } from './utils/fallbackBridge';
 import { createFallbackChain } from './connectors/telegram/commands/fallbackChain';
 import { createLimitsBoard } from './connectors/telegram/commands/limitsBoard';
@@ -12596,10 +12597,10 @@ interface FallbackDetectionOptions extends OpenCodeModelListOptions {
  * read. The logins are asked side by side.
  */
 async function detectFallbackOptions(options: FallbackDetectionOptions = {}): Promise<FallbackDetection> {
-  const [openCodeModels, namedLogins, { metered, plans }] = await Promise.all([
+  const [openCodeModels, namedLogins, logins] = await Promise.all([
     detectOpenCodeStoreModels(options),
     detectOpenCodeAccounts(options),
-    detectOpenCodeBilling(),
+    detectOpenCodeLogins(),
   ]);
   const recentOpenCodeModels: string[] = [];
   const recentOpenCodeAccountModels: Array<{ account: string; label: string }> = [];
@@ -12609,7 +12610,8 @@ async function detectFallbackOptions(options: FallbackDetectionOptions = {}): Pr
     if (account === undefined) recentOpenCodeModels.push(label);
     else recentOpenCodeAccountModels.push({ account, label });
   }
-  const openCodeAccounts = namedLogins.map((account) => (metered.namedLogins.has(account.id) ? { ...account, isMetered: true } : account));
+  const meteredLogins = new Set(logins.accounts.filter((account) => account.source === 'named' && checkIsOpenCodeAccountMetered(account)).map((account) => account.id));
+  const openCodeAccounts = namedLogins.map((account) => (meteredLogins.has(account.id) ? { ...account, isMetered: true } : account));
   return {
     claudeProfiles: getClaudeProfileUsageViews(),
     openCodeModels,
@@ -12617,8 +12619,8 @@ async function detectFallbackOptions(options: FallbackDetectionOptions = {}): Pr
     openCodeLimits: readOpenCodeLimits(),
     openCodeAccounts,
     recentOpenCodeAccountModels,
-    meteredOpenCodeProviders: metered.storeProviders,
-    openCodePlans: plans,
+    meteredOpenCodeProviders: listMeteredOpenCodeStoreProviders(logins, openCodeModels),
+    openCodePlans: new Map(logins.accounts.map((account) => [getOpenCodeAccountKey(account), account.plan])),
   };
 }
 
@@ -12639,25 +12641,16 @@ function readOpenCodeAccountsOfCatalog(catalog: OpenCodeProviderCatalog | null) 
 }
 
 /**
- * The OpenCode accounts billed per use (`checkIsOpenCodeAccountMetered`), for the draft to put them last and off: the store providers and
- * the named logins. Read without starting the shared server (a key from the environment is known only while its catalog is); nothing
- * when the accounts cannot be read.
+ * Every OpenCode login, for the draft to put those billed per use last and off. Read without starting the shared server: a key from the
+ * environment is known only while its catalog is, and the list is not complete without it.
  */
-async function detectOpenCodeBilling() {
+async function detectOpenCodeLogins(): Promise<{ accounts: OpenCodeAccount[]; isComplete: boolean }> {
   try {
     const catalog = await readOpenCodeProviderCatalog({ isServerStartAllowed: false });
-    const { accounts } = readOpenCodeAccountsOfCatalog(catalog);
-    const metered = accounts.filter(checkIsOpenCodeAccountMetered);
-    return {
-      plans: new Map(accounts.map(account => [getOpenCodeAccountKey(account), account.plan])),
-      metered: {
-        storeProviders: metered.filter((account) => account.source !== 'named').map((account) => account.provider),
-        namedLogins: new Set(metered.filter((account) => account.source === 'named').map((account) => account.id)),
-      },
-    };
+    return readOpenCodeAccountsOfCatalog(catalog);
   } catch (e) {
     console.warn('[fallback] the OpenCode accounts\' billing cannot be read:', e instanceof Error ? e.message : e);
-    return { plans: new Map<string, string>(), metered: { storeProviders: [], namedLogins: new Set<string>() } };
+    return { accounts: [], isComplete: false };
   }
 }
 

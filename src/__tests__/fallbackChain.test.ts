@@ -67,6 +67,7 @@ import {
   type FallbackDetection,
   formatOpenCodeModelLimitSuffix,
 } from '../utils/fallbackChain';
+import { listMeteredOpenCodeStoreProviders } from '../utils/listMeteredOpenCodeStoreProviders';
 import type { ClaudeProfileUsageView, ClaudeUsageSnapshot } from '../utils/claudeUsage';
 import { checkIsCallbackDataWithinLimit } from '../utils/modelPickerPlan';
 import { openAiModelIds } from './openCodeE2e/openAiModelIds';
@@ -775,6 +776,26 @@ test('draft: an OpenCode account billed per use (an API key, OpenRouter included
     'opencode:openai/gpt-5',
     'opencode:second:openai/gpt-5',
     'opencode:openrouter/qwen/qwen3-coder',
+  ]);
+});
+
+test('draft: with the list of the logins incomplete (the server is slow or down), a provider without a stored login may be on a paid key: last and 🚫', () => {
+  const openCodeModels = ['openai/gpt-5', 'google/gemini-2.5-pro', 'openrouter/qwen/qwen3-coder'];
+  const accounts = [
+    { id: 'default', provider: 'openai', source: 'store', authKind: 'subscription' },
+    { id: 'default', provider: 'openrouter', source: 'store', authKind: 'apiKey' },
+    { id: 'team', provider: 'google', source: 'named', authKind: 'apiKey' },
+  ] as const;
+  const listMetered = (isComplete: boolean) => listMeteredOpenCodeStoreProviders({ accounts, isComplete }, openCodeModels);
+  assert.deepEqual(listMetered(true), ['openrouter']);
+  assert.deepEqual(listMetered(false), ['openrouter', 'google']);
+  assert.deepEqual(listMeteredOpenCodeStoreProviders({ accounts: [], isComplete: false }, openCodeModels), ['openai', 'google', 'openrouter'], 'nothing could be read');
+  const detection = buildDetection({ claudeProfiles: [buildProfile('default')], openCodeModels, meteredOpenCodeProviders: listMetered(false) });
+  assert.deepEqual(proposeFallbackChain(detection).map((entry) => [formatFallbackEntryKey(entry), checkIsFallbackEntryDisabled(entry)]), [
+    ['claude:default:-', false],
+    ['opencode:openai/gpt-5', false],
+    ['opencode:google/gemini-2.5-pro', true],
+    ['opencode:openrouter/qwen/qwen3-coder', true],
   ]);
 });
 
