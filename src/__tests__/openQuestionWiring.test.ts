@@ -135,16 +135,15 @@ test('a backend switch closes the open questions only when the operator chose it
   assert.doesNotMatch(getFunctionBody('executeBackendSwitch'), /isConversationKept/, 'the operator\'s manual switch ends the conversation it leaves');
 });
 
-test('the withdrawal: started once the wake queue is open, stopped with the bot, told of every word of a person and of /sleep', () => {
+test('the withdrawal: started once the wake queue is open, stopped with the bot; what a person writes is noted for its note', () => {
   const opened = botSource.indexOf('wakeQueue.open(ENV.testTimings.wakeQueueBootSettleMs');
   const started = botSource.indexOf('questionWithdrawal.start();');
   assert.ok(opened !== -1 && started > opened && started < botSource.indexOf('void openCodeHold.openAll();', opened));
   assert.match(botSource, /cleanupTimers: \(\) => \{[^]*?questionWithdrawal\.stop\(\);/);
-  // Every message, command and button of a person goes through one of the two gates, also the taps and the typed time of a settings screen.
-  assert.match(getFunctionBody('noteAcceptedUpdate'), /questionWithdrawal\.notePersonIsBack\(key\);/);
+  // Every message and command of a person goes through one of the two gates, also a typed time of a settings screen; a tap is no word.
+  assert.match(getFunctionBody('noteAcceptedUpdate'), /if \(ctx\.message\) state\.notePersonWroteBesideQuestions\(key, ctx\.message\.date \* 1000\);/);
   assert.match(getFunctionBody('authoriseContext'), /noteAcceptedUpdate\(ctx, key\);\s*return key;/);
   assert.match(getFunctionBody('authoriseTopicSpeaker'), /noteAcceptedUpdate\(ctx, groupSpeaker\.key\);/);
-  assert.match(getFunctionBody('runTopicSleep'), /questionWithdrawal\.noteTopicSleeps\(key\);/);
   assert.match(getFunctionBody('restoreOpenQuestions'), /Object\.keys\(state\.getWithdrawnQuestions\(\)\)/, 'a conversation released while the bot was down drops its withdrawn questions too');
 });
 

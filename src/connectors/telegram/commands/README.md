@@ -369,8 +369,8 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
 
 **Scenarios.** Nobody answers for 24 hours: the question's buttons and pin go, «⌛ 24 hr without an answer — the question is withdrawn. You can still
 answer: reply to this message» comes under it, and the agent, woken if it sleeps, reads one note and decides: ask again, drop it, or take the answer from
-what the owner wrote. Who replies to the withdrawn question after that still answers it. An owner who is away for a week finds the question the agent asked
-again, still pinned: a topic nobody writes in is left alone after its first withdrawal.
+what the owner wrote. Who replies to the withdrawn question after that still answers it. Whether to ask an owner who is
+away for a week again is the agent's decision: the note tells it that nobody wrote, and a question asked again is withdrawn like any other.
 
 `utils/questionWithdrawPlan.ts` holds the rules and the note's words, `openQuestions.ts` what happens to a question (in its queue), this module the clock:
 
@@ -380,9 +380,10 @@ again, still pinned: a topic nobody writes in is left alone after its first with
   downtime and a suspended server take in what people wrote first.
 - **The time counts** from `countedFrom` — the notification of the question, a later question of a call from its own; an answer no session took starts it
   anew —, never from before `questionWithdrawSince`, the first start of a version that withdraws. One whose pin is still owed (`pinDue: 'notifying'`) is never due.
-- **One withdrawal per absence** (`isWithdrawnOncePerAbsence`, the one switch of this rule): a withdrawal, or `/sleep`, sets `questionAbsences`; the next word or tap
-  of a person ends it, on any screen (`noteAcceptedUpdate` in `bot.ts`, behind both gates), and the open questions get their whole time again from then.
-- **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` and the absence starts, in ONE save (`updateQuestions`) → the message is edited
+- **The bot has no rule about who is there**: every question goes when its time is up. The agent gets the facts instead: how long the question stood open, and
+  whether a person wrote in the topic since it was asked (`questionPersonWroteAt`, noted by `noteAcceptedUpdate` in `bot.ts` behind both gates, by the time the
+  message was sent, only while the topic has questions; a tap is no word). Of a question older than `questionWithdrawSince` silence is not claimed.
+- **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` in ONE save (`updateQuestions`) → the message is edited
   and unpinned (`isMessageDue` until then: the next start does it) → the note. A failed edit changes nothing else. A question whose answer is on its way is left,
   and so is the whole conversation while its agent is being told to go on after another question. An agent that was never told of a question which is withdrawn by
   then reads that (`QuestionOver` `withdrawn`), and the question is not asked anew.

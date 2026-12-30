@@ -7,12 +7,7 @@ import type { OpenCodeQuestion, OpenQuestionRecord, WithdrawnQuestionRecord } fr
 import { formatLocalClockWithDateIfNotToday } from './localClock';
 import { formatEarlierAnswers, formatQuestionMessageId, formatQuestionWithOptions } from './openQuestionPlan';
 import { neverWithdrawHours } from './questionWithdrawHours';
-
-/**
- * Whether a topic whose questions were withdrawn keeps the ones asked after it until a person writes or taps there. With `false` every
- * question gets its period, also while its owner is away for a week: the agent is woken, and may ask the same again, every day.
- */
-export const isWithdrawnOncePerAbsence = true;
+import { formatHours } from './timeLengthText';
 
 /** The most withdrawn questions kept per conversation, so that a late answer still finds its question. */
 export const maxWithdrawnQuestions = 5;
@@ -82,40 +77,66 @@ export function listKeptWithdrawnQuestions(records: readonly WithdrawnQuestionRe
   return records.filter((record) => kept.has(record));
 }
 
+/** @description What the note is worded from, besides the questions themselves. */
+export interface WithdrawnNoteContext {
+  nowMs: number;
+  /** The length of an hour of the setting (a test shortens it). */
+  hourMs: number;
+  /** The name of the language the agent writes to the topic in. */
+  language: string;
+  /** When a person last wrote in the topic, as far as the bot noted it. */
+  personWroteAt: number | undefined;
+  /** Since when the bot notes that: of a question asked before it, silence is not claimed. */
+  wordsKnownSinceMs: number;
+}
+
+/** How long the question stood in the topic, and whether anybody wrote there: what the agent needs to judge if it still matters. */
+function formatWithdrawnWait(record: WithdrawnQuestionRecord, { hourMs, personWroteAt, wordsKnownSinceMs }: WithdrawnNoteContext): string {
+  const openHours = Math.max(1, Math.round((record.withdrawnAt - (record.countedFrom ?? record.askedAt)) / hourMs));
+  const wait = `${formatHours(openHours, 'en')} without an answer.`;
+  if (personWroteAt !== undefined && personWroteAt > record.askedAt) return `${wait} A person has written in this topic since it was asked (a message or a command).`;
+  return record.askedAt < wordsKnownSinceMs ? wait : `${wait} Nobody has written in this topic since it was asked.`;
+}
+
 /** One numbered line per question of the record nobody answered, then the answers the call had got already. */
-function formatWithdrawnRecord(record: WithdrawnQuestionRecord, firstNumber: number, nowMs: number): string[] {
+function formatWithdrawnRecord(record: WithdrawnQuestionRecord, firstNumber: number, context: WithdrawnNoteContext): string[] {
   const open = record.questions.filter((_, index) => record.answers[index] === null);
   // Not in the topic: the question before it in its call was answered after the withdrawal, so this one was never put there.
   const place = checkIsInTopic(record) ? formatQuestionMessageId(record) : 'never shown to the user';
   const describe = (question: OpenCodeQuestion, index: number): string => {
     const asked = index === 0
-      ? `asked ${formatLocalClockWithDateIfNotToday(record.askedAt, nowMs)}, ${place}`
+      ? `asked ${formatLocalClockWithDateIfNotToday(record.askedAt, context.nowMs)}, ${place}`
       : 'asked in the same call and never shown to the user';
-    return `${firstNumber + index}. ${formatQuestionWithOptions(question)}, ${asked}${record.isSubagent === true ? ', asked by your sub-agent' : ''}`;
+    const wait = index === 0 && checkIsInTopic(record) ? `, ${formatWithdrawnWait(record, context)}` : '';
+    return `${firstNumber + index}. ${formatQuestionWithOptions(question)}, ${asked}${record.isSubagent === true ? ', asked by your sub-agent' : ''}${wait}`;
   };
   const earlierAnswers = formatEarlierAnswers(record);
   return [...open.map(describe), ...(earlierAnswers === null ? [] : [`   ${earlierAnswers}`])];
 }
 
 const withdrawnNoteFirstLine = '[Charness] Nobody answered in time, so these questions of yours are withdrawn:';
-const withdrawnNoteLastLineStart = 'Do not ask again out of habit. Write to the user IN ';
+const withdrawnNoteLastLineStart = 'Whatever you choose, write to the user IN ';
 
-/** @description The note that tells an agent which of its questions were withdrawn, and leaves to it what becomes of each. */
-export function buildWithdrawnNote(records: readonly WithdrawnQuestionRecord[], { nowMs, language }: { nowMs: number; language: string }): string {
+/**
+ * @description The note that tells an agent which of its questions were withdrawn. What becomes of each is the agent's decision, not the
+ * bot's: the note gives it the facts for that and favours none of the three ways.
+ */
+export function buildWithdrawnNote(records: readonly WithdrawnQuestionRecord[], context: WithdrawnNoteContext): string {
   let nextNumber = 1;
   const lines = records.flatMap((record) => {
-    const recordLines = formatWithdrawnRecord(record, nextNumber, nowMs);
+    const recordLines = formatWithdrawnRecord(record, nextNumber, context);
     nextNumber += record.answers.filter((answer) => answer === null).length;
     return recordLines;
   });
   return [
     withdrawnNoteFirstLine,
     ...lines,
-    'This is a note from the bot, not a message from the user. Look through the conversation first, then decide for each question:',
-    '- The answer is there already: the user may have given it in an ordinary message. Act on it.',
-    '- It still matters and only the user can decide: ask it again with your question tool, with what has changed since.',
-    '- It no longer matters, or you can decide it safely yourself: drop it, and say in one line what you went with.',
-    `${withdrawnNoteLastLineStart}${language}.`,
+    'This is a note from the bot, not a message from the user. What becomes of each question is for you to decide; it may not matter any more. Look through the conversation first, then choose:',
+    '- Drop it: it no longer matters, or you can decide it safely yourself. Say in one line what you went with.',
+    '- Take the answer from the conversation: the user may have given it in an ordinary message. Act on it.',
+    '- Ask it again with your question tool, with what has changed since: it still matters, and only the user can decide it.',
+    'Asking the same again while nobody is there is your own choice, not a duty: the new question is withdrawn in the same way.',
+    `${withdrawnNoteLastLineStart}${context.language}.`,
   ].join('\n');
 }
 

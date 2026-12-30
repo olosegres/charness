@@ -897,8 +897,8 @@ export interface StateV1 {
   setAsideQuestionSequences?: Record<string, number>;
   /** The questions of each conversation nobody answered in time, oldest first (at most `maxWithdrawnQuestions`): a late answer still finds its question. */
   withdrawnQuestions?: Record<string, WithdrawnQuestionRecord[]>;
-  /** Since when, epoch ms, nobody was there in a conversation: its questions are not withdrawn until a person writes or taps. */
-  questionAbsences?: Record<string, number>;
+  /** When a person last wrote in a conversation that has open or withdrawn questions, epoch ms: the note about a withdrawal says whether anybody did. */
+  questionPersonWroteAt?: Record<string, number>;
   /** The first start of a version that withdraws questions, epoch ms: no question's time counts from before it. */
   questionWithdrawSince?: number;
   /** The open requests of tool servers (OpenCode 2) per conversation, oldest first: their messages go on after a restart. */
@@ -1129,7 +1129,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionAbsences' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1713,7 +1713,7 @@ export class StateStore {
       this.dropOptionalMapEntry('answerPins', k);
       this.dropOptionalMapEntry('limitNotes', k);
       this.dropOptionalMapEntry('mediaGroups', k);
-      this.dropOptionalMapEntry('questionAbsences', k);
+      this.dropOptionalMapEntry('questionPersonWroteAt', k);
       this.scheduleSave();
     });
   }
@@ -4413,9 +4413,22 @@ export class StateStore {
     return { ...(this.state.withdrawnQuestions ?? {}) };
   }
 
-  /** @description Since when nobody was there in `key`'s conversation ({@link StateV1.questionAbsences}), `undefined`: no absence. */
-  getQuestionAbsence(key: SessionKey): number | undefined {
-    return this.state.questionAbsences?.[keyToString(key)];
+  /** @description A person wrote in `key`'s conversation at `wroteAtMs`: kept while it has questions ({@link StateV1.questionPersonWroteAt}). */
+  notePersonWroteBesideQuestions(key: SessionKey, wroteAtMs: number): void {
+    const k = keyToString(key);
+    if (!this.checkHasQuestions(k) || wroteAtMs <= (this.state.questionPersonWroteAt?.[k] ?? 0)) return;
+    (this.state.questionPersonWroteAt ??= {})[k] = wroteAtMs;
+    this.scheduleSave();
+  }
+
+  /** @description When a person last wrote in `key`'s conversation beside its questions, `undefined`: nobody did since there are any. */
+  getPersonWroteBesideQuestionsAt(key: SessionKey): number | undefined {
+    return this.state.questionPersonWroteAt?.[keyToString(key)];
+  }
+
+  /** Whether the conversation of a serialized key has an open or a withdrawn question. */
+  private checkHasQuestions(k: string): boolean {
+    return this.state.setAsideQuestions?.[k] !== undefined || this.state.withdrawnQuestions?.[k] !== undefined;
   }
 
   /** @description The moment no question's time counts from before, written once: at the first start with the withdrawal it is `nowMs`. */
@@ -4442,8 +4455,7 @@ export class StateStore {
         if (changes.withdrawn.length === 0) this.dropOptionalMapEntry('withdrawnQuestions', k);
         else (this.state.withdrawnQuestions ??= {})[k] = [...changes.withdrawn];
       }
-      if (changes.absentSince === null) this.dropOptionalMapEntry('questionAbsences', k);
-      else if (changes.absentSince !== undefined) (this.state.questionAbsences ??= {})[k] = changes.absentSince;
+      if (!this.checkHasQuestions(k)) this.dropOptionalMapEntry('questionPersonWroteAt', k);
       this.scheduleSave();
     });
     if (changes.open !== undefined) this.statusSourceChangeListener?.(key);

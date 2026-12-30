@@ -6,7 +6,8 @@
  *   - set → reload a FRESH StateStore on the same dataDir → restored verbatim, in order (a fresh instance proves the disk, not memory).
  *   - an empty list drops the topic's entry, and the emptied map leaves no field in `state.json`.
  *   - per-thread isolation: one topic's list and counter never touch another's.
- *   - a withdrawn question changes lists in one step, with the absence it starts (`updateQuestions`).
+ *   - a withdrawn question changes lists in one step (`updateQuestions`);
+ *   - when a person last wrote is kept while the conversation has questions, and only then.
  *   - the counter only goes up: two calls never get the same number, and neither does a call after a reload, a close or an empty list.
  */
 
@@ -133,28 +134,40 @@ describe('StateStore set-aside question collection', () => {
     const createWithdrawn = (id: string, messageId: number): WithdrawnQuestionRecord =>
       ({ ...createRecord(id, messageId), withdrawnAt: 1_800_100_000_000, waitedHours: 24, isAgentTold: false });
 
-    it('a question leaves the open ones, joins the withdrawn ones and starts the absence in one step, and all of it survives a reload', async () => {
+    it('a question leaves the open ones, joins the withdrawn ones in one step, and both survive a reload', async () => {
       const store = await createStore();
       await store.setOpenQuestions(threadA, [createRecord('1', 10), createRecord('2', 20)]);
-      await store.updateQuestions(threadA, { open: [createRecord('2', 20)], withdrawn: [createWithdrawn('1', 10)], absentSince: 5 });
+      await store.updateQuestions(threadA, { open: [createRecord('2', 20)], withdrawn: [createWithdrawn('1', 10)] });
       await store.flush();
       const reloaded = await createStore();
       assert.deepEqual(reloaded.getOpenQuestions(), { [keyToString(threadA)]: [createRecord('2', 20)] });
       assert.deepEqual(reloaded.getWithdrawnQuestions(), { [keyToString(threadA)]: [createWithdrawn('1', 10)] });
-      assert.equal(reloaded.getQuestionAbsence(threadA), 5);
-      assert.equal(reloaded.getQuestionAbsence(threadB), undefined);
     });
 
     it('what a change leaves out stays, and what it empties leaves no field', async () => {
       const store = await createStore();
-      await store.updateQuestions(threadA, { open: [createRecord('1', 10)], withdrawn: [createWithdrawn('2', 20)], absentSince: 5 });
-      await store.updateQuestions(threadA, { absentSince: null });
+      await store.updateQuestions(threadA, { open: [createRecord('1', 10)], withdrawn: [createWithdrawn('2', 20)] });
+      store.notePersonWroteBesideQuestions(threadA, 5);
+      await store.updateQuestions(threadA, { withdrawn: [createWithdrawn('2', 20)] });
       assert.equal(store.getOpenQuestions()[keyToString(threadA)].length, 1);
       assert.equal(store.getWithdrawnQuestions()[keyToString(threadA)].length, 1);
       await store.updateQuestions(threadA, { open: [], withdrawn: [] });
       await store.flush();
       const saved: unknown = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
-      for (const field of ['setAsideQuestions', 'withdrawnQuestions', 'questionAbsences']) assert.ok(typeof saved === 'object' && saved !== null && !(field in saved), field);
+      for (const field of ['setAsideQuestions', 'withdrawnQuestions', 'questionPersonWroteAt']) assert.ok(typeof saved === 'object' && saved !== null && !(field in saved), field);
+    });
+
+    it('when a person last wrote is kept over a reload while there is a question, the latest word whatever order they come in; without one nothing is kept', async () => {
+      const store = await createStore();
+      store.notePersonWroteBesideQuestions(threadB, 7);
+      assert.equal(store.getPersonWroteBesideQuestionsAt(threadB), undefined);
+      await store.setOpenQuestions(threadA, [createRecord('1', 10)]);
+      store.notePersonWroteBesideQuestions(threadA, 9);
+      store.notePersonWroteBesideQuestions(threadA, 8);
+      await store.updateQuestions(threadA, { open: [], withdrawn: [createWithdrawn('1', 10)] });
+      await store.flush();
+      const reloaded = await createStore();
+      assert.equal(reloaded.getPersonWroteBesideQuestionsAt(threadA), 9);
     });
 
     it('the moment the time counts from is written once and kept over a reload', async () => {

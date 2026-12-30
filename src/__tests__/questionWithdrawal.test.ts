@@ -3,8 +3,8 @@
  * `StateStore`, a clock the test sets, and doubles for Telegram and for the agent.
  *
  *   • whose time is over loses the buttons and the pin, the agent reads ONE note; one conversation a sweep; a gap in the sweep, updates
- *     not taken in yet, «never», an absence, an answer on its way: nothing;
- *   • one withdrawal per absence, `/sleep` starts one, a word ends it and the time starts anew;
+ *     not taken in yet, «never», an answer on its way: nothing;
+ *   • one asked again goes like any other, whether or not somebody wrote; the note says which of the two it was;
  *   • an answer after the withdrawal counts, before and after the agent was told, also for a call that was half answered;
  *   • the note: worded at the write, held without a copy, put back when it was not written, not repeated into a broken start;
  *   • a question asked again, closed by its agent, or ended with its conversation is not told of;
@@ -122,7 +122,7 @@ function createWorld(): World {
     },
     deliverLateAnswer: async (_key, text) => created.deliverAnswer(text),
     markNeedsNewMessage: () => {},
-    notePersonClock: (key) => created.withdrawal.notePersonIsBack(key),
+    notePersonClock: () => {},
     showAgentWorking: () => {},
     noteOpenQuestionsChanged: () => {},
     getRequestWorkedOn: () => undefined,
@@ -399,41 +399,70 @@ describe('a sweep that must not count', () => {
   });
 });
 
-describe('an absence', () => {
-  it('one withdrawal, then what is asked again stays until a person is back, and has its whole time from then', async () => {
+describe('a topic nobody writes in, and one somebody does', () => {
+  const nobody = /Nobody has written in this topic since it was asked\./;
+  const someone = /A person has written in this topic since it was asked/;
+
+  it('a question asked again is withdrawn when its own time is up, like any other: whether to ask is the agent\'s decision', async () => {
     const first = await ask([database]);
     await pass(24 * hourMs);
     const again = await ask([database]);
     assert.deepEqual(getEnding(first.messageId), 'askedAgain');
 
-    await pass(48 * hourMs);
-    await tick();
-    assert.deepEqual([getOpen().length, world.notes.length], [1, 1], 'three days of silence');
-
-    world.withdrawal.notePersonIsBack(topic);
-    await settle();
     await pass(23 * hourMs);
-    assert.equal(getOpen().length, 1);
+    assert.deepEqual([getOpen().length, world.notes.length], [1, 1]);
     await pass(hourMs);
     assert.deepEqual([getOpen().length, world.notes.length], [0, 2]);
     assert.deepEqual(getEnding(again.messageId), { withdrawnAfterHours: 24 });
+    for (const note of world.notes) assert.match(note.text, nobody);
   });
 
-  it('a word outside an absence gives no question more time', async () => {
+  it('a word of a person gives a question no more time; the note says that somebody wrote, also after a restart', async () => {
     await ask([database]);
     await pass(20 * hourMs);
-    world.withdrawal.notePersonIsBack(topic);
-    await settle();
+    store.notePersonWroteBesideQuestions(topic, Date.now());
+    world.isNoteHeld = true;
     await pass(4 * hourMs);
-    assert.equal(getOpen().length, 0);
+    assert.deepEqual([getOpen().length, getWithdrawn().length], [0, 1]);
+
+    world.withdrawal.stop();
+    await restart();
+    world.withdrawal.start();
+    await world.withdrawal.sweep();
+    await tick();
+    assert.equal(world.notes.length, 1);
+    assert.match(world.notes[0].text, someone);
   });
 
-  it('/sleep starts one: the question stays, however long nobody comes', async () => {
+  it('a word that comes while the note waits is in it', async () => {
+    world.isNoteHeld = true;
     await ask([database]);
-    world.withdrawal.noteTopicSleeps(topic);
-    await settle();
-    await pass(100 * hourMs);
-    assert.deepEqual([getOpen().length, world.notes.length], [1, 0]);
+    await pass(24 * hourMs);
+    store.notePersonWroteBesideQuestions(topic, Date.now());
+    world.isNoteHeld = false;
+    await tick();
+    assert.match(world.notes[0].text, someone);
+  });
+
+  it('one asked before the first bot that notes who writes: nothing is claimed', async () => {
+    await store.setOpenQuestions(topic, [{ id: 'old', messageId: 50, questions: [database], answers: [null], lateFromIndex: 0, askedAt: startAt - hourMs, setAsideAt: startAt - hourMs }]);
+    await pass(24 * hourMs);
+    assert.equal(world.notes.length, 1);
+    assert.doesNotMatch(world.notes[0].text, /has written/);
+  });
+
+  it('several withdrawn one after another while the note waits: one note, one wake', async () => {
+    world.isNoteHeld = true;
+    await ask([database]);
+    await pass(5 * hourMs);
+    await ask([region]);
+    await pass(24 * hourMs);
+    assert.equal(getWithdrawn().length, 2);
+    world.isNoteHeld = false;
+    await tick();
+    await tick();
+    assert.equal(world.notes.length, 1);
+    for (const words of ['1. "Which database?"', '2. "Which region?"']) assert.ok(world.notes[0].text.includes(words), words);
   });
 });
 
@@ -711,7 +740,6 @@ describe('a bot that stopped halfway', () => {
     await store.updateQuestions(topic, {
       open: [],
       withdrawn: [{ ...asked, withdrawnAt: Date.now(), waitedHours: 24, isAgentTold: false, isMessageDue: true }],
-      absentSince: Date.now(),
     });
     world.withdrawal.stop();
     await restart();

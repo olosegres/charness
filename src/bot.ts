@@ -4696,12 +4696,12 @@ async function authorisePairingTap(ctx: Context): Promise<SessionKey | null> {
 }
 
 /**
- * The one place every update the bot accepts from a person goes through: a message, a command, a button of any screen. Somebody is there,
- * so questions kept through an absence get their whole time again.
+ * The one place every update the bot accepts from a person goes through: a message, a command, a button of any screen. What a person
+ * WROTE is noted beside the topic's questions, by the time it was sent: the note about a withdrawn one says whether anybody did.
  */
 function noteAcceptedUpdate(ctx: Context, key: SessionKey): void {
   noteGroupTitle(ctx, key);
-  questionWithdrawal.notePersonIsBack(key);
+  if (ctx.message) state.notePersonWroteBesideQuestions(key, ctx.message.date * 1000);
 }
 
 /**
@@ -15411,7 +15411,6 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   cancelEndingConversationRequests(key, takeBackRequestMessagesForSleep(key));
   if (keptWakeNote !== null && getWakeNoteStillKept(key) === null) await restoreWakeNote(key, keptWakeNote);
   const firstSweep = await sweepSchedulesForSleep(key);
-  questionWithdrawal.noteTopicSleeps(key);
   // Noted at once, before anything else can fail: the removed jobs' prompts survive a later step that throws. Nothing takes the note
   // before the sleep is over: every prompt that comes meanwhile is held (`putTopicToSleep`).
   await addSweepsToSleepNote(key, [firstSweep]);

@@ -370,8 +370,8 @@ export interface OpenQuestionRecord {
   /** When it became an open question, epoch ms: `askedAt`, but for one an older version asked. An older version cannot read a record without it. */
   setAsideAt: number;
   /**
-   * When the time until its withdrawal starts, epoch ms: once the question it stands on got into the topic, and anew when a person is back
-   * after an absence (`utils/questionWithdrawPlan.ts`). Absent: `askedAt`.
+   * When the time until its withdrawal starts, epoch ms: once the question it stands on got into the topic, and anew when no session took
+   * its answer (`utils/questionWithdrawPlan.ts`). Absent: `askedAt`.
    */
   countedFrom?: number;
   /** A sub-agent of the conversation asked it: its answer goes to the main agent. */
@@ -398,8 +398,6 @@ export interface WithdrawnQuestionRecord extends OpenQuestionRecord {
 export interface QuestionStoreChanges {
   open?: readonly OpenQuestionRecord[];
   withdrawn?: readonly WithdrawnQuestionRecord[];
-  /** Since when nobody was there, epoch ms; `null`: a person is back. */
-  absentSince?: number | null;
 }
 
 /**

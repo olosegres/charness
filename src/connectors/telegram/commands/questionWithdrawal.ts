@@ -1,7 +1,8 @@
 /**
  * The withdrawal of the questions nobody answered in time (`/question_wait`, 24 hours unless set otherwise): one sweep a minute, no timer
  * per question. A question whose time is over loses its buttons and its pin, and the agent is told, woken if it sleeps: it asks again,
- * drops the question, or finds the answer in the conversation. A topic nobody writes in is left alone after its first withdrawal.
+ * drops the question, or finds the answer in the conversation. The bot has no opinion on which: a question asked again is withdrawn like
+ * any other, whether or not anybody is there.
  * What a withdrawal does to the question itself is in `openQuestions.ts`, the rules are in `utils/questionWithdrawPlan.ts`.
  * README: contracts.
  */
@@ -14,7 +15,6 @@ import {
   buildWithdrawnNote,
   checkIsSweepTickTrusted,
   getFirstOverdueAt,
-  isWithdrawnOncePerAbsence,
   listQuestionsToWithdraw,
   type QuestionWithdrawClock,
 } from '../../../utils/questionWithdrawPlan';
@@ -36,9 +36,9 @@ export interface WithdrawnNotePost {
 export interface QuestionWithdrawalPorts
   extends Pick<
     ReturnType<typeof createOpenQuestions>,
-    'withdrawQuestions' | 'showDueWithdrawals' | 'listUntoldWithdrawnQuestions' | 'takeUntoldWithdrawnQuestions' | 'returnUntoldWithdrawnQuestions' | 'startAbsence' | 'endAbsence'
+    'withdrawQuestions' | 'showDueWithdrawals' | 'listUntoldWithdrawnQuestions' | 'takeUntoldWithdrawnQuestions' | 'returnUntoldWithdrawnQuestions'
   > {
-  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getQuestionAbsence' | 'startQuestionWithdrawal'>;
+  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getPersonWroteBesideQuestionsAt' | 'startQuestionWithdrawal'>;
   /** The conversation of a saved key when this instance serves it. */
   getServedConversationKey: (keyString: string) => SessionKey | null;
   /** The hours after which a topic's unanswered question is withdrawn (`0` = never), read afresh. */
@@ -84,14 +84,9 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
     return { hours: readQuestionWithdrawHours(key), hourMs, nowMs: Date.now(), sinceMs: countedSince };
   }
 
-  /** Nobody has been there since the last withdrawal or `/sleep`: the questions stay until somebody is. */
-  function checkIsLeftAlone(key: SessionKey): boolean {
-    return getState().getQuestionAbsence(key) !== undefined;
-  }
-
-  /** What is due among a conversation's questions as they stand now: a word or a changed setting may have come since the sweep looked. */
+  /** What is due among a conversation's questions as they stand now: an answer or a changed setting may have come since the sweep looked. */
   function listDueQuestions(key: SessionKey, records: readonly OpenQuestionRecord[]): OpenQuestionRecord[] {
-    return checkIsLeftAlone(key) ? [] : listQuestionsToWithdraw(records, getClock(key));
+    return listQuestionsToWithdraw(records, getClock(key));
   }
 
   /** The served conversations with a question that is due, the longest overdue one first. */
@@ -99,7 +94,7 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
     const overdue: { key: SessionKey; dueAt: number }[] = [];
     for (const [keyString, records] of Object.entries(getState().getOpenQuestions())) {
       const key = getServedConversationKey(keyString);
-      if (key === null || checkIsLeftAlone(key)) continue;
+      if (key === null) continue;
       const dueAt = getFirstOverdueAt(records, getClock(key));
       if (dueAt !== null) overdue.push({ key, dueAt });
     }
@@ -125,7 +120,13 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
     const taken = await ports.takeUntoldWithdrawnQuestions(key);
     if (taken.length === 0) return;
     try {
-      return await write(buildWithdrawnNote(taken, { nowMs: Date.now(), language: readReplyLanguage(key) }));
+      return await write(buildWithdrawnNote(taken, {
+        nowMs: Date.now(),
+        hourMs,
+        language: readReplyLanguage(key),
+        personWroteAt: getState().getPersonWroteBesideQuestionsAt(key),
+        wordsKnownSinceMs: countedSince,
+      }));
     } catch (error) {
       await ports.returnUntoldWithdrawnQuestions(key, taken);
       throw error;
@@ -205,17 +206,5 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
     timer = null;
   }
 
-  // ── absence ──
-
-  /** @description A person wrote or tapped in the topic: questions kept through an absence get their whole time again. */
-  function notePersonIsBack(key: SessionKey): void {
-    ports.endAbsence(key).catch(logFailure('ending the absence', key));
-  }
-
-  /** @description `/sleep`: nobody wants to hear from the agent, so nothing is withdrawn until a person is back. */
-  function noteTopicSleeps(key: SessionKey): void {
-    if (isWithdrawnOncePerAbsence) ports.startAbsence(key).catch(logFailure('starting the absence', key));
-  }
-
-  return { start, stop, sweep, notePersonIsBack, noteTopicSleeps };
+  return { start, stop, sweep };
 }

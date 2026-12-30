@@ -44,7 +44,7 @@ import {
   type PlainWordsAnswer,
   type QuestionOver,
 } from '../../../utils/openQuestionPlan';
-import { isWithdrawnOncePerAbsence, listKeptWithdrawnQuestions } from '../../../utils/questionWithdrawPlan';
+import { listKeptWithdrawnQuestions } from '../../../utils/questionWithdrawPlan';
 import { tellRetryDelayMs } from '../../../utils/questionTiming';
 import { getAnswerWithAttribution } from '../../../utils/authorMark';
 import { getTelegramTalkerContext } from '../inbound';
@@ -72,7 +72,7 @@ export type QuestionPostOutcome = { kind: 'sent'; messageId: number } | { kind: 
 export interface OpenQuestionPorts extends Pick<BotCore, 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread'> {
   /** The state store (assigned at boot): the saved records, the counter their ids come from, what an older version left. */
   getState: () => Pick<StateStore,
-    | 'takeNextOpenQuestionSequence' | 'getOpenQuestions' | 'setOpenQuestions' | 'getWithdrawnQuestions' | 'updateQuestions' | 'getQuestionAbsence' | 'flush' | 'pushMessageId' | 'recordAgentMessageIds'
+    | 'takeNextOpenQuestionSequence' | 'getOpenQuestions' | 'setOpenQuestions' | 'getWithdrawnQuestions' | 'updateQuestions' | 'flush' | 'pushMessageId' | 'recordAgentMessageIds'
     | 'getPendingQuestions' | 'clearPendingQuestion' | 'getReAskedQuestions' | 'clearReAskedQuestion'>;
   getThreadAdapter: (key: SessionKey) => Pick<AgentAdapter, 'setQuestionAside' | 'resyncOpenQuestion' | 'surfaceOpenQuestion'>;
   runQuestionLifecycleOp: <TResult>(key: SessionKey, op: () => Promise<TResult>) => Promise<TResult>;
@@ -1041,7 +1041,6 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       await saveQuestions(key, {
         open: open.filter((record) => !due.includes(record)),
         withdrawn: listKeptWithdrawnQuestions([...getWithdrawnRecords(key), ...withdrawn]),
-        ...(isWithdrawnOncePerAbsence ? { absentSince: withdrawnAt } : {}),
       });
       for (const record of withdrawn) await showWithdrawal(key, record);
       return withdrawn.length;
@@ -1090,23 +1089,6 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     }));
   }
 
-  /** @description Nobody is there from now on (`/sleep`): no question is withdrawn until a person is back. */
-  function startAbsence(key: SessionKey): Promise<void> {
-    return runQuestionLifecycleOp(key, () => saveQuestions(key, { absentSince: Date.now() }));
-  }
-
-  /**
-   * @description A person wrote or tapped: after an absence the open questions get their whole time again, from now. Read in line: a
-   * withdrawal running at this moment starts the absence this word ends.
-   */
-  function endAbsence(key: SessionKey): Promise<void> {
-    return runQuestionLifecycleOp(key, async () => {
-      if (getState().getQuestionAbsence(key) === undefined) return;
-      const countedFrom = Date.now();
-      await saveQuestions(key, { open: getOpenRecords(key).map((record) => ({ ...record, countedFrom })), absentSince: null });
-    });
-  }
-
   // ── the end of a conversation ──
 
   /**
@@ -1148,7 +1130,5 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     listUntoldWithdrawnQuestions,
     takeUntoldWithdrawnQuestions,
     returnUntoldWithdrawnQuestions,
-    startAbsence,
-    endAbsence,
   };
 }

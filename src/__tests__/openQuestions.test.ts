@@ -174,7 +174,6 @@ function createHarness(options: HarnessOptions = {}): Harness {
       // Nothing is withdrawn here: `questionWithdrawal.test.ts` runs both modules over the real store.
       getWithdrawnQuestions: () => ({}),
       updateQuestions: async () => {},
-      getQuestionAbsence: () => undefined,
       flush: async () => { events.push('flush'); },
       pushMessageId: async (_key, messageId) => { pushedMessageIds.push(messageId); },
       recordAgentMessageIds: async (_key, messageIds) => { agentMessageIds.push(...messageIds); },
