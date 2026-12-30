@@ -9,6 +9,8 @@
  *   → the same acts before the sign-in: the notice loses its button and its promise, and the sign-in sends nothing
  *   → several topics wait and one is put away: the others go on, each once
  *   → a command left running in the background: the topic goes on, and the command runs on
+ *   → a turn that runs as the account is signed in, on a message written while the sign-in is being confirmed or into a usage limit: nothing
+ *     is added to it
  *   → a refused `/compact` promises nothing and nothing goes on; a message held back later gets the promise, and goes
  *
  * What a topic does while it cannot go on yet is `openCodeSignInWaits.test.ts`. Nothing leaves the machine.
@@ -30,6 +32,7 @@ const signInButton = enDict['accounts.signInAgainButton'];
 /** An act that waits for the line being sent shows no effect before that line is through. */
 const actTimeoutMs = 3000;
 const pollMs = 50;
+const usedUpQuota = { type: 'provider.quota', message: 'You exceeded your current quota.', status: 429, retryAfterMs: 2 * 60 * 60_000 };
 
 /** What stopped a topic: a turn that was refused, or a message that could not be sent. */
 type Stop = 'refused' | 'held';
@@ -129,6 +132,8 @@ const modelTopic = addTopic();
 const severalTopics = [addTopic(), addTopic(), addTopic(), addTopic()];
 const backgroundTopic = addTopic();
 const compactTopic = addTopic();
+const personTopic = addTopic();
+const limitTopic = addTopic();
 const flow = new OpenCodeV2MoveFlow('charness-ocv2goon-', topics);
 
 const signOut = () => flow.fake.signIns.removeLogins(flow.getDataHome('idle'), 'openai');
@@ -314,7 +319,44 @@ describe('OpenCode 2 topics go on after a sign-in: built charness, fake Bot API,
     // The line goes through the queue of the bot's posts, so it may come after the message.
     await flow.waitFor('the topic to be told', () => countResumingLines({ topic: compactTopic, notice: second }) === 1);
   });
+
+  it('a message written while the sign-in is being confirmed is the topic at work: nothing is added to its turn', async () => {
+    const [wait] = await stopTopics([{ topic: personTopic, stop: 'refused' }], 'PERSON');
+    let release = (): void => undefined;
+    flow.fakeTelegram.holdNextResponse('sendMessage', new Promise<void>((resolve) => { release = resolve; }), (payload) => payload.message_thread_id === signInTopic.threadId && `${payload.text}`.includes('· API key'));
+    await flow.signInByKey(signInTopic);
+    const sessionId = await flow.beginTurn(personTopic.threadId, 'PERSON-OTHER stop that, do this instead');
+    release();
+    await flow.waitFor('the sign-in to be noted', () => !checkIsWaitingForSignIn(personTopic));
+    // Answered through the bot's own tool: no text of the agent's.
+    flow.callTool(sessionId, 'msg_person', 'charness_send_messages_to_user', { messages: ['Done.'] });
+    await flow.endTurn(sessionId);
+    await assertNothingAdded(wait);
+  });
+
+  it('a turn meets a usage limit after the sign-in: the topic waits for the limit\'s end, and nothing is sent into that wait', async () => {
+    const [wait] = await stopTopics([{ topic: limitTopic, stop: 'refused' }], 'LIMIT');
+    // Nobody wrote for it: a scheduled run, say.
+    flow.startTurn(wait.sessionId);
+    await flow.signInByKey(signInTopic);
+    await flow.waitFor('the sign-in to be noted', () => !checkIsWaitingForSignIn(limitTopic));
+    await flow.endTurn(wait.sessionId, 'failed', usedUpQuota);
+    await flow.createDriver(limitTopic.threadId).waitForMessage('the limit', (message) => message.text.includes('Usage limit reached'));
+    await assertNothingAdded(wait);
+  });
 });
+
+/** Not signed in again yet, as far as the bot has noted. */
+function checkIsWaitingForSignIn(topic: MoveTopic): boolean {
+  return (flow.readState().openCodeSignInWaits ?? []).some((wait) => wait.key === getTopicKey(topic) && wait.isSignedIn !== true);
+}
+
+/** The turn that ran after the sign-in ended the wait. */
+async function assertNothingAdded(wait: WaitingTopic): Promise<void> {
+  await flow.waitFor('the wait to end', () => !checkIsWaiting(wait.topic));
+  await awaitBarrier(wait);
+  assert.deepEqual([countNudges(wait.topic), countResumingLines(wait)], [0, 0]);
+}
 
 /** The topic was taken elsewhere: its notice says no more than what happened, and a sign-in sends nothing. */
 async function assertWaitIsOver(wait: WaitingTopic): Promise<void> {

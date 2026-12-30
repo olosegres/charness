@@ -43,8 +43,6 @@ interface World {
   goneOn: Array<{ topic: string; how: 'continue' | 'held' }>;
   /** Where a topic stands, when it is not free to go on. */
   standings: Map<string, OpenCodeSignInStanding>;
-  /** When a person wrote last in a topic. */
-  personWroteAtMs: Map<string, number>;
   /** What happens while the session of a topic that goes on comes up. */
   duringStart: ((topic: string) => Promise<void> | void) | null;
   /** The topics whose session does not start: they are told why. */
@@ -94,7 +92,6 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
       refreshIndicator: () => {},
       readStanding: (key) => world.standings.get(keyToString(key)) ?? 'free',
       checkHasHeldMessage: (key) => world.holdingMessages.has(keyToString(key)),
-      checkHasPersonWritten: (key, sinceMs) => (world.personWroteAtMs.get(keyToString(key)) ?? 0) >= sinceMs,
       carryOn: async (key, claim) => {
         const topic = keyToString(key);
         await world.duringStart?.(topic);
@@ -136,7 +133,7 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
     slots = new Map();
     lastMessageId = 0;
     world = {
-      posts: [], pinned: [], unpinned: [], rewritten: [], retired: [], silenced: [], goneOn: [], standings: new Map(), personWroteAtMs: new Map(), duringStart: null, notStarting: new Set(),
+      posts: [], pinned: [], unpinned: [], rewritten: [], retired: [], silenced: [], goneOn: [], standings: new Map(), duringStart: null, notStarting: new Set(),
       betweenLooks: null, looks: 0, holdingMessages: new Set(), nextSendOutcome: null, duringSend: null,
     };
   });
@@ -232,47 +229,14 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
     assert.equal(world.looks, 3);
   });
 
-  it('a turn of the person\'s that ran after the sign-in and was not refused is the topic at work: nothing is added to it', async () => {
+  it('a turn that ran after the sign-in and was not refused is the topic at work: nothing is added to it', async () => {
     const waits = createModule();
     await waits.surface(first, need());
     world.standings.set(keyToString(first), 'turnRuns');
-    world.personWroteAtMs.set(keyToString(first), Date.now() + 1);
     world.betweenLooks = () => { world.standings.delete(keyToString(first)); };
     await waits.goOnAfterSignIn('openai', 'work');
     assert.deepEqual([world.goneOn, waits.checkIsWaiting(first)], [[], false]);
     assert.deepEqual(world.retired, [{ messageId: 1, text: null }]);
-  });
-
-  it('a turn of the bot\'s own that ran after the sign-in, as a scheduled run: the refused turn is continued behind it', async () => {
-    const waits = createModule();
-    // Written ahead of the sign-in: it says nothing of the turn that runs.
-    world.personWroteAtMs.set(keyToString(first), Date.now() - 1);
-    await waits.surface(first, need());
-    world.standings.set(keyToString(first), 'turnRuns');
-    world.betweenLooks = () => {
-      assert.deepEqual(world.goneOn, [], 'not into the turn that runs');
-      world.standings.delete(keyToString(first));
-    };
-    await waits.goOnAfterSignIn('openai', 'work');
-    assert.deepEqual([world.goneOn, waits.checkIsWaiting(first)], [[{ topic: keyToString(first), how: 'continue' }], false]);
-  });
-
-  it('a second sign-in while the person\'s turn runs: that turn is still theirs, and nothing is added to it', async () => {
-    const waits = createModule();
-    await waits.surface(first, need());
-    world.standings.set(keyToString(first), 'turnRuns');
-    world.betweenLooks = async (look) => {
-      if (look > 1) {
-        world.standings.delete(keyToString(first));
-        return;
-      }
-      const wroteAtMs = Date.now();
-      world.personWroteAtMs.set(keyToString(first), wroteAtMs);
-      while (Date.now() === wroteAtMs) await new Promise((resolve) => { setImmediate(resolve); });
-      await waits.goOnAfterSignIn('openai', 'work');
-    };
-    await waits.goOnAfterSignIn('openai', 'work');
-    assert.deepEqual([world.goneOn, waits.checkIsWaiting(first)], [[], false]);
   });
 
   it('a turn that was still being refused as the sign-in came is continued', async () => {
