@@ -5,13 +5,11 @@ import { checkIsEmittedSource } from './emittedSource';
 import { UpdateSourceError } from './npmSource';
 import type { GitCheckStatus, GitSkipReason } from './types';
 import type { GitCheck } from './updatePolicy';
-import { dataDirFs } from '../dataDirFs';
+import { reloadHotWorker } from './reloadHotWorker';
 
 const selfUpdateScriptRelativePath = path.join('scripts', 'self-update.sh');
 const changelogFileName = 'CHANGELOG.md';
 const manifestFileNames = ['yarn.lock', 'package.json'];
-/** The worker's own entry under `dist/`: a file nodemon watches, whose mtime alone makes it replace the worker. */
-const hotWorkerEntryRelativePath = path.join('dist', 'cli', 'botEntry.js');
 /** Enough context lines that the diff of CHANGELOG.md holds the whole file (an entry's `###` heading included). */
 const wholeFileContext = '--unified=100000';
 const heldBreakingExitCode = 3;
@@ -97,16 +95,6 @@ export function createGitSource({ runCommand, root, env }: { runCommand: Command
     return splitPaths(await runGit(['diff', '--name-only', from, to], queryTimeoutMs));
   }
 
-  async function reloadHotWorker(): Promise<void> {
-    const entry = path.join(root, hotWorkerEntryRelativePath);
-    const now = new Date();
-    try {
-      await dataDirFs.promises.utimes(entry, now, now);
-    } catch (error) {
-      throw new UpdateSourceError(`cannot ask the hot worker to reload (${entry}): ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
   return {
     async check() {
       const result = await runCommand('bash', [script, '--check'], { cwd: root, env, timeoutMs: queryTimeoutMs });
@@ -133,7 +121,7 @@ export function createGitSource({ runCommand, root, env }: { runCommand: Command
 
     getChangedFiles,
 
-    reloadHotWorker,
+    reloadHotWorker: () => reloadHotWorker(root),
 
     async rollback({ from, to, isHot }) {
       const changedFiles = await getChangedFiles(from, to);
@@ -147,7 +135,7 @@ export function createGitSource({ runCommand, root, env }: { runCommand: Command
       // A hot watcher rebuilds the reset checkout by itself; a second build beside it would race its writes. When the range changed
       // no compiled source there is nothing to rebuild — and nothing that would restart the worker: ask for the reload.
       if (isHot) {
-        if (!checkChangesEmittedSource(changedFiles)) await reloadHotWorker();
+        if (!checkChangesEmittedSource(changedFiles)) await reloadHotWorker(root);
         return;
       }
       const build = await runCommand('yarn', ['build'], { cwd: root, env, timeoutMs: installTimeoutMs });

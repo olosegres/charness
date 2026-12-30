@@ -42,7 +42,7 @@ import { checkIsBotSkillsEnabled } from '../utils/botSkills';
 import { getValidatedOpenCodeUrl } from '../utils/getValidatedOpenCodeUrl';
 import { getOpenCodePluginDirectory, installOpenCodePlugin, shippedOpenCodePluginDirectory } from '../utils/installOpenCodePlugin';
 import { pendingWorkHoldDefaultMs } from '../utils/jsonStreamPendingWork';
-import { listAllOpenCodeProviderKeyVariables } from '../utils/openCodeProfiles';
+import { getOpenCodeV1ProfilesRoot, listAllOpenCodeProviderKeyVariables } from '../utils/openCodeProfiles';
 import {
   getOpenCodeServerRestartRetryDelayMs,
   mislaunchedServerRecheckDelayMs,
@@ -131,7 +131,7 @@ export function listOpenCodeV1Homes(env: NodeJS.ProcessEnv, dataDirectory: strin
     getXdgHome('XDG_CONFIG_HOME', '.config'),
     getXdgHome('XDG_STATE_HOME', '.local/state'),
     getXdgHome('XDG_CACHE_HOME', '.cache'),
-    path.join(dataDirectory, 'opencode-profiles'),
+    getOpenCodeV1ProfilesRoot(dataDirectory),
   ];
   if (env.OPENCODE_CONFIG_DIR) homes.push(env.OPENCODE_CONFIG_DIR);
   if (env.OPENCODE_DB && path.isAbsolute(env.OPENCODE_DB)) homes.push(env.OPENCODE_DB);
@@ -236,7 +236,8 @@ export interface OpenCodeV2ServerOptions {
   timings?: Partial<OpenCodeV2ServerTimings>;
 }
 
-function readServerRecord(recordFile: string): OpenCodeV2ServerRecord | null {
+/** @description The server a store's `server.json` names (only the bot writes one); `null` when there is none. */
+export function readOpenCodeV2ServerRecord(recordFile: string): OpenCodeV2ServerRecord | null {
   try {
     const record: Partial<OpenCodeV2ServerRecord> = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
     const { pid, startToken, port, pin, configHash, startedAt, claudeAccount } = record ?? {};
@@ -284,13 +285,13 @@ async function stopServerProcess(identity: ExternalProcessIdentity, stopGraceMs:
 
 /** @description Stop the server a record file names, when it still runs; for a store no server object looks after any more. */
 export async function stopRecordedOpenCodeV2Server(recordFile: string): Promise<void> {
-  const record = readServerRecord(recordFile);
+  const record = readOpenCodeV2ServerRecord(recordFile);
   if (record !== null) await stopServerProcess(record, defaultTimings.stopGraceMs);
 }
 
 /** @description The Claude account the server a record file names was started on; `null`: on none, or it does not run. */
 export function readClaudeAccountOfOpenCodeV2Server(recordFile: string): string | null {
-  const record = readServerRecord(recordFile);
+  const record = readOpenCodeV2ServerRecord(recordFile);
   return record !== null && checkIsProcessIdentityCurrent(record) ? record.claudeAccount ?? null : null;
 }
 
@@ -412,7 +413,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
    * other settings is kept while work runs in it and replaced later.
    */
   async function adopt(configHash: string): Promise<OpenCodeV2Connection | null> {
-    const record = readServerRecord(store.recordFile);
+    const record = readOpenCodeV2ServerRecord(store.recordFile);
     if (!record || !checkIsProcessIdentityCurrent(record)) return null;
     const connection = await connectRecorded(record);
     if (connection && record.configHash === configHash) {
@@ -629,13 +630,13 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
     /** @description Is a server up to be asked, with none started for it? An external one is taken to be. */
     checkIsRunning(): boolean {
       if (externalUrl !== undefined) return true;
-      const record = running?.record ?? readServerRecord(store.recordFile);
+      const record = running?.record ?? readOpenCodeV2ServerRecord(store.recordFile);
       return record !== null && checkIsProcessIdentityCurrent(record);
     },
     /** @description Stop the server process the bot started. */
     async stop(): Promise<void> {
       if (startup) await startup.catch(() => undefined);
-      const record = running?.record ?? readServerRecord(store.recordFile);
+      const record = running?.record ?? readOpenCodeV2ServerRecord(store.recordFile);
       close();
       if (externalUrl !== undefined || !record) return;
       assertMayManage();

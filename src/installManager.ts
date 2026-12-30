@@ -359,6 +359,7 @@ const defaultOpenCodeUsername = 'opencode';
 export const openCodeServerCredentialFileName = '.opencode-server-credential';
 /** 32 random bytes: 43 characters of base64url, which never contains the `:` Basic auth splits on. */
 const openCodeServerPasswordByteCount = 32;
+const generatedOpenCodeServerPasswordRe = /^[\w-]{43}$/;
 
 interface OpenCodeServerCredential {
   /** The origin of the server the password belongs to: a credential is never sent to another endpoint. */
@@ -877,6 +878,69 @@ function clearOwnedOpenCodeProcessOwnership(processOwnership: OpenCodeProcessOwn
     ownedOpenCodeProcess = null;
   }
   clearPersistedOpenCodeProcessOwnership(processOwnership);
+}
+
+/** How long a server may take to go after each of SIGTERM and SIGKILL, and how often it is looked for meanwhile. */
+const ownServerStopGraceMs = 10_000;
+const ownServerStopPollMs = 100;
+
+/** The OpenCode 1 server at `OPENCODE_URL`, as far as the bot may stop it. */
+export interface OpenCodeServerProof {
+  own: ExternalProcessIdentity | null;
+  /** A server answers there and is not proven the bot's: it is never stopped. */
+  unprovenEndpoint: string | null;
+}
+
+/**
+ * @description Is the server at `OPENCODE_URL` one the bot started? Proof is this process's own handle or a saved record of a
+ * start (both lead a process group of their own; a record of an ADOPTED server does not, and proves nothing), or the bot's own
+ * random password: the server refuses a call without it and takes the saved one. With `OPENCODE_PASSWORD` set that last proof
+ * is void, since the operator's own servers would take it too. For the move between OpenCode versions, which stops the servers
+ * of the version it leaves.
+ */
+export async function findOwnOpenCodeServer(): Promise<OpenCodeServerProof> {
+  assertMayManageOpenCodeServer();
+  const serverUrl = new URL(process.env.OPENCODE_URL || defaultOpenCodeUrl);
+  if (!loopbackHostnames.has(serverUrl.hostname)) return { own: null, unprovenEndpoint: null };
+  const started = findStartedOpenCodeServer(serverUrl.origin) ?? (await findListenerOfGeneratedPassword(serverUrl));
+  if (started) return { own: { pid: started.pid, startToken: started.startToken }, unprovenEndpoint: null };
+  const exposure = await readOpenCodeServerExposure();
+  return { own: null, unprovenEndpoint: exposure === 'none' ? null : serverUrl.origin };
+}
+
+function findStartedOpenCodeServer(endpoint: string): ExternalProcessIdentity | null {
+  const records = [ownedOpenCodeProcess, getPersistedOpenCodeProcessOwnership(endpoint)];
+  return records.find((record) =>
+    record !== null && record.endpoint === endpoint && record.signalProcessGroup && checkIsProcessIdentityCurrent(record)) ?? null;
+}
+
+async function findListenerOfGeneratedPassword(serverUrl: URL): Promise<ExternalProcessIdentity | null> {
+  if (process.env.OPENCODE_PASSWORD) return null;
+  const saved = readOpenCodeServerCredential();
+  if (saved?.endpoint !== serverUrl.origin || saved.username !== defaultOpenCodeUsername || !generatedOpenCodeServerPasswordRe.test(saved.password)) return null;
+  if ((await readOpenCodeServerExposure()) !== 'protected') return null;
+  const health = await getOpenCodeServerHealth();
+  if (!health.healthy) return null;
+  const pid = getPidListeningOnEndpoint(serverUrl.hostname, getOpenCodePort(serverUrl));
+  return pid === null ? null : getProcessIdentity(pid);
+}
+
+/**
+ * @description Stop a server process that is proven the bot's ({@link findOwnOpenCodeServer}, a server record): its group, or
+ * the process alone when it leads none (a server found by its port may be a launcher's child). Throws when it outlives
+ * SIGKILL; one already gone, or whose pid another process has now, is left alone.
+ */
+export async function stopOwnOpenCodeProcess(server: ExternalProcessIdentity, stopGraceMs = ownServerStopGraceMs): Promise<void> {
+  // A group signal to pid 1 reaches every process of the user; no record of a server says that.
+  if (server.pid <= 1) return;
+  if (openCodeProcess?.pid === server.pid) intentionallyStoppedProcesses.add(openCodeProcess);
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    if (!checkIsProcessIdentityCurrent(server)) return;
+    if (!signalExternallyHostedProcess(server, signal)) signalProcessIdentity(server, signal, false);
+    const deadline = Date.now() + stopGraceMs;
+    while (Date.now() < deadline && checkIsProcessIdentityCurrent(server)) await sleep(ownServerStopPollMs);
+  }
+  if (checkIsProcessIdentityCurrent(server)) throw new Error(`OpenCode server process ${server.pid} did not stop`);
 }
 
 function runOpenCodeServerLifecycle(operation: () => Promise<void>): Promise<void> {

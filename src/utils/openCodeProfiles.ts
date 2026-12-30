@@ -127,9 +127,14 @@ export interface OpenCodeWorkerAccount {
   usage: ClaudeUsageSnapshot | null;
 }
 
+/** @description The folder of OpenCode 1's named logins, whichever version runs. */
+export function getOpenCodeV1ProfilesRoot(dataDir: string): string {
+  return path.join(dataDir, 'opencode-profiles');
+}
+
 /** The folder of all named logins: each has one folder in it, named by its id. */
 function getProfilesRoot(dataDir: string): string {
-  return getOpenCodeV2ActivationOf(dataDir) ? getOpenCodeV2StoresRoot(dataDir) : path.join(dataDir, 'opencode-profiles');
+  return getOpenCodeV2ActivationOf(dataDir) ? getOpenCodeV2StoresRoot(dataDir) : getOpenCodeV1ProfilesRoot(dataDir);
 }
 
 /** The `XDG_DATA_HOME` of a named login: its folder on OpenCode 1, the data folder of its store on OpenCode 2. */

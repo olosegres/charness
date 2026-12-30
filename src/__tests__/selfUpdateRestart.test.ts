@@ -10,10 +10,14 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getLaunchEnvironment } from '../selfUpdate/launchEnvironment';
-import { getReexecProblems, getReexecTarget, reexecOntoRestoredInstall, reexecProcess, restartFailedExitCode, type ReexecDeps } from '../selfUpdate/restart';
+import { UpdateSourceError } from '../selfUpdate/npmSource';
+import { reloadHotWorker } from '../selfUpdate/reloadHotWorker';
+import { getPlainRestartProblems, getReexecProblems, getReexecTarget, reexecOntoRestoredInstall, reexecProcess, restartFailedExitCode, type ReexecDeps } from '../selfUpdate/restart';
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const probePath = path.join(__dirname, 'fixtures', 'reexecProbe.ts');
@@ -33,6 +37,35 @@ describe('the new image', () => {
     assert.deepEqual(getReexecProblems(target, () => true), []);
     assert.deepEqual(getReexecProblems(target, (candidate) => candidate === '/n/bin/node'), ['/opt/charness/dist/cli.js is gone']);
     assert.deepEqual(getReexecProblems(target, () => false), ['the node executable /n/bin/node is gone', '/opt/charness/dist/cli.js is gone']);
+  });
+});
+
+describe('whether a plain bot can restart in place', () => {
+  const target = getReexecTarget({ execPath: '/opt/node', packageRoot: '/opt/charness', argv: ['node', 'cli.js'] });
+
+  test('with process.execve and both files there it can', () => {
+    assert.deepEqual(getPlainRestartProblems(target, { hasExecve: true, checkExists: () => true }), []);
+  });
+
+  test('without process.execve it cannot, and says every reason', () => {
+    assert.deepEqual(getPlainRestartProblems(target, { hasExecve: false, checkExists: () => true }), ['this Node has no process.execve']);
+    assert.equal(getPlainRestartProblems(target, { hasExecve: false, checkExists: () => false }).length, 3);
+    assert.equal(getPlainRestartProblems(target, { hasExecve: true, checkExists: () => false }).length, 2);
+  });
+});
+
+// That nodemon answers it with a new worker under the same supervisor: `openCodeSwitchHotRestartE2e.test.ts`.
+describe('asking the hot supervisor for a new worker', () => {
+  test('touches the worker\'s entry; an install without one is an error', async (context) => {
+    const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'reload-worker-'));
+    context.after(() => fs.rmSync(packageRoot, { recursive: true, force: true }));
+    await assert.rejects(reloadHotWorker(packageRoot), UpdateSourceError);
+    const entry = path.join(packageRoot, 'dist', 'cli', 'botEntry.js');
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, '');
+    fs.utimesSync(entry, new Date(0), new Date(0));
+    await reloadHotWorker(packageRoot);
+    assert.ok(fs.statSync(entry).mtimeMs > 0);
   });
 });
 

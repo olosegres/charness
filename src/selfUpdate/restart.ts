@@ -31,6 +31,17 @@ export function getReexecProblems(target: ReexecTarget, checkExists: (target: st
   return problems;
 }
 
+/**
+ * @description Why a plain bot cannot restart in place now; empty: it can. Asked before anything that only the restart would
+ * finish is done.
+ */
+export function getPlainRestartProblems(
+  target: ReexecTarget,
+  { hasExecve = typeof process.execve === 'function', checkExists }: { hasExecve?: boolean; checkExists?: (target: string) => boolean } = {},
+): string[] {
+  return [...(hasExecve ? [] : ['this Node has no process.execve']), ...getReexecProblems(target, checkExists)];
+}
+
 export interface ReexecDeps {
   execve: ((file: string, args: readonly string[], env: NodeJS.ProcessEnv) => never) | undefined;
   exit: (code: number) => void;
