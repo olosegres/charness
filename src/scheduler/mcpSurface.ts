@@ -330,7 +330,7 @@ When to use it:
 ${compactConversationInstruction}
 ${isTodoToolOffered ? `${todoInstruction}\n` : ''}• ${watchPromiseRule} Watchdog: cron in this folder, silent on 0; first failure alerts and wakes you with \`prompt\`, exit code and output tail. NEVER build your own watcher (loop, nohup, sleep, tmux, crontab): it dies with your session or a restart.
 ${buildTelegramOrchestrationInstruction(isBotSkillsEnabled)}
-${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet plain text shows too: end the turn WITHOUT a recap.
+${answerRequestInstruction} An "only when you have a result" header may go unanswered. The requester may not see your plain text: anything they must read goes through answer_request — yet it may show too: never put the answer there.
 ${claudeProfilesInstruction}${remoteRunInstructionText === null ? '' : `\n${remoteRunInstructionText}`}`;
 }
 
@@ -1812,7 +1812,7 @@ const answerRequestShape = {
     .trim()
     .min(1)
     .max(answerBodyMaxLength)
-    .describe(`The answer itself, in Markdown. The requester does not see your other output. ${answerStyleInstruction}`),
+    .describe(`The answer itself, in Markdown, whole: the requester may see none of your other output. ${answerStyleInstruction}`),
 };
 const answerRequestInput = createStrictToolInput(answerRequestShape);
 
@@ -1881,8 +1881,9 @@ function registerAnswerRequestTool(
       'the person who made it, on the surface it came from. The requester may not see your plain text, so ' +
       'anything they must read goes through this tool. Call it with kind "final" and the full result at the ' +
       'end of your turn; "question" when you need them before you can continue; "progress" for an interim ' +
-      'note. You may call it several times for one request; only "question" and "final" close it. Do not ' +
-      'restate the answer in plain text afterwards: where your plain text is relayed as well, a recap shows twice. ' +
+      'note. You may call it several times for one request; only "question" and "final" close it. Write ' +
+      'the answer in this call only, never in plain text as well, neither before the call nor after it: where your plain text is ' +
+      'relayed too, it shows twice. ' +
       answerStyleInstruction,
   };
   const handle = async (args: { requestId: string; kind: RequestAnswerKind; body: string; reply_to?: number; replyToCommentIds?: string[]; files?: string[] }) => {

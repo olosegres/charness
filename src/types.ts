@@ -739,6 +739,8 @@ export interface ToolResultEvent {
   title?: string;
   /** The tool's output body, untruncated. Non-empty by adapter contract. */
   output: string;
+  /** The call failed and `output` says why (Claude over stream-json; OpenCode shows a failure in the tool's status line). */
+  isError?: true;
 }
 
 /**

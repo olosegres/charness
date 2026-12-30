@@ -174,6 +174,14 @@ describe('answer_request over the bot MCP server', () => {
     assert.equal(ledger.getNewestOpenRequest(topicKey), undefined);
   });
 
+  it('the tool asks for the answer in the call only: in a view that shows the stream too, the same words in plain text are a second answer (TGC-139)', async () => {
+    const client = await connectAgent({ kind: 'thread', threadKey: keyToString(topicKey) });
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'answer_request');
+    assert.match(tool?.description ?? '', /never in plain text as well, neither before the call nor after it/);
+    assert.doesNotMatch(JSON.stringify(tool?.inputSchema), /The requester does not see your other output/, 'in «Stream + answers» they do');
+    assert.match(client.getInstructions() ?? '', /plain text: .* yet it may show too: never put the answer there\./);
+  });
+
   it('a dir token answers the requests of every thread bound to its folder, and no other', async () => {
     const sharedFolderRequest = await ledger.createRequest(sharedFolderTopicKey, { kind: 'message', attributes: {} });
     const outside = await ledger.createRequest(otherTopicKey, { kind: 'message', attributes: {} });

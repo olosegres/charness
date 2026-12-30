@@ -779,7 +779,7 @@ Chain-of-thought display: `full` keeps the reasoning under a "💭 thought for N
 
 ### `/tool_results`
 
-Completed tool-call output: `full` whole body, `short` capped (15 lines / 1200 chars), `minimal` transient 🔧 status only. That status line goes in every mode when the next text comes, at the latest when the turn ends.
+Completed tool-call output: `full` whole body, `short` capped (15 lines / 1200 chars), `minimal` transient 🔧 status only. That status line goes in every mode when the next text comes, at the latest when the turn ends. What the bot's own answer tools say to the agent is not shown (the answer itself stands in the topic), unless the answer could not be delivered.
 
 ### `/subagent`
 

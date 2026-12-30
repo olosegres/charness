@@ -1,5 +1,5 @@
 import { checkIsAnswerOwed, checkIsJobArmedUnderRequest } from '../requests/scheduleWait';
-import { buildResultOnlyAnswerLine, plainTextHiddenSentence } from '../requests/requestHeader';
+import { buildResultOnlyAnswerLine, plainTextHiddenSentence, plainTextShownSentence } from '../requests/requestHeader';
 import type { OpenRequestState } from '../requests/types';
 import type { ScheduleRecord } from './types';
 
@@ -144,12 +144,12 @@ export interface TopicScheduledRunHeaderInput {
 
 /**
  * @description The header a scheduled prompt starts with in a topic when the fire RIDES an open request (the job's, or the
- * scheduler's): the request it rides and when to answer it ({@link buildRiddenRequestLine}), plus, in the answers-only view, that the
- * requester sees only what goes through `answer_request`. A fire that opens the scheduler's request gets that request's own header
+ * scheduler's): the request it rides and when to answer it ({@link buildRiddenRequestLine}), plus whether the requester sees the agent's
+ * plain text as well as what goes through `answer_request`. A fire that opens the scheduler's request gets that request's own header
  * instead (`buildTopicRequestHeader`). Agent-facing, so English; ends with a newline.
  */
 export function buildTopicScheduledRunHeader(input: TopicScheduledRunHeaderInput): string {
   const lines = [`[Scheduled run "${input.jobName}" · request ${input.request.id} is open]`, buildRiddenRequestLine(input.request)];
-  if (input.isPlainTextHidden) lines.push(plainTextHiddenSentence);
+  lines.push(input.isPlainTextHidden ? plainTextHiddenSentence : plainTextShownSentence);
   return `${lines.join('\n')}\n`;
 }

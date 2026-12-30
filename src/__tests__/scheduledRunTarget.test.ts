@@ -10,7 +10,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { OpenRequestState } from '../requests/types';
-import { plainTextHiddenSentence } from '../requests/requestHeader';
+import { plainTextHiddenSentence, plainTextShownSentence } from '../requests/requestHeader';
 import { buildTopicScheduledRunHeader, buildTrackerScheduledRunHeader, getRiddenRequest, pickTopicRunTarget, pickTrackerRunTarget } from '../scheduler/scheduledRunTarget';
 
 function createRequest(id: string, overrides: Partial<OpenRequestState> = {}): OpenRequestState {
@@ -105,7 +105,8 @@ describe('buildTopicScheduledRunHeader', () => {
     assert.equal(
       buildTopicScheduledRunHeader({ jobName: 'watch worker', request, isPlainTextHidden: false }),
       '[Scheduled run "watch worker" · request req_Operator1 is open]\n' +
-        'Answer it through answer_request (requestId "req_Operator1") only when you have a result the requester needs.\n',
+        'Answer it through answer_request (requestId "req_Operator1") only when you have a result the requester needs.\n' +
+        `${plainTextShownSentence}\n`,
     );
     assert.equal(
       buildTopicScheduledRunHeader({ jobName: 'watch worker', request: { ...request, isPersonInputUnanswered: true }, isPlainTextHidden: true }),

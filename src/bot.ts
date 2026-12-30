@@ -395,6 +395,7 @@ import {
   formatThinkingDurationSeconds,
 } from './utils/thinkingRender';
 import {
+  checkIsToolResultShown,
   getToolResultRenderAction,
   getTruncatedToolResult,
   buildFencedToolResultBody,
@@ -19465,7 +19466,7 @@ async function postThinkingFrame(key: SessionKey, frame: AgentFrame, signal: Abo
 function handleAgentToolResult(key: SessionKey, payload: ToolResultEvent): void {
   traceAgentEmit('toolResult', key, payload.output);
   // Answers-only view (S9): tool results are the agent's stream.
-  if (!checkIsAgentEventShownInTopic(key, 'toolResult')) return;
+  if (!checkIsAgentEventShownInTopic(key, 'toolResult') || !checkIsToolResultShown(payload)) return;
   const action = getToolResultRenderAction(state.getDisplayPrefs(key).toolResults);
   if (action === 'drop') return;
 

@@ -23,6 +23,7 @@ import type {
   SendInputOptions,
   SubagentStatusEvent,
   ThinkingEvent,
+  ToolResultEvent,
   TurnEndedEvent,
 } from '../types';
 import { unnumberedProcessGeneration } from '../types';
@@ -2545,7 +2546,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     this.trackScheduledJob(session, tool, action.output);
     if (!action.output.trim()) return;
     // Mode-agnostic emit — the bot applies the per-thread `/tool_results` pref.
-    this.emit('toolResult', session.key, { tool, output: action.output });
+    this.emit('toolResult', session.key, { tool, output: action.output, ...(action.isError ? { isError: true } : {}) } satisfies ToolResultEvent);
   }
 
   /** A `CronCreate` / `CronDelete` / `ScheduleWakeup` result changes the session-only jobs the process holds. */
