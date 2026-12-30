@@ -57,6 +57,9 @@ const sectionLevel = 2;
 const sectionPrefix = '## ';
 /** «See `agent/…` for the full plan.»: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
 const internalPointerPattern = /\s*\bSee\s+`agent\/[^`\n]*`[^.!?]*[.!?]/g;
+/** The entries of this release end with the step numbers of that same plan, `(S4)` or `(S19/#50)`. */
+const stepLabelledVersion = '2.1.0';
+const stepLabelPattern = /\s*\(S\d+(?:\/#\d+)?\)/g;
 const boldLeadPattern = /^\*\*(?=\S)([\s\S]*?\S)\*\*\s*/;
 const sentenceClosePattern = /[.!?…]["»)`]*$/;
 
@@ -109,8 +112,17 @@ function getFreeAddress(address: string, taken: ReadonlySet<string>): string {
   return candidate;
 }
 
-/** @description The entries of a section's body (the lines below its `##` heading), with their addresses. */
-export function getReleaseEntries(sectionBody: string): ReleaseEntry[] {
+/** @description What a page shows of an entry's text: without the references to plans that are not published. */
+function removePlanReferences(text: string, version: string | null): string {
+  const shown = text.replace(internalPointerPattern, '');
+  return version === stepLabelledVersion ? shown.replace(stepLabelPattern, '') : shown;
+}
+
+/**
+ * @description The entries of a section's body (the lines below its `##` heading), with their addresses. An address comes from the
+ * CHANGELOG's own words, so what a page leaves out never moves one.
+ */
+export function getReleaseEntries(sectionBody: string, version: string | null = null): ReleaseEntry[] {
   const lines = sectionBody.split('\n');
   const found: ChangelogEntry[] = getChangelogEntries(sectionBody);
   const boundaries = [...found.map((entry) => entry.leadLineIndex), ...getHeadings(lines).map((heading) => heading.lineIndex), lines.length].sort((left, right) => left - right);
@@ -120,7 +132,7 @@ export function getReleaseEntries(sectionBody: string): ReleaseEntry[] {
     // Entries come in the order of their lines, so the next boundary is never behind the one before.
     while (boundaries[boundaryIndex] <= entry.leadLineIndex) boundaryIndex += 1;
     const end = boundaries[boundaryIndex];
-    const source = getEntrySource(lines.slice(entry.leadLineIndex, end)).replace(internalPointerPattern, '');
+    const source = removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version);
     const bold = boldLeadPattern.exec(source);
     // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.
     const lead = bold && (bold[0].length === source.length || sentenceClosePattern.test(bold[1])) ? bold : null;
@@ -128,7 +140,7 @@ export function getReleaseEntries(sectionBody: string): ReleaseEntry[] {
     taken.add(address);
     return {
       address,
-      headline: getEntryHeadline(lead ? entry.text : entry.text.replaceAll('**', '')),
+      headline: getEntryHeadline(removePlanReferences(lead ? entry.text : entry.text.replaceAll('**', ''), version)),
       subsection: entry.subsection,
       lead: lead?.[1] ?? null,
       body: lead ? source.slice(lead[0].length) : source,
@@ -146,8 +158,9 @@ export function parseChangelog(changelogText: string, fileName: string): Release
     const released = versionSectionPattern.exec(heading);
     const earlier = earlierSectionPattern.exec(heading);
     if (!released && !earlier) throw new SiteError(`${fileName}:${start + 1}: a section heading is neither «## X.Y.Z — YYYY-MM-DD» nor «## Unreleased»`);
-    const entries = getReleaseEntries(lines.slice(start + 1, starts[position + 1] ?? lines.length).join('\n'));
-    return [{ version: released?.[1] ?? earlier?.[1] ?? '', date: released?.[2] ?? null, isInChangelog: true, entries }];
+    const version = released?.[1] ?? earlier?.[1] ?? '';
+    const entries = getReleaseEntries(lines.slice(start + 1, starts[position + 1] ?? lines.length).join('\n'), version);
+    return [{ version, date: released?.[2] ?? null, isInChangelog: true, entries }];
   });
 }
 

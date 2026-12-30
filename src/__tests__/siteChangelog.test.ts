@@ -194,6 +194,22 @@ test('a pointer at an internal plan is left out of the page, the rest of the ent
   assert.match(page, /See <code>docs\/commands\.md<\/code> for the commands\./);
 });
 
+test('the step numbers of 2.1.0 are left out of its page and list, and no address moves', () => {
+  const section = `**Audit fixes release.**
+
+- resume callback: the id is read from a map, not truncated (S4).
+- Tests: placeholders (S19/#50), and the trigger parser (S19/#25), still skipped (R9/R10).
+- **Two RCEs closed** in the adapter (S1).`;
+  const plan = planSite(createSources({ changelog: `## 2.1.0 — 2026-05-13\n\n${section}\n` }));
+  const page = plan.pages.get('changelog/2.1.0/index.html') ?? '';
+  assert.doesNotMatch(page, /\(S\d/);
+  assert.match(page, /not truncated\./);
+  assert.match(page, /placeholders, and the trigger parser, still skipped \(R9\/R10\)\./);
+  assert.doesNotMatch(plan.pages.get('changelog/index.html') ?? '', /\(S\d/);
+  assert.deepEqual(plan.releases[0].entries.map((entry) => entry.address), getReleaseEntries(section).map((entry) => entry.address));
+  assert.match(getVersionPage(`## 4.0.0 — 2026-11-16\n\n**Buckets (S3) are read.**`, '4.0.0'), /Buckets \(S3\) are read/);
+});
+
 test('a relative link goes to the file at the version\'s tag; before the tags to main, without an anchor that is gone', () => {
   const anchors = new Set(['access']);
   const resolveTagged = createEntryLinkResolver('3.3.0', () => anchors);
