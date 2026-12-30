@@ -277,7 +277,10 @@ so one account's usage limit does not stop every topic.
   topic gets the pinned logged-out notice as before, a Jira issue the comment «No Claude
   account of the AI can work right now (…). The operator has been told; the work continues
   once one is signed in again.»; it is not reminded meanwhile (so it never ends in «gave no
-  answer»), and it goes on by itself as soon as an account can work again. «🔁 Auto switch» does not govern it: a refused account comes back by
+  answer»), and it goes on by itself as soon as an account can work again. An account on
+  which no agent starts does not end the wait: it is left out for an hour. After an account
+  you picked for that work did not start, the bot goes on only on one that is not paid per
+  request. «🔁 Auto switch» does not govern it: a refused account comes back by
   no wait. Until it is signed in again the account counts as not signed in everywhere
   (`/accounts`, `/limits`, the recommendation; `charness claude-profiles` prints
   `sign-in refused at <time>: <why>`): signed in again means a new login in its folder

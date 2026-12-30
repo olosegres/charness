@@ -44,6 +44,12 @@ switch is OFF on an account it can still sign in to — has only its own, as soo
 toggle means «stay on this account»; its spacing still applies (agent, decided by the manager in review 1 of S2). Any other: its own account (or, for a limit wait aimed at another rung, that rung's) while it can take the wake, then every other
 account that can, in the `/limits` list's order (a list with no Claude rung: the launch rank of the subscription accounts).
 
+**A wait for an account has a rule of its own** (`ClaudeAccountWaitRule`, kept with the wait in `state.json`; TGC-149). An account on
+which no agent started is left out for an hour (`failedStartHoldMs`; a round of the accounts comes every few minutes), and while it is the
+one the conversation resolves to, the account its work stopped on counts as the conversation's own. After a person's pick that failed, no
+account paid per request is a candidate: the topic was told that the bot goes to none by itself. The wait ends once an agent is up, never
+before the start: a start that fails leaves it standing, with that account left out.
+
 **Who made an account pick** (`state.json` `claudeProfileOverrideSources`): `operator`, or the bot's `limit`, `signIn`, `spread`. Only
 `operator` pins. A pick made before the sources were kept reads as the operator's in a topic and the bot's in a tracker issue. A wake
 admitted on another account than the one the conversation resolves to records that account as its own pick before the spawn (`signIn`

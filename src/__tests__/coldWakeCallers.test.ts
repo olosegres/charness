@@ -36,7 +36,7 @@ function listSessionStarterCalls(): string[] {
 const namedCallers: Record<string, string> = {
   // A bot wake, gated:
   'apiRetryKickDeps: ensureSession: (key) => ensureAgentSession(key),': 'the retry kick — `runApiRetryKick` awaits `awaitWakeSlot` before its claim and its ensure',
-  'releaseAccountWait: await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'an account wait\'s release — `awaitColdWakeSlot` first',
+  'releaseAccountWait: isAgentUp = await resumeTopicOnNewSession(key, { move, onAgentUp: endWait, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'an account wait\'s release — `awaitColdWakeSlot` first',
   'prepareRequestWakeUpSession: const ensured = await ensureAgentSession(key, { fallbackAdapterName, isResumeOnly: !isFreshStartAllowed });': 'a wake-up — the engine\'s `coldWakeGate` before it',
   'remindAnswerTail: const ensured = await ensureAgentSession(key, { isResumeOnly: true });': 'an answer-tail reminder — the engine\'s `coldWakeGate` before it',
   'createSessionPostDeps: const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === \'person\' ? { accountChoice: \'person\' as const } : {}) });': '`postToSession` — its `awaitWakeSlot` before each ensure (a bot post waits; a tracker requester\'s post has none: its ensure chooses its account with places and logs its cold wake, S3)',
@@ -139,7 +139,7 @@ test('every pass reads the accounts once and shares them; a conversation that ke
   const candidates = getFunctionBody('getWakeCandidatesOf');
   assert.match(candidates, /const \{ nowMs, views, viewsByName, places, expiredApiNames \} = reading;/);
   assert.doesNotMatch(candidates, /getClaudeProfileUsageViews\(\)/, 'no second reading of every account per conversation');
-  assert.match(candidates, /canTakeKeptWake: \(account\) => \{\n\s*const view = viewsByName\.get\(account\);\n\s*return view !== undefined && checkCanAccountTakeKeptWake\(view, model, nowMs\);/);
+  assert.match(candidates, /canTakeKeptWake: \(account\) => \{\n\s*const view = viewsByName\.get\(account\);\n\s*return view !== undefined && !checkIsStartHeld\(wait, account, nowMs\) && checkCanAccountTakeKeptWake\(view, model, nowMs\);/);
 });
 
 test('a lost-work resume a restart cut short is started again at the boot — only one still marked in flight, never one that failed (mini-review of S2 rework 1, warning 1; mini-review 2, critical 1)', () => {
@@ -226,7 +226,7 @@ test('S3: a person\'s start or cold wake chooses its account with places INSIDE 
   assert.match(getFunctionBody('readAccountPlaces'), /accountLoad\.count\(\{\}, leaveOutStartHoldOf === null \? \{\} : \{ leaveOutStartHoldOf \}\)/);
   const candidates = getFunctionBody('getWakeCandidatesOf');
   assert.match(candidates, /\n\s*places,\n\s*isWarmOwnWaiting,\n/, 'the pass\'s one reading of the places, ranked by `rankClaudeAccountsByPlaces` as the workers\' pick is');
-  assert.match(candidates, /moveOrder: getWakeMoveOrder\(\{ views, model, nowMs, chainScope, hasPlaces: places !== null, expiredApiNames \}\),/, 'with places the launch rank orders the moves, as the workers\'; an expired API account is never one');
+  assert.match(candidates, /moveOrder: getWakeMoveOrder\(\{ views, model, nowMs, chainScope, hasPlaces: places !== null, expiredApiNames, isFreeOnly: wait\?\.isFreeOnly \}\),/, 'with places the launch rank orders the moves, as the workers\'; an expired API account is never one');
   assert.match(getFunctionBody('readWakeAccounts'), /expiredApiNames: listExpiredApiProfileNames\(views, nowMs\)/, 'read once per pass');
   assert.match(getFunctionBody('handleAgentTurnEnded'), /accountLoad\.noteTurnEnded\(keyToString\(key\)\);/);
 });

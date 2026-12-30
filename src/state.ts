@@ -319,8 +319,18 @@ export interface OpenCodeSignInWaitRecord {
   isSignedIn?: boolean;
 }
 
-/** One conversation waiting for a Claude account that can work (`StateV1.claudeAccountWaits`): its key and when the wait began. */
-export interface ClaudeAccountWaitRecord {
+/** What the end of a wait for a Claude account keeps to ({@link ClaudeAccountWaitRecord}). */
+export interface ClaudeAccountWaitRule {
+  /** The account the work stopped on: it goes on there once that can work, when the account picked since is one of `failedStarts`. */
+  stoppedOn?: string;
+  /** The place a person picked for the work failed, and the topic was told that the bot goes to no account paid per request by itself. */
+  isFreeOnly?: boolean;
+  /** The accounts on which no agent started, each with when: left out for a while (`accountLoad/wakeAdmission.ts` `checkIsStartHeld`). */
+  failedStarts?: Record<string, number>;
+}
+
+/** One conversation waiting for a Claude account that can work (`StateV1.claudeAccountWaits`): its key, when the wait began, its rule. */
+export interface ClaudeAccountWaitRecord extends ClaudeAccountWaitRule {
   key: string;
   sinceMs: number;
 }
@@ -3525,19 +3535,28 @@ export class StateStore {
 
   /** Whether the conversation waits for a Claude account that can work. */
   checkIsWaitingForClaudeAccount(key: SessionKey): boolean {
+    return this.getClaudeAccountWait(key) !== undefined;
+  }
+
+  /** The conversation's wait for a Claude account; `undefined` when it waits for none. */
+  getClaudeAccountWait(key: SessionKey): ClaudeAccountWaitRecord | undefined {
     const k = keyToString(key);
-    return this.readClaudeAccountWaits().some((wait) => wait.key === k);
+    return this.readClaudeAccountWaits().find((wait) => wait.key === k);
   }
 
   /**
    * Mark (`true`, the wait beginning now) or end (`false`) the conversation's wait for a Claude account; a wait already marked keeps the
-   * moment it began. Flushed at once: a restart must still resume it.
+   * moment it began, and `rule` is added to its own. Flushed at once: a restart must still resume it.
    */
-  async setWaitingForClaudeAccount(key: SessionKey, isWaiting: boolean): Promise<void> {
+  async setWaitingForClaudeAccount(key: SessionKey, isWaiting: boolean, rule: ClaudeAccountWaitRule = {}): Promise<void> {
     const k = keyToString(key);
     const waits = this.readClaudeAccountWaits();
-    if (waits.some((wait) => wait.key === k) === isWaiting) return;
-    const next = isWaiting ? [...waits, { key: k, sinceMs: Date.now() }] : waits.filter((wait) => wait.key !== k);
+    const known = waits.find((wait) => wait.key === k);
+    if ((known !== undefined) === isWaiting && Object.keys(rule).length === 0) return;
+    const others = waits.filter((wait) => wait.key !== k);
+    const failedStarts = { ...known?.failedStarts, ...rule.failedStarts };
+    const wait: ClaudeAccountWaitRecord = { key: k, sinceMs: known?.sinceMs ?? Date.now(), ...known, ...rule, ...(Object.keys(failedStarts).length === 0 ? {} : { failedStarts }) };
+    const next = isWaiting ? [...others, wait] : others;
     if (next.length === 0) delete this.state.claudeAccountWaits;
     else this.state.claudeAccountWaits = next;
     await this.flush();

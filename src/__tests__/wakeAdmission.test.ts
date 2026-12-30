@@ -16,15 +16,18 @@ import {
   checkCanAccountTakeKeptWake,
   checkCanAccountTakeWake,
   checkIsAccountUsable,
+  checkIsStartHeld,
   checkIsWakeMoveAllowed,
   checkIsWakePinned,
   checkIsWarmOwnPlaceWaitOn,
   compareWaitingWakes,
+  failedStartHoldMs,
   getPersonStartAccount,
   getPickedConversationState,
   getWakeCandidateAccounts,
   getWakeMoveOrder,
   getWakeMoveSource,
+  getWakeOwnAccount,
   planWakeAdmission,
   resolveClaudeProfileOverrideSource,
   type WaitingWake,
@@ -195,6 +198,10 @@ describe('accountLoad/wakeAdmission — the order of the moves (the launch rank 
   it('with places: the list\'s accounts by the launch rank — API credit first, then the soonest weekly reset, then the most five-hour room — not by the list\'s order', () => {
     assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: chainOf(['first', 'second', 'third', 'api']), hasPlaces: true }), ['api', 'second', 'third', 'first']);
     assert.deepEqual(getWakeMoveOrder({ views, model: null, nowMs, chainScope: chainOf(['first', 'third']), hasPlaces: true }), ['third', 'first'], 'only the accounts the list allows');
+    for (const hasPlaces of [true, false]) {
+      const order = getWakeMoveOrder({ views, model: null, nowMs, chainScope: chainOf(['first', 'second', 'third', 'api']), hasPlaces, isFreeOnly: true });
+      assert.deepEqual([...order].sort(), ['first', 'second', 'third'], 'after a pick that failed, no account paid per request');
+    }
   });
 
   it('without places: the list\'s own order (S2); no Claude rung in the list: the launch rank of the subscriptions either way', () => {
@@ -342,5 +349,18 @@ describe('accountLoad/wakeAdmission — one admission pass', () => {
   it('an account whose spacing has passed admits again', () => {
     const plan = planWakeAdmission({ wakes: [createWake('w1', ['a'])], lastAdmittedAtMs: new Map([['a', nowMs - spacingMs]]), nowMs, spacingMs });
     assert.deepEqual(plan.admissions, [{ key: 'w1', account: 'a' }]);
+  });
+});
+
+describe('an account on which no agent started, in a wait for an account', () => {
+  it('is left out for an hour, the wait meanwhile counting the account its work stopped on as its own', () => {
+    const wait = { stoppedOn: 'refused', failedStarts: { picked: nowMs } };
+    assert.equal(getWakeOwnAccount('picked', wait, nowMs), 'refused');
+    assert.equal(checkIsStartHeld(wait, 'picked', nowMs + failedStartHoldMs - 1), true);
+    assert.equal(checkIsStartHeld(wait, 'picked', nowMs + failedStartHoldMs), false, 'then it is tried once more');
+    assert.equal(getWakeOwnAccount('picked', wait, nowMs + failedStartHoldMs), 'picked');
+    assert.equal(checkIsStartHeld(wait, 'other', nowMs), false);
+    assert.equal(getWakeOwnAccount('other', wait, nowMs), 'other', 'another account, picked since');
+    assert.equal(getWakeOwnAccount('picked', undefined, nowMs), 'picked', 'no such wait');
   });
 });
