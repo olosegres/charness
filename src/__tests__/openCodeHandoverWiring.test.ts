@@ -17,7 +17,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { getPersistedSessionIdForAdapter } from '../utils/ensureSessionPlan';
 import { checkIsSlashCommandPrompt, getPromptWithMessageContext } from '../utils/messageContext';
 import { checkIsReplayablePrompt } from '../utils/wedgeRecovery';
-import { createBotFunctions } from './botSource';
+import { botSource, createBotFunctions } from './botSource';
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '42' };
 const block = '[Earlier conversation]\nUser: Fix the login page\n[End]';
@@ -168,6 +168,10 @@ describe('a topic whose conversation goes on in a new session', () => {
     world.agent = { name: claudeJsonStreamAdapterName };
     assert.equal(bot.checkHasConversationToGoOnWith(key), false);
   });
+});
+
+it('OpenCode 2 learns the model a conversation ran, and that nobody knows it', () => {
+  assert.match(botSource, /registerFormerOpenCodeModelReader\(\(key\) => openCodeHandovers\.getFormerModel\(key\), \(key\) => openCodeHandovers\.checkIsFormerModelUnknown\(key\)\);/);
 });
 
 describe('an account that OpenCode 2 has no sign-in for', () => {

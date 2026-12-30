@@ -90,6 +90,8 @@ export interface OpenCodeHandovers {
   forgetAtPick: (key: SessionKey, adapterName: string) => void;
   /** The model the topic's conversation last ran, until its OpenCode 2 conversation has begun, whatever other agent it ran meanwhile. */
   getFormerModel: (key: SessionKey) => string | null;
+  /** There is such a conversation, and its model could not be read or it never ran one. */
+  checkIsFormerModelUnknown: (key: SessionKey) => boolean;
 }
 
 function checkIsTurn(value: unknown): value is RecentTurn {
@@ -231,10 +233,13 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
     return buildUpgradeHandover(file === undefined ? null : readCollectedFile(path.join(getRootDirectory(), file)));
   }
 
-  /** `adapterName`'s agent has the handover, or is to have none. Told to another agent, it leaves OpenCode the model to begin with. */
+  /**
+   * `adapterName`'s agent has the handover, or is to have none. Told to another agent, it leaves OpenCode the model to begin with, or
+   * that nobody knows it.
+   */
   function settle(key: SessionKey, record: OpenCodeHandoverRecord, adapterName: string): void {
-    const isModelKept = adapterName !== openCodeAdapterName && record.model !== undefined;
-    getState().settleOpenCodeHandover(key, record, isModelKept ? { model: record.model, isParked: true } : null);
+    const model = record.model === undefined ? {} : { model: record.model };
+    getState().settleOpenCodeHandover(key, record, adapterName === openCodeAdapterName ? null : { ...model, isParked: true });
   }
 
   function take(key: SessionKey, adapterName: string): TakenOpenCodeHandover | null {
@@ -282,5 +287,9 @@ export function createOpenCodeHandovers(ports: OpenCodeHandoverPorts): OpenCodeH
     tellTopic,
     forgetAtPick,
     getFormerModel: (key) => getState().getOpenCodeHandover(key)?.model ?? null,
+    checkIsFormerModelUnknown: (key) => {
+      const record = getState().getOpenCodeHandover(key);
+      return record !== null && record.model === undefined;
+    },
   };
 }
