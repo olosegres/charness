@@ -28,6 +28,8 @@ export type CliVersionDisplay =
 export interface CliVersionLaunch {
   command: string;
   args: readonly string[];
+  /** The bot's own folder when absent. */
+  cwd?: string;
   env?: NodeJS.ProcessEnv;
   windowsVerbatimArguments?: boolean;
 }
@@ -52,6 +54,7 @@ export async function readCliVersionOnce(
     const { stdout } = await execFileAsync(launch.command, [...launch.args], {
       timeout: timeoutMs,
       encoding: 'utf8',
+      cwd: launch.cwd,
       env: launch.env,
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
     });

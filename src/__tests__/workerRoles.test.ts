@@ -108,10 +108,24 @@ test('a query by role: the account pick runs with a Claude role\'s own model (a 
 test('a query by role: the worker report judges a Claude role by the accounts, an OpenCode role by a READ catalog (none read → never unavailable); no role → no report', () => {
   const setting = { reviewer: { cli: 'opencode', model: 'openai/gpt-5', effort: null } } as const;
   const signedIn = [{ loggedIn: true }];
-  assert.equal(buildWorkerRoleReportForQuery(setting, null, signedIn, null), null);
-  assert.equal(buildWorkerRoleReportForQuery(setting, 'builder', signedIn, null)?.unavailable, null);
-  assert.equal(buildWorkerRoleReportForQuery(setting, 'builder', [{ loggedIn: false }], null)?.unavailable, 'noClaudeAccount');
-  assert.equal(buildWorkerRoleReportForQuery(setting, 'reviewer', [], ['anthropic/x'])?.unavailable, 'openCodeModelMissing', 'no Claude account does not matter to an OpenCode role');
-  assert.equal(buildWorkerRoleReportForQuery(setting, 'reviewer', [], null)?.unavailable, null);
-  assert.deepEqual(buildWorkerRoleReportForQuery(setting, 'reviewer', [], ['openai/gpt-5']), { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-5', effort: null, isBuiltIn: false, unavailable: null });
+  const withCatalog = (catalog: readonly string[] | null) => ({ catalog, isWithoutWorkers: false });
+  assert.equal(buildWorkerRoleReportForQuery(setting, null, signedIn, withCatalog(null)), null);
+  assert.equal(buildWorkerRoleReportForQuery(setting, 'builder', signedIn, withCatalog(null))?.unavailable, null);
+  assert.equal(buildWorkerRoleReportForQuery(setting, 'builder', [{ loggedIn: false }], withCatalog(null))?.unavailable, 'noClaudeAccount');
+  assert.equal(buildWorkerRoleReportForQuery(setting, 'reviewer', [], withCatalog(['anthropic/x']))?.unavailable, 'openCodeModelMissing', 'no Claude account does not matter to an OpenCode role');
+  assert.equal(buildWorkerRoleReportForQuery(setting, 'reviewer', [], withCatalog(null))?.unavailable, null);
+  assert.deepEqual(buildWorkerRoleReportForQuery(setting, 'reviewer', [], withCatalog(['openai/gpt-5'])), { role: 'reviewer', cli: 'opencode', model: 'openai/gpt-5', effort: null, isBuiltIn: false, unavailable: null });
+});
+
+test('on OpenCode 2 an OpenCode role cannot run, whatever the catalog holds, and is sent to Claude, not to OpenCode again; a Claude role is as always', () => {
+  const setting = { reviewer: { cli: 'opencode', model: 'openai/gpt-5', effort: null } } as const;
+  const openCode = { catalog: ['openai/gpt-5'], isWithoutWorkers: true };
+  const report = buildWorkerRoleReportForQuery(setting, 'reviewer', [{ loggedIn: true }], openCode);
+  assert.ok(report);
+  assert.equal(report.unavailable, 'noOpenCodeWorkers');
+  assert.equal(
+    describeWorkerRoleVerdict(report, 'unused'),
+    'reviewer: the bot\'s default is opencode run --model openai/gpt-5, but workers cannot run on OpenCode 2 accounts yet → launch it on Claude: call claude_profiles again with a Claude model and take that answer\'s account — this answer reserved nothing',
+  );
+  assert.equal(buildWorkerRoleReportForQuery(setting, 'builder', [{ loggedIn: true }], openCode)?.unavailable, null);
 });

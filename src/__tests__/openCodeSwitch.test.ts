@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { OpenCodeInstallError } from '../opencodeProvision/installBinary';
 import { openCodeSwitchIdleLimitMs } from '../opencodeSwitch/switchTiming';
 import type { OpenCodeSwitch } from '../opencodeSwitch/openCodeSwitch';
+import type { OpenCodeSwitchStart } from '../opencodeSwitch/switchTypes';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { openCodeNotSwitching } from '../openCodeHold';
 import { createWorld, getChosenVersion, type Fault, type PortName, type World } from './openCodeSwitchWorld';
@@ -12,8 +13,8 @@ import { createWorld, getChosenVersion, type Fault, type PortName, type World } 
 const message = { chatId: -1001111111111, messageId: 7 };
 const keys = [{ account: null, provider: 'openai' }, { account: 'work', provider: 'openai' }];
 /** Begin the switch and see it to its end: a restart, a kill, or a failure. */
-async function runJob(world: World, bot: OpenCodeSwitch): Promise<void> {
-  const job = bot.start({ message });
+async function runJob(world: World, bot: OpenCodeSwitch, withoutSummaries?: OpenCodeSwitchStart['withoutSummaries']): Promise<void> {
+  const job = bot.start({ message, withoutSummaries });
   assert.ok(job, 'the switch was begun');
   let isOver = false;
   void job.then(() => { isOver = true; });
@@ -224,6 +225,7 @@ describe('the job', () => {
       [{ port: 'startTrialServer', kind: 'fail', error: new Error('did not start', { cause: noSpace }) }, { kind: 'noSpace' }],
       [{ port: 'activate', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
       [{ port: 'collectConversations', kind: 'fail' }, { kind: 'unexpected' }],
+      [{ port: 'collectConversations', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
     ];
     for (const [fault, failure] of cases) {
       const world = createWorld();
@@ -248,10 +250,94 @@ describe('the job', () => {
     const world = createWorld();
     world.deadAccounts = [null];
     const bot = await world.start();
-    await bot.start({ message });
-    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'formerServerDown', accounts: [null] });
-    await Promise.race([bot.start({ message, isWithoutSummaries: true }), world.settle(80)]);
+    const failure = { kind: 'withoutSummaries', accounts: [null], topics: [] };
+    await runJob(world, bot);
+    assert.deepEqual(bot.getStatus().lastFailure, failure);
+    await runJob(world, bot, { accounts: ['work'], topics: [] });
+    assert.deepEqual(bot.getStatus().lastFailure, failure, 'agreed to another account');
+    await runJob(world, bot, { accounts: [null], topics: [] });
     assert.ok(world.isGone());
+  });
+
+  it('with conversations that could not be read it ends before the commit and names their topics, and goes on when told to', async () => {
+    const [shop, blog] = [3, 4].map((threadId) => makeTelegramKey(message.chatId, threadId));
+    const world = createWorld({ formerKeys: keys });
+    const bot = await world.start();
+    world.unread = [{ key: shop, account: null }];
+    await runJob(world, bot);
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'withoutSummaries', accounts: [], topics: [shop] });
+    assertUnchanged(world);
+    assert.equal(world.views.at(-1)?.view.isSwitching, false, 'the topics are let go');
+
+    world.unread.push({ key: blog, account: 'work' });
+    await runJob(world, bot, { accounts: [], topics: [shop] });
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'withoutSummaries', accounts: [], topics: [shop, blog] }, 'nobody agreed to the second one');
+    assertUnchanged(world);
+
+    await runJob(world, bot, { accounts: [], topics: [shop, blog] });
+    await finishStart(world, await world.start());
+    assertSwitched(world);
+  });
+
+  it('what was agreed to for a dead account covers its topics, and is asked together with what is new', async () => {
+    const [shop, blog] = [3, 4].map((threadId) => makeTelegramKey(message.chatId, threadId));
+    const world = createWorld({ formerKeys: keys });
+    world.deadAccounts = ['work'];
+    world.unread = [{ key: shop, account: 'work' }, { key: blog, account: null }];
+    const bot = await world.start();
+    await runJob(world, bot, { accounts: ['work'], topics: [] });
+    const failure = { kind: 'withoutSummaries', accounts: ['work'], topics: [blog] };
+    assert.deepEqual(bot.getStatus().lastFailure, failure);
+    world.deadAccounts = ['work', null];
+    await runJob(world, bot, { accounts: ['work'], topics: [blog] });
+    assert.deepEqual(bot.getStatus().lastFailure, { ...failure, accounts: ['work', null] });
+    await runJob(world, bot, { accounts: ['work', null], topics: [blog] });
+    assert.ok(world.isGone());
+  });
+
+  it('a cancel while the conversations are read is a cancel, whatever could not be read', async () => {
+    const world = createWorld();
+    world.unread = [{ key: makeTelegramKey(message.chatId, 3), account: null }];
+    const bot = await world.start();
+    const job = bot.start({ message });
+    for (let round = 0; round < 50 && bot.getStatus().job?.step !== 'collect'; round += 1) await world.settle(1);
+    assert.equal(bot.cancel(), true);
+    await job;
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'cancelled' });
+  });
+
+  it('a stop of the bot while it waits for the agents: no further step begins, and the next start takes it back', async () => {
+    const world = createWorld({ formerKeys: keys });
+    const bot = await world.start();
+    world.busy.value = { topics: [makeTelegramKey(message.chatId, 3)] };
+    void bot.start({ message });
+    await world.settle();
+    assert.equal(bot.getStatus().job?.step, 'idle');
+    bot.stop();
+    world.busy.value = null;
+    await world.settle(80);
+    assert.deepEqual(world.calls.filter((port) => ['collectConversations', 'activate', 'restart', 'discardCollected'].includes(port)), []);
+    assert.equal(bot.getStatus().job?.step, 'idle', 'it is not over either');
+    world.isBinaryHere.value = true;
+    const next = await world.start();
+    await finishStart(world, next);
+    assertUnchanged(world);
+    assert.deepEqual(next.getStatus().lastFailure, { kind: 'interrupted' });
+  });
+
+  it('a stop of the bot after the commit, before the new worker is there: the topics stay held, and the next start goes on', async () => {
+    const world = createWorld({ formerKeys: keys });
+    const bot = await world.start();
+    world.isWorkerReplaced.value = false;
+    void bot.start({ message });
+    for (let round = 0; round < 200 && !world.calls.includes('restart'); round += 1) await world.settle(1);
+    assert.ok(world.calls.includes('restart'));
+    bot.stop();
+    await world.settle(80);
+    assert.equal(world.views.at(-1)?.view.isSwitching, true, 'nothing kept goes to OpenCode 1 any more');
+    assert.ok(!world.calls.includes('undoActivation'));
+    await finishStart(world, await world.start());
+    assertSwitched(world);
   });
 
   it('runs once: a second start does nothing, nor does one on OpenCode 2', async () => {
@@ -325,6 +411,21 @@ describe('the start', () => {
     assertSwitched(world);
   });
 
+  it('a bot that cannot restart itself writes it anew all the same, and asks to be restarted by hand', async () => {
+    const world = createWorld({ formerKeys: keys });
+    await runJob(world, await world.start());
+    world.saved.active = 'unreadable';
+    world.problems = [{ kind: 'restart' }];
+    const bot = await world.start();
+    await finishStart(world, bot);
+    void bot.retry();
+    await world.settle();
+    assert.ok(!world.calls.includes('restart'), 'it would end and not come back');
+    assert.equal(bot.getStatus().setup.failure, 'restart the bot by hand');
+    await finishStart(world, await world.start());
+    assertSwitched(world);
+  });
+
   it('lost or damaged once the topics are taken over, it is written anew, and OpenCode 2 runs all along', async () => {
     for (const active of [null, 'unreadable'] as const) {
       const world = createWorld({ formerKeys: keys });
@@ -342,11 +443,13 @@ describe('the start', () => {
     }
   });
 
-  it('a switch.json that cannot be read goes', async () => {
+  it('a switch.json that cannot be read goes, and the screen says that the switch was interrupted', async () => {
     const world = createWorld({ file: 'unreadable' });
-    await finishStart(world, await world.start());
+    const bot = await world.start();
+    await finishStart(world, bot);
     assert.equal(world.saved.file, null);
     assertUnchanged(world);
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'interrupted' });
   });
 
   it('switch.json lost right after the commit: accounts, topics and keys are taken over all the same', async () => {

@@ -10,7 +10,7 @@ import { checkIsInstalled, defaultOpenCodeUrl, installTool, checkIsOpenCodeServe
 import { createOpenCodeProfileServer } from './openCodeProfileServer';
 import { getCodeBlockState, getOpenCodeBlockField } from '../utils/codeBlocks';
 import { getOpenCodeProfileEnv, type OpenCodeProfile } from '../utils/openCodeProfiles';
-import { checkIsValidProviderId, normalizeProviderId, parseOpenCodeProviderCatalog, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
+import { checkIsValidProviderId, normalizeProviderId, openCodePeekLimitMs, parseOpenCodeProviderCatalog, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import { resolveDataDir } from '../state';
 import { appendDiagLog } from '../diagLog';
 import { sleep } from '../utils';
@@ -93,6 +93,7 @@ import { findModelByQuery } from '../utils/openCodeModelQuery';
 import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
 import { checkIsOpenCodePendingContextPlaceholder, checkIsOpenCodeTokenCount, getOpenCodeCallInputTokens, getOpenCodeContextUsedTokens } from '../utils/openCodeTokens';
 import { buildOpenCodeToolStatusText, reasoningLiveEmitMs, sseOutputBatchMs, statusDebounceMs, summarizeProviderRetryReason } from '../utils/openCodeRenderRules';
+import { withDeadline } from '../utils/withDeadline';
 
 export { getOpenCodeErrorLogText, getOpenCodeErrorMessage, openCodeErrorMessageMaxLength } from '../utils/openCodeErrorText';
 export { listSavedOpenCodeModelPicks } from '../utils/openCodePrefs';
@@ -3335,13 +3336,16 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
 
   /**
    * @description {@link getProviderCatalog} for a screen that must never start (or install) a server just to draw itself: the cached
-   * catalog, else a read from a server that already runs, else `null`. Throws on a server/transport error of that read.
+   * catalog, else a read from a server that already runs, else `null`. Throws on a server/transport error of that read, and when it
+   * takes too long: it then only fills the cache.
    */
   async peekProviderCatalog(): Promise<OpenCodeProviderCatalog | null> {
-    const cached = this.getFreshProviderCatalog();
-    if (cached) return cached;
-    if (!await this.serverRestartOps.checkIsServerRunning()) return null;
-    return this.fetchProviderCatalog();
+    return this.getFreshProviderCatalog() ?? withDeadline(this.readRunningProviderCatalog(), openCodePeekLimitMs);
+  }
+
+  private async readRunningProviderCatalog(): Promise<OpenCodeProviderCatalog | null> {
+    const isRunning = await this.serverRestartOps.checkIsServerRunning();
+    return isRunning ? this.fetchProviderCatalog() : null;
   }
 
   private getFreshProviderCatalog(): OpenCodeProviderCatalog | null {

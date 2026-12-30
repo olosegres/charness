@@ -36,7 +36,7 @@ import type { OpenCodeAuthMethod, ProviderSignInAttempt } from '../utils/openCod
 import { readOpenCodeLogins } from '../utils/openCodeStoreCredentials';
 import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
 import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName, rereadOpenCodeProfile, type OpenCodeProfile } from '../utils/openCodeProfiles';
-import { checkIsValidProviderId, normalizeProviderId, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
+import { checkIsValidProviderId, normalizeProviderId, openCodePeekLimitMs, type OpenCodeProviderCatalog } from '../utils/openCodeProviderCatalog';
 import type { ProviderConnectResult } from '../utils/providerConnectPlan';
 import type { ProviderDisconnectResult } from '../utils/providerDisconnectPlan';
 import { checkIsShortStatedReset, classifyAgentApiError, getAuthErrorReason, usageLimitDefaultMs } from '../apiErrorRetry';
@@ -53,7 +53,7 @@ import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
   ClaudeAccountChange, ClaudeAccountConnectResult,
-  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  AgentAdapter, AgentApiErrorClass, AgentPluginState, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
 } from '../types';
@@ -67,6 +67,7 @@ import { checkIsFormerModelUnknown, clearEffortPref, loadFormerModel, loadSavedE
 import { pickDefaultOpenCodeModel } from '../utils/pickDefaultOpenCodeModel';
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { getSubagentPartAction } from '../utils/subagentRender';
+import { withDeadline } from '../utils/withDeadline';
 import type { BackgroundWorkSignal } from '../utils/workingSignals';
 import { defaultToolServerWaitMs, OpenCodeV2BotToolServer } from './botToolServer';
 import { askClaudeAgentTarget, getClaudeAgentTarget, readClaudeAgentTarget } from './claudeAgentLaunch';
@@ -881,7 +882,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   async peekProviderCatalog(): Promise<OpenCodeProviderCatalog | null> {
-    return this.server.checkIsRunning() ? this.getProviderCatalog() : null;
+    return this.server.checkIsRunning() ? withDeadline(this.getProviderCatalog(), openCodePeekLimitMs) : null;
   }
 
   /** The provider a model still to be chosen is looked for at first: the topic's `/model` pick's, else a named account's own, else the conversation's. */
@@ -1125,6 +1126,29 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   async findRunningClient(): Promise<OpenCodeV2Client | null> {
     return this.server.checkIsRunning() ? this.connectClient() : null;
+  }
+
+  /** Asked in a folder the bot works in, else in the store's own: every folder's plugins are loaded apart. */
+  async getPluginState(): Promise<AgentPluginState> {
+    let client: OpenCodeV2Client | null;
+    try {
+      client = await withDeadline(this.findRunningClient(), openCodePeekLimitMs);
+    } catch (error) {
+      console.warn('[OpenCode 2] the server cannot be asked for the Charness plugin:', error instanceof Error ? error.message : error);
+      return 'serverSilent';
+    }
+    if (client === null) return 'serverDown';
+    const answering = client;
+    const [session] = this.sessions.values();
+    const directory = session?.workDir ?? this.getSignInDirectory();
+    if (directory === undefined) return 'unknown';
+    try {
+      await retryOpenCodeV2PluginCall(() => pingOpenCodeV2Plugin(answering, directory), this.pluginRetry);
+      return 'loaded';
+    } catch (error) {
+      console.warn(`[OpenCode 2] the Charness plugin does not answer in ${directory}:`, error instanceof Error ? error.message : error);
+      return 'notLoaded';
+    }
   }
 
   runSessionCall<TResult>(sessionId: string, call: (client: OpenCodeV2Client) => Promise<TResult>): Promise<TResult> {

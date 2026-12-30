@@ -9,7 +9,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
-import { writeJsonFileAtomically } from '../configDirFile';
+import { writeJsonFileDurably } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import { getCaughtErrnoCode } from '../utils/errnoCode';
 
@@ -25,6 +25,8 @@ const switchFileSchema = z.object({
   signInFirst: z.array(z.string()),
   /** The screen in General. */
   message: z.object({ chatId: z.number().int(), messageId: z.number().int() }).nullable(),
+  /** The person has seen there how it ended: deleted since, it is not posted again. */
+  isEndShown: z.boolean().optional(),
   trialServer: serverSchema.nullable(),
   /** The OpenCode 1 servers, listed while this process could still prove them the bot's. */
   oldServers: z.array(serverSchema),
@@ -60,7 +62,7 @@ export function readOpenCodeSwitchFile(dataDirectory: string): OpenCodeSwitchFil
 }
 
 export function writeOpenCodeSwitchFile(dataDirectory: string, file: OpenCodeSwitchFile): void {
-  writeJsonFileAtomically(getOpenCodeSwitchFilePath(dataDirectory), file, ownerOnlyFileMode);
+  writeJsonFileDurably(getOpenCodeSwitchFilePath(dataDirectory), file, ownerOnlyFileMode);
 }
 
 export function deleteOpenCodeSwitchFile(dataDirectory: string): void {

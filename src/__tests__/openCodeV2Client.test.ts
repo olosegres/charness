@@ -12,10 +12,12 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
 import { runWithLocale } from '../i18n';
 import { buildOpenCodeV2Query, checkIsOpenCodeV2Error, getOpenCodeV2Authorization, OpenCodeV2Client, OpenCodeV2HttpError } from '../openCodeV2/client';
-import { checkOpenCodeServer, getOpenCodeServerCheckLine } from '../openCodeV2/serverCheck';
+import { checkExternalOpenCodeServer, checkOpenCodeServer, getOpenCodeServerCheckLine } from '../openCodeV2/serverCheck';
 import { parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { openCodeV2BinaryVariable } from './openCodeV2Harness/binary';
 import { getTurnClearance } from './turnClearance';
@@ -277,6 +279,33 @@ describe('the server check', () => {
     assert.equal((await check(() => json({ message: 'overloaded' }, 503))).kind, 'unreachable');
     const cutOff = () => new Response(new ReadableStream({ start: (controller) => controller.error(new TypeError('terminated')) }), { headers: { 'content-type': 'application/json' } });
     assert.equal((await check(cutOff)).kind, 'unreachable');
+  });
+
+  test('an operator\'s own server is asked with the password of the environment, and named by its address', async (context) => {
+    const authorizations: Array<string | undefined> = [];
+    const server = http.createServer((request, response) => {
+      authorizations.push(request.headers.authorization);
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ version: pinnedOpenCodeV2Version }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    context.after(() => server.close());
+    const { port } = server.address() as AddressInfo;
+    const address = `http://127.0.0.1:${port}`;
+    assert.deepEqual(await checkExternalOpenCodeServer(address, { OPENCODE_PASSWORD: 'pass-1' }), {
+      address,
+      check: { kind: 'ok', version: pinnedOpenCodeV2Version },
+    });
+    assert.deepEqual(authorizations, [getOpenCodeV2Authorization('pass-1')]);
+
+    const withPassword = await checkExternalOpenCodeServer(`http://user:secret-1@127.0.0.1:${port}`, {});
+    assert.deepEqual(withPassword, { address, check: { kind: 'ok', version: pinnedOpenCodeV2Version } }, 'the password of an address the bot calls is not shown');
+  });
+
+  test('an address the bot refuses to call is not called and not shown: it may hold a password', async () => {
+    const { address, check: result } = await checkExternalOpenCodeServer('http://user:secret-1@example.com:4096', {});
+    assert.equal(result.kind, 'unreachable');
+    assert.equal(address, 'externalUrl');
   });
 
   test('each result has its line; a right or unreachable server has none', () => {

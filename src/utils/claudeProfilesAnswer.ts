@@ -32,7 +32,7 @@ import { quoteShellWord } from '../remoteRun/ssh';
 import type { OpenCodeWorkerAccount } from './openCodeProfiles';
 import { chatGptProviderId } from './openCodeUsage';
 import { shellSingleQuote } from './tmuxExec';
-import { describeWorkerRoleVerdict } from './workerRoles';
+import { describeWorkerRoleVerdict, launchOnClaudeFallback, noOpenCodeWorkersWords } from './workerRoles';
 import { parseOpenCodeModelLabel } from './fallbackChain';
 
 // ── the verdict ──
@@ -60,8 +60,9 @@ function buildClaudeAccountVerdict(report: ClaudeProfilesReport, currentProfile:
   return `recommended: ${report.recommended} → ${describeClaudeProfileLaunch(report, report.recommended)} (${outcome})${notOffered}`;
 }
 
-/** The first line of an OpenCode ask by `model`: its account comes from the OpenCode lines, none from the Claude ones. */
-function describeOpenCodeModelVerdict(openCodeModel: string): string {
+/** The first line of an OpenCode ask by `model`: its account comes from the OpenCode lines, none from the Claude ones; on OpenCode 2 there is none to take. */
+function describeOpenCodeModelVerdict(openCodeModel: string, isWithoutWorkers: boolean): string {
+  if (isWithoutWorkers) return `OpenCode worker: ${noOpenCodeWorkersWords} → ${launchOnClaudeFallback}`;
   const provider = parseOpenCodeModelLabel(openCodeModel)?.providerId ?? openCodeModel;
   return `OpenCode worker: pick a signed-in account of \`${provider}\` from \`openCodeAccounts\` (no Claude account needed)`;
 }
@@ -74,7 +75,7 @@ function describeOpenCodeModelVerdict(openCodeModel: string): string {
  */
 export function buildClaudeProfilesVerdict(report: ClaudeProfilesReport, currentProfile: string | null): string {
   if (report.pickReason === 'workersBusy') return describeClaudeLaunchOutcome(report, currentProfile);
-  if (report.openCodeModel !== undefined) return describeOpenCodeModelVerdict(report.openCodeModel);
+  if (report.openCodeModel !== undefined) return describeOpenCodeModelVerdict(report.openCodeModel, report.isWithoutOpenCodeWorkers === true);
   const accountVerdict = buildClaudeAccountVerdict(report, currentProfile);
   return report.worker === undefined ? accountVerdict : describeWorkerRoleVerdict(report.worker, accountVerdict);
 }
@@ -82,6 +83,7 @@ export function buildClaudeProfilesVerdict(report: ClaudeProfilesReport, current
 /** The launch environment line: what a worker launched off this answer carries besides its account. `null` when nothing launches off it. */
 function formatWorkerEnvironmentLine(report: ClaudeProfilesReport): string | null {
   const environment = report.workerEnvironment;
+  if (report.openCodeModel !== undefined && report.isWithoutOpenCodeWorkers === true) return null;
   if (environment === undefined || report.pickReason === 'workersBusy' || report.pickReason === 'accountsBusy' || report.resume?.verdict === 'handOver') return null;
   return `launch with: ${Object.entries(environment).map(([name, value]) => `${name}=${value}`).join(' ')} (beside the account's environment)`;
 }
@@ -246,6 +248,9 @@ export function formatOpenCodeAccountLine(account: OpenCodeWorkerAccount, shared
   return `• ${account.id}/${account.provider}${label}: ${describeOpenCodeSignIn(account)}${usage}${home}${unset}`;
 }
 
+/** The header over the accounts of a bot on OpenCode 2, also in `charness claude-profiles`. */
+export const openCodeV2AccountsHeader = `OpenCode accounts (${noOpenCodeWorkersWords}):`;
+
 /** The OpenCode section: its header with the shared launch environment, then a line per signed-in account; empty without one. */
 function formatOpenCodeSection(accounts: readonly OpenCodeWorkerAccount[], nowMs: number): string[] {
   const signedIn = accounts.filter((account) => account.loggedIn);
@@ -253,7 +258,7 @@ function formatOpenCodeSection(accounts: readonly OpenCodeWorkerAccount[], nowMs
   const shared = getOpenCodeSharedEnv(signedIn);
   const lines = signedIn.map((account) => formatOpenCodeAccountLine(account, shared, nowMs));
   if (signedIn.every((account) => account.env === undefined)) {
-    return ['OpenCode accounts (OpenCode 2: there is no command to launch a detached worker on them yet):', ...lines];
+    return [openCodeV2AccountsHeader, ...lines];
   }
   const home = shared.dataHome === null ? 'the line\'s XDG_DATA_HOME' : `XDG_DATA_HOME=${shared.dataHome} unless the line names its own`;
   const unset = shared.unsetEnv.length === 0 ? 'the line\'s unset variables removed' : `${shared.unsetEnv.join(' ')} and the line's own unset variables removed`;

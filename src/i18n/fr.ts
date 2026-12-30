@@ -146,6 +146,11 @@ export const frDict: Record<string, string> = {
     'installé, mais n’a donné aucune version ({reason}) ; vérifiez que `{binary} --version` fonctionne',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.openCodePluginLoaded': 'plugin Charness chargé',
+  'doctor.openCodePluginNotLoaded': 'plugin Charness non chargé',
+  'doctor.openCodeServerNotRunning': 'le serveur ne tourne pas',
+  'doctor.openCodeServerSilent': 'le serveur ne répond pas',
+  'doctor.openCodeBinaryMissing': 'introuvable : `{binary}`',
   'doctor.about.windowsNative': '{windows}, build {release} (natif, sans WSL)',
   'doctor.about.wsl': 'Windows via WSL {version}',
   'doctor.about.wslUnknownVersion': 'Windows via WSL',
@@ -311,21 +316,151 @@ export const frDict: Record<string, string> = {
   'openCodeSwitch.noSpaceReason':
     'plus de place sur le disque',
   'openCodeSwitch.serverDownReason':
-    'son serveur ne démarre pas',
+    'le serveur ne démarre pas',
   'openCodeSwitch.accountsUnreadableReason':
-    'les connexions d’OpenCode 1 sont illisibles',
+    'les comptes d’OpenCode 1 sont illisibles',
   'openCodeSwitch.notWritableReason':
     'le bot ne peut pas écrire dans son dossier',
   'openCodeSwitch.activationUnreadableReason':
     'le fichier ACTIVE.json est illisible',
   'openCodeSwitch.restartNeededReason':
-    'il faut redémarrer le bot',
+    'redémarrez le bot à la main',
+  'openCodeSwitch.binaryLostNotice':
+    'Le fichier programme d’OpenCode 2 manque ou est endommagé, et il n’a pas pu être téléchargé à nouveau : {reason}.',
   'openCodeSwitch.setupFailedReason':
     'une erreur est survenue, les détails sont dans le journal du bot',
   'openCodeSwitch.commandTryAgainSoon':
     'Changement d’OpenCode en cours — réessayez dans une minute',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} n’est pas prêt : {reason}. Pour la suite : /opencode2 dans General.',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ Seulement dans General.',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2 : désactivé',
+  'openCodeSwitch.screen.topicsLine':
+    'Après le passage, chaque sujet OpenCode continue dans une nouvelle conversation, et son agent reçoit un résumé de la dernière. Les sujets Claude restent tels quels.',
+  'openCodeSwitch.screen.otherTopicsLine':
+    'Après le passage, les autres sujets OpenCode continuent dans une nouvelle conversation, et leurs agents reçoivent un résumé de la dernière. Les sujets Claude restent tels quels.',
+  'openCodeSwitch.screen.signInAgainHeading':
+    'Après le passage, il faudra vous reconnecter à :',
+  'openCodeSwitch.screen.durationLine':
+    'Le bot télécharge environ 135 Mo, attend que les agents aient fini, puis redémarre.',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    'Le bot attend que les agents aient fini, puis redémarre.',
+  'openCodeSwitch.screen.noWayBackLine':
+    'C’est définitif : aucun retour à OpenCode 1 n’est possible.',
+  'openCodeSwitch.screen.switchButtonLabel':
+    'Passer à OpenCode 2',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    'Passer quand même',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    'Réessayer',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    'Annuler',
+  'openCodeSwitch.screen.notPossible':
+    'Impossible pour l’instant : {reason}.',
+  'openCodeSwitch.screen.nodeReason':
+    'il faut Node {required} ou plus récent, le bot tourne avec {version}',
+  'openCodeSwitch.screen.noRestartReason':
+    'le bot ne peut pas se redémarrer lui-même ici',
+  'openCodeSwitch.screen.noBuildReason':
+    'il n’y a pas d’OpenCode 2 pour cette machine',
+  'openCodeSwitch.screen.spaceReason':
+    'il faut {size} Go libres sur le disque',
+  'openCodeSwitch.screen.remoteServerReason':
+    'le bot utilise un serveur OpenCode sur une autre machine (OPENCODE_URL)',
+  'openCodeSwitch.screen.updateReason':
+    'le bot est en cours de mise à jour, revenez quand ce sera fini',
+  'openCodeSwitch.screen.switching':
+    'Passage à OpenCode 2…',
+  'openCodeSwitch.screen.cancelling':
+    'Annulation du passage à OpenCode 2…',
+  'openCodeSwitch.screen.checksStep':
+    'vérification que cela peut marcher ici',
+  'openCodeSwitch.screen.binaryStep':
+    'téléchargement d’environ 135 Mo',
+  'openCodeSwitch.screen.binaryDone':
+    'OpenCode 2 est téléchargé',
+  'openCodeSwitch.screen.trialStep':
+    'démarrage d’essai d’OpenCode 2',
+  'openCodeSwitch.screen.trialDone':
+    'OpenCode 2 démarre sur cette machine',
+  'openCodeSwitch.screen.idleStep':
+    'attente de la fin des agents',
+  'openCodeSwitch.screen.idleDone':
+    'les agents ont fini',
+  'openCodeSwitch.screen.collectStep':
+    'lecture des conversations',
+  'openCodeSwitch.screen.collectDone':
+    'conversations lues',
+  'openCodeSwitch.screen.restartStep':
+    'redémarrage du bot',
+  'openCodeSwitch.screen.failed':
+    'Le passage à OpenCode 2 a échoué : {reason}. Rien n’a changé.',
+  'openCodeSwitch.screen.cancelled':
+    'Le passage à OpenCode 2 est annulé. Rien n’a changé.',
+  'openCodeSwitch.screen.downloadReason':
+    'le téléchargement s’est interrompu',
+  'openCodeSwitch.screen.checksumReason':
+    'le fichier téléchargé n’est pas le bon',
+  'openCodeSwitch.screen.unpackReason':
+    'le fichier téléchargé n’a pas pu être décompressé',
+  'openCodeSwitch.screen.binaryReason':
+    'l’OpenCode 2 téléchargé ne fonctionne pas sur cette machine',
+  'openCodeSwitch.screen.saveReason':
+    'le téléchargement n’a pas pu être enregistré sur le disque',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 ne démarre pas sur cette machine, la raison est dans le journal du bot',
+  'openCodeSwitch.screen.busyReason':
+    'les agents n’ont pas fini en 2 heures',
+  'openCodeSwitch.screen.busyTopicsReason':
+    'les agents n’ont pas fini en 2 heures : {topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    'le bot n’a pas redémarré',
+  'openCodeSwitch.screen.interruptedReason':
+    'le bot a été arrêté en cours de route',
+  'openCodeSwitch.screen.formerServerDown':
+    'OpenCode 1 ne démarre pas pour les sujets sans compte propre, la raison est dans le journal du bot. Ils commenceraient sans résumé de la dernière conversation.',
+  'openCodeSwitch.screen.formerServersDown':
+    'OpenCode 1 ne démarre pas pour {accounts} ni pour les sujets sans compte propre, la raison est dans le journal du bot. Tous ces sujets commenceraient sans résumé de la dernière conversation.',
+  'openCodeSwitch.screen.formerAccountDown':
+    'OpenCode 1 ne démarre pas pour {account}, la raison est dans le journal du bot. Les sujets de ce compte commenceraient sans résumé de la dernière conversation.',
+  'openCodeSwitch.screen.formerAccountsDown':
+    'OpenCode 1 ne démarre pas pour {accounts}, la raison est dans le journal du bot. Les sujets de ces comptes commenceraient sans résumé de la dernière conversation.',
+  'openCodeSwitch.screen.conversationsUnread':
+    'La dernière conversation n’a pas pu être lue dans {topics}, la raison est dans le journal du bot. L’agent y commencerait sans son résumé.',
+  'openCodeSwitch.screen.nothingChanged':
+    'Rien n’a changé pour l’instant.',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2 : activé',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2 : activé depuis le {time}',
+  'openCodeSwitch.screen.version':
+    'Version {version}',
+  'openCodeSwitch.screen.settingUp':
+    'Préparation des comptes et des sujets…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 est activé, mais pas prêt : {reason}. Les sujets OpenCode attendent, vos messages y sont conservés. Claude fonctionne.',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode n’est pas prêt : {reason}. Les sujets OpenCode attendent, vos messages y sont conservés. Claude fonctionne.',
+  'openCodeSwitch.screen.deleteActivation':
+    'Supprimez opencode2/ACTIVE.json dans le dossier de données du bot et redémarrez le bot.',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} n’est pas prêt : {reason}. Ses sujets attendent.',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    'Les sujets sans compte propre attendent : {reason}.',
+  'openCodeSwitch.screen.notSignedIn':
+    'Non connecté : {accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    'La clé API n’a pas pu être reprise : {accounts}. Appuyez sur «{button}».',
+  'openCodeSwitch.screen.unprovenServer':
+    'Un serveur OpenCode que le bot n’a pas lancé tourne à l’adresse {url}. Le bot n’y touche pas.',
+  'openCodeSwitch.screen.unstoppedServers':
+    'OpenCode 1 n’a pas pu être arrêté (processus {pids}). Le bot réessaiera au prochain démarrage.',
+  'openCodeSwitch.screen.unreadRecords':
+    'Un serveur OpenCode 1 tourne peut-être encore : le bot n’a pas pu lire le fichier {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'Le passage à OpenCode 2 s’affiche maintenant dans un autre message.',
   'agent.no_session': 'Aucun agent en cours. /claude ou /opencode pour démarrer.',
   'agent.prompt_not_delivered': '⚠️ L\'agent n\'a pas reçu votre dernier message : son écriture dans l\'entrée de l\'agent a échoué ({error}). Renvoyez-le.',
   'agent.session_ended': '{label} : session terminée',
@@ -1259,7 +1394,7 @@ export const frDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude est déconnecté — lancez /login pour continuer.',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode : identifiants invalides — redémarrez le serveur opencode.',
+    '⚠️ OpenCode n’est pas connecté — /accounts',
   'apiRetry.signInNeededOpenCode':
     '⚠️ Il faut se reconnecter à {account}.',
   'apiRetry.goesOnAfterSignIn': 'Ensuite, ce sujet reprend tout seul.',

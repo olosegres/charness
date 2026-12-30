@@ -2,18 +2,22 @@
 
 What a bot needs before and around its move to OpenCode 2 that no adapter does: the binary, the activation file, the servers of
 OpenCode 1, and what an OpenCode 1 account leaves to carry over. The move is made once: there is no way back. Only the switch
-calls these; `launch()` of the OpenCode 2 server still expects the binary to be there.
+calls these, but for `mendOpenCodeBinary`.
 
-## The binary (`releaseAssets.ts`, `installBinary.ts`)
+## The binary (`releaseAssets.ts`, `installBinary.ts`, `mendBinary.ts`)
 
 - `pickAsset(platform, arch, libc)`: the release archive of the pin and its sha256, from the release's `SHA256SUMS`. `null`
   for a system with no build (all but Linux with glibc on x64 / arm64). A new pin needs `releaseSumsVersion` and new sums.
 - `getProcessLibc` asks Node's report with `excludeNetwork` on: else it looks up the name of every open connection.
 - `installOpenCodeBinary`: download into `DATA_DIR/tools/.staging` → sha256 → unpack → `--version` → rename to
-  `DATA_DIR/tools/opencode/<pin>/opencode`. A binary already there that answers with the pin is kept.
+  `DATA_DIR/tools/opencode/<pin>/opencode`. A binary already there that answers with the pin is kept;
+  `onDownload` is called only when a download begins.
 - A failure is an `OpenCodeInstallError` with a `kind`: `download`, `checksum`, `unpack`, `version`, `disk`, `cancelled`.
   Nothing is left at the binary's place; the next run clears what a killed one left.
 - `--version` runs with folders of its own, so it never opens the data of the OpenCode 1 in use.
+- `mendOpenCodeBinary` runs ahead of every start of an OpenCode 2 server of the bot (`createAdapter.ts`): one that is lost or damaged is downloaded
+  again, once for all the servers that start together. The message that needs it waits meanwhile; a failure is told in the topic with its reason, and
+  the next message, or «Try again», begins anew.
 
 ## The activation file (`activationFile.ts`; read by `../openCodeV2/selectOpenCodeVersion.ts`)
 

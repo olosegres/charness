@@ -6,6 +6,10 @@
 
 **A tool server's question on OpenCode 2 is open for 30 minutes, whatever the question wait is set to.** It cannot be answered later, so it no longer closes earlier or later because of a setting that was made for the agent's own questions.
 
+**When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
+
+**`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait 5 seconds and then show what the bot knows by itself.
+
 **When a topic moves from OpenCode to Claude, Claude now also gets the summary of what was compacted before.** After a usage limit, or your own switch, Claude read only the last turns of the OpenCode conversation. In a long one that had been compacted, everything older was missing, so you had to explain the task again. Now the summary OpenCode made comes along, as it already did on the way from Claude to OpenCode.
 
 **After you sign an OpenCode account in again, the topics that stopped on it go on by themselves.** When the sign-in ran out in the middle of work, you were told to sign in, did, and then nothing happened until you wrote something, without knowing what was done and what was not. Now the pinned notice has a «🔑 Sign in again» button, and once you are signed in, every topic that waited for the account goes on: the agent is told to continue where it was stopped, or gets the messages you sent meanwhile. A command the agent left running in the background does not hold it back. A topic you moved elsewhere, quit, started anew or put to sleep in between is left alone, and while a topic waits, the bot's reminders do not write to it. When only a `/compact` was refused, the notice says to run it again after the sign-in. This is for OpenCode 2.
@@ -53,6 +57,8 @@
 **A long answer that reads exactly like the one before it is shown again.** When you asked the same thing twice within a minute and the agent answered with the same words, letter for letter, the second answer never came and nothing said so. It took 200 characters or more; a short «yes» or «done» always came. A safeguard against one text being sent over and over took it for a repeat. Now what the agent answers to a new message is always shown.
 
 **`/sessions` in Russian, and signing in to an OpenCode account and naming an account in Ukrainian, speak to you as the rest of the bot does.** Some of these messages said «вы» / «ви» in the middle of a conversation in «ты» / «ти». Now all of them use the informal form.
+
+**On OpenCode 2 a lost or damaged program file is now downloaded again by the bot.** Before, every topic only said that the server does not start, and you had to put the file back by hand. If the download fails, the topic now says why.
 
 **On OpenCode 2 a model or an effort you pick while the conversation is still starting is no longer lost.** The bot confirmed the pick, and the conversation ran the old choice. The same could happen as a sleeping conversation was taken up again, where an effort could even move it from its own model to the default one, and as a message was still on its way to the agent. An effort picked just as the bot moved the topic to another OpenCode account was lost as well, with OpenCode 1 too. An effort picked as one conversation gave way to a new one could be confirmed though the new one's model does not have it. Now the next message runs what the topic shows, whenever you pick.
 

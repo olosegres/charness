@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import nodeFs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { getOpenCodeV2ActivationPath, readOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
@@ -124,6 +125,26 @@ describe('the files of the switch', () => {
     for (const content of ['{"id": "switch-1", "phase"', '{}', JSON.stringify({ ...file, phase: 'begun' }), JSON.stringify({ ...file, id: '../elsewhere' })]) {
       writeFile(getOpenCodeSwitchFilePath(dataDirectory), content);
       assert.equal(createPorts().readFile(), 'unreadable', content);
+    }
+  });
+
+  // A power cut right after the commit: nothing writes these two again (`state.json` does the same).
+  it('both files of the commit are on the disk before the bot goes on, and so are their names', (context) => {
+    const steps: string[] = [];
+    const { fsyncSync, renameSync } = nodeFs;
+    context.mock.method(nodeFs, 'fsyncSync', (descriptor: number) => {
+      steps.push(fs.fstatSync(descriptor).isDirectory() ? 'sync the folder' : 'sync the file');
+      fsyncSync(descriptor);
+    });
+    context.mock.method(nodeFs, 'renameSync', (from: string, to: string) => {
+      steps.push('rename');
+      renameSync(from, to);
+    });
+    const ports = createPorts();
+    for (const write of [() => ports.writeFile(file), () => ports.activate({ switchId: 'switch-1', signInFirst: [] })]) {
+      steps.length = 0;
+      write();
+      assert.deepEqual(steps, ['sync the file', 'rename', 'sync the folder']);
     }
   });
 

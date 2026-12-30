@@ -762,6 +762,17 @@ boot and `stt.json`-edit entries `bot.ts` calls (`getGeneralKey` names where an 
 card «🗑 Remove model files» asks first (Cancel returns to the card), stops the sidecar, deletes the install and drops the engine
 from the list (refused while an install runs — the card is shown again); «Remove from list» keeps the files.
 
+## `openCodeSwitch.ts`
+
+`/opencode2` and its buttons `oc2_start`, `oc2_anyway`, `oc2_dismiss`, `oc2_cancel`, `oc2_retry`: moving the instance to OpenCode 2, once and with no
+way back. In General and for admins; elsewhere «Only in General». No menu lists the command yet. The text and the buttons for every state are one pure
+plan, `utils/openCodeSwitchScreenPlan.ts`; the accounts it names come from `utils/openCodeSwitchAccounts.ts`; the work is `src/opencodeSwitch/`.
+
+- One message follows what goes on, edited in place, over the restart too. `/opencode2` typed meanwhile takes the progress over, and the message
+  before it says so.
+- A tap is answered first and never waits for what it starts: the move may take hours. A button that does not fit what is now only draws its message anew.
+- «Switch anyway» counts only right after the bot said that conversations cannot be read.
+
 ## `selfUpdate.ts`
 
 `/update` and its buttons `upd_mode_<on|notify|off>`, `upd_notes_<on|off>`, `upd_check`, `upd_go_<target>`: the self-update screen of

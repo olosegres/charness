@@ -302,7 +302,7 @@ describe('the hold: the server does not answer', () => {
 
   it('says why in words for a person: how the start failed stays in the log', async () => {
     const reasons = [
-      [new AgentBackendUnavailableError('OpenCode', new Error('the server (pid 7) died before it answered')), 'its server does not start'],
+      [new AgentBackendUnavailableError('OpenCode', new Error('the server (pid 7) died before it answered')), 'the server does not start'],
       [new AgentBackendUnavailableError('OpenCode', new Error('ENOSPC: no space left on device, write')), 'no space left on the disk'],
       [new AgentBackendNoticeError('OpenCode', 'The server on port 4097 is not OpenCode 2.', new Error('refused')), 'The server on port 4097 is not OpenCode 2'],
     ] as const;

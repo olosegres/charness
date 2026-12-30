@@ -137,6 +137,8 @@ describe('accountLoad/claudeProfilesAsk — the place an answer holds', () => {
     assert.equal(planClaudeProfilesReservation(report({ recommended: null, pickReason: 'accountsBusy' }), claudeAsk), null);
     assert.equal(planClaudeProfilesReservation(report({ recommended: null, pickReason: 'workersBusy' }), { ...claudeAsk, isOpenCodeAsk: true }), null);
     assert.equal(planClaudeProfilesReservation(report({ worker: { ...roleWorker, unavailable: 'openCodeModelMissing' } }), { ...claudeAsk, isOpenCodeAsk: true }), null);
+    assert.equal(planClaudeProfilesReservation(report({ isWithoutOpenCodeWorkers: true }), { ...claudeAsk, isOpenCodeAsk: true }), null, 'no OpenCode worker can run: the ask for a Claude one holds');
+    assert.deepEqual(planClaudeProfilesReservation(report({ isWithoutOpenCodeWorkers: true }), claudeAsk), { account: 'a', mark: markX, replaces: null });
     assert.equal(planClaudeProfilesReservation(report({ resume: { verdict: 'handOver', profile: 'b', reason: 'cold', pickReason: 'soonestWeeklyReset' } }), claudeAsk), null);
   });
 });

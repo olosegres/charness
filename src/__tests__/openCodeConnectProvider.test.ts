@@ -14,6 +14,7 @@ import {
 } from '../adapters/openCodeAdapter';
 import type { SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { openCodePeekLimitMs } from '../utils/openCodeProviderCatalog';
 import { useStubbedOpenCodeServer, type JsonValue, type OpenCodeApiRequest } from './openCodeServerStub';
 
 const openCodeServer = useStubbedOpenCodeServer();
@@ -153,6 +154,23 @@ describe('OpenCodeAdapter.getProviderCatalog', () => {
     isRunning = false;
     assert.deepEqual((await adapter.peekProviderCatalog())?.connected, ['openrouter'], 'the cache answers while it is fresh');
     assert.equal(calls.length, 1);
+  });
+
+  it('the peek gives a running server that does not answer up, and its late answer still fills the cache', async (context) => {
+    resetOpenCodeProviderCaches();
+    const { adapter } = createConnectAdapter({}, { all: [{ id: 'openrouter', name: 'OpenRouter' }], connected: ['openrouter'] });
+    adapter['serverRestartOps'] = { ...adapter['serverRestartOps'], checkIsServerRunning: async () => true };
+    const request = adapter['apiRequest'].bind(adapter);
+    let answer = (): void => {};
+    const silence = new Promise<void>((resolve) => { answer = resolve; });
+    adapter['apiRequest'] = async (...values) => { await silence; return request(...values); };
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    const peek = assert.rejects(adapter.peekProviderCatalog(), /no answer within/);
+    context.mock.timers.tick(openCodePeekLimitMs);
+    await peek;
+    answer();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepEqual((await adapter.peekProviderCatalog())?.connected, ['openrouter']);
   });
 
   it('a named login\'s adapter keeps its own catalog and reads it again from a new server generation (a sign-in restarts it)', async () => {

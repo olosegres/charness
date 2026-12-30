@@ -15,8 +15,9 @@ import type { CarriedKeyOutcome, KeyRef } from '../opencodeProvision/carryKeys';
 import type { OpenCodeVersion } from '../opencodeProvision/ownServers';
 import type { OpenCodeSwitchRecord } from '../utils/openCodeCarryOver';
 import { getOpenCodeSetupFailureReason } from './setupFailure';
-import { checkIsAnythingOpen, type OpenCodeSwitchFile, type OpenCodeSwitchMessage } from './switchFile';
+import { checkIsAnythingOpen, type OpenCodeSwitchFile } from './switchFile';
 import type { SwitchFileKeeper } from './switchFileKeeper';
+import { openCodeSwitchHotRestartLimitMs, openCodeSwitchLastRedrawLimitMs } from './switchTiming';
 import type { OpenCodeSwitchPorts, OpenCodeSwitchStatus, SilentOpenCodeAccount } from './switchTypes';
 
 /** How often a server that did not come up is looked at again, in memory: something else may have started it. */
@@ -41,7 +42,7 @@ export interface OpenCodeSwitchSetup {
   bringServerUp: (account: string | null) => Promise<void>;
   /** Whether the account's server answers and no key waits for it: its topics may go on. */
   checkIsAccountReady: (account: string | null) => boolean;
-  /** The person has signed in: the key brought along is not needed. */
+  /** The person has signed in: a key brought along for it is not needed. */
   noteSignedIn: (key: KeyRef) => void;
   /** Have the keys that wait for the account stored first: the sign-in that follows goes in front of them, and is the one in use. */
   waitForKeys: (account: string | null) => Promise<void>;
@@ -55,13 +56,14 @@ export interface OpenCodeSwitchSetup {
   getStatus: () => { setup: Omit<OpenCodeSwitchStatus['setup'], 'failure' | 'isRestartNeeded'>; leftover: OpenCodeSwitchStatus['leftover'] };
   /** This start found a switch that had begun, and took it back. */
   checkIsInterrupted: () => boolean;
-  /** Where the switch this start found is shown. */
-  getFoundMessage: () => OpenCodeSwitchMessage | null;
+  /** Where the file this start found says the switch is shown. */
+  getFoundScreen: () => Pick<OpenCodeSwitchFile, 'message' | 'isEndShown'>;
   stop: () => void;
 }
 
 /** @param onChange Resolves once the screen shows the change. */
 export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: SwitchFileKeeper, onChange: () => Promise<void>): OpenCodeSwitchSetup {
+  const { hotRestartLimitMs = openCodeSwitchHotRestartLimitMs } = ports.timings ?? {};
   let failure: string | null = null;
   let isCarrying = false;
   let isFinishing = false;
@@ -74,7 +76,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
   /** A file this start found that is not a switch to finish: its trial server is stopped, and it goes. */
   let abandoned: { file: OpenCodeSwitchFile | null } | null = null;
   let isInterrupted = false;
-  let foundMessage: OpenCodeSwitchMessage | null = null;
+  let foundScreen: Pick<OpenCodeSwitchFile, 'message' | 'isEndShown'> = { message: null };
   let leftover: OpenCodeSwitchStatus['leftover'] = { unprovenEndpoint: null, unreadRecords: [], failedPids: [] };
   let keys: Array<KeyRef & { stand: KeyStand }> = [];
   const silentAccounts = new Map<string | null, SilentOpenCodeAccount>();
@@ -87,14 +89,15 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
   function takeFile(runs: OpenCodeVersion): void {
     const found = ports.readFile();
     if (found === null) return;
-    if (found !== 'unreadable') foundMessage = found.message;
+    if (found !== 'unreadable') foundScreen = found;
     if (runs === 2 && found !== 'unreadable' && found.phase === 'committed') {
       files.take(found);
       return;
     }
     console.log(`[OpenCode switch] a switch was not finished (${found === 'unreadable' ? 'its file cannot be read' : found.phase}): nothing is changed`);
     abandoned = { file: found === 'unreadable' ? null : found };
-    isInterrupted = found !== 'unreadable';
+    // A process on OpenCode 2 has switched: what it finds then is only a leftover.
+    isInterrupted = runs === 1;
   }
 
   /** Damaged or lost it changes nothing for this version, which goes by `state.json`; an update of the bot may go by the file. */
@@ -143,7 +146,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       const found = ports.readFile();
       if (found === null || found === 'unreadable' || found.phase !== 'committed') return;
       files.take(found);
-      foundMessage = found.message;
+      foundScreen = found;
       return;
     }
     isCarrying = true;
@@ -292,8 +295,11 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
 
   async function finishSetup(): Promise<void> {
     const runs = ports.getRunningVersion();
-    if (runs === null || isFinishing) return;
-    isFinishing = true;
+    if (isFinishing) return;
+    isFinishing = runs !== null;
+    // The message still says that the bot restarts, and a server may take minutes.
+    void onChange();
+    if (runs === null) return;
     try {
       if (failure === null) {
         await tryAllKeys();
@@ -316,16 +322,27 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     return finishing;
   }
 
-  /** `ACTIVE.json` could not be read, and what was to be in it is known: the version runs from the next start on. */
+  /** `ACTIVE.json` could not be read, and what was to be in it is known: the version runs from the next start on, by hand if need be. */
   async function mendAndRestart({ id, signInFirst }: OpenCodeSwitchFile): Promise<void> {
+    isRetrying = true;
+    const shown = onChange();
     try {
       ports.activate({ switchId: id, signInFirst });
-      await ports.restart();
+      const problems = await ports.listProblems();
+      if (problems.some(({ kind }) => kind === 'restart')) {
+        failure = t('openCodeSwitch.restartNeededReason');
+      } else {
+        await Promise.race([shown, ports.sleep(openCodeSwitchLastRedrawLimitMs)]);
+        await ports.restart();
+        await ports.sleep(hotRestartLimitMs);
+        failure = t('openCodeSwitch.screen.notRestartedReason');
+      }
     } catch (error) {
       console.error('[OpenCode switch] ACTIVE.json could not be written anew:', error);
       failure = getOpenCodeSetupFailureReason(error, { isReadingAccounts: false });
-      void onChange();
     }
+    isRetrying = false;
+    if (!isStopped) void onChange();
   }
 
   function checkIsRunning(): boolean {
@@ -372,9 +389,9 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     bringServerUp,
     checkIsAccountReady: (account) => ports.checkHasServerAnswered(account) && listKeysOf(account, ['first', 'serverSilent']).length === 0,
     noteSignedIn: (key) => {
-      if (!keys.some((other) => checkIsSameKey(key, other))) return;
       dropKey(key);
-      void onChange();
+      // Also with no key brought along for it: the screen names the accounts that nobody has signed in.
+      if (ports.getRunningVersion() === 2) void onChange();
     },
     waitForKeys: async (account) => {
       if (listKeysOf(account, ['first', 'serverSilent']).length > 0) await bringServerUp(account).catch(() => undefined);
@@ -393,7 +410,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       leftover,
     }),
     checkIsInterrupted: () => isInterrupted,
-    getFoundMessage: () => foundMessage,
+    getFoundScreen: () => foundScreen,
     stop: () => { isStopped = true; },
   };
 }

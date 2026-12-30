@@ -16,7 +16,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
+import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
 import { clearHeldDataDirCache } from '../dataDirFs';
 import { checkIsProcessIdentityCurrent, getProcessIdentity } from '../installManager';
 import {
@@ -149,6 +149,24 @@ describe('a server that must not be started', () => {
   test('no binary at the managed path', async () => {
     const server = createOpenCodeV2Server({ dataDirectory: makeFolder(), env: { HOME: makeFolder() } });
     await assert.rejects(server.ensure(), unavailable(new RegExp(`OpenCode ${pinnedOpenCodeV2Version} is not installed`)));
+    server.close();
+  });
+
+  test('the binary is mended ahead of every start; when that fails, the topic is told why at once', async () => {
+    let mendCount = 0;
+    const lost = new AgentBackendNoticeError('OpenCode', 'the file is gone', new Error('no network'));
+    const server = createOpenCodeV2Server({
+      dataDirectory: makeFolder(),
+      env: { HOME: makeFolder() },
+      mendBinary: async () => {
+        mendCount += 1;
+        if (mendCount === 1) throw lost;
+      },
+    });
+    await assert.rejects(server.ensure(), (error: unknown) => error === lost);
+    assert.equal(mendCount, 1, 'a download is not tried again and again behind one message');
+    await assert.rejects(server.ensure(), unavailable(/is not installed/));
+    assert.equal(mendCount, 2);
     server.close();
   });
 });

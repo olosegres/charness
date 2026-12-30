@@ -117,7 +117,8 @@ Built, on an instance with the activation file:
 - A named account runs on a store of its own: its own sign-ins, conversations and server, which starts at the first use. The logins OpenCode 1 keeps in `opencode-profiles/` are not read.
 - `/accounts`, `/limits`, `/status` and `claude_profiles` show who each store is signed in as, with the server up or stopped;
   usage figures are kept over restarts and renewed tokens. A store that cannot be read is never shown as signed out. With an
-  external server there are no sign-ins or figures to read. Agents get no command to launch a detached worker on these accounts yet.
+  external server there are no sign-ins or figures to read. No detached worker can run on these accounts yet: `claude_profiles` says so
+  and sends the ask to Claude.
 - A topic changes its account (`/accounts`, `/limits`, General's choice, the switch at a usage limit): its conversation comes along,
   with every turn, tool result, title, model, effort and its sub-agents' sessions. An idle topic takes it at once, a sleeping one with
   its next message, a working one when the turn ends. Messages nobody has read come along and are answered once, on the new account.
@@ -235,7 +236,10 @@ Built, on an instance with the activation file:
 - What OpenCode ran on a Claude subscription is no conversation of the Claude backend: a Claude topic's `/sessions` does not list it.
 - A tool server's request and the web search question belong to the server of the topic's account. Each account's server asks
   its web search question once.
-- The pinned binary is not at its managed path: the «server unavailable» line, the path in the log.
+- The pinned binary is not at its managed path, or damaged: it is downloaded again before the server starts (`opencodeProvision/mendBinary.ts`), and when
+  that fails the topic is told why. On a system the bot has no build for: the «server unavailable» line, the path in the log. `/doctor` names the path, and its version line says
+  whether the Charness plugin works in the default login's server; it starts none to find out.
+  An operator's own server (`externalUrl`) is asked for its version itself, and named by its address. `--version` is asked in folders of its own (`binaryVersion.ts`).
 - The agent asks with its question tool: the question stands in the topic as on OpenCode 1 (buttons, pin, the same people may
   answer), and the agent goes on at once. The answer, whenever it comes, reaches it as a new message; a message that is no answer
   reaches it too and leaves the question open.

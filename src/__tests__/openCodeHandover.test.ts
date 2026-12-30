@@ -67,6 +67,7 @@ describe('openCodeHandovers: the topics when the bot moves to OpenCode 2', () =>
     getWorkDir: () => '/home/user/projects/app',
     tellTopic: (key, getText) => { told.push({ topic: keyToString(key), text: getText() }); },
     readTimeoutMs: 50,
+    rereadTimeoutMs: 50,
     ...overrides,
   });
 
@@ -142,7 +143,7 @@ describe('openCodeHandovers: the topics when the bot moves to OpenCode 2', () =>
     sessions.set('ses_two', new Promise<never>(() => {}));
     const { readCount, unread } = await handovers.collect(openCodeSwitch.id);
     assert.equal(readCount, 1);
-    assert.deepEqual(unread, [other]);
+    assert.deepEqual(unread, [{ key: other, account: null }]);
 
     await handovers.carryOver(openCodeSwitch);
     handovers.tellTopic(other, openCodeAdapterName);
@@ -153,7 +154,80 @@ describe('openCodeHandovers: the topics when the bot moves to OpenCode 2', () =>
 
   it('a conversation of an account that is gone could not be read either', async () => {
     await store.setAgent(other, { name: openCodeAdapterName, opencodeSessionId: 'ses_two', openCodeProfileId: 'removed' });
-    assert.deepEqual((await handovers.collect(openCodeSwitch.id)).unread, [other]);
+    assert.deepEqual((await handovers.collect(openCodeSwitch.id)).unread, [{ key: other, account: 'removed' }]);
+  });
+
+  describe('the second look at what could not be read', () => {
+    /** How many are being read at once, and the most there were since the first look. */
+    let rereadingCount: number;
+    let mostAtOnce: number;
+    let looks: string[];
+
+    /** Every conversation takes `readMs`, more than the first look waits. */
+    const createSlow = (readMs: number, overrides: Partial<OpenCodeHandoverPorts> = {}): OpenCodeHandovers => createHandovers({
+      getOpenCodeAdapter: () => ({
+        readConversationForHandover: async (_key, _workDir, sessionId) => {
+          const isSecondLook = looks.includes(sessionId);
+          looks.push(sessionId);
+          if (isSecondLook) rereadingCount += 1;
+          mostAtOnce = Math.max(mostAtOnce, rereadingCount);
+          await new Promise((resolve) => { setTimeout(resolve, readMs); });
+          if (isSecondLook) rereadingCount -= 1;
+          return said(`said in ${sessionId}`);
+        },
+      }),
+      readTimeoutMs: 10,
+      rereadTimeoutMs: 2000,
+      ...overrides,
+    });
+
+    beforeEach(async () => {
+      rereadingCount = 0;
+      mostAtOnce = 0;
+      looks = [];
+      await store.setAgent(other, { name: openCodeAdapterName, opencodeSessionId: 'ses_two' });
+    });
+
+    it('is one after another and more patient: servers that were asked for everything at once are given time', async () => {
+      const { readCount, unread } = await createSlow(60).collect(openCodeSwitch.id);
+      assert.deepEqual([readCount, unread], [2, []]);
+      assert.equal(looks.length, 4);
+      assert.equal(mostAtOnce, 1);
+      await handovers.carryOver(openCodeSwitch);
+      assert.match(handovers.take(other, openCodeAdapterName)?.block ?? '', /said in ses_two/);
+    });
+
+    it('leaves out an account whose server does not start, and has an end', async () => {
+      const slow = createSlow(5000, { rereadTimeoutMs: 40, rereadLimitMs: 60 });
+      const startedAt = Date.now();
+      const { unread } = await slow.collect(openCodeSwitch.id, { deadAccounts: ['work'] });
+      assert.deepEqual(unread.map(({ account }) => account).sort(), [null, 'work'].sort());
+      assert.deepEqual(looks.filter((sessionId) => sessionId === 'ses_one').length, 1, 'the one on «work»');
+      assert.ok(Date.now() - startedAt < 1000);
+    });
+
+    it('ends with a cancel', async () => {
+      const { unread } = await createSlow(5000).collect(openCodeSwitch.id, { signal: AbortSignal.abort() });
+      assert.equal(unread.length, 2);
+      assert.equal(looks.length, 2);
+    });
+  });
+
+  it('what was read and cannot be written is a failure, not a conversation that could not be read', async () => {
+    const folder = path.join(dataDir, 'opencode2', 'handovers', openCodeSwitch.id);
+    const refusing = createHandovers({
+      getOpenCodeAdapter: () => ({
+        readConversationForHandover: async () => {
+          fs.chmodSync(folder, 0o500);
+          return said('Fix the login page');
+        },
+      }),
+    });
+    try {
+      await assert.rejects(refusing.collect(openCodeSwitch.id), { code: 'EACCES' });
+    } finally {
+      fs.chmodSync(folder, 0o700);
+    }
   });
 
   it('nothing was said yet: no line and nothing told, but the topic still has a conversation to go on with', async () => {

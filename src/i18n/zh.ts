@@ -146,6 +146,11 @@ export const zhDict: Record<string, string> = {
     '已安装，但未给出版本（{reason}）；请检查 `{binary} --version` 能否运行',
   'doctor.claudeCliLabel': 'claude CLI',
   'doctor.opencodeCliLabel': 'opencode CLI',
+  'doctor.openCodePluginLoaded': 'Charness 插件已加载',
+  'doctor.openCodePluginNotLoaded': 'Charness 插件未加载',
+  'doctor.openCodeServerNotRunning': '服务器未运行',
+  'doctor.openCodeServerSilent': '服务器没有响应',
+  'doctor.openCodeBinaryMissing': '未找到：`{binary}`',
   'doctor.about.windowsNative': '{windows}，内部版本 {release}（原生，无 WSL）',
   'doctor.about.wsl': '通过 WSL {version} 运行的 Windows',
   'doctor.about.wslUnknownVersion': '通过 WSL 运行的 Windows',
@@ -311,21 +316,151 @@ export const zhDict: Record<string, string> = {
   'openCodeSwitch.noSpaceReason':
     '磁盘空间不足',
   'openCodeSwitch.serverDownReason':
-    '其服务器无法启动',
+    '服务器无法启动',
   'openCodeSwitch.accountsUnreadableReason':
-    '无法读取 OpenCode 1 的登录信息',
+    '无法读取 OpenCode 1 的账号',
   'openCodeSwitch.notWritableReason':
     '机器人无权写入自己的文件夹',
   'openCodeSwitch.activationUnreadableReason':
     '无法读取 ACTIVE.json 文件',
   'openCodeSwitch.restartNeededReason':
-    '需要重启机器人',
+    '请手动重启机器人',
+  'openCodeSwitch.binaryLostNotice':
+    'OpenCode 2 的程序文件丢失或损坏，重新下载也失败了：{reason}。',
   'openCodeSwitch.setupFailedReason':
     '出了点问题，详情见机器人日志',
   'openCodeSwitch.commandTryAgainSoon':
     '正在切换 OpenCode，请一分钟后再试',
   'openCodeSwitch.commandNotReady':
     'OpenCode {version} 未就绪：{reason}。后续操作见 General 中的 /opencode2。',
+  'openCodeSwitch.screen.generalOnly':
+    'ℹ️ 仅限 General。',
+  'openCodeSwitch.screen.offHeading':
+    'OpenCode 2：未启用',
+  'openCodeSwitch.screen.topicsLine':
+    '切换后，每个 OpenCode 话题都会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
+  'openCodeSwitch.screen.otherTopicsLine':
+    '切换后，其余 OpenCode 话题会在新对话中继续，其代理会收到上一次对话的摘要。Claude 话题保持不变。',
+  'openCodeSwitch.screen.signInAgainHeading':
+    '切换后需要重新登录以下账号：',
+  'openCodeSwitch.screen.durationLine':
+    '机器人会下载约 135 MB，等代理完成工作，然后重启。',
+  'openCodeSwitch.screen.durationWithoutDownloadLine':
+    '机器人会等代理完成工作，然后重启。',
+  'openCodeSwitch.screen.noWayBackLine':
+    '此操作不可撤销：切换后无法回到 OpenCode 1。',
+  'openCodeSwitch.screen.switchButtonLabel':
+    '切换到 OpenCode 2',
+  'openCodeSwitch.screen.switchAnywayButtonLabel':
+    '仍然切换',
+  'openCodeSwitch.screen.tryAgainButtonLabel':
+    '重试',
+  'openCodeSwitch.screen.cancelButtonLabel':
+    '取消',
+  'openCodeSwitch.screen.notPossible':
+    '现在无法切换：{reason}。',
+  'openCodeSwitch.screen.nodeReason':
+    '需要 Node {required} 或更新版本，机器人运行在 {version} 上',
+  'openCodeSwitch.screen.noRestartReason':
+    '机器人无法在这里自行重启',
+  'openCodeSwitch.screen.noBuildReason':
+    '没有适用于这台机器的 OpenCode 2',
+  'openCodeSwitch.screen.spaceReason':
+    '磁盘需要 {size} GB 可用空间',
+  'openCodeSwitch.screen.remoteServerReason':
+    '机器人使用的是另一台机器上的 OpenCode 服务器（OPENCODE_URL）',
+  'openCodeSwitch.screen.updateReason':
+    '机器人正在更新，完成后再来',
+  'openCodeSwitch.screen.switching':
+    '正在切换到 OpenCode 2…',
+  'openCodeSwitch.screen.cancelling':
+    '正在取消切换到 OpenCode 2…',
+  'openCodeSwitch.screen.checksStep':
+    '正在检查能否在这里运行',
+  'openCodeSwitch.screen.binaryStep':
+    '正在下载约 135 MB',
+  'openCodeSwitch.screen.binaryDone':
+    'OpenCode 2 已下载',
+  'openCodeSwitch.screen.trialStep':
+    '正在试启动 OpenCode 2',
+  'openCodeSwitch.screen.trialDone':
+    'OpenCode 2 可以在这台机器上启动',
+  'openCodeSwitch.screen.idleStep':
+    '正在等待代理完成工作',
+  'openCodeSwitch.screen.idleDone':
+    '代理已完成工作',
+  'openCodeSwitch.screen.collectStep':
+    '正在读取对话',
+  'openCodeSwitch.screen.collectDone':
+    '对话已读取',
+  'openCodeSwitch.screen.restartStep':
+    '正在重启机器人',
+  'openCodeSwitch.screen.failed':
+    '未能切换到 OpenCode 2：{reason}。什么都没有改变。',
+  'openCodeSwitch.screen.cancelled':
+    '已取消切换到 OpenCode 2。什么都没有改变。',
+  'openCodeSwitch.screen.downloadReason':
+    '下载中断',
+  'openCodeSwitch.screen.checksumReason':
+    '下载的文件不正确',
+  'openCodeSwitch.screen.unpackReason':
+    '下载的文件无法解压',
+  'openCodeSwitch.screen.binaryReason':
+    '下载的 OpenCode 2 无法在这台机器上运行',
+  'openCodeSwitch.screen.saveReason':
+    '下载内容无法保存到磁盘',
+  'openCodeSwitch.screen.trialReason':
+    'OpenCode 2 无法在这台机器上启动，原因见机器人日志',
+  'openCodeSwitch.screen.busyReason':
+    '代理未能在 2 小时内完成工作',
+  'openCodeSwitch.screen.busyTopicsReason':
+    '代理未能在 2 小时内完成工作：{topics}',
+  'openCodeSwitch.screen.notRestartedReason':
+    '机器人没有重启',
+  'openCodeSwitch.screen.interruptedReason':
+    '机器人在中途被停止',
+  'openCodeSwitch.screen.formerServerDown':
+    '没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。这些话题将在没有上一次对话摘要的情况下开始。',
+  'openCodeSwitch.screen.formerServersDown':
+    '{accounts} 以及没有单独账号的话题，其 OpenCode 1 无法启动，原因见机器人日志。所有这些话题都将在没有上一次对话摘要的情况下开始。',
+  'openCodeSwitch.screen.formerAccountDown':
+    '{account} 的 OpenCode 1 无法启动，原因见机器人日志。该账号的话题将在没有上一次对话摘要的情况下开始。',
+  'openCodeSwitch.screen.formerAccountsDown':
+    '{accounts} 的 OpenCode 1 无法启动，原因见机器人日志。这些账号的话题将在没有上一次对话摘要的情况下开始。',
+  'openCodeSwitch.screen.conversationsUnread':
+    '无法读取 {topics} 中的上一次对话，原因见机器人日志。那里的代理将在没有该对话摘要的情况下开始。',
+  'openCodeSwitch.screen.nothingChanged':
+    '目前什么都没有改变。',
+  'openCodeSwitch.screen.onHeading':
+    'OpenCode 2：已启用',
+  'openCodeSwitch.screen.onSinceHeading':
+    'OpenCode 2：自 {time} 起启用',
+  'openCodeSwitch.screen.version':
+    '版本 {version}',
+  'openCodeSwitch.screen.settingUp':
+    '正在准备账号和话题…',
+  'openCodeSwitch.screen.onNotReady':
+    'OpenCode 2 已启用，但尚未就绪：{reason}。OpenCode 话题正在等待，其中的消息会保留。Claude 正常工作。',
+  'openCodeSwitch.screen.notReady':
+    'OpenCode 尚未就绪：{reason}。OpenCode 话题正在等待，其中的消息会保留。Claude 正常工作。',
+  'openCodeSwitch.screen.deleteActivation':
+    '删除机器人数据文件夹中的 opencode2/ACTIVE.json，然后重启机器人。',
+  'openCodeSwitch.screen.accountSilent':
+    '{account} 尚未就绪：{reason}。它的话题正在等待。',
+  'openCodeSwitch.screen.defaultLoginSilent':
+    '没有单独账号的话题正在等待：{reason}。',
+  'openCodeSwitch.screen.notSignedIn':
+    '未登录：{accounts} — /accounts',
+  'openCodeSwitch.screen.openKeys':
+    '无法转移 API 密钥：{accounts}。请点按«{button}»。',
+  'openCodeSwitch.screen.unprovenServer':
+    '{url} 上运行着一个不是由机器人启动的 OpenCode 服务器。机器人不会动它。',
+  'openCodeSwitch.screen.unstoppedServers':
+    '无法停止 OpenCode 1（进程 {pids}）。机器人下次启动时会再试。',
+  'openCodeSwitch.screen.unreadRecords':
+    '可能仍有 OpenCode 1 服务器在运行：机器人无法读取文件 {files}',
+  'openCodeSwitch.screen.movedToAnotherMessage':
+    'OpenCode 2 的切换进度现在显示在另一条消息中。',
   'agent.no_session': '没有运行中的代理。运行 /claude 或 /opencode 启动。',
   'agent.prompt_not_delivered': '⚠️ 代理没有收到你的上一条消息：写入代理输入失败（{error}）。请再发送一次。',
   'agent.session_ended': '{label}：会话已结束',
@@ -1253,7 +1388,7 @@ export const zhDict: Record<string, string> = {
   'apiRetry.loggedOutClaude':
     '⚠️ Claude 已登出 — 运行 /login 继续。',
   'apiRetry.loggedOutOpenCode':
-    '⚠️ OpenCode: 凭据无效 — 重启 opencode 服务器。',
+    '⚠️ OpenCode 未登录 — /accounts',
   'apiRetry.signInNeededOpenCode':
     '⚠️ 需要重新登录 {account}。',
   'apiRetry.goesOnAfterSignIn': '登录后，本话题会自动继续。',

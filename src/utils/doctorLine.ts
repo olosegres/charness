@@ -6,6 +6,7 @@ import type { ContainerRuntime } from '../configDirFile';
 import type { UpdateStatus } from '../selfUpdate/updateEngine';
 import type { ResolvedSttSettings } from '../stt/sttSettings';
 import { getSttEngineName } from '../stt/sttScreenPlan';
+import type { AgentPluginState } from '../types';
 import type { CliVersionDisplay } from './cliVersionRead';
 import type { HostSystem } from './hostSystem';
 import { formatAgo } from './updateScreenPlan';
@@ -58,6 +59,8 @@ const botApiIcon = '📡';
 const voiceIcon = '🎙';
 const partSeparator = ', ';
 const installPartSeparator = ' · ';
+/** A product name, the same in every language. */
+const openCodeLabel = 'OpenCode';
 const voiceEngineSeparator = ' → ';
 /** What legacy Markdown reads as markup outside an entity (core.telegram.org/bots/api#markdown-style): `_`, `*`, backtick, `[`. */
 const legacyMarkdownMarkupRe = /[_*`[]/g;
@@ -145,6 +148,48 @@ export function getCliDoctorLine(display: CliVersionDisplay, cli: { label: strin
   if (display.kind === 'reading') return { status: 'warn', label, hint: translate('doctor.cli_version_reading') };
   if (display.kind === 'missing') return { status: 'warn', label, hint: translate('doctor.cli_missing') };
   return { status: 'warn', label, hint: translate('doctor.cli_version_unreadable', { reason: display.failureReason, binary }) };
+}
+
+const pluginStateKeys = {
+  loaded: 'doctor.openCodePluginLoaded',
+  notLoaded: 'doctor.openCodePluginNotLoaded',
+  serverDown: 'doctor.openCodeServerNotRunning',
+  serverSilent: 'doctor.openCodeServerSilent',
+  unknown: null,
+} as const satisfies Record<AgentPluginState, string | null>;
+
+function getOpenCodeV2ServerLine({ version, pluginState, place }: { version: string; pluginState: AgentPluginState; place: string }, translate: Translate): DoctorLine {
+  const pluginKey = pluginStateKeys[pluginState];
+  const parts = [`${openCodeLabel} ${escapeDoctorText(version)}`, ...(pluginKey === null ? [] : [translate(pluginKey)]), `\`${place}\``];
+  return { status: pluginState === 'notLoaded' || pluginState === 'serverSilent' ? 'warn' : 'ok', label: parts.join(installPartSeparator) };
+}
+
+/**
+ * @description OpenCode 2's line of `/doctor`: the version of the bot's own binary, whether the Charness plugin works in its server
+ * (`/doctor` starts none to know it), and where the binary is.
+ */
+export function getOpenCodeV2DoctorLine(facts: { display: CliVersionDisplay; pluginState: AgentPluginState; binary: string }, translate: Translate): DoctorLine {
+  const { display, pluginState, binary } = facts;
+  if (display.kind === 'missing') return { status: 'warn', label: openCodeLabel, hint: translate('doctor.openCodeBinaryMissing', { binary }) };
+  if (display.kind !== 'read') return getCliDoctorLine(display, { label: openCodeLabel, binary }, translate);
+  return getOpenCodeV2ServerLine({ version: display.version, pluginState, place: binary }, translate);
+}
+
+/**
+ * @description The same line for a server the operator runs (`externalUrl` of `ACTIVE.json`): what it says of itself and its address,
+ * not a binary that the bot does not use. `refusal`: why the bot cannot work with it, as the topics are told; `null`: no answer.
+ */
+export function getExternalOpenCodeDoctorLine(
+  server: { address: string } & ({ version: string; pluginState: AgentPluginState } | { version: null; refusal: string | null }),
+  translate: Translate,
+): DoctorLine {
+  const { address } = server;
+  if (server.version !== null) return getOpenCodeV2ServerLine({ version: server.version, pluginState: server.pluginState, place: address }, translate);
+  const reason = server.refusal === null
+    ? `${translate('doctor.openCodeServerSilent')}${installPartSeparator}`
+    // The topics are sent to `/doctor` for more: this is it.
+    : `${escapeDoctorText(server.refusal.replace(/\s*\/doctor$/, ''))} `;
+  return { status: 'warn', label: openCodeLabel, hint: `${reason}\`${address}\`` };
 }
 
 /** @description The machine's name as the system line words it, its parts joined by commas. */

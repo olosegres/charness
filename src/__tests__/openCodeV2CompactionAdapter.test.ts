@@ -7,7 +7,9 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { t } from '../i18n';
 import { openCodeV2CompactionDeadlineMs } from '../openCodeV2/compaction';
+import { createOpenCodeV2Server } from '../openCodeV2/openCodeV2Server';
 import type { CompactionResult } from '../types';
+import { openCodePeekLimitMs } from '../utils/openCodeProviderCatalog';
 import {
   adapter,
   createAdapter,
@@ -223,6 +225,44 @@ describe('OpenCode 2 compaction in the backend', () => {
 
     fake.plugin.isLoaded = true;
     assert.equal(await adapter.checkHasCompactionResumeHook(key), true);
+  });
+
+  test('`/doctor` is told whether the plugin works, in the folder the agent works in', async () => {
+    createAdapter({ pluginRetry });
+    await start();
+    fake.plugin.isLoaded = false;
+    assert.equal(await adapter.getPluginState(), 'notLoaded');
+    fake.plugin.isLoaded = true;
+    assert.equal(await adapter.getPluginState(), 'loaded');
+  });
+
+  test('`/doctor` starts no server to find out: one that is not running, one that runs and does not answer', async () => {
+    const createWith = (isRunning: boolean) => createAdapter({
+      createServer: (given) => ({
+        ...createOpenCodeV2Server(given),
+        checkIsRunning: () => isRunning,
+        ensure: () => Promise.reject(new Error(isRunning ? 'silent' : 'nothing may start it')),
+      }),
+    });
+    assert.equal(await createWith(false).getPluginState(), 'serverDown');
+    assert.equal(await createWith(true).getPluginState(), 'serverSilent');
+  });
+
+  test('a server that runs and never answers holds up neither `/doctor` nor a screen that lists the accounts', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    createAdapter({
+      createServer: (given) => ({ ...createOpenCodeV2Server(given), checkIsRunning: () => true, ensure: () => new Promise<never>(() => {}) }),
+    });
+    const pluginState = adapter.getPluginState();
+    const catalog = assert.rejects(adapter.peekProviderCatalog(), /no answer within/);
+    context.mock.timers.tick(openCodePeekLimitMs);
+    assert.equal(await pluginState, 'serverSilent');
+    await catalog;
+  });
+
+  test('`/doctor` with no folder to ask in says nothing of the plugin', async () => {
+    createAdapter({ pluginRetry });
+    assert.equal(await adapter.getPluginState(), 'unknown');
   });
 
   test('stopping the session gives the compaction up and takes it off the server', async () => {

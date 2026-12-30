@@ -2,7 +2,8 @@
  * @description The bot's OpenCode 2 server: where its binary and store are, the environment it runs in, and its life — start,
  * adopt after a bot restart, replace when its settings change, restart after a crash.
  *
- *   binary  `DATA_DIR/tools/opencode/<pin>/opencode`; absent = «not installed» (the bot never takes an `opencode` from PATH)
+ *   binary  `DATA_DIR/tools/opencode/<pin>/opencode`; absent = «not installed» (the bot never takes an `opencode` from PATH), unless
+ *           `mendBinary` brings it back
  *   store   `DATA_DIR/opencode2/stores/<name>/{data,state,config,cache,tmp}` (0700; `default` or a named account's id,
  *           `storePaths.ts`), its four `XDG_*_HOME` and `TMPDIR`, the database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
  *           equal to or inside an OpenCode 1 folder refuses the start
@@ -24,7 +25,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
+import { AgentBackendNoticeError, AgentBackendUnavailableError } from '../adapters/backendUnavailableError';
 import { writeJsonFileAtomically, writeTextFileAtomically } from '../configDirFile';
 import { dataDirFs } from '../dataDirFs';
 import {
@@ -230,6 +231,8 @@ export interface OpenCodeV2ServerOptions {
   checkAreBotSkillsEnabled?: () => boolean;
   /** The built plugin that is copied for the server; default: the one the running package ships. A test seam. */
   pluginSourceDirectory?: string;
+  /** Have the binary there before a start; a rejection with an {@link AgentBackendNoticeError} is what the topic is told. */
+  mendBinary?: () => Promise<void>;
   /** The server the bot started died; a restart is under way. */
   onCrash?: () => void;
   /** Test seam: a test shortens the waits. */
@@ -434,6 +437,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
   }
 
   async function launch({ configContent, userConfig, claudeAgentLaunch, claudeAccount, configHash }: ReturnType<typeof readSettings>): Promise<OpenCodeV2Connection> {
+    await options.mendBinary?.();
     const binaryPath = getOpenCodeV2BinaryPath(dataDirectory);
     try {
       fs.accessSync(binaryPath, fs.constants.X_OK);
@@ -503,7 +507,7 @@ export function createOpenCodeV2Server(options: OpenCodeV2ServerOptions) {
       try {
         return await connect();
       } catch (error) {
-        if (error instanceof OpenCodeV2ServerRefusedError) throw error;
+        if (error instanceof OpenCodeV2ServerRefusedError || error instanceof AgentBackendNoticeError) throw error;
         const delayMs = error instanceof OpenCodeV2SetupError
           ? null
           : getOpenCodeServerRestartRetryDelayMs(retryIndex, Date.now() - startedAt, retryDelaysMs, retryBudgetMs);
