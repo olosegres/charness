@@ -1,10 +1,12 @@
 /**
  * The published package a walkthrough records on, installed the way a user installs it but shut off from the writer's own account:
  * its install scripts see no credential, no npm settings and no home of theirs. Only `node-pty`, which the bot cannot start
- * without, gets its native build.
+ * without, gets its native build. npm is told the folder is the project (`--prefix`): the folder it runs in is not enough, npm
+ * walks up to the nearest project above an empty one, installs into it and reads its `.npmrc`.
  */
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
+import { dataDirFs } from '../dataDirFs';
 
 const packageName = 'charness';
 const nativeDependency = 'node-pty';
@@ -30,13 +32,17 @@ export function createInstallEnvironment(installDir: string, callerEnvironment: 
 }
 
 function runNpm(args: readonly string[], installDir: string): void {
-  const result = spawnSync('npm', args, { cwd: installDir, env: createInstallEnvironment(installDir, process.env), stdio: 'inherit', timeout: installTimeoutMs });
+  const result = spawnSync('npm', [...args, '--prefix', installDir], { cwd: installDir, env: createInstallEnvironment(installDir, process.env), stdio: 'inherit', timeout: installTimeoutMs });
   if (result.status !== 0) throw new Error(`npm ${args.join(' ')} failed (exit ${result.status ?? result.signal})`);
 }
 
 /** @description Install `charness@<version>` into `installDir`; resolves its `cli.js`. */
-export function installPackage(version: string, installDir: string): string {
+export function installPackage(version: string, folder: string): string {
   if (!packageVersionPattern.test(version)) throw new PackageVersionError(`--package takes a version X.Y.Z, not ${version}`);
+  // A project of its own, for whatever reads the folder rather than npm's flags (an install script's own npm call).
+  // npm resolves `--prefix` from the folder it runs in: a relative `TMPDIR` would name the folder twice.
+  const installDir = path.resolve(folder);
+  dataDirFs.writeFileSync(path.join(installDir, 'package.json'), '{ "private": true }\n');
   runNpm(['install', `${packageName}@${version}`, '--ignore-scripts', '--no-audit', '--no-fund'], installDir);
   runNpm(['rebuild', nativeDependency], installDir);
   return path.join(installDir, 'node_modules', packageName, 'dist', 'cli.js');
