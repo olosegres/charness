@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
+
 **A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
 
 **What you change while the bot is very busy is no longer lost when it is killed.** The bot saved its state only after half a second without changes, and with many topics at work there was no such pause: a killed bot could forget a model you picked, a folder you bound or a reminder. Now it saves at the latest two seconds after a change.

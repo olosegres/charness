@@ -918,28 +918,6 @@ export function checkShouldPostInstructionGaps(input: {
   return !input.streamsOwnSummary;
 }
 
-/**
- * @description Should the bot announce that a compaction is STARTING (the notice
- * that goes out BEFORE the wait, for the triggers the operator is present for)?
- *
- * Two reasons not to:
- *  - the route is not one the bot awaits: `forwardToAgent` hands `/compact` to a TUI
- *    that renders its own progress, and `notSupported` never compacts at all;
- *  - no session is live. The compaction seam's first guard is exactly that, so
- *    announcing here would be a promise the very next message retracts — `/compact`
- *    in a bound topic whose agent was never started hits precisely that, and before
- *    the notice moved ahead of the wait the operator only ever saw the refusal.
- *
- * Deliberately NOT the same rule as the COMPLETION report, which needs no liveness
- * input: it is reached only after a compaction really succeeded.
- */
-export function checkShouldAnnounceCompactionStart(input: {
-  route: CompactCommandRoute;
-  isSessionActive: boolean;
-}): boolean {
-  return input.route === 'adapterCompact' && input.isSessionActive;
-}
-
 /** The three parts of an idle-compaction report, each its OWN topic message. */
 export interface IdleCompactionNoticeParts {
   /** The short idle notice. */

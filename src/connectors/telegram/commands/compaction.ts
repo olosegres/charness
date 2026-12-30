@@ -18,7 +18,6 @@ import {
   extractCompactionInstructionGaps,
   checkShouldPostCompactionSummary,
   checkShouldPostInstructionGaps,
-  checkShouldAnnounceCompactionStart,
   buildIdleCompactionNoticeParts,
   formatTokenCount,
   type IdleCompactionArmKind,
@@ -307,6 +306,8 @@ export interface CompactionPorts
     'bot' | 'command' | 'getState' | 'replyToThread' | 'replyToThreadDetailed' | 'deleteThreadMessage' | 'editThreadMessage' | 'editThreadMessageDetailed' | 'editThreadKeyboard' | 'authoriseContext' | 'authoriseSpeaker' | 'withThreadLocale' | 'checkIsGeneral' | 'wakeSleepingSession'
   > {
   startTypingLoader: (key: SessionKey) => void;
+  /** Bring what the agent wrote so far into the topic, so that what is posted next stands below it. Never rejects, and gives up after a while. */
+  landStreamedOutput: (key: SessionKey) => Promise<void>;
   /**
    * What a conversation whose process is STOPPED (a sleeping per-turn session) weighs, read from its transcript by the session id and
    * work folder the bot persisted — a stopped session has no live adapter state to ask. `isBaselineNeeded` asks for the first call of
@@ -396,7 +397,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, surfaceOpenCodeSignInNeeded, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, landStreamedOutput, readSleepingContext, forwardPromptToAgent, pendingQuestions, clearPendingQuestion, closeQuestionMessage, setQuestionAsideAtIdle, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, surfaceOpenCodeSignInNeeded, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, deliverLabel, resumeSleepingSessionForPrompt, checkIsStarting, closeOrphanQuestionMessage, notePersonActivity, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadMessageDetailed, editThreadKeyboard, authoriseContext, authoriseSpeaker, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -476,8 +477,12 @@ export function createCompaction(ports: CompactionPorts) {
    * stop here could kill a loader a CONCURRENT prompt had armed.
    *
    * One compaction per topic: a second one is refused before it announces or marks anything, for only the one that took the mark
-   * ({@link threadsCompacting}) may drop it, or the rest of the running one would count as the agent's turn. `announceStart` runs under
-   * the mark, before the compaction: a conversation that ended while it ran is not compacted, nor is the one that took its place.
+   * ({@link threadsCompacting}) may drop it, or the rest of the running one would count as the agent's turn.
+   *
+   * `announceStart` tells the topic that the compaction starts, so it runs only when it does: what the agent wrote is in the topic by then
+   * — a conversation that ended meanwhile is not compacted, nor is the one that took its place —, the backend was asked whether it can
+   * compact now, and nothing is waited for between the two and the compaction. The line's own send takes seconds in the queue: waited
+   * for, a turn could begin in them, and the compaction announced would be refused (TGC-164).
    */
   async function runThreadCompaction(
     key: SessionKey,
@@ -488,7 +493,7 @@ export function createCompaction(ports: CompactionPorts) {
     threadsCompacting.add(kStr);
     const checkIsConversationOver = createConversationOverCheck(key);
     try {
-      await opts.announceStart?.();
+      if (opts.announceStart) await landStreamedOutput(key);
       if (checkIsConversationOver()) return conversationOverResult;
       const adapter = getThreadAdapter(key);
       if (!adapter.checkIsActive(key)) return { ok: false, error: t('compact.start_agent_first') };
@@ -521,7 +526,11 @@ export function createCompaction(ports: CompactionPorts) {
       // `getCompactCommandRoute` tested for), but the method is optional on the
       // interface, so the absence is answered rather than non-null-asserted.
       if (!adapter.compactContext) return { ok: false, error: t('compact.unsupported_backend', { label: adapter.label }) };
-      const compaction = await adapter.compactContext(key, instruction);
+      const refusal = await adapter.getCompactionRefusal?.(key);
+      if (checkIsConversationOver()) return conversationOverResult;
+      if (refusal) return { ok: false, error: refusal };
+      const startAnnounced = opts.announceStart?.();
+      const [compaction] = await Promise.all([adapter.compactContext(key, instruction), startAnnounced]);
       return await readCompactionReport(key, compaction, { isSelfReviewEnabled, checkIsConversationOver });
     } finally {
       threadsCompacting.delete(kStr);
@@ -565,7 +574,7 @@ export function createCompaction(ports: CompactionPorts) {
   /**
    * @description Run a bot-issued compaction the operator is PRESENT for — the
    * manual `/compact` command and the agent's `compact_conversation` drain — and
-   * narrate it in the topic: the start notice BEFORE the wait, then the completion
+   * narrate it in the topic: the start notice as it starts, then the completion
    * report (with token counts when the backend gave any).
    *
    * The start notice used to be posted AFTER the wait returned, which read as "it is
@@ -585,19 +594,11 @@ export function createCompaction(ports: CompactionPorts) {
     // the compaction runs, and fails, silently there — the failure is in the log.
     const isInTopic = checkIsTelegramKey(key);
     const isNarrated = route === 'adapterCompact' && isInTopic;
-    const announceStart = async (): Promise<void> => {
-      // The START notice also needs the session to be live (pure rule): the seam refuses
-      // a dead session right after it, and a "compacting…" ahead of that refusal is a
-      // promise the very next message retracts. The seam still re-checks, so a session
-      // lost right afterwards just reports the failure as before.
-      if (isInTopic && checkShouldAnnounceCompactionStart({ route, isSessionActive: getThreadAdapter(key).checkIsActive(key) })) {
-        await replyToThread(key, t('compact.started'));
-      }
-    };
+    const announceStart = async (): Promise<void> => { await replyToThread(key, t('compact.started')); };
 
     // No closing section: the operator is right here, so there is nothing to recap
     // to a future reader of the topic.
-    const result = await runThreadCompaction(key, { withClosingSection: false, announceStart });
+    const result = await runThreadCompaction(key, { withClosingSection: false, ...(isNarrated ? { announceStart } : {}) });
     await tellNarratedCompactionResult(key, result, { isNarrated, logTag });
   }
 

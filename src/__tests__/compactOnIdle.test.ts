@@ -39,7 +39,6 @@ import {
   extractCompactionInstructionGaps,
   checkShouldPostCompactionSummary,
   checkShouldPostInstructionGaps,
-  checkShouldAnnounceCompactionStart,
   buildIdleCompactionNoticeParts,
   formatTokenCount,
   compactionClosingStartMarker,
@@ -1181,37 +1180,6 @@ test('checkShouldPostCompactionSummary: a route the bot does not await → no su
       checkShouldPostCompactionSummary({ isEnabled: true, streamsOwnSummary: false, route }),
       false,
       `route ${route} must not post a summary`,
-    );
-  }
-});
-
-// ── checkShouldAnnounceCompactionStart (the notice that precedes the wait) ──
-
-test('checkShouldAnnounceCompactionStart: an awaited route with a live session → announce', () => {
-  assert.equal(
-    checkShouldAnnounceCompactionStart({ route: 'adapterCompact', isSessionActive: true }),
-    true,
-  );
-});
-
-test('checkShouldAnnounceCompactionStart: no live session → silence, even on the awaited route', () => {
-  // The notice now goes out BEFORE the wait, so it can run ahead of the seam's own
-  // first guard. Announcing "compacting the session context" and then answering "no
-  // active session" is a promise retracted one message later — and `/compact` in a
-  // bound topic whose agent was never started is exactly that case.
-  assert.equal(
-    checkShouldAnnounceCompactionStart({ route: 'adapterCompact', isSessionActive: false }),
-    false,
-  );
-});
-
-test('checkShouldAnnounceCompactionStart: a route the bot does not await → silence', () => {
-  // The tmux TUI renders its own compaction progress, and a terminal never compacts.
-  for (const route of ['forwardToAgent', 'notSupported'] as const) {
-    assert.equal(
-      checkShouldAnnounceCompactionStart({ route, isSessionActive: true }),
-      false,
-      `route ${route} must not announce a start`,
     );
   }
 });

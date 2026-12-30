@@ -8929,6 +8929,7 @@ const {
 } = createCompaction({
   ...botCore,
   startTypingLoader,
+  landStreamedOutput: (key) => landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key)),
   forwardPromptToAgent: async (key, adapter, text) => { await forwardPromptToAgent(key, adapter, text); },
   pendingQuestions,
   clearPendingQuestion,

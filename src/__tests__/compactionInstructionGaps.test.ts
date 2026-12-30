@@ -120,7 +120,11 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   compactionEnd: Promise<void> = Promise.resolve();
   compactionResult: CompactionResult = successfulCompaction;
   compactions = 0;
+  /** Set by a test: why no compaction can start now. */
+  refusal: string | null = null;
+  getCompactionRefusal(): string | null { return this.refusal; }
   async compactContext(_key: SessionKey, instruction?: string): Promise<CompactionResult> {
+    if (this.refusal !== null) return { ok: false, error: this.refusal };
     this.compactions += 1;
     this.lastInstruction = instruction;
     await this.compactionEnd;
@@ -141,6 +145,8 @@ let isSelfReviewRefused = false;
 /** Set by a test: a message of the topic is recorded at once, but its send is over only when this settles (the send queue's wait). */
 let holdReplies: Promise<void> = Promise.resolve();
 let idleFireFinished = createDeferredFlag();
+/** Set by a test: what the agent wrote is on its way to the topic, and lands when this is run. */
+let landAnswer: () => Promise<void> = async () => {};
 
 function createDeferredFlag(): { promise: Promise<void>; resolve: () => void } {
   let resolve: () => void = () => {};
@@ -180,6 +186,7 @@ describe('the self-review section of a compaction summary, through the compactio
       compactSelfReviewFlagDirs: harness.compactSelfReviewFlagDirs,
       ...harness.compactionSettingsPorts,
       startTypingLoader: () => {},
+      landStreamedOutput: () => landAnswer(),
       forwardPromptToAgent: async () => {},
       pendingQuestions,
       clearPendingQuestion: (clearedKey) => { pendingQuestions.delete(keyToString(clearedKey)); },
@@ -212,6 +219,8 @@ describe('the self-review section of a compaction summary, through the compactio
   beforeEach(async () => {
     isSelfReviewRefused = false;
     holdReplies = Promise.resolve();
+    landAnswer = async () => {};
+    adapter.refusal = null;
     adapter.name = stubAdapterName;
     adapter.compactionEnd = Promise.resolve();
     adapter.compactionResult = successfulCompaction;
@@ -361,6 +370,46 @@ describe('the self-review section of a compaction summary, through the compactio
     });
   });
 
+  describe('the start line says that the compaction starts, so it comes only when it does (TGC-164)', () => {
+    beforeEach(() => { adapter.compactionResult = { ok: true, preTokens: null, postTokens: null }; });
+
+    it('a compaction that cannot start is refused with no start line ahead of it, asked by a person or by the agent', async () => {
+      adapter.refusal = enDict['compact.busy'];
+      await harness.runCommand('compact');
+      assert.deepEqual(getReplyTexts(), [enDict['compact.busy']]);
+      harness.replies.length = 0;
+      compaction.armDeferredCompaction(key);
+      await waitUntil('the armed one to be answered', () => getReplyTexts().length > 0);
+      assert.deepEqual(getReplyTexts(), [enDict['compact.busy']]);
+      harness.replies.length = 0;
+      adapter.isActive = false;
+      await harness.runCommand('compact');
+      assert.deepEqual(getReplyTexts(), [enDict['compact.start_agent_first']]);
+      assert.equal(adapter.compactions, 0);
+    });
+
+    it('what the agent wrote before it stands above the start line', async () => {
+      landAnswer = async () => {
+        await new Promise((resolve) => setTimeout(resolve, waitStepMs));
+        await harness.core.replyToThread(key, 'the answer');
+      };
+      await harness.runCommand('compact');
+      assert.deepEqual(getReplyTexts(), ['the answer', enDict['compact.started'], enDict['compact.done']]);
+    });
+
+    it('it does not wait for its line: a turn that began in those seconds would refuse it after the topic was told', async () => {
+      const startLineSent = createDeferredFlag();
+      holdReplies = startLineSent.promise;
+      const command = harness.runCommand('compact');
+      await waitUntil('the start line', () => getReplyTexts().length === 1);
+      await waitUntil('the compaction', () => adapter.compactions === 1);
+      assert.deepEqual(getReplyTexts(), [enDict['compact.started']], 'its end is told after the start line went out');
+      startLineSent.resolve();
+      await command;
+      assert.deepEqual(getReplyTexts(), [enDict['compact.started'], enDict['compact.done']]);
+    });
+  });
+
   describe('a person interrupts the compaction (`/esc`, `/c`)', () => {
     const interrupted: CompactionResult = { ok: false, error: enDict['compact.failed'].replace('{reason}', 'Aborted') };
     const completed: CompactionResult = { ok: true, preTokens: null, postTokens: null };
@@ -454,16 +503,20 @@ describe('the self-review section of a compaction summary, through the compactio
       });
     }
 
-    it('while the start line still waits to be sent: the conversation that took its place is not compacted', async () => {
-      const startLineSent = createDeferredFlag();
-      holdReplies = startLineSent.promise;
+    it('while the agent\'s last text still lands: the conversation that took its place is not compacted, and no line says so', async () => {
+      const answerLanded = createDeferredFlag();
+      let isLanding = false;
+      landAnswer = async () => {
+        isLanding = true;
+        await answerLanded.promise;
+      };
       const command = harness.runCommand('compact');
-      await waitUntil('the start line', () => getReplyTexts().length === 1);
+      await waitUntil('the text to be landing', () => isLanding);
       compaction.clearThreadCompaction(key);
-      startLineSent.resolve();
+      answerLanded.resolve();
       await command;
       assert.equal(adapter.compactions, 0);
-      assert.deepEqual(getReplyTexts(), [enDict['compact.started']]);
+      assert.deepEqual(getReplyTexts(), []);
     });
 
     it('a compaction that failed in a conversation that lives on still says so', async () => {
