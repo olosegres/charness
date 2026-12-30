@@ -7,7 +7,9 @@
   <a href="https://github.com/olosegres/charness/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Charness%20License-blue" alt="license: Charness License"></a>
 </p>
 
-<h2 align="center">“Harness over harness” for running Claude Code and OpenCode agents with enhancements in the cloud or on your laptop, controlled via Telegram or Jira.</h2>
+<h2 align="center">Charness is a custom meta harness for agents.<br>
+It links Claude Code and OpenCode to Telegram or Jira.<br>
+So you use a familiar interface, but underneath are agents instead of humans.</h2>
 
 **In other words, Charness is a gateway that provides you with a way to set up agentic pipelines and control them via Telegram or Jira.** It runs your agents for you and brings their controls to the entry point you prefer — Telegram and Jira are supported now. In essence, it is a foundation for any AI cloud factory: agents that work around the clock on your own servers, each with its own project, schedule and accounts, handing work to each other and reporting back to you.
 
