@@ -7,7 +7,7 @@
  *     waiting hear one line, the one nobody misses hears nothing; one download for all accounts
  *   → the download breaks off: one line more, none for the bot's own next tries; the host answers: all that was kept arrives by itself
  *   → file and servers go while the bot runs: the conversations are kept through the download
- *   → the servers live and answer nothing: the same start; an open question of the agent takes its answer, which is kept like a message, a
+ *   → the servers live and answer nothing: the same start; a message leaves the agent's open question open, its answer is kept like the message, a
  *     usage limit of Claude is announced as ever; `/esc` and `/model` say at once why they cannot, `/quit` closes the agent's question;
  *     answer, message and the account picked before the start go on once the servers answer
  *
@@ -188,6 +188,11 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
     await flow.sendKept(second, 'SECOND:STOPPED.');
     const keptSentAt = flow.readState().limitHeldPrompts?.[getTopicKey(second)]?.[0]?.openCode?.sentAtMs;
     assert.ok(keptSentAt !== undefined);
+    // A message is no answer: it is kept as one, and the question beside it stays open.
+    await flow.sendKept(home, 'HOME:BESIDE.');
+    assert.ok(flow.readState().limitHeldPrompts?.[getTopicKey(home)]?.at(-1)?.openCode?.sentAtMs !== undefined, 'with the time it was written');
+    assert.deepEqual(findOpenQuestion(home, question)?.answers, [null]);
+    assert.ok(flow.fakeTelegram.getMessage(question.message_id)?.reply_markup, 'its buttons stay');
     const keptBefore = flow.countKept(home);
     assert.equal(await driver.tapAndAwaitAnswer(question, redButton), 'red');
     await flow.waitFor('the answer to be kept', () => flow.countKept(home) === keptBefore + 1);
@@ -222,9 +227,9 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
     assert.equal(Date.parse(stamp ?? ''), keptSentAt, 'the agent reads when it was written, not when it got it');
     await flow.waitFor('the agent to go on after the question it stands on', () => flow.fake.formEnds.has(formAskedAgain));
     assert.match(JSON.stringify(flow.fake.formEnds.get(formAskedAgain)), /The user has answered this question/);
-    assert.equal(await flow.assertArrived(home, [answerHeader], { isToldBefore: false }), sessionId, 'the conversation that asked');
+    assert.equal(await flow.assertArrived(home, ['HOME:BESIDE.', answerHeader], { isToldBefore: false }), sessionId, 'the conversation that asked');
     assert.equal(new Set(flow.listPrompts().filter(({ text }) => text.includes(answerHeader)).map(({ id }) => id)).size, 1, 'told once');
-    await flow.answer(home, sessionId, [answerHeader]);
+    await flow.answer(home, sessionId, ['HOME:BESIDE.', answerHeader]);
     assert.equal(driver.listMessages().filter(checkIsQuestion).length, 1, 'not asked a second time');
 
     assert.deepEqual([flow.listHomes(movingSessionId), flow.countInterrupts(movingSessionId)], [['default'], 0], 'the picked account waits for the turn that outlived the start');

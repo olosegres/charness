@@ -8,7 +8,7 @@
  */
 
 import { getOptionLabelByNumber, migratePendingQuestionState } from '../openCodeQuestionFlow';
-import type { OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord } from '../types';
+import type { OpenCodeQuestion, PendingQuestionState, QuestionCall, QuestionOver, ReAskedQuestionRecord, OpenQuestionRecord } from '../types';
 import { neutraliseHeaderLookalikes } from './authorMark';
 import { formatLocalClockWithDateIfNotToday } from './localClock';
 
@@ -17,6 +17,9 @@ export const closeQuestionToolName = 'close_question';
 
 /** The most questions open in one conversation; a further one closes the oldest. */
 export const maxOpenQuestions = 5;
+
+/** How many questions whose agent did not confirm that it goes on a conversation keeps: the newest, a bound for agents that never do. */
+export const maxUntoldQuestions = 10;
 
 /** What a question is called to the agent: its full text, else its header. */
 function getQuestionText(question: OpenCodeQuestion): string {
@@ -117,9 +120,6 @@ export function buildQuestionAskedText(input: QuestionAskedTextInput): string {
  * interrupts did not answer, and did not decline either.
  */
 export const questionInterruptedText = 'Your turn was interrupted before anybody answered this question. This is NOT an answer, and the user did not refuse to give one: the question stays open until it is answered or withdrawn, and you are told either way.';
-
-/** How a question ended whose agent was not told to go on yet. */
-export type QuestionOver = 'answered' | 'closed' | 'withdrawn';
 
 const questionOverTexts: Record<QuestionOver, string> = {
   answered: '[Charness] The user has answered this question. The answer is on its way to you as a new message headed "[Answer to your question …]". Go on now; do not ask it again.',
@@ -233,6 +233,14 @@ export function checkIsOpenQuestionMessage(record: OpenQuestionRecord, messageId
 }
 
 /**
+ * @description {@link checkIsOpenQuestionMessage}, or the message of the question the record is just moving on from: a reply to that one is
+ * meant as an answer too, one that comes too late.
+ */
+export function checkIsMessageOfRecord(record: OpenQuestionRecord, messageId: number): boolean {
+  return checkIsOpenQuestionMessage(record, messageId) || (record.answeredStep !== undefined && checkIsOpenQuestionMessage(record.answeredStep.before, messageId));
+}
+
+/**
  * @description The question of a record an answer goes to: its first one still open (the questions of one call
  * are answered in order, like on screen), `null` when none is. `index` is its place in `record.questions` / `record.answers`.
  */
@@ -254,7 +262,7 @@ function getQuestionMatchKey(question: OpenCodeQuestion): string {
 }
 
 /** @description What {@link getOpenQuestionAskedAgain} found. */
-export interface OpenQuestionAskedAgain<TRecord extends OpenQuestionRecord = OpenQuestionRecord> {
+export interface OpenQuestionAskedAgain<TRecord extends QuestionCall = OpenQuestionRecord> {
   record: TRecord;
   /** One slot per question of the call the agent asks now: what the owner answered before, `null` for a question still open. */
   answers: (string[] | null)[];
@@ -266,7 +274,7 @@ export interface OpenQuestionAskedAgain<TRecord extends OpenQuestionRecord = Ope
  * already gave ride along — or as the questions the record still has open (the rest of a call the owner answered in part, asked
  * again alone). The newest such record; `null` for a question that is new.
  */
-export function getOpenQuestionAskedAgain<TRecord extends OpenQuestionRecord>(records: readonly TRecord[], questions: OpenCodeQuestion[]): OpenQuestionAskedAgain<TRecord> | null {
+export function getOpenQuestionAskedAgain<TRecord extends QuestionCall>(records: readonly TRecord[], questions: OpenCodeQuestion[]): OpenQuestionAskedAgain<TRecord> | null {
   if (questions.length === 0) return null;
   const askedKeys = questions.map(getQuestionMatchKey);
   const checkIsAsked = (candidates: OpenCodeQuestion[]): boolean =>
@@ -333,7 +341,7 @@ function getNamedOptionLabel(text: string, question: OpenCodeQuestion): string |
 export function getOpenQuestionReply(input: OpenQuestionReplyInput): OpenQuestionReply | null {
   const text = input.text.trim();
   if (input.isForwarded || text === '') return null;
-  const record = input.records.find((candidate) => checkIsOpenQuestionMessage(candidate, input.replyToMessageId));
+  const record = input.records.find((candidate) => checkIsMessageOfRecord(candidate, input.replyToMessageId));
   const target = record ? getOpenAnswerTarget(record) : null;
   if (!record || !target) return null;
   const pickedLabel = getNamedOptionLabel(text, target.question);

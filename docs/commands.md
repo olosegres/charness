@@ -1633,11 +1633,12 @@ your words again. While OpenCode is not ready the answer is kept and handed over
 each question in a message of its own, and the agent gets all the answers together after the last one.
 
 **A question nobody answers is withdrawn** after 24 hours; [`/question_wait`](#question_wait) changes the time or turns this off. The buttons and
-the pin go, and the agent is told, a sleeping one is woken for it. It reads how long the question stood open and whether anybody wrote in the
-topic since, and decides: drop the question, take the answer from the conversation, or ask again. The bot has no rule of its own about that, and a
+the pin go, and the agent is told, a sleeping one is woken for it. It reads how long the question stood open and whether anybody wrote or tapped
+in the topic since, and decides: drop the question, take the answer from the conversation, or ask again. The bot has no rule of its own about that, and a
 question asked again is withdrawn in the same way. Questions of one topic whose time runs out close together come in one note. While a usage limit holds
-the agent the question is still withdrawn on time, and the agent reads the note when it goes on. After the bot was off, it takes in what you wrote
-meanwhile first. You can answer a withdrawn question too: **reply** to it, and the agent gets the answer with both times.
+the agent the question is still withdrawn on time, and the agent reads the note when it goes on. After the bot was off, it first takes in
+the answers you gave meanwhile, by a reply to the question or a tap on its button. Off for more than a minute, it drops everything else that was
+written; the agent is then told so, not that nobody was there. (Telegram keeps what waits for a day.) You can answer a withdrawn question too: **reply** to it, and the agent gets the answer with both times.
 
 **What keeps a question open, and what ends it.** `/esc`, a compaction, the idle stop, a crashed agent, a restart of the bot and an *automatic* switch
 at a usage limit leave it open; the answer goes to the agent that runs by then. `/new`, `/quit`, `/quitall`, leaving the folder, picking another

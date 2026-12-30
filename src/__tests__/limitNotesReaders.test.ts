@@ -44,7 +44,7 @@ describe('getUserPromptWithoutGlue: the ONE rule for a stored user prompt', () =
 describe('the bot\'s note about withdrawn questions, stored as a prompt of its own', () => {
   const question = { question: 'Which database?', options: [{ label: 'Postgres' }] };
   const withdrawn: WithdrawnQuestionRecord = { id: '1', messageId: 7, questions: [question], answers: [null], lateFromIndex: 0, askedAt: 1, setAsideAt: 1, withdrawnAt: 2, isAgentTold: true };
-  const withdrawnNote = prependThreadContextPreamble(preamble, buildWithdrawnNote([withdrawn], { nowMs: 3, hourMs: 3_600_000, language: 'English', personWroteAt: undefined, wordsKnownSinceMs: 0 }));
+  const withdrawnNote = prependThreadContextPreamble(preamble, buildWithdrawnNote([withdrawn], { nowMs: 3, hourMs: 3_600_000, language: 'English', personWroteAt: undefined, wordsKnownSinceMs: 0, wordsMissedTillMs: undefined, personWordsMissedAt: undefined }));
   const turns: RecentTurn[] = [{ role: 'user', text: 'Run the review' }, { role: 'assistant', text: 'Done' }, { role: 'user', text: withdrawnNote }, { role: 'assistant', text: 'I asked again' }];
 
   it('is no word of the person: the recap and the hand-over leave the turn out, no title is made of it', () => {
