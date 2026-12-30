@@ -30,9 +30,9 @@ import type { OpenCodeProfile } from './utils/openCodeProfiles';
 
 /** How the removal of a named OpenCode login ended. */
 export type OpenCodeLoginRemoval =
-  /** `movedTo`: the accounts its topics went to, by name; `stayed`: the topics that could not go (OpenCode 1). */
-  | { kind: 'removed'; movedTo: Array<{ name: string; count: number }>; stayed: number }
-  /** The account is as it was; `text` says why. */
+  /** `movedTo`: the accounts its topics went to, by name. */
+  | { kind: 'removed'; movedTo: Array<{ name: string; count: number }> }
+  /** The account is still there, for what could not leave it; `text` says why, and what of it moved (OpenCode 1). */
   | { kind: 'failed'; text: string };
 
 export interface OpenCodeAccountRemovalPorts {
@@ -287,7 +287,7 @@ export function createOpenCodeAccountRemovals(ports: OpenCodeAccountRemovalPorts
       }
       await ports.deleteAccount(profile);
       ports.state.deleteOpenCodeAccountUsage(profile.id);
-      return { kind: 'removed', movedTo: [...counts].map(([destination, count]) => ({ name: destination, count })), stayed: 0 };
+      return { kind: 'removed', movedTo: [...counts].map(([destination, count]) => ({ name: destination, count })) };
     } finally {
       removedIds.delete(profile.id);
       removalsUnderWay.delete(removal);

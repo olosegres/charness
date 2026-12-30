@@ -98,6 +98,8 @@ const claudeNotStartedText = enDict['agent.start_failed'].replace('{label}', 'Cl
 const notReadLine = enDict['agent.queued_prompt_dropped_by_command'];
 const notTakenByStartLine = enDict['agent.queued_prompt_dropped'].replace('{label}', 'Claude Code (stream)');
 const moveFailedLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', enDict['backendSwitch.agentNotStarted']);
+/** With a wait for the reset armed: the topic is back where its work stopped. */
+const moveFailedInWaitLine = enDict['fallback.switchFailed'].replace('{to}', 'Claude «Main»').replace('{error}', enDict['backendSwitch.agentNotStarted']);
 const moveBrokenOffLine = enDict['backendSwitch.failed'].replace('{to}', 'Claude «Main»').replace('{error}', stateSaveError);
 const flow = new OpenCodeV2Flow({
   prefix: 'charness-ocv2held-',
@@ -225,8 +227,8 @@ function countNotReadLines(topic: FlowTopic): number {
   return flow.createDriver(topic.threadId).listMessages().filter((message) => message.text === notReadLine).length;
 }
 
-/** `run` with a `claude` that does not start: the topic hears the reason, then that the move failed, and nothing in it says it switched. */
-async function assertMoveToldFailed(topic: FlowTopic, run: () => void): Promise<void> {
+/** `run` with a `claude` that does not start: the topic hears the reason, then that the move failed (`line`), and nothing in it says it switched. */
+async function assertMoveToldFailed(topic: FlowTopic, line: string, run: () => void): Promise<void> {
   const driver = flow.createDriver(topic.threadId);
   const listTexts = () => driver.listMessages().map((message) => message.text);
   const repairClaude = breakClaude();
@@ -235,7 +237,7 @@ async function assertMoveToldFailed(topic: FlowTopic, run: () => void): Promise<
     await flow.getCharness().waitFor('the failed start to be told', claudeStartTimeoutMs, () => listTexts().some((text) => text.includes(claudeNotStartedText)));
     // A command's reply is behind whatever the move had to say.
     await driver.sendAndAwaitReply('/version', 'Charness');
-    await flow.waitFor('the line that the move failed', () => listTexts().includes(moveFailedLine));
+    await flow.waitFor('the line that the move failed', () => listTexts().includes(line));
   } finally {
     repairClaude();
   }
@@ -742,7 +744,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const driver = flow.createDriver(pickBrokenTopic.threadId);
     await driver.sendAndAwaitReply(`/bind ${pickBrokenTopic.folder}`, `Bound to \`${pickBrokenTopic.folder}\``);
     await driver.sendAndAwaitReply('/opencode', 'ready in');
-    await assertMoveToldFailed(pickBrokenTopic, () => { flow.fakeTelegram.pushOperatorMessage(pickBrokenTopic.threadId, '/accounts use default'); });
+    await assertMoveToldFailed(pickBrokenTopic, moveFailedLine, () => { flow.fakeTelegram.pushOperatorMessage(pickBrokenTopic.threadId, '/accounts use default'); });
   });
 
   it('the same pick during the limit wait: the answer says that the move failed', async () => {
@@ -750,7 +752,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     await hitLimitWithWaitingMessage(waitPickBrokenTopic, 'WAITPICK');
     const driver = flow.createDriver(waitPickBrokenTopic.threadId);
     await driver.waitForMessage('the limit notice', (message) => message.text.startsWith('🚧'));
-    await assertMoveToldFailed(waitPickBrokenTopic, () => { flow.fakeTelegram.pushOperatorMessage(waitPickBrokenTopic.threadId, '/accounts use default'); });
+    await assertMoveToldFailed(waitPickBrokenTopic, moveFailedInWaitLine, () => { flow.fakeTelegram.pushOperatorMessage(waitPickBrokenTopic.threadId, '/accounts use default'); });
   });
 
   it('the limit notice\'s own button onto a Claude that does not start: the notice says that the move failed', async () => {
@@ -763,7 +765,7 @@ describe('A message waiting when OpenCode 2 hits its limit, end to end: built ch
     const button = driver.getKeyboardData(notice).flat().find((data) => data.startsWith('fbsw_'));
     assert.ok(button, 'the notice offers the Claude account');
     // The tap is answered once the move is over: its failed start is waited for with the start's own time.
-    await assertMoveToldFailed(offerBrokenTopic, () => { flow.fakeTelegram.pushCallback(notice.message_id, button); });
+    await assertMoveToldFailed(offerBrokenTopic, moveFailedInWaitLine, () => { flow.fakeTelegram.pushCallback(notice.message_id, button); });
   });
 
   it('/quit during the limit wait: the waiting message goes with the conversation, and the person is told once', async () => {

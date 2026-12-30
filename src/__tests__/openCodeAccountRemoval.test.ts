@@ -161,7 +161,7 @@ describe('removing an OpenCode 2 account', () => {
     state.setOpenCodeModelLimitedUntil('work:openai/gpt-5.5', '2026-12-30T00:00:00.000Z');
     state.setOpenCodeModelLimitedUntil('second:openai/gpt-5.5', '2026-12-30T00:00:00.000Z');
     const { forAll, remove } = createBot();
-    assert.deepEqual(await remove(), { kind: 'removed', movedTo: [{ name: 'openai', count: 3 }], stayed: 0 });
+    assert.deepEqual(await remove(), { kind: 'removed', movedTo: [{ name: 'openai', count: 3 }] });
     for (const key of [plain, other, waiting]) {
       assert.equal(forAll.getAccountId(key), undefined);
       assert.equal(models.get(keyToString(key)), 'openai/gpt-5.5');
@@ -179,7 +179,7 @@ describe('removing an OpenCode 2 account', () => {
     await state.setOpenCodeChoice(plain, { account: 'work', model: 'openai/gpt-5.5' });
     state.addOpenCodeOwed(waiting);
     const { forAll, remove } = createBot();
-    assert.deepEqual(await remove(), { kind: 'removed', movedTo: [{ name: 'second', count: 2 }, { name: 'openai', count: 1 }], stayed: 0 });
+    assert.deepEqual(await remove(), { kind: 'removed', movedTo: [{ name: 'second', count: 2 }, { name: 'openai', count: 1 }] });
     assert.equal(state.getTopicChoices(plain).openCode, undefined, 'its choice was the account');
     for (const [key, account, model] of [[plain, 'second', 'openai/gpt-5.5-mini'], [waiting, 'second', 'openai/gpt-5.5-mini'], [other, undefined, 'openai/own']] as const) {
       assert.equal(forAll.getAccountId(key), account);
