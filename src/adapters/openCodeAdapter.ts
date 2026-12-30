@@ -3646,6 +3646,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const plan = await this.planCompaction(key);
     if ('refusal' in plan) return { ok: false, error: plan.refusal };
     const { session, modelRef } = plan;
+    // Another one asked for at the same time may have begun while this one was planned.
+    if (session.isBotCompactionInFlight) return { ok: false, error: this.getRunningCompactionRefusal() };
 
     // The fork's summarize endpoint appends `instruction` to its baked
     // compaction prompt (F2/S6) — only send it when non-empty so an ordinary
@@ -3668,11 +3670,15 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     return 'refusal' in plan ? plan.refusal : null;
   }
 
+  private getRunningCompactionRefusal(): string {
+    return t('compact.failed', { reason: 'a compaction is already running' });
+  }
+
   /** The session a compaction asked for now runs in and its model, or why it cannot start. */
   private async planCompaction(key: SessionKey): Promise<{ session: OpenCodeSession; modelRef: OpenCodeModelOverride } | { refusal: string }> {
     const session = this.sessions.get(keyToString(key));
     if (!session?.isActive) return { refusal: t('compact.start_agent_first') };
-    if (session.isBotCompactionInFlight) return { refusal: t('compact.failed', { reason: 'a compaction is already running' }) };
+    if (session.isBotCompactionInFlight) return { refusal: this.getRunningCompactionRefusal() };
     const modelRef = session.modelOverride ?? (await this.getProspectiveModelRef(key));
     return modelRef ? { session, modelRef } : { refusal: t('compact.model_unresolved') };
   }
