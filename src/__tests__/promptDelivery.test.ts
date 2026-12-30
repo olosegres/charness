@@ -669,9 +669,10 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.ok(indexIn(crossBackend, 'let ending = heldEnding ?? conversationEndings.hold(key);') < indexIn(crossBackend, 'const text = await buildFallbackBridge('), 'the limit move onto the other backend: held ahead of its bridge, unless its caller held it already');
     assert.match(fallback, /\} else if \(to\.backend === 'opencode' && !checkIsFallbackMoveAcrossBackends\(key, from, to\)\) \{/, 'the ways are told apart by the one predicate the callers read too');
     const balance = getBody('async function decideAfterUsedUpBalance(', 'function retargetLimitWait(');
-    const balanceMove = balance.slice(indexIn(balance, 'if (target !== null) {'));
-    assert.ok(indexIn(balanceMove, 'const ending = checkIsFallbackMoveAcrossBackends(key, from, to) ? conversationEndings.hold(key) : undefined;') < indexIn(balanceMove, 'if (checkIsTelegramKey(key)) await replyToThread(key, notice);'), 'a used-up balance\'s move onto the other backend: held ahead of its paced notice (own pass)');
-    assert.match(balanceMove, /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, ending, move, picked \}\)/);
+    assert.match(balance, /moveInterruptedWork\(key, plan, move, \{ beforeMove: postNoticeOnce \}\)/);
+    const interrupted = getBody('async function moveInterruptedWork(', 'async function switchTopicToFallbackEntry(');
+    assert.ok(indexIn(interrupted, 'const ending = beforeMove !== undefined && checkIsFallbackMoveAcrossBackends(key, from, to) ? conversationEndings.hold(key) : undefined;') < indexIn(interrupted, 'await beforeMove?.(to);'), 'a used-up balance\'s move onto the other backend: held ahead of its paced notice (own pass)');
+    assert.match(interrupted, /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, reason, ending, move, picked, isFailedPickLeftToCaller: true \}\)/);
     // Every `await` before the branches, at any depth: only the loop that waits for a pick under way, during which nothing is held.
     const opening = "options: FallbackMoveOptions & { move: TopicMove<SharedMoveState> },\n): Promise<FallbackMoveOutcome | { pickedMeanwhile: PickedPlace }> {";
     const beforeBranches = fallback.slice(indexIn(fallback, opening) + opening.length, indexIn(fallback, "if (from?.backend === 'claude' && to.backend === 'claude') {"));

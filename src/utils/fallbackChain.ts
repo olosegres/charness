@@ -539,9 +539,10 @@ export function proposeFallbackChain(detection: FallbackDetection, previous: rea
       push({ backend: 'opencode', providerId: account.provider, modelId, account: account.id });
     }
   }
-  const apiProfiles = new Set(signedIn.filter((profile) => profile.billing === 'api').map((profile) => profile.name));
-  for (const name of apiProfiles) push({ backend: 'claude', profile: name, model: null });
-  const isMeteredRung = (entry: FallbackChainEntry): boolean => checkIsMeteredDraftRung(entry, detection, apiProfiles);
+  for (const profile of signedIn) {
+    if (profile.billing === 'api') push({ backend: 'claude', profile: profile.name, model: null });
+  }
+  const isMeteredRung = (entry: FallbackChainEntry): boolean => checkIsMeteredRung(entry, detection);
   // The paid rungs (API-billed Claude accounts and OpenCode accounts billed per use) go last, in the order drafted above.
   const ordered = [...chain.filter((entry) => !isMeteredRung(entry)), ...chain.filter(isMeteredRung)];
   return ordered.map((entry) => {
@@ -552,11 +553,11 @@ export function proposeFallbackChain(detection: FallbackDetection, previous: rea
 }
 
 /**
- * Whether a draft rung spends money on every request: a Claude account billed to API credits, an OpenCode store login of a provider
+ * @description Whether a rung spends money on every request: a Claude account billed to API credits, an OpenCode store login of a provider
  * billed per use, a named OpenCode login signed in with an API key. A subscription (ChatGPT, a Claude plan) is not.
  */
-function checkIsMeteredDraftRung(entry: FallbackChainEntry, detection: FallbackDetection, apiProfiles: ReadonlySet<string>): boolean {
-  if (entry.backend === 'claude') return apiProfiles.has(entry.profile);
+export function checkIsMeteredRung(entry: FallbackChainEntry, detection: FallbackDetection): boolean {
+  if (entry.backend === 'claude') return detection.claudeProfiles.find((profile) => profile.name === entry.profile)?.billing === 'api';
   if (entry.account === undefined) return detection.meteredOpenCodeProviders?.includes(entry.providerId) ?? false;
   return detection.openCodeAccounts?.find((account) => account.id === entry.account)?.isMetered ?? false;
 }

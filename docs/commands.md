@@ -1305,7 +1305,10 @@ The setup of automatic switching on a usage limit, with a short text: a title, w
   an hour), skips entries that are limited, not signed in or no longer offered,
   and takes the first remaining one. A topic whose account or model was picked
   by hand (`/accounts`, `/model`) is left alone until it hits its own limit —
-  then the chain decides, from the top. The «🔁 Auto switch»
+  then the chain decides, from the top. An account you pick while the bot is
+  still deciding comes ahead of the chain; when it does not start, the bot
+  goes to its own choice once and says so — with auto switch ON, and never to
+  an account paid per request: then the topic waits and says why. The «🔁 Auto switch»
   setting (auto switch to a fallback model) applies: OFF puts «🔁 Switch to …» buttons on the
   limit notice, ON (the default) switches by itself. No entry available → the wait
   (when «⏳ Wait for reset» is ON) — **for the entry that

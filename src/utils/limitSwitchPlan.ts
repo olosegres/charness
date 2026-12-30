@@ -17,6 +17,7 @@
 
 import { pickClaudeLimitSwitchCandidates } from './claudeLimitSwitch';
 import {
+  checkIsMeteredRung,
   checkIsSameFallbackAccount,
   decideFallbackSwitch,
   getFallbackEntryAvailability,
@@ -26,6 +27,7 @@ import {
   type FallbackDetection,
   type FallbackSwitchPlan,
 } from './fallbackChain';
+import type { OwnChoice } from './stoppedWorkMove';
 
 /**
  * @description Whether the rung `rung` can take part in a usage-limit move at all — as the one a conversation runs on when the limit
@@ -64,6 +66,11 @@ export interface LimitSwitchDecision {
    * outside Telegram with auto-switch OFF: there the wait's end moves the conversation by itself, which that switch forbids.
    */
   waitTarget: LimitWaitTarget | null;
+  /**
+   * Where the bot would go by itself, best first, also when `plan` is a person's waiting pick: what is left when a pick fails
+   * (`utils/stoppedWorkMove.ts`). `null` with auto-switch OFF.
+   */
+  ownChoices: OwnChoice[] | null;
 }
 
 /**
@@ -85,9 +92,6 @@ export function decideLimitSwitch(input: {
   waitingPick?: FallbackChainEntry;
 }): LimitSwitchDecision {
   const { isTelegram, from, detection, nowMs, waitingPick } = input;
-  if (waitingPick && !checkIsSameFallbackAccount(waitingPick, from) && getFallbackEntryAvailability(waitingPick, detection, nowMs).status === 'available') {
-    return { plan: { action: 'auto', to: waitingPick }, waitTarget: null };
-  }
   const explicit = input.chain.filter((entry) => checkIsLimitSwitchPossible(isTelegram, entry));
   // Without a configured chain a Claude conversation falls back to the within-Claude ranking (the soonest weekly reset first).
   const ranked = explicit.length === 0 && from.backend === 'claude'
@@ -95,9 +99,13 @@ export function decideLimitSwitch(input: {
       .map((profile): FallbackChainEntry => ({ backend: 'claude', profile, model: null }))
     : explicit;
   const candidates = pickFallbackCandidates({ chain: ranked, current: from, detection, nowMs });
+  const ownChoices = input.isAutoSwitchEnabled ? candidates.map((to): OwnChoice => ({ to, isPaidPerRequest: checkIsMeteredRung(to, detection) })) : null;
+  if (waitingPick && !checkIsSameFallbackAccount(waitingPick, from) && getFallbackEntryAvailability(waitingPick, detection, nowMs).status === 'available') {
+    return { plan: { action: 'auto', to: waitingPick }, waitTarget: null, ownChoices };
+  }
   const decided = decideFallbackSwitch({ candidates, isAutoSwitchEnabled: input.isAutoSwitchEnabled });
   const plan: FallbackSwitchPlan = !isTelegram && decided.action === 'offer' ? { action: 'none' } : decided;
-  if (plan.action !== 'none' || (!isTelegram && !input.isAutoSwitchEnabled)) return { plan, waitTarget: null };
+  if (plan.action !== 'none' || (!isTelegram && !input.isAutoSwitchEnabled)) return { plan, waitTarget: null, ownChoices };
   const implicit = from.backend === 'claude'
     ? detection.claudeProfiles
       .filter((profile) => profile.loggedIn !== false && profile.billing !== 'api')
@@ -105,7 +113,7 @@ export function decideLimitSwitch(input: {
     : [];
   const waitRungs = explicit.length > 0 ? explicit : implicit;
   const found = waitRungs.length > 0 ? pickEarliestResetRung({ chain: waitRungs, current: from, detection, nowMs }) : null;
-  return { plan, waitTarget: found && !found.isCurrent ? { entry: found.entry, untilMs: found.untilMs } : null };
+  return { plan, waitTarget: found && !found.isCurrent ? { entry: found.entry, untilMs: found.untilMs } : null, ownChoices };
 }
 
 /** What the end of a usage-limit wait aimed at another rung does ({@link decideAimedWaitEnd}). */

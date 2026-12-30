@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**An account you picked during a usage limit that does not start no longer leaves the topic standing.** When you picked another account while the bot was still deciding where to go on, and that account did not start, the topic waited for the reset although another one was free. Now the bot tries its own choice once and says so. It never goes to an account paid per request by itself in that case: the topic then waits and says why.
+
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 
 **A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.

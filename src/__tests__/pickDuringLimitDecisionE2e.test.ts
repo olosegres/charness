@@ -10,6 +10,7 @@
  *   - General's Claude account and General's OpenCode model, each with «wait for reset» on and off, and «As in General»;
  *   - an account picked during the turn that then ends in the limit;
  *   - an account picked around a refused sign-in: during the turn the CLI refuses, and while the account the bot chose is starting;
+ *   - an account picked that does not start: the bot goes to its own choice once and says so, but never to one paid per request (TGC-149);
  *   - `/claude <text>` and `/opencode <text>` once the topic is on OpenCode and its first prompt is still to come: the text arrives, once;
  *     the bot stops meanwhile: its sender is told to send it again, once (TGC-145).
  *
@@ -37,6 +38,7 @@ import {
   listTmuxSessions,
   readJsonLines,
   removeIsolatedInstanceSync,
+  setBrokenFakeClaudeAccount,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
@@ -93,6 +95,8 @@ const topics = {
   generalOpenCodeWaitOn: { threadId: 142, folder: 'pick-general-opencode-wait-on' },
   refusedTurn: { threadId: 143, folder: 'pick-refused-turn' },
   refusedStart: { threadId: 144, folder: 'pick-refused-start' },
+  broken: { threadId: 146, folder: 'pick-broken' },
+  brokenPaid: { threadId: 147, folder: 'pick-broken-paid' },
 } as const;
 type PickTopic = (typeof topics)[keyof typeof topics];
 
@@ -271,6 +275,11 @@ async function assertGoesOnOnPickedAccount(driver: TopicDriver, promptsBefore: n
   ]);
 }
 
+/** What the topic was told of a picked account that did not take the work. */
+function listFailedPickNotices(driver: TopicDriver): string[] {
+  return driver.listMessages().map((message) => message.text).filter((text) => text.startsWith('⚠️ Switching to'));
+}
+
 /** Every prompt the topic's folder got in OpenCode. */
 function listOpenCodePrompts(topic: PickTopic): string[] {
   return fakeOpenCode.prompts.filter((prompt) => prompt.directory === getFolderPath(topic)).map((prompt) => prompt.text);
@@ -425,6 +434,62 @@ describe('A pick made while the bot decides where a limited topic goes on: built
       () => driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`),
     );
     await assertGoesOnOnPickedAccount(driver, promptsBefore);
+  });
+
+  it('a picked account that does not start: the topic is told, and goes on once on the account from the list (TGC-149)', async () => {
+    await restartWithState((persisted) => { resetLimits(persisted, { isWaitOn: false }); });
+    const driver = await openTopic(topics.broken, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    setBrokenFakeClaudeAccount(getLayout(), getAccountConfigDir(getLayout(), pickedAccount));
+    try {
+      await pickDuringDecision(
+        () => { hitClaudeLimit(topics.broken, 'LIM-21'); },
+        () => driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`),
+      );
+      await getCharness().waitFor('the interrupted work to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > promptsBefore);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+    } finally {
+      setBrokenFakeClaudeAccount(getLayout(), null);
+    }
+    assert.deepEqual(listContinueAccounts(promptsBefore), [getAccountConfigDir(getLayout(), listAccount)], "told to go on once, on the bot's own choice");
+    const told = listFailedPickNotices(driver);
+    assert.equal(told.length, 1, told.join('\n---\n'));
+    assert.match(told[0], new RegExp(`${pickedAccount}.* failed: [^]*\nTrying .*${listAccount}.* instead\\.$`));
+    assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), [
+      `🔁 Account «${mainName}» hit its usage limit — this topic continues on «${listAccount}». The limit resets ${resetClock}. Switch: /limits`,
+    ]);
+  });
+
+  it('a picked account that does not start, with only an account paid per request left: nothing goes on, and the topic hears why (TGC-149)', async () => {
+    await restartWithState((persisted) => {
+      resetLimits(persisted, { isWaitOn: true });
+      const paid = persisted.claudeProfiles?.[listAccount];
+      assert.ok(paid);
+      paid.billing = 'api';
+      persisted.fallbackChain = [{ backend: 'claude', profile: listAccount, model: null }, { backend: 'opencode', providerId: 'openai', modelId: 'gpt-5' }];
+      persisted.openCodeModelLimits = { [listOpenCodeModel]: resetsAtIso };
+      persisted.autoContinueOnLimitEnabled = false;
+    });
+    const driver = await openTopic(topics.brokenPaid, '/claude');
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    setBrokenFakeClaudeAccount(getLayout(), getAccountConfigDir(getLayout(), pickedAccount));
+    try {
+      await pickDuringDecision(
+        () => { hitClaudeLimit(topics.brokenPaid, 'LIM-22'); },
+        () => driver.sendAndAwaitReply(`/accounts use ${pickedAccount}`, `Claude account for this topic: ${pickedAccount}`),
+      );
+      await getCharness().waitFor('the topic to hear why nothing goes on', agentStartTimeoutMs, () => listFailedPickNotices(driver).length > 0);
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+    } finally {
+      setBrokenFakeClaudeAccount(getLayout(), null);
+      await restartWithState((persisted) => {
+        delete persisted.claudeProfiles?.[listAccount]?.billing;
+        resetLimits(persisted, { isWaitOn: false });
+      });
+    }
+    assert.match(listFailedPickNotices(driver).join('\n---\n'), new RegExp(`${pickedAccount}.* failed: [^]*\nOf the others only .*${listAccount}.* paid per request`));
+    assert.deepEqual(listContinueAccounts(promptsBefore), [], 'no work went on');
+    assert.deepEqual(listSwitchNotices(driver), []);
   });
 
   it("General's account for all topics, «wait for reset» off: a topic that follows General goes on there", async () => {
