@@ -132,7 +132,8 @@ topic. The pick is not kept: the model choice is written only after the change, 
 `applyModelSelection` itself still throws: a pick on `/limits` and `/accounts` is answered by `switchTopicByOperator`.
 
 **`/effort` runs in the topic's queue** (`runInTransition`), after the wake: a move to another account or program that comes while the
-level is looked up waits, and starts the conversation with it. A `/model` pick must not run there: it may move the topic itself
+level is looked up waits, and starts the conversation with it. Its «As in General» does too, with no wake: a start under way has read
+the topic's own level already. A `/model` pick must not run there: it may move the topic itself
 (`moveOpenCodeAccount`), which takes that queue. The bot's moves know of it by `runModelPick`.
 
 **The sign-in method menu** (`showConnectMethodPicker(key, provider, profile?)`) serves every OpenCode account: `/connect <provider>`

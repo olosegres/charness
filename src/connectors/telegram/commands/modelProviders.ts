@@ -1844,19 +1844,22 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     bot.action(effortSameCallback, async (ctx) => {
       const key = await authoriseContext(ctx);
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
-      const adapter = getThreadAdapter(key);
-      if (!adapter.clearEffort) {
-        await ctx.answerCbQuery(t('cb.not_supported', { label: adapter.label }));
+      const adapterAtTap = getThreadAdapter(key);
+      if (!adapterAtTap.clearEffort) {
+        await ctx.answerCbQuery(t('cb.not_supported', { label: adapterAtTap.label }));
         return;
       }
       try {
-        await adapter.clearEffort(key);
+        // In the conversation's queue, as a level is set: a start under way has read the topic's own level already.
+        await runInTransition(key, async () => getThreadAdapter(key).clearEffort?.(key));
       } catch (e) {
+        const adapter = getThreadAdapter(key);
         const levels = await listTopicEffortLevels(key, adapter);
         const notice = await reportBrokenOffEffort(key, getTopicEffortAmongLevels(key, adapter, levels).instanceDefault, e);
         await answerBrokenOffTap(ctx, key, notice);
         return;
       }
+      const adapter = getThreadAdapter(key);
       const { inForce: level } = getTopicEffortAmongLevels(key, adapter, await listTopicEffortLevels(key, adapter));
       await answerCallbackQuerySafely(ctx, t('cb.effort_same', { level }));
       await replyToThread(key, t('effort.sameAsGeneralConfirmation', { level }));
