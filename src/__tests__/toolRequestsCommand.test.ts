@@ -255,7 +255,7 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
   });
 
   it('cancels a request nobody answered for 30 minutes, whatever the topic chose for the agent\'s questions, and says so on its message', async () => {
-    await harness.state.setQuestionWaitOverride(harness.key, 'untilAnswered');
+    await harness.state.setQuestionWithdrawOverride(harness.key, 0);
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
     try {
       await toolRequests.handleToolRequest(harness.key, buildRequest([targetField]));

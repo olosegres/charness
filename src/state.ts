@@ -56,7 +56,6 @@ import { resolveClaudeProfileOverrideSource, type ClaudeProfileOverrideSource } 
 import type { OpenCodeProviderUsageRecord } from './utils/openCodeUsage';
 import type { OpenCodeAccountUsageRecord } from './utils/openCodeProfiles';
 import { pushRecentModel } from './utils/modelRecentPlan';
-import { checkIsQuestionWaitChoice, type QuestionWaitChoice } from './utils/questionWaitChoices';
 import { checkIsQuestionWithdrawHours } from './utils/questionWithdrawHours';
 import { checkIsLimitReminderChoice, type LimitReminderChoice } from './limitNotes/reminderChoices';
 import type { LimitNoteRecord } from './limitNotes/plan';
@@ -901,11 +900,10 @@ export interface StateV1 {
   /** The counter behind the ids of tool requests and web search questions: never reset, so an old keyboard acts on nothing newer. */
   requestSequence?: number;
   /**
-   * The question wait (`/question_wait`, `utils/questionWaitChoices.ts`) a topic chose for itself, keyed by {@link SessionKey}
-   * string; nothing acts on it now (`commands/questionWait.ts`). A topic with no entry follows the instance value
-   * (`settings.json` `questionWait`, else the built-in default). Optional so older state files stay valid.
+   * Retired: the topics' choice of how long an agent waited on its question. It stays in the type only so a load can drop the dead
+   * key from an older state file.
    */
-  questionWaitOverrides?: Record<string, QuestionWaitChoice>;
+  questionWaitOverrides?: Record<string, string>;
   /**
    * After how many hours an unanswered question is withdrawn in a topic that chose its own value (`/question_wait`; `0` = never), keyed by
    * {@link SessionKey} string. A topic with no entry follows General (`settings.json` `questionWithdrawHours`, else the built-in default).
@@ -1456,6 +1454,7 @@ export class StateStore {
       this.state.messages ??= {};
       // The idle-compaction user-latch is retired: drop its dead key from an older file.
       delete this.state.compactIdleLatchedThreads;
+      delete this.state.questionWaitOverrides;
       if (!isHeldByOtherInstance) {
         this.migratePersonActivityTracking();
         this.migrateTopicChoices();
@@ -3060,19 +3059,6 @@ export class StateStore {
   /** @description Set the topic's own hours (`null` = follow General again; an emptied map is dropped). Debounced. */
   async setQuestionWithdrawOverride(key: SessionKey, hours: number | null): Promise<void> {
     await this.setTopicChoiceOverride<'questionWithdrawOverrides', number>('questionWithdrawOverrides', key, hours, this.state);
-  }
-
-  // ── The question wait (`/question_wait`) ──
-
-  /** @description The topic's own question wait, or `undefined` when it follows the instance value (a value no choice names counts as none). */
-  getQuestionWaitOverride(key: SessionKey): QuestionWaitChoice | undefined {
-    const choice = this.state.questionWaitOverrides?.[keyToString(key)];
-    return checkIsQuestionWaitChoice(choice) ? choice : undefined;
-  }
-
-  /** @description Set the topic's own question wait (`null` = follow the instance value again; an emptied map is dropped). Debounced. */
-  async setQuestionWaitOverride(key: SessionKey, choice: QuestionWaitChoice | null): Promise<void> {
-    await this.setTopicChoiceOverride<'questionWaitOverrides', QuestionWaitChoice>('questionWaitOverrides', key, choice, this.state);
   }
 
   // ── The limit reminders (`/limits_reminders`) and the accounts notes (`limitNotes/`) ──

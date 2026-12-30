@@ -22,7 +22,6 @@ import type { HubAddress } from './runners/hubAddress';
 import { autoUpdateModes, defaultAutoUpdateMode, defaultWhatsNew, type AutoUpdateMode, type UpdateSettings } from './selfUpdate/updateModes';
 import { checkIsLimitReminderChoice, limitReminderChoices, type LimitReminderChoice } from './limitNotes/reminderChoices';
 import { todoReminderDefaultMinutes, type TodoReminderSettings } from './todos/nag';
-import { questionWaitChoices, type QuestionWaitChoice } from './utils/questionWaitChoices';
 import { checkIsQuestionWithdrawHours } from './utils/questionWithdrawHours';
 import type { TopicStatusPrefs } from './utils/topicIndicatorPlan';
 import { checkIsTopicIsolationOn, noTopicIsolation, type TopicIsolation, type TopicRef } from './utils/topicIsolation';
@@ -35,7 +34,7 @@ import { defaultUserIdleCompactionMinutes, maxContextCapTokens, maxUserIdleCompa
  * settings will move here later; today it holds `defaultEffort`, `autoUpdate`, `whatsNew`, `botSkills` (whether the bot's
  * own skills reach the agents: the way an instance without General sets it), `taskAgents` (the cap on tracker task agents
  * running at once — the way an instance without General sets it — and `projectBalance`, the per-project balancer of the wait list,
- * set in General's `/task_agents` or by hand), `questionWait` (`/question_wait`; nothing reads it any more, an agent never waits on its question), `topicStatus` (which status marks and counts the topic list shows after a topic's name — the instance default a topic's own set overrides), `todo` (the shared todo lists: on / off and the
+ * set in General's `/task_agents` or by hand), `questionWithdrawHours` (after how long an agent's unanswered question is withdrawn — `/question_wait` in General), `topicStatus` (which status marks and counts the topic list shows after a topic's name — the instance default a topic's own set overrides), `todo` (the shared todo lists: on / off and the
  * staleness reminder's interval — also the way an instance without General sets them), `limitReminders` (how often an agent
  * that launches workers is told where the account limits stand: General's interval, the one a topic's own choice overrides) and
  * `runnerHost` (the address paired runners dial, chosen once in `/runners`), `workerRoles` (the bot's default CLI, model and
@@ -66,8 +65,6 @@ export interface InstanceSettings {
   whatsNew: boolean | null;
   /** The instance default of the «Bot skills» switch (`/bot_skills`) for an instance whose General never chose; `null` = `on`. */
   botSkills: BotSkillsSetting | null;
-  /** What `/question_wait` was set to in General (`utils/questionWaitChoices.ts`): nothing reads it any more; `null` = never set. */
-  questionWait: QuestionWaitChoice | null;
   /** After how many hours an unanswered question of an agent is withdrawn, as General set it (`utils/questionWithdrawHours.ts`; `0` = never); `null` = not set. */
   questionWithdrawHours: number | null;
   /** The switches the owner changed for the status mark after every topic's name that has no set of its own (`utils/topicIndicatorPlan.ts`); a switch it does not name keeps its default. */
@@ -210,7 +207,8 @@ const rawSettingsSchema = z.strictObject({
   autoUpdate: z.enum(autoUpdateModes).optional(),
   whatsNew: z.boolean().optional(),
   botSkills: z.enum(botSkillsSettingValues).optional(),
-  questionWait: z.enum(questionWaitChoices).optional(),
+  /** The retired choice of how long an agent waited on its question: accepted so an older file stays valid, read by nobody, dropped at the next save. */
+  questionWait: z.unknown().optional(),
   questionWithdrawHours: z.number().refine(checkIsQuestionWithdrawHours, { message: 'must be whole hours from 1 to 720, or 0 (never)' }).optional(),
   topicStatus: z.strictObject({
     question: z.boolean().optional(),
@@ -265,7 +263,7 @@ const rawSettingsSchema = z.strictObject({
 
 /** @description The settings of an instance that has no `settings.json`: nothing set. */
 export function createEmptyInstanceSettings(): InstanceSettings {
-  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWait: null, questionWithdrawHours: null, topicStatus: {}, taskAgents: { maxConcurrent: null, projectBalance: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null }, accountLoad: { maxPerAccount: null, maxWorkersPerConversation: null }, devOnlyTopic: null, ignoredTopics: [] };
+  return { defaultEffort: null, autoUpdate: null, whatsNew: null, botSkills: null, questionWithdrawHours: null, topicStatus: {}, taskAgents: { maxConcurrent: null, projectBalance: null }, todo: { isEnabled: null, reminderMinutes: null }, limitReminders: { everyMinutes: null }, runnerHost: null, openCodeWorkerRoot: null, workerRoles: {}, compaction: { idleMinutes: null, contextCapTokens: null, skillsGivenTwiceAlert: null }, jiraIssueUpdates: { perHour: null, per24h: null }, accountLoad: { maxPerAccount: null, maxWorkersPerConversation: null }, devOnlyTopic: null, ignoredTopics: [] };
 }
 
 /**
@@ -287,7 +285,6 @@ export function validateInstanceSettings(parsedJson: object): ConfigValidation<I
       autoUpdate: parsed.data.autoUpdate ?? null,
       whatsNew: parsed.data.whatsNew ?? null,
       botSkills: parsed.data.botSkills ?? null,
-      questionWait: parsed.data.questionWait ?? null,
       questionWithdrawHours: parsed.data.questionWithdrawHours ?? null,
       topicStatus: { ...parsed.data.topicStatus },
       taskAgents: { maxConcurrent: parsed.data.taskAgents?.maxConcurrent ?? null, projectBalance: parsed.data.taskAgents?.projectBalance ?? null },
@@ -347,7 +344,6 @@ export function saveInstanceSettings(filePath: string, settings: InstanceSetting
     ...(settings.autoUpdate === null ? {} : { autoUpdate: settings.autoUpdate }),
     ...(settings.whatsNew === null ? {} : { whatsNew: settings.whatsNew }),
     ...(settings.botSkills === null ? {} : { botSkills: settings.botSkills }),
-    ...(settings.questionWait === null ? {} : { questionWait: settings.questionWait }),
     ...(settings.questionWithdrawHours === null ? {} : { questionWithdrawHours: settings.questionWithdrawHours }),
     ...(Object.keys(settings.topicStatus).length === 0 ? {} : { topicStatus: settings.topicStatus }),
     ...(settings.taskAgents.maxConcurrent === null && settings.taskAgents.projectBalance === null
@@ -503,15 +499,6 @@ export function createUpdateSettingsReader(getFilePath: () => string, logError: 
  */
 export function createBotSkillsSettingsReader(getFilePath: () => string, logError: (line: string) => void): () => BotSkillsSetting | null {
   return createSettingsPartReader(getFilePath, logError, (settings) => settings.botSkills);
-}
-
-/**
- * @description The reader of the instance's question wait (`utils/questionWaitChoices.ts`): `questionWait`, re-read when the file
- * changes — a hand edit applies to the next question. `null` = the file does not say (the built-in default applies). An invalid file
- * reads as `null`, and `logError` gets ONE line per distinct broken state (not one per read).
- */
-export function createQuestionWaitSettingsReader(getFilePath: () => string, logError: (line: string) => void): () => QuestionWaitChoice | null {
-  return createSettingsPartReader(getFilePath, logError, (settings) => settings.questionWait);
 }
 
 /**

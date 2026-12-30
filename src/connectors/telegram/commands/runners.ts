@@ -404,6 +404,12 @@ export function createRunners(ports: RunnersPorts) {
     await offerPairing(key, address, null, recipient);
   }
 
+  /** Whether the next message of `key` is read as the address: another typed step asks, so that only one waits at a time. */
+  function checkIsRunnersAddressAwaited(key: SessionKey): boolean {
+    const waitStartedAt = addressWaits.get(keyToString(key));
+    return waitStartedAt !== undefined && now() - waitStartedAt <= addressWaitMs && checkIsGeneral(key);
+  }
+
   /** A slash command ends the wait for the address (the command itself runs normally); the text handler calls it before a bot command returns. */
   function cancelRunnersAddressWait(key: SessionKey): void {
     addressWaits.delete(keyToString(key));
@@ -808,5 +814,5 @@ export function createRunners(ports: RunnersPorts) {
     }
   }
 
-  return { registerRunnersCommands, registerRunnersCallbacks, handleRunnersAddressText, cancelRunnersAddressWait, startRunnersWatcher, watchPairingsOnce, watchLinkConcernsOnce };
+  return { registerRunnersCommands, registerRunnersCallbacks, handleRunnersAddressText, cancelRunnersAddressWait, checkIsRunnersAddressAwaited, startRunnersWatcher, watchPairingsOnce, watchLinkConcernsOnce };
 }

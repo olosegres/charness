@@ -4,6 +4,8 @@
 
 **An agent no longer stands still on its question.** It used to stop there for up to 30 minutes, and a message of yours that was no answer closed the question and cut off what the agent was doing. Now the question comes with its buttons and its pin as before, and the agent goes on at once with what does not depend on your answer. Tap an option, or reply to the question with text or voice, seconds or hours later: the agent gets your answer as a new message, also when it sleeps. A question that was open when the bot was updated can still be answered.
 
+**`/question_wait` now chooses after how long a question nobody answered is withdrawn: 24 hours unless you choose otherwise.** Tap 1, 3, 6, 12 or 24 hours or «Never withdraw», or tap «My own time» and type it («6h», «2d», «1d 12h»), in General for all topics or in one topic for itself. A message of yours that is not a time still goes to the agent. The earlier choices («Don't wait», 10 min, 30 min, 1 h, «Wait for my answer») are gone, so a saved one is dropped and the 24 hours apply.
+
 **A tool server's question on OpenCode 2 is open for 30 minutes, whatever the question wait is set to.** It cannot be answered later, so it no longer closes earlier or later because of a setting that was made for the agent's own questions.
 
 **When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.

@@ -108,8 +108,8 @@ test('a backend switch closes the open questions only when the operator chose it
   assert.doesNotMatch(getFunctionBody('executeBackendSwitch'), /isConversationKept/, 'the operator\'s manual switch ends the conversation it leaves');
 });
 
-test('/question_wait is a registered, listed command wired to the one reader of the instance value', () => {
-  assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWait,\s*readQuestionWithdrawHours,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),\s*\}\)/);
+test('/question_wait is a registered, listed command wired to the one reader of the setting', () => {
+  assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWithdrawHours,\s*readQuestionWithdrawHours,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),/);
   assert.equal(botSource.match(/registerQuestionWaitCommands\(\);/g)?.length, 1);
   assert.equal(botSource.match(/registerQuestionWaitCallbacks\(\);/g)?.length, 1);
   assert.match(botSource, /const botCommands = new Set\([^;]*'question_wait'/s, 'a stray /question_wait is never forwarded to the agent as text');
