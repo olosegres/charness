@@ -14974,8 +14974,8 @@ command(['quit', 'q'], async (_ctx, key) => {
     else adapter.stopSession(key);
     // Explicit quit releases the session for good — no auto-reattach later.
     await state.clearAgentSessionIds(key);
-    closeOpenQuestionsInBackground(key);
     noteConversationChanged(key);
+    closeOpenQuestionsInBackground(key);
     await openCodeForAllTopics.releaseOwedTopic(key);
     return t('agent.stopped', { label: adapter.label });
   });

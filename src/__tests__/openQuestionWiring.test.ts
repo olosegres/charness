@@ -25,7 +25,7 @@ const closeCall = /closeOpenQuestionsInBackground\(\s*key\s*\)/;
 test('the conversations that end or are replaced close their open questions', () => {
   assert.match(getFunctionBody('releaseConversationIds'), closeCall, '/new, /quit, /quitall, leaving the folder');
   const quit = getSourceSlice("command(['quit', 'q'], async (_ctx, key) => {", '── /sleep — put the topic to sleep now');
-  assert.equal(quit.match(/await state\.clearAgentSessionIds\(key\);\n\s*closeOpenQuestionsInBackground\(key\);/g)?.length, 2, '/quit of a running agent, on both of its ways out');
+  assert.equal(quit.match(/await state\.clearAgentSessionIds\(key\);\n(?:\s*noteConversationChanged\(key\);\n)?\s*closeOpenQuestionsInBackground\(key\);/g)?.length, 2, '/quit of a running agent, on both of its ways out');
   assert.match(getFunctionBody('switchThreadAdapter'), closeCall, 'another backend');
   assert.match(getFunctionBody('resumePickedSession'), closeCall, 'another conversation');
   assert.match(getFunctionBody('closeOpenQuestionsInBackground'), /closeOpenQuestions\(\s*key\s*\)\.catch\(/, 'not awaited, a failure is logged');
