@@ -563,9 +563,9 @@ describe('the sign-in of an OpenCode 2 account', () => {
       clearModelPref(unpickedKey);
     });
 
-    async function startMoved(signInFirst = ['openai']): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[]; getServerModel: () => string | undefined }> {
+    async function startMoved(signInFirst = ['openai'], modelListRetryMs = 20): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[]; getServerModel: () => string | undefined }> {
       makeSignInFolder();
-      const { adapter, told } = createWatchedAdapter({ signInFirst, modelListRetryMs: 20 });
+      const { adapter, told } = createWatchedAdapter({ signInFirst, modelListRetryMs });
       await adapter.startSession(unpickedKey, folder);
       const sessionId = adapter.getOpenCodeSessionId(unpickedKey);
       return { adapter, told, getServerModel: () => fake.sessions.find((session) => session.id === sessionId)?.model?.providerID };
@@ -617,6 +617,24 @@ describe('the sign-in of an OpenCode 2 account', () => {
       adapter.sendInput(unpickedKey, 'after the pick');
       await waitUntil(() => listStarted().length > 0, 'the turn to be asked for');
       assert.deepEqual([getServerModel(), fake.inbox.map((item) => item.text), told.length], ['local', ['kept', 'after the pick'], 1]);
+    });
+
+    test('the server lists the models of a login a moment after the sign-in: the message goes on by itself, no pick is asked for', async () => {
+      signIn();
+      fake.setModels(models.filter(({ providerID }) => providerID !== 'openai'));
+      try {
+        const { adapter, told, getServerModel } = await startMoved(['openai'], 3 * settleMs);
+        const before = fake.requests.length;
+        adapter.sendInput(unpickedKey, 'right after the sign-in');
+        await waitUntil(() => fake.requests.slice(before).some((request) => request.path === '/api/model'), 'the model to be looked up');
+        await sleep(settleMs);
+        assert.deepEqual([told, listStarted()], [[], []], 'the first look found none');
+        fake.setModels(models);
+        await waitUntil(() => told.length > 0 || listStarted().length > 0, 'the message to be dealt with');
+        assert.deepEqual([getServerModel(), told, listStarted().map((item) => item.text)], ['openai', [], ['right after the sign-in']]);
+      } finally {
+        fake.setModels(models);
+      }
     });
 
     test('whether a login is there cannot be told: the message waits, and it is asked again', async () => {
