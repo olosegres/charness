@@ -14,6 +14,8 @@ import type { AgentData, ParkedSession } from '../state';
 /** The change to OpenCode 2 (`StateV1.openCodeSwitch`): once it is saved, the topics' conversations are those of OpenCode 2. */
 export interface OpenCodeSwitchRecord {
   id: string;
+  /** What `opencode2/ACTIVE.json` said with it (`opencodeProvision/activationFile.ts`): a lost one is written anew from here. */
+  signInFirst: string[];
 }
 
 /**

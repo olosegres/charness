@@ -312,6 +312,16 @@ export const hiDict: Record<string, string> = {
     'डिस्क पर जगह नहीं बची',
   'openCodeSwitch.serverDownReason':
     'इसका सर्वर शुरू नहीं हो रहा',
+  'openCodeSwitch.accountsUnreadableReason':
+    'OpenCode 1 के साइन-इन पढ़े नहीं जा सकते',
+  'openCodeSwitch.notWritableReason':
+    'बॉट को अपने फ़ोल्डर में लिखने की अनुमति नहीं है',
+  'openCodeSwitch.activationUnreadableReason':
+    'फ़ाइल ACTIVE.json पढ़ी नहीं जा सकती',
+  'openCodeSwitch.restartNeededReason':
+    'बॉट को फिर से शुरू करना होगा',
+  'openCodeSwitch.setupFailedReason':
+    'कुछ गड़बड़ हुई, विवरण बॉट के लॉग में है',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode बदला जा रहा है — एक मिनट में फिर कोशिश करें',
   'openCodeSwitch.commandNotReady':

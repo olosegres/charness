@@ -10,6 +10,7 @@ import { promisify } from 'util';
 const execFileAsync = promisify(execFile);
 
 import {
+  connectOpenCodeV2Client,
   getAdapter,
   getOpenCodeProfileAdapter,
   registerOpenCodeProfileReader,
@@ -355,7 +356,7 @@ import { persistAdapterSessionIds } from './utils/persistAdapterSessionIds';
 import { buildEnsureNotice, tellEnsureOutcome } from './utils/ensureNotice';
 import { checkIsConversationRecorded, getEnsureSessionPlan, getPersistedSessionIdForAdapter, getResumeFailureAction, type ResumeFailureKind } from './utils/ensureSessionPlan';
 import { AgentBackendNoticeError, AgentBackendUnavailableError, ConversationNotMovedError, getAgentBackendUnavailableText } from './adapters/backendUnavailableError';
-import { getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
+import { checkIsOpenCodeV2ActivationUnreadableOf, getOpenCodeV2Activation } from './openCodeV2/selectOpenCodeVersion';
 import { getPerTurnRefusedVersion, minAutoStopClaudeCodeVersion } from './utils/claudeCodeVersion';
 import { KeyedInFlight } from './utils/keyedInFlight';
 import { holdForLastPick, TopicMoves, type TopicMove } from './utils/topicMoves';
@@ -440,10 +441,12 @@ import { setContextCapReader, setIdleCompactionReader } from './utils/claudeAuto
 import { escapeClaudeProfileLabelForMarkdown, getClaudeProfileCommandName, getClaudeProfileLabel, setClaudeProfileLabelReader } from './utils/claudeProfileLabels';
 import { quietPeriodMs } from './selfUpdate/constants';
 import { getLaunchEnvironment } from './selfUpdate/launchEnvironment';
-import { createDefaultReexecDeps, reexecProcess } from './selfUpdate/restart';
+import { reloadHotWorker } from './selfUpdate/reloadHotWorker';
+import { createDefaultReexecDeps, getPlainRestartProblems, reexecProcess } from './selfUpdate/restart';
 import { createUpdateEngine, type UpdateEngine } from './selfUpdate/updateEngine';
 import { renderUpdateMessage, type UpdateMessage } from './selfUpdate/updateMessages';
 import { getIdleVerdict, type IdleVerdict } from './selfUpdate/updatePolicy';
+import { readUpdatePending } from './selfUpdate/updatePending';
 import { createUpdateRuntime, readVersionOrNull } from './selfUpdate/updateRuntime';
 import {
   buildThreadContextPreamble,
@@ -585,6 +588,12 @@ import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './open
 import { createOpenCodeSignInWaits, type OpenCodeSignInStanding } from './openCodeSignInWaits';
 import { createOpenCodeHandovers, type TakenOpenCodeHandover } from './openCodeHandover';
 import { createOpenCodeHold } from './openCodeHold';
+import { carryOpenCodeKey } from './opencodeProvision/carryKeys';
+import { getProcessLibc, pickAsset } from './opencodeProvision/releaseAssets';
+import { createOpenCodeSwitchDiskPorts } from './opencodeSwitch/diskPorts';
+import { createOpenCodeSwitch } from './opencodeSwitch/openCodeSwitch';
+import { listOpenCodeSwitchProblems } from './opencodeSwitch/switchChecks';
+import type { OpenCodeSwitchBusy } from './opencodeSwitch/switchTypes';
 import { createKeptPromptDelivery, type KeptPromptStart } from './openCodeKeptPrompts';
 import type { OpenCodeHandoverRecord } from './utils/openCodeCarryOver';
 import { getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
@@ -2861,8 +2870,8 @@ const openCodeHold = createOpenCodeHold({
     provider: (loadRecordedModel(key) ?? openCodeForAllTopics.getInheritedModel(key))?.split('/').at(0) ?? null,
   }),
   checkIsHandoverPending: (key) => openCodeHandovers.checkIsPending(key, openCodeAdapterName),
-  checkHasServerAnswered: (key) => getAdapter(openCodeAdapterName, key).checkHasServerAnswered?.() ?? true,
-  bringServerUp: async (key) => { await getAdapter(openCodeAdapterName, key).bringServerUp?.(); },
+  checkHasServerAnswered: (key) => openCodeSwitch.checkHasServerAnswered(getOpenCodeAccountOf(key)),
+  bringServerUp: (key) => openCodeSwitch.bringServerUp(getOpenCodeAccountOf(key)),
   waitForConversationChange: (key) => conversationEndings.waitForMessagesAccepted(keyToString(key)),
   checkIsDeliveryBlocked: (key) => !checkIsTopicServed(key) || limitHeldPrompts.checkIsGateClosed(key) || apiRetryKicksInFlight.has(keyToString(key)),
   deliver: createKeptPromptDelivery({
@@ -2890,7 +2899,107 @@ const openCodeHold = createOpenCodeHold({
     withThreadLocale(key, () => replyToThread(key, getText())).catch((error) =>
       console.warn(`[openCodeHold] ${keyToString(key)}: the topic could not be told:`, error instanceof Error ? error.message : error));
   },
-  getVersion: () => (getOpenCodeV2Activation() ? '2' : '1'),
+  // Only OpenCode 2 has the file that cannot be read.
+  getVersion: () => (getRunningOpenCodeVersion() ?? 2).toString(),
+});
+
+/** @description The OpenCode version this process runs; `null`: `opencode2/ACTIVE.json` could not be read at its start, and neither does. */
+function getRunningOpenCodeVersion(): 1 | 2 | null {
+  if (checkIsOpenCodeV2ActivationUnreadableOf(resolveDataDir())) return null;
+  return getOpenCodeV2Activation() ? 2 : 1;
+}
+
+/** The OpenCode account `key`'s topic runs on; `null`: the login that is no account. */
+function getOpenCodeAccountOf(key: SessionKey): string | null {
+  return getOpenCodeProfile(resolveDataDir(), openCodeForAllTopics.getAccountId(key))?.id ?? null;
+}
+
+/** The backend of an account; of the default login for one that is gone, as for a topic that names it. */
+function getOpenCodeAdapterOfAccount(account: string | null): AgentAdapter {
+  return getOpenCodeProfileAdapter(account === null ? undefined : getOpenCodeProfile(resolveDataDir(), account));
+}
+
+/** The accounts with conversations whose server does not start, each one tried: what was said there cannot be read. */
+async function listDeadOpenCodeAccounts(): Promise<Array<string | null>> {
+  const accounts = [...new Set(state.listOpenCodeConversations().map(({ account }) => account ?? null))];
+  const dead = await Promise.all(accounts.map(async (account) => {
+    try {
+      await getOpenCodeAdapterOfAccount(account).bringServerUp?.();
+      return [];
+    } catch (error) {
+      console.warn(`[OpenCode switch] the server of ${account ?? 'the default login'} does not start:`, error instanceof Error ? error.message : error);
+      return [account];
+    }
+  }));
+  return dead.flat();
+}
+
+/** What keeps the bot from restarting onto OpenCode 2: what holds an update back, and a question an agent waits with. */
+function readOpenCodeSwitchBusy(): OpenCodeSwitchBusy | null {
+  const topics = getServedBindings().map(({ key }) => key).filter((key) => {
+    const adapter = getThreadAdapter(key);
+    const isWorking = adapter.checkIsWorking ? adapter.checkIsWorking(key) : adapter.checkIsBusy?.(key) === true;
+    return isWorking || pendingQuestions.has(keyToString(key)) || toolRequests.checkHasHeldQuestion(key) || toolRequests.checkHasToolRequest(key);
+  });
+  return topics.length === 0 && getUpdateIdleVerdict(true).isIdle ? null : { topics };
+}
+
+/** What only {@link startBot} has: until then no switch can begin. */
+let openCodeSwitchHost: { restart: () => Promise<void>; getPlainRestartProblems: () => string[] } | null = null;
+
+/** The instance's switch to OpenCode 2 (`opencodeSwitch/README.md`). */
+const openCodeSwitch = createOpenCodeSwitch({
+  ...createOpenCodeSwitchDiskPorts(resolveDataDir, () => pickAsset(process.platform, process.arch, getProcessLibc())),
+  getRunningVersion: getRunningOpenCodeVersion,
+  getSwitchActivation: () => {
+    const { switchId, signInFirst } = getOpenCodeV2Activation() ?? {};
+    return switchId === undefined || signInFirst === undefined ? null : { switchId, signInFirst };
+  },
+  listProblems: async () => (openCodeSwitchHost === null ? [{ kind: 'restart' }] : listOpenCodeSwitchProblems({
+    dataDirectory: resolveDataDir(),
+    isHotMode: checkIsOpenCodeExternalHost(),
+    nodeVersion: process.versions.node,
+    plainRestartProblems: openCodeSwitchHost.getPlainRestartProblems(),
+    openCodeUrl: process.env.OPENCODE_URL,
+    isUpdateUnderWay: ['installing', 'restartPending'].includes(updateEngine?.getStatus().phase ?? 'idle') || readUpdatePending(resolveDataDir())?.status === 'pending',
+    asset: pickAsset(process.platform, process.arch, getProcessLibc()),
+  })),
+  listDeadAccounts: listDeadOpenCodeAccounts,
+  readBusy: readOpenCodeSwitchBusy,
+  collectConversations: async (switchId) => {
+    const { readCount, unread } = await openCodeHandovers.collect(switchId);
+    console.log(`[OpenCode switch] read ${readCount} conversations, ${unread.length} could not be read`);
+  },
+  discardCollected: (switchId) => openCodeHandovers.discardCollected(switchId),
+  restart: async () => {
+    if (openCodeSwitchHost === null) throw new Error('the bot is not started yet');
+    await openCodeSwitchHost.restart();
+  },
+  getSwitchRecord: () => state.getOpenCodeSwitch(),
+  carryConversations: (record) => openCodeHandovers.carryOver(record),
+  bringServerUp: async (account) => { await getOpenCodeAdapterOfAccount(account).bringServerUp?.(); },
+  checkHasServerAnswered: (account) => getOpenCodeAdapterOfAccount(account).checkHasServerAnswered?.() ?? true,
+  checkIsSignInUnderWay: ({ account, provider }) => checkIsOpenCodeSignInRunning(provider, account ?? undefined),
+  storeKey: async (key) => {
+    const profile = key.account === null ? undefined : getOpenCodeProfile(resolveDataDir(), key.account);
+    if (key.account !== null && profile === undefined) return 'noKey';
+    const client = await connectOpenCodeV2Client(profile);
+    return carryOpenCodeKey({ dataDirectory: resolveDataDir(), client, key });
+  },
+  onKeyStored: ({ account, provider }) => {
+    onOpenCodeAccountSignedIn({ provider, account: account ?? undefined }).catch((error) =>
+      console.warn('[OpenCode switch] the topics of a key brought along could not go on:', error instanceof Error ? error.message : error));
+  },
+  setHoldView: (view, { isAtStart }) => (isAtStart ? openCodeHold.startWith(view) : openCodeHold.setView(view)),
+  // The screen in General comes with its command.
+  redraw: async () => {},
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); }),
+  timings: {
+    idlePollMs: ENV.testTimings.openCodeSwitchIdlePollMs,
+    idleLimitMs: ENV.testTimings.openCodeSwitchIdleLimitMs,
+    hotRestartLimitMs: ENV.testTimings.openCodeSwitchHotRestartLimitMs,
+  },
 });
 
 /** Whether `key`'s topic has a conversation a person's message goes into: running, on its way up, or one to go on with. */
@@ -4041,6 +4150,7 @@ async function sendHeldOpenCodeMessages(key: SessionKey): Promise<void> {
  * down, as before.
  */
 async function onOpenCodeAccountSignedIn({ provider, account }: { provider: string; account?: string }): Promise<void> {
+  openCodeSwitch.noteSignedIn({ account: account ?? null, provider });
   // Not awaited: each topic goes on in its own time.
   void openCodeSignInWaits.goOnAfterSignIn(provider, account);
   await openCodeForAllTopics.retryAfterSignIn(provider, account);
@@ -10708,6 +10818,7 @@ const {
   threadModelLists,
   pendingProviderConnects,
   connectMethodLists,
+  waitForCarriedKeys: (account) => openCodeSwitch.waitForKeys(account ?? null),
   disconnectProviderLists,
   showClaudeAccountPicker: (key, profile) => showClaudeAccountPicker(key, profile),
   startOpenCodeOAuthLogin,
@@ -22667,6 +22778,8 @@ export async function startBot(): Promise<void> {
   registerClaudeRateLimitSink(onClaudeRateLimitEvent);
   registerClaudeTurnCostSink(onClaudeTurnCost);
   if (ENV.testTimings.openCodeServerUpBudgetMs !== undefined) registerOpenCodeServerUpBudgetMs(ENV.testTimings.openCodeServerUpBudgetMs);
+  // Ahead of every reader of the topics' OpenCode conversations: they may still be the other version's. OpenCode serves Telegram topics only.
+  if (ENV.isTelegramServed) await openCodeSwitch.carryOver();
   // The usage cache: a first poll now (off the boot path), then the timer.
   claudeUsageRefresher.start();
   void claudeUsageRefresher.refreshAll();
@@ -23035,7 +23148,7 @@ export async function startBot(): Promise<void> {
   //    serves Telegram topics only: without Telegram no server is started — nor a
   //    stale one found on the port stopped, which could be another bot's.
   //    An instance moved to OpenCode 2 starts no OpenCode 1 server; its own comes up with the first call that needs it.
-  if (ENV.isTelegramServed && !getOpenCodeV2Activation() && getAvailableAdapters().some(a => a.name === 'opencode')) {
+  if (ENV.isTelegramServed && getRunningOpenCodeVersion() === 1 && getAvailableAdapters().some(a => a.name === 'opencode')) {
     try {
       console.log('[boot] pre-starting OpenCode server...');
       await ensureOpenCodeServer();
@@ -23394,6 +23507,7 @@ export async function startBot(): Promise<void> {
         topicIndicator.stop();
         jiraConnector?.stop();
         updateEngine?.stop();
+        openCodeSwitch.stop();
       },
     });
   let isShuttingDown = false;
@@ -23419,6 +23533,8 @@ export async function startBot(): Promise<void> {
     argv: process.argv,
     isHotMode: checkIsOpenCodeExternalHost(),
   });
+  const restartInPlace = (reason: string): Promise<void> =>
+    runShutdown(reason, () => reexecProcess(updateRuntime.reexecTarget, getLaunchEnvironment(), createDefaultReexecDeps()), true);
   const readUpdateSettings = createUpdateSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
   updateEngine = createUpdateEngine({
     ...updateRuntime,
@@ -23437,10 +23553,15 @@ export async function startBot(): Promise<void> {
       getLastRun: () => state.getLastRunVersion(),
       setLastRun: (lastRun) => state.setLastRunVersion(lastRun),
     },
-    getIdleVerdict: getUpdateIdleVerdict,
+    // The switch to OpenCode 2 restarts the bot itself, and a restart in the middle would take it back.
+    getIdleVerdict: (isUserRequested) => (openCodeSwitch.checkIsUnderWay() ? { isIdle: false, reason: 'openCodeSwitch' } : getUpdateIdleVerdict(isUserRequested)),
     postToGeneral: postUpdateMessageToGeneral,
-    restartInPlace: () => runShutdown('update', () => reexecProcess(updateRuntime.reexecTarget, getLaunchEnvironment(), createDefaultReexecDeps()), true),
+    restartInPlace: () => restartInPlace('update'),
   });
+  openCodeSwitchHost = {
+    restart: () => (checkIsOpenCodeExternalHost() ? reloadHotWorker(path.resolve(__dirname, '..')) : restartInPlace('OpenCode switch')),
+    getPlainRestartProblems: () => getPlainRestartProblems(updateRuntime.reexecTarget),
+  };
   const startUpdates = async (): Promise<void> => {
     try {
       await updateEngine?.runBootStep();
@@ -23497,6 +23618,8 @@ export async function startBot(): Promise<void> {
     }
   }
   topicIndicator.start();
+  // Not waited for: a server that does not come up is tried for a minute.
+  void openCodeSwitch.finish();
   startTellingLostInputs({
     teller: lostInputTeller,
     checkIsReady: () => firstUpdateBatch.checkIsBacklogHandled(0),

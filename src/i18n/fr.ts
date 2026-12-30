@@ -312,6 +312,16 @@ export const frDict: Record<string, string> = {
     'plus de place sur le disque',
   'openCodeSwitch.serverDownReason':
     'son serveur ne démarre pas',
+  'openCodeSwitch.accountsUnreadableReason':
+    'les connexions d’OpenCode 1 sont illisibles',
+  'openCodeSwitch.notWritableReason':
+    'le bot ne peut pas écrire dans son dossier',
+  'openCodeSwitch.activationUnreadableReason':
+    'le fichier ACTIVE.json est illisible',
+  'openCodeSwitch.restartNeededReason':
+    'il faut redémarrer le bot',
+  'openCodeSwitch.setupFailedReason':
+    'une erreur est survenue, les détails sont dans le journal du bot',
   'openCodeSwitch.commandTryAgainSoon':
     'Changement d’OpenCode en cours — réessayez dans une minute',
   'openCodeSwitch.commandNotReady':

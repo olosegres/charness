@@ -17,6 +17,7 @@ import { getOpenCodeProfile, listOpenCodeProfiles, readOpenCodeProfiles, removeO
 import type { SkillGivenTwice } from '../utils/skillsGivenTwice';
 import { OpenCodeV2Conversations } from '../openCodeV2/moveConversation';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import type { OpenCodeV2Client } from '../openCodeV2/client';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
 import { deleteOpenCodeV2StoreAside, moveOpenCodeV2StoreAside } from '../openCodeV2/removeStore';
@@ -518,6 +519,13 @@ export function getAdapter(name: string, key?: SessionKey): AgentAdapter {
 
 export function getOpenCodeProfileAdapter(profile?: OpenCodeProfile): AgentAdapter {
   return getAdapterInstance(openCodeAdapterName, profile);
+}
+
+/** @description The API of the OpenCode 2 server that has the store of `profile` (the default login's: none), brought up when it is down. */
+export function connectOpenCodeV2Client(profile?: OpenCodeProfile): Promise<OpenCodeV2Client> {
+  const adapter = getOpenCodeProfileAdapter(profile);
+  if (!(adapter instanceof OpenCodeV2Adapter)) return Promise.reject(new Error('this instance runs OpenCode 1'));
+  return adapter.connectClient();
 }
 
 /** The side of an OpenCode 2 account's removal that its store and server are on (`openCodeAccountRemoval.ts`). */

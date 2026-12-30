@@ -315,6 +315,16 @@ export const ruDict: Record<string, string> = {
     'на диске нет места',
   'openCodeSwitch.serverDownReason':
     'его сервер не запускается',
+  'openCodeSwitch.accountsUnreadableReason':
+    'не читаются входы OpenCode 1',
+  'openCodeSwitch.notWritableReason':
+    'боту нельзя писать в его папку',
+  'openCodeSwitch.activationUnreadableReason':
+    'не читается файл ACTIVE.json',
+  'openCodeSwitch.restartNeededReason':
+    'бота нужно перезапустить',
+  'openCodeSwitch.setupFailedReason':
+    'что-то пошло не так, подробности в логе бота',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode переключается — попробуй через минуту',
   'openCodeSwitch.commandNotReady':

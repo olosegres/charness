@@ -104,9 +104,11 @@ const awaitingFolderName = new Set<string>();
 const threadModelLists = new Map<string, string[]>();
 const pendingProviderConnects = new Map<string, PendingProviderConnect>();
 const connectMethodLists = new Map<string, ConnectMethodSnapshot>();
-/** The data dir the named logins of the test live in. */
+/** What a sign-in waits for ahead of its key, for an account or (absent) the store login; `null`: nothing. */
+let whileKeysAreCarried: ((account: string | undefined) => Promise<void>) | null = null;
 /** Runs while the stand-in reads an account's name: a test removes a login there, as a removal from another topic would. */
 let whileTitleIsRead: (() => void) | null = null;
+/** The data dir the named logins of the test live in. */
 let dataDir = '';
 /** What the limits-list port answers. */
 let isAccountMissingFromLimitsList = false;
@@ -183,6 +185,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       threadModelLists,
       pendingProviderConnects,
       connectMethodLists,
+      waitForCarriedKeys: async (account) => { await whileKeysAreCarried?.(account); },
       disconnectProviderLists,
       showClaudeAccountPicker: async (_key, profile) => { claudeAccountQuestions.push(profile?.id ?? 'a new account'); },
       startOpenCodeOAuthLogin: async (key, providerId, methodLabel, profile) => {
@@ -1242,6 +1245,24 @@ describe('modelProviders: the model, effort and provider flows over their ports'
     await modelProviders.handleProviderConnectKey(harness.key, 'openai', 'this is not a key', 12);
     assert.deepEqual(pendingProviderConnects.get(keyString), { providerId: 'openai' }, 'the connect stays armed for the retry');
     assert.equal(harness.deletedMessageIds.length, deletedBefore, 'an implausible value is kept visible in the topic');
+  });
+
+  it('a new API key goes in after the ones a change of the OpenCode version brings along, so the newer one stays', async () => {
+    const adapter = getAdapter('opencode');
+    const realConnect = adapter.connectProvider;
+    const steps: string[] = [];
+    adapter.connectProvider = async (_key, providerId) => { steps.push(`stored ${providerId}`); return { kind: 'connected' }; };
+    whileKeysAreCarried = async (account) => {
+      await new Promise((resolve) => { setImmediate(resolve); });
+      steps.push(`carried for ${account ?? 'store'}`);
+    };
+    try {
+      await modelProviders.handleProviderConnectKey(harness.key, 'openrouter', 'sk-or-test-0123456789', null);
+      assert.deepEqual(steps, ['carried for store', 'stored openrouter']);
+    } finally {
+      adapter.connectProvider = realConnect;
+      whileKeysAreCarried = null;
+    }
   });
 
   it('a store login\'s API key: the confirmation names the account, and says to add it to the /limits_autoswitch list when the list holds OpenCode rungs but none for it (final review 4, W2)', async () => {

@@ -312,6 +312,16 @@ export const zhDict: Record<string, string> = {
     '磁盘空间不足',
   'openCodeSwitch.serverDownReason':
     '其服务器无法启动',
+  'openCodeSwitch.accountsUnreadableReason':
+    '无法读取 OpenCode 1 的登录信息',
+  'openCodeSwitch.notWritableReason':
+    '机器人无权写入自己的文件夹',
+  'openCodeSwitch.activationUnreadableReason':
+    '无法读取 ACTIVE.json 文件',
+  'openCodeSwitch.restartNeededReason':
+    '需要重启机器人',
+  'openCodeSwitch.setupFailedReason':
+    '出了点问题，详情见机器人日志',
   'openCodeSwitch.commandTryAgainSoon':
     '正在切换 OpenCode，请一分钟后再试',
   'openCodeSwitch.commandNotReady':

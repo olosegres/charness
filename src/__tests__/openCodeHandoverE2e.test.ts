@@ -211,7 +211,7 @@ describe('The first messages after a change of the OpenCode version: built charn
         if (topic !== compacted) formerSessionIds.set(topic.label, sessionId);
       }
       const compactedAgent = state.agents?.[getTopicKey(compacted)];
-      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1' }, conversations);
+      plantOpenCodeSwitch(flow.getLayout(), state, { id: 'switch-1', signInFirst: [] }, conversations);
       // This topic is not part of the change: it moves to Claude the everyday way.
       assert.ok(compactedAgent && state.agents);
       delete state.openCodeHandovers?.[getTopicKey(compacted)];

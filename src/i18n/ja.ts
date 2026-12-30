@@ -312,6 +312,16 @@ export const jaDict: Record<string, string> = {
     'ディスクに空きがありません',
   'openCodeSwitch.serverDownReason':
     'サーバーが起動しません',
+  'openCodeSwitch.accountsUnreadableReason':
+    'OpenCode 1のサインイン情報を読み取れません',
+  'openCodeSwitch.notWritableReason':
+    'ボットが自分のフォルダーに書き込めません',
+  'openCodeSwitch.activationUnreadableReason':
+    'ファイル ACTIVE.json を読み取れません',
+  'openCodeSwitch.restartNeededReason':
+    'ボットの再起動が必要です',
+  'openCodeSwitch.setupFailedReason':
+    '問題が発生しました。詳細はボットのログにあります',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode を切り替えています。1 分後にもう一度お試しください',
   'openCodeSwitch.commandNotReady':

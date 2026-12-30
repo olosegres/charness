@@ -73,6 +73,8 @@ export interface OpenCodeHoldPorts {
 
 export interface OpenCodeHold {
   setView: (view: OpenCodeHoldView) => void;
+  /** The view a start of the bot begins with. Nothing is handed on: no session is restored yet, and {@link openAll} follows. */
+  startWith: (view: OpenCodeHoldView) => void;
   /** Why the topic's messages are kept now; `null`: they are not. Only reads. */
   checkIsHeld: (key: SessionKey) => OpenCodeHoldReason | null;
   /** Whether a message for the topic has to be kept: it is held, or something kept earlier goes first. */
@@ -252,8 +254,17 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     return [...new Map(keys.map((key) => [keyToString(key), key])).values()];
   }
 
+  /** Tell a topic whose messages wait for a version that cannot run; whether it is one. */
+  function tellOfFailedVersion(key: SessionKey): boolean {
+    const reason = checkIsHeld(key);
+    if (reason?.kind !== 'failed') return false;
+    if (checkHasKept(key)) tellWhyKept(key, getNotReadyText(key, () => reason.reason));
+    return true;
+  }
+
   async function openAll(): Promise<void> {
     toldOfFailure.clear();
+    for (const key of listKeysToOpen()) tellOfFailedVersion(key);
     const heldWithRequest = ports.listKeysWithOpenRequest().filter((key) => checkIsHeld(key) !== null);
     await Promise.all([...listKeysToOpen().map(open), ...heldWithRequest.map(openForRequest)]);
   }
@@ -268,12 +279,7 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     view = next;
     toldOfFailure.clear();
     resolveWaiting();
-    for (const key of listKeysToOpen()) {
-      const reason = checkIsHeld(key);
-      if (reason?.kind === 'failed') {
-        if (checkHasKept(key)) tellWhyKept(key, getNotReadyText(key, () => reason.reason));
-      } else if (!checkIsShut(key)) void open(key);
-    }
+    for (const key of listKeysToOpen()) if (!tellOfFailedVersion(key) && !checkIsShut(key)) void open(key);
     for (const key of shutWithRequest) if (!checkIsShut(key)) void openForRequest(key);
   }
 
@@ -286,8 +292,7 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     else console.log(`[openCodeHold] ${topic}: a prompt (${prompt.kind}) is kept until OpenCode is ready`);
     try {
       await ports.save();
-      const reason = checkIsHeld(key);
-      if (reason?.kind === 'failed') tellWhyKept(key, getNotReadyText(key, () => reason.reason));
+      tellOfFailedVersion(key);
     } catch (error) {
       console.error(`[openCodeHold] ${topic}: what is kept could not be saved:`, error);
       if (isPerson && checkIsTelegramKey(key)) {
@@ -305,6 +310,7 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
 
   return {
     setView,
+    startWith: (next) => { view = next; },
     checkIsHeld,
     checkIsLineNeeded: (key) => !ports.checkIsTerminal(key) && (checkIsHeld(key) !== null || checkHasKept(key)),
     listKeptRequestIds: (key) => ports.queue.listOpenCodePrompts(key).flatMap(({ requestId }) => requestId ?? []),

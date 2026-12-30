@@ -312,6 +312,16 @@ export const ptDict: Record<string, string> = {
     'não há espaço no disco',
   'openCodeSwitch.serverDownReason':
     'o servidor não inicia',
+  'openCodeSwitch.accountsUnreadableReason':
+    'não é possível ler os inícios de sessão do OpenCode 1',
+  'openCodeSwitch.notWritableReason':
+    'o bot não pode escrever na pasta dele',
+  'openCodeSwitch.activationUnreadableReason':
+    'não é possível ler o ficheiro ACTIVE.json',
+  'openCodeSwitch.restartNeededReason':
+    'é preciso reiniciar o bot',
+  'openCodeSwitch.setupFailedReason':
+    'algo correu mal, os detalhes estão no registo do bot',
   'openCodeSwitch.commandTryAgainSoon':
     'A mudar o OpenCode — tenta de novo dentro de um minuto',
   'openCodeSwitch.commandNotReady':

@@ -317,6 +317,16 @@ export const ukDict: Record<string, string> = {
     'на диску немає місця',
   'openCodeSwitch.serverDownReason':
     'його сервер не запускається',
+  'openCodeSwitch.accountsUnreadableReason':
+    'не читаються входи OpenCode 1',
+  'openCodeSwitch.notWritableReason':
+    'боту не можна писати в його теку',
+  'openCodeSwitch.activationUnreadableReason':
+    'не читається файл ACTIVE.json',
+  'openCodeSwitch.restartNeededReason':
+    'бота потрібно перезапустити',
+  'openCodeSwitch.setupFailedReason':
+    'щось пішло не так, подробиці в лозі бота',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode перемикається — спробуй за хвилину',
   'openCodeSwitch.commandNotReady':

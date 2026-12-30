@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { openCodeServerRestartRetryBudgetMs } from './adapters/openCodeAdapter';
+import { openCodeSwitchHotRestartLimitMs, openCodeSwitchIdleLimitMs, openCodeSwitchIdlePollMs } from './opencodeSwitch/switchTiming';
 import { unconfirmedLimitProbeDelayMs } from './apiErrorRetry';
 import { tscWatchCheckIntervalMs, tscWatchStaleGraceMs } from './cli/tscWatchGuard';
 import { jiraPollIntervalMinSeconds } from './connectors/jira/config';
@@ -39,7 +40,7 @@ import { taskPauseWindDownMs } from './trackers/taskPause';
  * production windows the process-level flows would otherwise wait out in real time (the Telegram send pacer's 2 s, a send
  * queue call's 30 s deadline, the
  * Jira poll's 10 s floor, the wake-up engine's 10 s turn poll and its sweep's minute, the first re-post retry's minute, the 15 minutes before a progress note is followed up, the 30 s stagger of the wakes after a restart, the two-minute probe of an
- * unconfirmed usage limit, `state.json`'s save debounce, the OpenCode server's 60 s of retries, the 6 h pending-work hold, the 300 ms to the first read of an adopted json-stream session's output, the 15-minute gap of a passing check's status lines, the user-idle compaction's window and the 2 minutes it waits after a turn's end, the 30 s a `/compact` on OpenCode holds the topic's next messages, the
+ * unconfirmed usage limit, `state.json`'s save debounce, the OpenCode server's 60 s of retries, the three windows of a change of the OpenCode version (its 5 s idle poll, its 2 h limit and the 60 s a hot worker has to be replaced), the 6 h pending-work hold, the 300 ms to the first read of an adopted json-stream session's output, the 15-minute gap of a passing check's status lines, the user-idle compaction's window and the 2 minutes it waits after a turn's end, the 30 s a `/compact` on OpenCode holds the topic's next messages, the
  * todo reminder's 10 s poll and its interval, the limit reminder's interval and the quiet period and floor of its change summary, the 24 h between two rechecks of a used-up API credit and the 30 min poll that finds one due, the 45 s heartbeat lease of a foreground `charness runners run` and its 10 s poll while it waits for a paired runner, the 5 minutes a paused task's turn may wind down and the 30 minutes a person's word or a resume protects a task from a pause, and — a count, not a window —
  * the 200 `/bind` picker claims, the question wait — how long an unanswered agent question waits before it is set aside —, the 5 s / 10 min a prompt the bot delivers waits for a busy session, and the four windows of a topic's status mark: the 20 s a name holds before it is written (a turn runs that long before its ⏳ shows), the 60 s between two renames, the 5-minute sweep and the 5 s the boot's wave waits). It is NOT a setting: no
  * operator sets it and it is documented only for developers (DEVELOPMENT.md); settings live in `settings.json`.
@@ -88,6 +89,12 @@ const testTimingsSchema = z.strictObject({
   stateSaveDebounceMs: createShorterWindowSchema(DEFAULT_SAVE_DEBOUNCE_MS).optional(),
   /** The bound on the retries that bring a downed OpenCode server up (production: `openCodeServerRestartRetryBudgetMs`, 60 s). */
   openCodeServerUpBudgetMs: createShorterWindowSchema(openCodeServerRestartRetryBudgetMs).optional(),
+  /** How often a change of the OpenCode version looks whether the agents are done (production: `openCodeSwitchIdlePollMs`, 5 s). */
+  openCodeSwitchIdlePollMs: createShorterWindowSchema(openCodeSwitchIdlePollMs).optional(),
+  /** How long it waits for them (production: `openCodeSwitchIdleLimitMs`, 2 h). */
+  openCodeSwitchIdleLimitMs: createShorterWindowSchema(openCodeSwitchIdleLimitMs).optional(),
+  /** How long a hot worker has to be replaced before the change is taken back (production: `openCodeSwitchHotRestartLimitMs`, 60 s). */
+  openCodeSwitchHotRestartLimitMs: createShorterWindowSchema(openCodeSwitchHotRestartLimitMs).optional(),
   /**
    * How long the agent's own pending work (background tasks, `CronCreate` jobs) holds a json-stream process after its
    * last turn (production: `pendingWorkHoldDefaultMs`, 6 h).

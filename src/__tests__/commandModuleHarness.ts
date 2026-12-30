@@ -319,6 +319,7 @@ export function createInertModelProvidersPorts(): Omit<ModelProvidersPorts, keyo
     threadModelLists: new Map(),
     pendingProviderConnects: new Map(),
     connectMethodLists: new Map(),
+    waitForCarriedKeys: async () => {},
     disconnectProviderLists: new Map(),
     showClaudeAccountPicker: async () => {},
     startOpenCodeOAuthLogin: async () => {},

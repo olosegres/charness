@@ -18,6 +18,7 @@ import { tscWatchCheckIntervalMs, tscWatchStaleGraceMs } from '../cli/tscWatchGu
 import { minFireIntervalMs } from '../scheduler/recurrence';
 import { defaultCheckStatusEveryMinutes } from '../scheduler/checkStatus';
 import { openCodeServerRestartRetryBudgetMs } from '../adapters/openCodeAdapter';
+import { openCodeSwitchHotRestartLimitMs, openCodeSwitchIdleLimitMs, openCodeSwitchIdlePollMs } from '../opencodeSwitch/switchTiming';
 import { unconfirmedLimitProbeDelayMs } from '../apiErrorRetry';
 import { jiraPollIntervalMinSeconds } from '../connectors/jira/config';
 import { bindPickerClaimLimit } from '../connectors/telegram/bindPickerClaims';
@@ -59,6 +60,9 @@ const productionWindowsMs: Array<[keyof TestTimings, number]> = [
   ['limitProbeDelayMs', unconfirmedLimitProbeDelayMs],
   ['stateSaveDebounceMs', DEFAULT_SAVE_DEBOUNCE_MS],
   ['openCodeServerUpBudgetMs', openCodeServerRestartRetryBudgetMs],
+  ['openCodeSwitchIdlePollMs', openCodeSwitchIdlePollMs],
+  ['openCodeSwitchIdleLimitMs', openCodeSwitchIdleLimitMs],
+  ['openCodeSwitchHotRestartLimitMs', openCodeSwitchHotRestartLimitMs],
   ['backgroundHoldMaxMs', pendingWorkHoldDefaultMs],
   ['adoptedTailFirstReadMs', basePollIntervalMs],
   ['todoReminderPollMs', todoReminderPollMs],

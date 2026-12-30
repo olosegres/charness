@@ -455,6 +455,8 @@ export interface ModelProvidersPorts
   threadModelLists: Map<string, string[]>;
   pendingProviderConnects: Map<string, PendingProviderConnect>;
   connectMethodLists: Map<string, ConnectMethodSnapshot>;
+  /** Resolves once the API keys that a change of the OpenCode version brings to `account` (absent = the store login) are in its store. */
+  waitForCarriedKeys: (account?: string) => Promise<void>;
   disconnectProviderLists: Map<string, string[]>;
   /** The sign-in of an account that runs Claude Code: which Claude account pays for it (`claudeAgentPicker.ts`). */
   showClaudeAccountPicker: (key: SessionKey, profile: OpenCodeProfile | undefined) => Promise<void>;
@@ -535,7 +537,7 @@ type EffortPickOutcome = EffortSetOutcome | { status: 'brokenOff'; notice: strin
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, showClaudeAccountPicker, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runInTransition, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, noteOpenCodeModelPicked, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, waitForCarriedKeys, disconnectProviderLists, showClaudeAccountPicker, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runInTransition, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, noteOpenCodeModelPicked, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
   /** What each `/model` message was drawn from, and the login of each topic's numbered list. In memory: older ones read the topic as it is now. */
@@ -853,7 +855,11 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
   /** Where the login's server keeps the logins (OpenCode 2), the key goes to it; else into the login's own sign-in file. */
   async function writeNamedLoginApiKey(key: SessionKey, adapter: AgentAdapter, profile: OpenCodeProfile, providerId: string, apiKey: string): Promise<boolean> {
-    if (adapter.startProviderSignIn && adapter.connectProvider) return (await adapter.connectProvider(key, providerId, apiKey)).kind === 'connected';
+    if (adapter.startProviderSignIn && adapter.connectProvider) {
+      await waitForCarriedKeys(profile.id);
+      const { kind } = await adapter.connectProvider(key, providerId, apiKey);
+      return kind === 'connected';
+    }
     try {
       writeOpenCodeProfileApiKey(profile, apiKey);
     } catch (e) {
@@ -929,6 +935,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, t('connect.unsupported_backend'));
       return;
     }
+    await waitForCarriedKeys();
     const result = await adapter.connectProvider(key, providerId, trimmedApiKey);
     const account = await getOpenCodeAccountTitle(providerId, undefined);
     if (result.kind !== 'connected') {

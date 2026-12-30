@@ -312,6 +312,16 @@ export const esDict: Record<string, string> = {
     'no queda espacio en el disco',
   'openCodeSwitch.serverDownReason':
     'su servidor no arranca',
+  'openCodeSwitch.accountsUnreadableReason':
+    'no se pueden leer los accesos de OpenCode 1',
+  'openCodeSwitch.notWritableReason':
+    'el bot no puede escribir en su carpeta',
+  'openCodeSwitch.activationUnreadableReason':
+    'no se puede leer el archivo ACTIVE.json',
+  'openCodeSwitch.restartNeededReason':
+    'hay que reiniciar el bot',
+  'openCodeSwitch.setupFailedReason':
+    'algo ha fallado, los detalles están en el registro del bot',
   'openCodeSwitch.commandTryAgainSoon':
     'Cambiando OpenCode: inténtalo de nuevo en un minuto',
   'openCodeSwitch.commandNotReady':

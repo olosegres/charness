@@ -25,7 +25,7 @@ const chatId = -1001111111111;
 const topic = makeTelegramKey(chatId, 11);
 const other = makeTelegramKey(chatId, 12);
 const behindClaude = makeTelegramKey(chatId, 13);
-const openCodeSwitch = { id: 'switch-1' };
+const openCodeSwitch = { id: 'switch-1', signInFirst: [] };
 
 const said = (...texts: string[]): ConversationForHandover => ({
   turns: texts.map((text, index) => ({ role: index % 2 === 0 ? 'user' as const : 'assistant' as const, text })),

@@ -312,6 +312,16 @@ export const deDict: Record<string, string> = {
     'kein Platz mehr auf der Festplatte',
   'openCodeSwitch.serverDownReason':
     'der Server startet nicht',
+  'openCodeSwitch.accountsUnreadableReason':
+    'die Anmeldungen von OpenCode 1 sind nicht lesbar',
+  'openCodeSwitch.notWritableReason':
+    'der Bot darf nicht in seinen Ordner schreiben',
+  'openCodeSwitch.activationUnreadableReason':
+    'die Datei ACTIVE.json ist nicht lesbar',
+  'openCodeSwitch.restartNeededReason':
+    'der Bot muss neu gestartet werden',
+  'openCodeSwitch.setupFailedReason':
+    'etwas ist schiefgelaufen, Einzelheiten stehen im Log des Bots',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode wird umgestellt – versuch es in einer Minute noch einmal',
   'openCodeSwitch.commandNotReady':

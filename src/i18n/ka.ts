@@ -312,6 +312,16 @@ export const kaDict: Record<string, string> = {
     'დისკზე ადგილი აღარ არის',
   'openCodeSwitch.serverDownReason':
     'მისი სერვერი არ ირთვება',
+  'openCodeSwitch.accountsUnreadableReason':
+    'OpenCode 1-ის შესვლების წაკითხვა ვერ ხერხდება',
+  'openCodeSwitch.notWritableReason':
+    'ბოტს თავის საქაღალდეში ჩაწერის უფლება არ აქვს',
+  'openCodeSwitch.activationUnreadableReason':
+    'ფაილის ACTIVE.json წაკითხვა ვერ ხერხდება',
+  'openCodeSwitch.restartNeededReason':
+    'ბოტს გადატვირთვა სჭირდება',
+  'openCodeSwitch.setupFailedReason':
+    'რაღაც შეცდომა მოხდა, დეტალები ბოტის ლოგშია',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode იცვლება — სცადეთ ერთ წუთში',
   'openCodeSwitch.commandNotReady':

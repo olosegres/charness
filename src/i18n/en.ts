@@ -316,6 +316,16 @@ export const enDict: Record<string, string> = {
     'no space left on the disk',
   'openCodeSwitch.serverDownReason':
     'its server does not start',
+  'openCodeSwitch.accountsUnreadableReason':
+    'the sign-ins of OpenCode 1 cannot be read',
+  'openCodeSwitch.notWritableReason':
+    'the bot is not allowed to write to its folder',
+  'openCodeSwitch.activationUnreadableReason':
+    'the file ACTIVE.json cannot be read',
+  'openCodeSwitch.restartNeededReason':
+    'the bot has to be restarted',
+  'openCodeSwitch.setupFailedReason':
+    'something went wrong, the bot\'s log has the details',
   'openCodeSwitch.commandTryAgainSoon':
     'Switching OpenCode — try again in a minute',
   'openCodeSwitch.commandNotReady':

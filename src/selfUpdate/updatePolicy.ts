@@ -132,7 +132,7 @@ export interface IdleInput {
   isUserRequested: boolean;
 }
 
-export type IdleVerdict = { isIdle: true } | { isIdle: false; reason: 'working' | 'unconsumedInput' | 'startupBuffer' | 'signIn' | 'wizard' | 'inputArriving' | 'topicMove' | 'recentMessage' };
+export type IdleVerdict = { isIdle: true } | { isIdle: false; reason: 'working' | 'unconsumedInput' | 'startupBuffer' | 'signIn' | 'wizard' | 'inputArriving' | 'topicMove' | 'recentMessage' | 'openCodeSwitch' };
 
 /**
  * @description May the bot restart now? Only when no agent works, no input waits to be consumed, no sign-in or

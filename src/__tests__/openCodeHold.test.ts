@@ -238,6 +238,16 @@ describe('the hold: the version cannot run', () => {
     assert.deepEqual(world.delivered, []);
   });
 
+  it('a start of the bot with it tells the topics with something kept only once the sessions are back', async () => {
+    const { world, queue, hold } = createWorld();
+    queue.addOpenCodePrompt(topicA, createMessage('one'));
+    hold.startWith(failed);
+    assert.deepEqual([hold.checkIsHeld(topicA), world.told], [{ kind: 'failed', reason: 'no space left on the disk' }, []]);
+    await hold.openAll();
+    assert.deepEqual(world.told, ['OpenCode 2 is not ready yet: no space left on the disk. Your message is kept.']);
+    assert.deepEqual(world.delivered, []);
+  });
+
   it('tells a tracker issue nothing', async () => {
     const { world, hold } = createWorld();
     hold.setView(failed);

@@ -312,6 +312,16 @@ export const uzDict: Record<string, string> = {
     'diskda joy qolmagan',
   'openCodeSwitch.serverDownReason':
     'serveri ishga tushmayapti',
+  'openCodeSwitch.accountsUnreadableReason':
+    'OpenCode 1ning kirish ma’lumotlarini o‘qib bo‘lmadi',
+  'openCodeSwitch.notWritableReason':
+    'botga o‘z papkasiga yozishga ruxsat yo‘q',
+  'openCodeSwitch.activationUnreadableReason':
+    'ACTIVE.json faylini o‘qib bo‘lmadi',
+  'openCodeSwitch.restartNeededReason':
+    'botni qayta ishga tushirish kerak',
+  'openCodeSwitch.setupFailedReason':
+    'nimadir xato ketdi, tafsilotlar bot logida',
   'openCodeSwitch.commandTryAgainSoon':
     'OpenCode almashtirilmoqda — bir daqiqadan keyin urinib ko‘ring',
   'openCodeSwitch.commandNotReady':
