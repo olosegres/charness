@@ -118,6 +118,9 @@ function createWorld() {
     // The topic is not on its way to General's OpenCode account.
     openCodeForAllTopics: { checkIsMoving: () => false },
     openCodeHandovers: { take: () => null },
+    // OpenCode is ready: nothing is kept for it.
+    checkIsMessageKeptForOpenCode: () => false,
+    openCodeHold: { checkIsHeld: () => null },
     webSearchConsent: { rejectByMessage: async () => false },
     // Telegram.
     t: (name: string, vars: Record<string, string> = {}) => [name, ...Object.values(vars)].join(' '),
