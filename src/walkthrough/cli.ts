@@ -18,6 +18,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { z } from 'zod';
+import { installPackage, PackageVersionError } from './installPackage';
 import { renderWalkthroughScreenshots, renderWalkthroughVideo } from './renderWalkthrough';
 import {
   walkthroughCliPathEnvName,
@@ -40,9 +41,6 @@ const recorderPath = path.join(__dirname, 'recorder.ts');
 const flowTimeoutMs = 20 * 60 * 1000;
 const flowProcessGraceMs = 60 * 1000;
 const flowFileSuffix = /(\.test)?\.ts$/;
-const packageName = 'charness';
-const packageVersionPattern = /^\d+\.\d+\.\d+$/;
-const packageInstallTimeoutMs = 10 * 60 * 1000;
 const layoutPrefixPattern = /createIsolatedInstanceLayout\(\s*'([^']+)'/;
 
 const usage = `usage:
@@ -61,14 +59,6 @@ function readLayoutPrefix(flowFile: string): string {
   const match = layoutPrefixPattern.exec(fs.readFileSync(flowFile, 'utf8'));
   if (match === null) throw new UsageError(`${flowFile} has no createIsolatedInstanceLayout('<prefix>', …): not a process-level flow? Name the prefix with --layout-prefix`);
   return match[1];
-}
-
-/** The published `charness@<version>` installed into `installDir`, the way a user installs it; resolves its `cli.js`. */
-function installPackage(version: string, installDir: string): string {
-  if (!packageVersionPattern.test(version)) throw new UsageError(`--package takes a version X.Y.Z, not ${version}`);
-  const install = spawnSync('npm', ['install', `${packageName}@${version}`, '--no-audit', '--no-fund'], { cwd: installDir, stdio: 'inherit', timeout: packageInstallTimeoutMs });
-  if (install.status !== 0) throw new Error(`npm install ${packageName}@${version} failed (exit ${install.status ?? install.signal})`);
-  return path.join(installDir, 'node_modules', packageName, 'dist', 'cli.js');
 }
 
 /** Run the flow with the recorder, on the checkout's build or on a published package; `false` when the flow did not pass. */
@@ -157,5 +147,5 @@ async function main(): Promise<void> {
 
 main().catch((error) => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = error instanceof UsageError ? 2 : 1;
+  process.exitCode = error instanceof UsageError || error instanceof PackageVersionError ? 2 : 1;
 });

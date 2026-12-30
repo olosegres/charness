@@ -236,7 +236,8 @@ yarn walkthrough render agent/tmp/walkthroughs/limitRemindersE2e/limitRemindersE
 ```
 
 `--package <version>` installs the published `charness@<version>` into a temp folder and runs the flow on it instead of the
-checkout's build: pictures for a guide show what a user has. A flow may also give the fake agent its answers
+checkout's build: pictures for a guide show what a user has. The install sees no
+npm settings, home or credential of yours, and runs no install script but `node-pty`'s native build. A flow may also give the fake agent its answers
 (`writeFakeClaudeScriptedAnswers` of `src/__tests__/e2e/isolatedCharness.ts`, `[{ prompt, answer }]`): the chat then shows a person's question and the
 answer word for word, with no `[fake:…]` marks.
 
