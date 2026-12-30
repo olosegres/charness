@@ -265,6 +265,8 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
       mock.timers.tick(1);
       await queue.run(async () => {});
     } finally {
+      // The shared store must not keep a save timer of this clock: cleared under the next mocked clock, it breaks that one's queue.
+      await harness.state.flush();
       mock.timers.reset();
     }
     assert.deepEqual(cancels, ['frm_1']);
