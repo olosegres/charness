@@ -20,6 +20,7 @@ import { keyToString, type SessionKey } from './sessionKey';
 import type { RecentTurn } from './types';
 import { splitEarlierConversationBlock } from './utils/earlierConversationBlock';
 import { stripWithdrawnNote } from './utils/questionWithdrawPlan';
+import { stripOpenQuestionsNote } from './utils/stripOpenQuestionsNote';
 
 /** First line of every preamble — the agent-recognisable marker. */
 export const threadContextPreambleHeader = '[Telegram thread context]';
@@ -162,13 +163,13 @@ export function stripThreadContextPreamble(text: string): string {
 /**
  * @description A stored user prompt as the person wrote it: the leading thread-context preamble and every accounts note the bot
  * glued on (`limitNotes/noteText.ts` — figures of the moment they were written, which a new agent must not read as today's) are cut,
- * and so are the earlier conversation it told ahead of the prompt (`utils/earlierConversationBlock.ts`) and its note about withdrawn
- * questions, which asks for something to be done once.
+ * and so are the earlier conversation it told ahead of the prompt (`utils/earlierConversationBlock.ts`), the note about the questions
+ * that were open then (`utils/stripOpenQuestionsNote.ts`), and its note about withdrawn questions, which asks for something to be done once.
  * THE one rule for every reader that shows or judges a stored user turn: the resume context, the fallback hand-over, both session-title
  * builders and the OpenCode adapter's auto-rename.
  */
 export function getUserPromptWithoutGlue(text: string): string {
-  return stripWithdrawnNote(stripLimitNote(splitEarlierConversationBlock(stripThreadContextPreamble(text)).text));
+  return stripWithdrawnNote(stripLimitNote(stripOpenQuestionsNote(splitEarlierConversationBlock(stripThreadContextPreamble(text)).text)));
 }
 
 /** @description Whether somebody said this turn: not a prompt that was nothing but the bot's own ({@link getUserPromptWithoutGlue}). */

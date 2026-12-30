@@ -109,7 +109,7 @@ describe('/question_wait, through the module', () => {
 
       const screen = getSentScreen();
       assert.equal(screen.text, [
-        "⏳ When the agent's unanswered question is withdrawn — this topic: as in General — after 24 hr",
+        "⏳ When the agent's unanswered question loses its buttons and pin (is withdrawn) — this topic: as in General — after 24 hr",
         enDict['questionWait.goesOnText'],
         enDict['questionWait.howToAnswerText'],
         enDict['questionWait.afterwardsText'],
@@ -140,7 +140,7 @@ describe('/question_wait, through the module', () => {
       await harness.runCommand('question_wait');
 
       const screen = getSentScreen();
-      assert.ok(screen.text.startsWith("⏳ When an agent's unanswered question is withdrawn — ALL topics: after 24 hr\n\n"), screen.text);
+      assert.ok(screen.text.startsWith("⏳ When an agent's unanswered question loses its buttons and pin (is withdrawn) — ALL topics: after 24 hr\n\n"), screen.text);
       assert.ok(screen.text.endsWith(enDict['questionWait.generalScopeNote']));
       assert.deepEqual(screen.labels, [['1 hr', '3 hr', '6 hr'], ['12 hr', '24 hr ✓'], ['Never withdraw', 'My own time']]);
     });
@@ -236,7 +236,7 @@ describe('/question_wait, through the module', () => {
       assert.equal(getOwnHours(), 36);
       assertScreenIsBack();
       assert.deepEqual(getEditedScreen().labels.at(-2), ['My own time: 1 day 12 hr ✓']);
-      assert.deepEqual(getReplyTexts(), ['✅ after 1 day 12 hr']);
+      assert.deepEqual(getReplyTexts(), ['✅ after 1 day 12 hr. The agent did not get your message.']);
       assert.deepEqual(changes, [harness.key]);
       assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
       assert.equal(await type('6'), false, 'the step is over: the next number is the agent\'s');

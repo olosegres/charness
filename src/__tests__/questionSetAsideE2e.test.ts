@@ -585,6 +585,40 @@ describe('The agent never waits on its question, end to end: built charness, fak
       assert.equal(getAnswerPrompts().length, promptsBefore + 2, 'one answer each');
     });
 
+    const getModelChoice = (): string | undefined => readPersistedState(getLayout()).topicChoices?.[topicKey]?.claudeModel;
+
+    /** `/model` in the topic: its numbered page, which a bare number picks from. */
+    function openModelList(): Promise<FakeTelegramMessage> {
+      return topic.sendAndAwaitReply('/model', '4 models');
+    }
+
+    it('a `/model` list left open before a question does not take its number: «1» answers, and the model stays', async () => {
+      const promptsBefore = getAnswerPrompts().length;
+      await openModelList();
+      const { question, record } = await askInScriptedTurn('LIST-BEFORE');
+      fakeTelegram.pushOperatorMessage(topicThreadId, '1');
+      const prompt = await waitForNewAnswerPrompt(promptsBefore);
+      assert.ok(prompt.text.includes(`Answer: ${fakeAskQuestion.shortOptionLabel}\n`), prompt.text);
+      await waitForClosedWith(question, record, buildAnsweredNote(fakeAskQuestion.shortOptionLabel));
+      assert.equal(getModelChoice(), undefined, 'no model was picked');
+    });
+
+    it('a `/model` list opened after the question is what the number picks from: the model changes and the question stays open', async () => {
+      const promptsBefore = getAnswerPrompts().length;
+      const { question, record } = await askInScriptedTurn('LIST-AFTER');
+      const list = await openModelList();
+      fakeTelegram.pushOperatorMessage(topicThreadId, '1');
+      await getCharness().waitFor('the number to pick the first model', replyTimeoutMs, () => getModelChoice() === 'fable');
+      assert.ok(isRecordOpen(record), 'the question stays open');
+      assert.equal(getAnswerPrompts().length, promptsBefore, 'and the number was no answer');
+
+      // The topic is left as it was: General's model, no open question.
+      assert.equal(await topic.tapAndAwaitAnswer(list, 'mdsame'), 'As in General');
+      await topic.tapAndAwaitAnswer(question, `qs_${record.id}_0`);
+      await waitForNewAnswerPrompt(promptsBefore);
+      await getCharness().waitFor('the record to be gone', replyTimeoutMs, () => !isRecordOpen(record));
+    });
+
     it('a number typed after the agent wrote more, or after a restart, is a message that names the open question; an answer in the operator\'s own words is closed by the agent', async () => {
       const promptsBefore = getAnswerPrompts().length;
       const list = 'LIST-1 I can do one of these meanwhile:\n1. the tests\n2. the docs';

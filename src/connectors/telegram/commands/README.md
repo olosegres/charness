@@ -337,10 +337,12 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   question, in memory: set when it is posted, dropped by `noteAgentSpoke` — any text of the agent the topic shows, a message or a file it sends, a compaction
   summary —, unknown after a restart. So a «1» below a list the agent wrote afterwards never answers the question above it. A message sent before the question
   was in the topic (a lower message id) does not count, and whatever else waits for a number goes first (`answerQuestionAboveByPlainWords` in `bot.ts`: a list
-  the operator opened, a tool server's request, the web search question).
+  the operator opened AFTER the question — posting a question drops the `/model` and `/sessions` lists opened before it —, a tool server's request, the web
+  search question).
 - **Any other plain message of the operator** (typed or spoken) goes to the agent as it is and leaves the question open; its context block names the open
   questions (`getOpenQuestionsNote`, added in `deliverPromptByState`), because only the agent can tell whether the words answer one. Not on a topic member's
-  or a forwarded message, a command of the agent, or in a terminal topic.
+  or a forwarded message, a command of the agent, or in a terminal topic. A stored prompt is shown without that note
+  (`utils/stripOpenQuestionsNote.ts`, part of `getUserPromptWithoutGlue`).
 - **The agent closes its question** (`closeQuestionByAgent`, the MCP tool `close_question`): `answered` — the person answered in ordinary words —, or
   `not_needed`. The message says which, buttons and pin go. An answer that is on its way wins; an unknown id, or none with several open, closes nothing and
   names the open ones. Answers a half-answered call has kept go to the agent in the tool's result, as they do when a sixth question closes the call
@@ -459,7 +461,7 @@ decides whose a text is:
 
 | What comes while the bot waits | What happens |
 |---|---|
-| A time within the limits | Saved; the screen shows it; «✅ after …» |
+| A time within the limits | Saved; the screen shows it; «✅ after …», which says the agent did not get the text |
 | A time out of the limits | A hint; the bot waits on; the words do not reach the agent |
 | An attempt that is no time: it starts with a number or is a reply to the prompt, and has at most one word besides numbers and units («6 чсов», «3 bugs») | The same; every hint says the agent did not get the text |
 | Any other text of that person, a reply to another message | To the agent as usual; the step ends |

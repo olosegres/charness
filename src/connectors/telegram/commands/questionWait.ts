@@ -210,7 +210,7 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
     clearPendingStep(key);
     const code = await saveHours(key, verdict.hours);
     const reply = withThreadLocale(key, () => (code === null
-      ? t('questionWait.appliedToast', { value: getValueName(verdict.hours) })
+      ? t('questionWait.ownTimeApplied', { value: getValueName(verdict.hours) })
       : t('update.cmd.writeFailed', { path: getSettingsPath(), code })));
     await redrawScreen(key, pending.promptMessageId);
     await replyToThread(key, reply);

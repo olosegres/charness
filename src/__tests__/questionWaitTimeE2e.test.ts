@@ -212,7 +212,7 @@ async function typeUnusableTime(walk: Walk, driver: TopicDriver, threadId: numbe
 async function typeTime(walk: Walk, driver: TopicDriver, threadId: number, screen: FakeTelegramMessage, text: string, hours: number, title: string): Promise<void> {
   typedTimes.push(text);
   const sentMessageId = type(walk, threadId, text);
-  const reply = walk.dict['questionWait.appliedToast'].replace('{value}', nameValue(walk, hours));
+  const reply = walk.dict['questionWait.ownTimeApplied'].replace('{value}', nameValue(walk, hours));
   await driver.waitForMessage(`the reply to «${text}»`, (message) => message.message_id > sentMessageId && message.text === reply);
   await driver.waitForMessageText('the screen with the typed time', screen, (current) => current.startsWith(title));
   assert.equal(getMarkedLabel(driver, screen), walk.dict['questionWait.ownTimeValueButton'].replace('{time}', formatHours(hours, walk.language)));
