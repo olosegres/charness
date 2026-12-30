@@ -121,7 +121,15 @@ interface TakenPrompt {
   isStopped: boolean;
   /** The message id of its post, once it is posted. */
   postedMessageId: string | null;
+  /**
+   * Told what became of it, for a sender that waits ({@link OpenCodeAdapter.sendInputUntilAccepted}); only the first word counts. `null`:
+   * nobody waits, and a post that fails is told in the topic.
+   */
+  settle: ((outcome: TakenPromptOutcome) => void) | null;
 }
+
+/** `stopped`: a stop came before its post; an error: why the server does not have it. */
+type TakenPromptOutcome = 'accepted' | 'stopped' | Error;
 
 /** How many recent message ids a session remembers: the user messages it counted, and the `parentID` of each own step. */
 const recentMessageIdsMax = 100;
@@ -2501,14 +2509,24 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     this.sendPromptAsync(key, input, options);
   }
 
+  sendInputUntilAccepted(key: SessionKey, input: string, options: SendInputOptions = {}): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      this.sendPromptAsync(key, input, options, (outcome) => {
+        if (outcome instanceof Error) reject(outcome);
+        else resolve(outcome === 'accepted');
+      });
+    });
+  }
+
   /** Take a prompt for the topic's agent: it is posted at once, or when what holds it back is over. */
-  private sendPromptAsync(key: SessionKey, text: string, options: SendInputOptions = {}): void {
+  private sendPromptAsync(key: SessionKey, text: string, options: SendInputOptions = {}, settle: TakenPrompt['settle'] = null): void {
     const prompt: TakenPrompt = {
       text,
       isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true,
       isPersonInput: options.isPersonInput === true,
       isStopped: false,
       postedMessageId: null,
+      settle,
     };
     const keyString = keyToString(key);
     const notPosted = this.promptsNotPosted.get(keyString) ?? new Set();
@@ -2521,6 +2539,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const notPosted = this.promptsNotPosted.get(keyToString(key));
     notPosted?.delete(prompt);
     if (notPosted?.size === 0) this.promptsNotPosted.delete(keyToString(key));
+  }
+
+  /** The prompt has no conversation to go into any more, and is not posted. */
+  private dropTakenPrompt(key: SessionKey, prompt: TakenPrompt): void {
+    this.forgetTakenPrompt(key, prompt);
+    prompt.settle?.(new Error(closedConversationReason));
   }
 
   /**
@@ -2596,7 +2620,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     if (!session?.isActive) {
       console.log(`[OpenCode] sendInput: no active session for ${keyToString(key)}`);
       appendDiagLog(`prompt DROPPED no-active-session key=${keyToString(key)}`);
-      this.forgetTakenPrompt(key, prompt);
+      this.dropTakenPrompt(key, prompt);
       return;
     }
 
@@ -2696,6 +2720,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         prompt.postedMessageId = postedMessageId;
         this.forgetTakenPrompt(key, prompt);
         await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, body);
+        prompt.settle?.('accepted');
       } catch (e) {
         this.forgetTakenPrompt(key, prompt);
         // A prompt OpenCode never accepted will never show up as a user message,
@@ -2720,7 +2745,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
           this.clearProviderRetryReplacementBoundary(current);
         }
         console.error(`[OpenCode] Failed to send message:`, e);
-        this.emit('error', key, e instanceof Error ? e : new Error(String(e)));
+        const error = e instanceof Error ? e : new Error(String(e));
+        if (prompt.settle === null) this.emit('error', key, error);
+        else prompt.settle(error);
       }
     })();
   }
@@ -2735,6 +2762,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     for (const prompt of stopped) {
       prompt.isStopped = true;
       this.forgetTakenPrompt(key, prompt);
+      prompt.settle?.('stopped');
     }
     return stopped;
   }
@@ -2768,7 +2796,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /** Undo what {@link postTakenPrompt} had set for a prompt that is not posted; a later prompt on its way keeps the turn marked as running. */
   private takeBackStoppedPrompt(session: OpenCodeSession, prompt: TakenPrompt): void {
     this.logStoppedPrompt(session.key);
-    this.forgetTakenPrompt(session.key, prompt);
+    this.dropTakenPrompt(session.key, prompt);
     session.unconsumedInputCount = Math.max(0, session.unconsumedInputCount - 1);
     if (session.unconsumedInputCount > 0) return;
     session.isBusy = false;
@@ -3639,7 +3667,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       const isConversationHeld = this.checkIsConversationHeld(session);
       for (const prompt of heldPrompts) {
         if (isConversationHeld) this.postTakenPrompt(session.key, prompt);
-        else this.forgetTakenPrompt(session.key, prompt);
+        else this.dropTakenPrompt(session.key, prompt);
       }
     }
   }

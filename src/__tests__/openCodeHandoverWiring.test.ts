@@ -1,8 +1,9 @@
 /**
  * @description What the bot does with a conversation that goes on in a new session because it runs another OpenCode version: its
  * functions of `bot.ts` run here as they stand there. The first prompt carries what was said ahead of every note and of the words;
- * the topic counts as one with a conversation; a sign-in that OpenCode 2 needs for the first time is worded so. What is told, and of
- * which conversation: `openCodeHandover.test.ts`; with a real bot: `openCodeHandoverE2e.test.ts`.
+ * the topic counts as one with a conversation; a sign-in that OpenCode 2 needs for the first time is worded so. And the write of a prompt
+ * that was kept until OpenCode was ready, to a backend that can say whether it took it. What is told, and of which conversation:
+ * `openCodeHandover.test.ts`; what the backend says: `openCodeAcceptedPrompt.test.ts`; with a real bot: `openCodeHandoverE2e.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -186,5 +187,58 @@ describe('an account that OpenCode 2 has no sign-in for', () => {
     world.isSwitched = false;
     await bot.surfaceOpenCodeAccountSignedOut(key, 'openai', false);
     assert.deepEqual(notices, [undefined, undefined]);
+  });
+});
+
+describe('a kept prompt written to a backend that can say whether it took it', () => {
+  let topic: ReturnType<typeof createWorld>;
+  let steps: string[];
+  /** What the backend says of the prompt; a rejection: the server did not take it. */
+  let accept: () => Promise<boolean>;
+  beforeEach(() => {
+    topic = createWorld();
+    topic.world.pendingFor = null;
+    steps = [];
+    accept = async () => true;
+  });
+  const keptPrompt = { onDelivered: () => { steps.push('gone from where it was kept'); } };
+  const forward = async (options: Record<string, unknown>): Promise<unknown> => {
+    const { name, checkIsActive } = topic.adapter;
+    const adapter = {
+      name,
+      checkIsActive,
+      sendInput: () => { steps.push('sent'); },
+      sendInputUntilAccepted: async () => {
+        steps.push('sent, and waited for');
+        const isAccepted = await accept();
+        steps.push(isAccepted ? 'accepted' : 'stopped');
+        return isAccepted;
+      },
+    };
+    return topic.bot.forwardPromptToLiveAgent(key, adapter, 'fix it', undefined, options);
+  };
+
+  it('is gone from where it was kept once it was accepted, not before', async () => {
+    assert.equal(await forward({ isPersonInput: true, keptPrompt }), 'forwarded');
+    assert.deepEqual(steps, ['sent, and waited for', 'accepted', 'gone from where it was kept']);
+  });
+
+  it('stays there when it was not taken, and whoever hands it on hears why', async () => {
+    accept = () => Promise.reject(new Error('fetch failed'));
+    await assert.rejects(async () => forward({ isPersonInput: true, keptPrompt }), /fetch failed/);
+    assert.deepEqual(steps, ['sent, and waited for']);
+  });
+
+  it('that the person stopped is gone from there too, also when that closed the conversation', async () => {
+    accept = async () => false;
+    topic.world.isActive = false;
+    await forward({ isPersonInput: true, keptPrompt });
+    assert.deepEqual(steps, ['sent, and waited for', 'stopped', 'gone from where it was kept']);
+  });
+
+  it('a prompt that was never kept is sent as ever', async () => {
+    await forward({ isPersonInput: true });
+    await forward({});
+    assert.deepEqual(steps, ['sent', 'sent']);
   });
 });
