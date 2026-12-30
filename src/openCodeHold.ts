@@ -186,7 +186,7 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
       await start;
       return true;
     } catch (error) {
-      console.warn(`[openCodeHold] ${keyToString(key)}: the server does not answer, what is kept stays:`, error instanceof Error ? error.message : error);
+      console.warn(`[openCodeHold] ${keyToString(key)}: the server does not answer, what is kept stays:`, getErrorText(error));
       tellWhyKept(key, getNotReadyText(key, () => getOpenCodeFailureReason(error)));
       return false;
     }
@@ -197,7 +197,9 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     const remove = (): void => ports.queue.removeOpenCodePrompt(key, prompt.id);
     const delivery = await ports.deliver(key, prompt, remove);
     if (!delivery.isOver) {
-      if (delivery.getText !== undefined) tellWhyKept(key, delivery.getText);
+      // One that `/new` dropped meanwhile is kept no more, and the topic was told so.
+      const isStillKept = ports.queue.listOpenCodePrompts(key).some(({ id }) => id === prompt.id);
+      if (isStillKept && delivery.getText !== undefined) tellWhyKept(key, delivery.getText);
       return false;
     }
     remove();
