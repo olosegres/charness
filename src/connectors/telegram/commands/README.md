@@ -336,10 +336,12 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   question, in memory: set when it is posted, dropped by `noteAgentSpoke` — any text of the agent the topic shows, a message or a file it sends, a compaction
   summary —, unknown after a restart. So a «1» below a list the agent wrote afterwards never answers the question above it. A message sent before the question
   was in the topic (a lower message id) does not count, and whatever else waits for a number goes first (`answerQuestionAboveByPlainWords` in `bot.ts`: a list
-  the operator opened, a tool server's request, the web search question).
+  the operator opened AFTER the question — posting a question drops the `/model` and `/sessions` lists opened before it —, a tool server's request, the web
+  search question).
 - **Any other plain message of the operator** (typed or spoken) goes to the agent as it is and leaves the question open; its context block names the open
   questions (`getOpenQuestionsNote`, added in `deliverPromptByState`), because only the agent can tell whether the words answer one. Not on a topic member's
-  or a forwarded message, a command of the agent, or in a terminal topic.
+  or a forwarded message, a command of the agent, or in a terminal topic. A stored prompt is shown without that note
+  (`utils/stripOpenQuestionsNote.ts`, part of `getUserPromptWithoutGlue`).
 - **The agent closes its question** (`closeQuestionByAgent`, the MCP tool `close_question`): `answered` — the person answered in ordinary words —, or
   `not_needed`. The message says which, buttons and pin go. An answer that is on its way wins; an unknown id, or none with several open, closes nothing and
   names the open ones. Answers a half-answered call has kept go to the agent in the tool's result, as they do when a sixth question closes the call

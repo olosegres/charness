@@ -103,6 +103,15 @@ test('an option typed or said right below the question is its answer: asked once
   for (const waiting of ['awaitingModelSelection.has(kStr)', 'awaitingSessionSelection.has(kStr)', 'awaitingFolderName.has(kStr)', 'toolRequests.checkHasToolRequest(key)', 'state.getWebSearchConsent()?.threadKey === kStr']) assert.ok(gate.includes(waiting), waiting);
 });
 
+test('a new question of the agent drops the numbered lists opened before it, so the next number is its answer', () => {
+  const send = getFunctionBody('sendQuestionMessage');
+  const posted = send.indexOf('await replyChunkDetailed(');
+  for (const list of ['awaitingModelSelection', 'awaitingSessionSelection']) {
+    const dropped = send.indexOf(`${list}.delete(keyToString(key));`);
+    assert.ok(dropped !== -1 && dropped < posted, `${list} is dropped before the question is posted: one opened after it stays`);
+  }
+});
+
 test('what the agent says takes the number away from the question above it: its shown text, its messages and files, a summary', () => {
   assert.match(getFunctionBody('deliverAgentOutput'), /if \(!checkIsProgressChunk\(output\)\) noteAgentSpoke\(key\);/);
   assert.match(botSource, /const postInToolSendTurn: PostInToolSendTurn<SessionKey> = \(key, signal, post\) =>\s*toolSendLine\(key, signal, \(turn\) => \{\s*noteAgentSpoke\(key\);/);

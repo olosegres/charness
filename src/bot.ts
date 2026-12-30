@@ -19404,8 +19404,10 @@ function buildQuestionTexts(question: OpenCodeQuestion): { html: string; plain: 
  * second copy of the question would be posted under it (its id stays unknown until the first tap on it tells).
  */
 async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<QuestionPostOutcome> {
-  // A new question of the agent is what the next typed number answers, not a time.
+  // A new question of the agent is what the next typed number answers: not a time, nor a pick from an older `/model` or `/sessions` list.
   questionWait.endOwnTimeStepInBackground(key);
+  awaitingModelSelection.delete(keyToString(key));
+  awaitingSessionSelection.delete(keyToString(key));
   const { html, plain } = buildQuestionTexts(question);
   const outcome = await replyChunkDetailed(key, html, plain, { replyMarkup: keyboard });
   if (outcome.kind === 'sent') return { kind: 'sent', messageId: outcome.messageId };
