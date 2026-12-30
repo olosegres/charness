@@ -1,6 +1,6 @@
 /**
  * @description Which OpenCode backend an instance runs (`openCodeV2/selectOpenCodeVersion.ts`): OpenCode 2 only with an
- * `ACTIVE.json` naming the pin in its data dir. The hot supervisor asks too, so the selector reaches no adapter. In the second half
+ * `ACTIVE.json` in its data dir, here the older shape that names the pin. The hot supervisor asks too, so the selector reaches no adapter. In the second half
  * this process has that file, pointing at the fake server: the bot's OpenCode topics, its model picker and its display commands run
  * on the OpenCode 2 backend. OpenCode 1 is what every other test file runs, `displayModes.test.ts` among them.
  *
@@ -56,14 +56,10 @@ describe('the activation of a data dir', () => {
     assert.deepEqual(read(JSON.stringify({ ...committed, signInFirst: 'openai' })), { signInFirst: [] });
   });
 
-  test('absent, unreadable or for another version it is OpenCode 1', () => {
+  // A file that cannot be read, and the file of format 2 the switch writes: `openCodeProvisionActivation.test.ts`.
+  test('absent or of the older shape for another version it is OpenCode 1', () => {
     assert.equal(read(null), null);
-    assert.equal(read('not json'), null);
-    assert.equal(read('null'), null);
     assert.equal(read(JSON.stringify({ ...committed, pin: '2.0.0' })), null);
-    const dataDirectory = fs.mkdtempSync(path.join(root, 'data-'));
-    fs.mkdirSync(path.join(dataDirectory, 'opencode2', 'ACTIVE.json'), { recursive: true });
-    assert.equal(readOpenCodeV2Activation(dataDirectory), null);
   });
 });
 
@@ -71,11 +67,12 @@ describe('the activation of a data dir', () => {
 describe('what the selector reaches', () => {
   const sourceRoot = path.join(projectRoot, 'src');
 
-  test('the selector\'s module graph is the pin and the data dir resolver with what that already loads', () => {
+  test('the selector\'s module graph is the pin, a type check and the data dir resolver with what that already loads', () => {
     const options = readProjectCompilerOptions();
     const selector = walkImportGraph(path.join(sourceRoot, 'openCodeV2', 'selectOpenCodeVersion.ts'), options);
     const resolver = walkImportGraph(path.join(sourceRoot, 'instanceLock.ts'), options);
-    const allowed = new Set([...resolver.files, path.join(sourceRoot, 'openCodeV2', 'selectOpenCodeVersion.ts'), path.join(sourceRoot, 'openCodeV2', 'pin.ts')]);
+    const own = [['openCodeV2', 'selectOpenCodeVersion.ts'], ['openCodeV2', 'pin.ts'], ['utils', 'checkIsRecord.ts']];
+    const allowed = new Set([...resolver.files, ...own.map((parts) => path.join(sourceRoot, ...parts))]);
     assert.deepEqual(selector.files.filter((file) => !allowed.has(file)), []);
   });
 });
