@@ -378,6 +378,34 @@ export interface OpenQuestionRecord {
   isSubagent?: boolean;
   /** The open request the agent worked on when it asked: that request is not chased while the question is open (`requests/scheduleWait.ts`). */
   openRequestId?: string;
+  /**
+   * An answer is moving the call on to its next question: the one it answered still looks open in the topic. Saved with the answer, ahead
+   * of the next question's post, and gone once the answered message shows the answer, so a start after a stop in between finishes it.
+   */
+  answeredStep?: AnsweredQuestionStep;
+}
+
+/** @description The step of a call from an answered question to the next one ({@link OpenQuestionRecord.answeredStep}). */
+export interface AnsweredQuestionStep {
+  /** The record as it stood on the answered question: it does again when the next one cannot be posted. */
+  before: OpenQuestionRecord;
+  /** The answer as the answered question's message shows it. */
+  answer: string[];
+}
+
+/** How a question ended whose agent was not told to go on yet. */
+export type QuestionOver = 'answered' | 'closed' | 'withdrawn';
+
+/**
+ * @description A question whose agent did not confirm yet that it was told to go on: such a request is raised again, after a restart too,
+ * and one whose question ended meanwhile must not be asked anew.
+ */
+export interface UntoldQuestionRecord {
+  requestId: string;
+  /** The id of its {@link OpenQuestionRecord}. */
+  recordId: string;
+  /** Absent while the question is open. */
+  ending?: QuestionOver;
 }
 
 /**
@@ -401,6 +429,7 @@ export interface WithdrawnQuestionRecord extends OpenQuestionRecord {
 export interface QuestionStoreChanges {
   open?: readonly OpenQuestionRecord[];
   withdrawn?: readonly WithdrawnQuestionRecord[];
+  untold?: readonly UntoldQuestionRecord[];
 }
 
 /**

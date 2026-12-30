@@ -44,7 +44,7 @@ test('the boot: what an older bot saved is converted ahead of the reattach, whic
   assert.match(restore, /if \(key === null\) continue;\s*restoreOpenQuestionsOf\(key\);/);
   assert.match(restoreOne, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)\)\s*\{\s*postUnpostedQuestions\(key\)/, 'one that can be resumed keeps them, and one the bot died on before it was in the topic goes there');
   assert.match(restoreOne, closeCall);
-  assert.match(getSourceSlice('onSettled: (key) => {', 'onAccountDone:'), /forgetQuestionsEndedUnopened\(key\);\s*restoreOpenQuestionsOf\(key\);/, 'one the start left unopened is looked at again once it is settled');
+  assert.match(getSourceSlice('onSettled: (key) => {', 'onAccountDone:'), /restoreOpenQuestionsOf\(key\);/, 'one the start left unopened is looked at again once it is settled');
   assert.match(restore, /showConvertedQuestions\(\)/);
   assert.match(getSourceSlice('restoreAfterReattach: () => {', 'recoverLimitEpisodesFromDisk();'), /restoreOpenQuestions\(\);/, 'the step runs in the restore that follows the reattach');
 });

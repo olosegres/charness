@@ -130,6 +130,20 @@ describe('StateStore set-aside question collection', () => {
     assert.equal(store.getOpenQuestions()[keyToString(threadB)].length, 1, 'a list the store was given is not kept by reference');
   });
 
+  it('the questions whose agent was not told to go on yet survive a reload beside the open ones, and an empty list leaves no field', async () => {
+    const store = await createStore();
+    await store.updateQuestions(threadA, { open: [createRecord('1', 101)], untold: [{ requestId: 'req_a', recordId: '1' }] });
+    await store.updateQuestions(threadA, { open: [], untold: [{ requestId: 'req_a', recordId: '1', ending: 'answered' }] });
+    await store.flush();
+
+    const reloaded = await createStore();
+    assert.deepEqual(reloaded.getUntoldQuestions(), { [keyToString(threadA)]: [{ requestId: 'req_a', recordId: '1', ending: 'answered' }] });
+    await reloaded.updateQuestions(threadA, { untold: [] });
+    await reloaded.flush();
+    assert.deepEqual(reloaded.getUntoldQuestions(), {});
+    assert.equal('untoldQuestions' in readStateFile(), false);
+  });
+
   describe('the withdrawn questions', () => {
     const createWithdrawn = (id: string, messageId: number): WithdrawnQuestionRecord =>
       ({ ...createRecord(id, messageId), withdrawnAt: 1_800_100_000_000, isAgentTold: false });

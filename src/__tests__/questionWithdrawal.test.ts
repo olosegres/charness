@@ -141,7 +141,6 @@ function createWorld(): World {
     getRequestWorkedOn: () => undefined,
     noteAskedUnderRequest: async () => {},
     checkIsWithdrawnInTime: () => created.hours !== 0,
-    checkIsConversationUnopened: () => false,
     hourMs,
   };
   const questions = createOpenQuestions(ports);
@@ -787,9 +786,12 @@ describe('the note', () => {
     await pass(20 * hourMs);
     await ask([region]);
     await pass(4 * hourMs);
+    await pass(20 * hourMs - 2 * sweepMs);
+    assert.equal(getWithdrawn()[0].isAgentTold, false, 'precondition: the first question is untold until the last look but one');
     world.postNote = writeNote;
     world.isSessionLive = true;
-    await pass(20 * hourMs - sweepMs);
+    // No look between this one and the withdrawal of the second question.
+    await tick();
     assert.equal(world.notes.length, 1, 'precondition: the first question was told into the running agent');
     world.isSessionLive = false;
     await tick();
@@ -921,6 +923,11 @@ describe('what ends a withdrawn question', () => {
     assert.equal(world.toolResults.at(-1), getQuestionOverText('withdrawn'));
     assert.equal(world.posts.length, posts);
     assert.deepEqual(getOpen(), []);
+
+    await restart();
+    world.questions.handleQuestionAsked(topic, { requestId, questions: [database] });
+    await settle();
+    assert.deepEqual([world.toolResults, world.posts], [[getQuestionOverText('withdrawn')], []], 'after a restart too');
   });
 
   it('close_question with its message id: the message says why, no note names it', async () => {

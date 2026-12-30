@@ -15,7 +15,7 @@ import { keyToString } from '../../../sessionKey';
 import { t } from '../../../i18n';
 import type { QuestionEnd } from '../../../openCodeQuestionFlow';
 import type { StateStore } from '../../../state';
-import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, OpenQuestionRecord, QuestionStoreChanges, WithdrawnQuestionRecord } from '../../../types';
+import type { AgentAdapter, AnsweredQuestionStep, OpenCodePendingQuestion, OpenCodeQuestion, OpenQuestionRecord, QuestionOver, QuestionStoreChanges, UntoldQuestionRecord, WithdrawnQuestionRecord } from '../../../types';
 import type { LatePromptOutcome } from '../../../utils/promptDelivery';
 import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
 import {
@@ -27,6 +27,7 @@ import {
   buildQuestionAskedText,
   buildQuestionClosedText,
   buildWithdrawnQuestionClosedText,
+  checkIsMessageOfRecord,
   checkIsOpenQuestionMessage,
   createRecordOfReAskedQuestion,
   createRecordOfWaitingQuestion,
@@ -38,11 +39,11 @@ import {
   getOpenQuestionAskedAgain,
   getPlainWordsAnswer,
   getQuestionOverText,
+  maxUntoldQuestions,
   questionNotShownText,
   type LateAnswerEntry,
   type OpenQuestionAskedAgain,
   type PlainWordsAnswer,
-  type QuestionOver,
 } from '../../../utils/openQuestionPlan';
 import { getWithdrawnWaitHours, listKeptWithdrawnQuestions } from '../../../utils/questionWithdrawPlan';
 import { tellRetryDelayMs } from '../../../utils/questionTiming';
@@ -79,7 +80,7 @@ export type QuestionMessageEdit = Exclude<ThreadEditOutcome, 'unknown'>;
 export interface OpenQuestionPorts extends Pick<BotCore, 'withThreadLocale' | 'authoriseSpeaker' | 'replyToThread'> {
   /** The state store (assigned at boot): the saved records, the counter their ids come from, what an older version left. */
   getState: () => Pick<StateStore,
-    | 'takeNextOpenQuestionSequence' | 'getOpenQuestions' | 'setOpenQuestions' | 'getWithdrawnQuestions' | 'updateQuestions' | 'flush' | 'pushMessageId' | 'recordAgentMessageIds'
+    | 'takeNextOpenQuestionSequence' | 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getUntoldQuestions' | 'updateQuestions' | 'flush' | 'pushMessageId' | 'recordAgentMessageIds'
     | 'getPendingQuestions' | 'clearPendingQuestion' | 'getReAskedQuestions' | 'clearReAskedQuestion'>;
   getThreadAdapter: (key: SessionKey) => Pick<AgentAdapter, 'setQuestionAside' | 'resyncOpenQuestion' | 'surfaceOpenQuestion'>;
   runQuestionLifecycleOp: <TResult>(key: SessionKey, op: () => Promise<TResult>) => Promise<TResult>;
@@ -121,8 +122,6 @@ export interface OpenQuestionPorts extends Pick<BotCore, 'withThreadLocale' | 'a
   noteAskedUnderRequest: (key: SessionKey, requestId: string) => Promise<void>;
   /** Whether a question nobody answers is withdrawn in this conversation after a time (`/question_wait`). */
   checkIsWithdrawnInTime: (key: SessionKey) => boolean;
-  /** Whether the start of the bot left the conversation unopened (`openCodeReopening.ts`): what its agent stands on is not known yet. */
-  checkIsConversationUnopened: (key: SessionKey) => boolean;
   /** The length of an hour of that time (a test shortens it). */
   hourMs: number;
   /** The wait between two tries when the server could not be told ({@link tellRetryDelayMs} unless a test shortens it). */
@@ -137,19 +136,6 @@ export interface LateAnswerTarget {
   recordId: string;
   questionIndex: number;
   messageId: number | null;
-}
-
-/** What became of a question whose agent was not told to go on yet: its record, and how it ended when it did. */
-interface UntoldQuestion {
-  conversation: string;
-  recordId: string;
-  ending?: QuestionOver;
-}
-
-/** A question that ended while nobody knew whether its agent still stands on it. */
-interface QuestionEndedUnopened {
-  record: OpenQuestionRecord;
-  ending: QuestionOver;
 }
 
 /** A text message of the topic as far as the answer route reads it: what it says, what it replies to, whether it is a forward. */
@@ -183,7 +169,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   const {
     getState, withThreadLocale, authoriseSpeaker, replyToThread, getThreadAdapter, runQuestionLifecycleOp, prepareQuestionPost, editQuestionMessageWithNote,
     redrawQuestionMessage, closeQuestionMessage, unpinMessage, pinMessage, sendQuestionMessage, deliverLateAnswer, markNeedsNewMessage, notePersonClock,
-    showAgentWorking, noteOpenQuestionsChanged, getRequestWorkedOn, noteAskedUnderRequest, checkIsWithdrawnInTime, checkIsConversationUnopened, hourMs,
+    showAgentWorking, noteOpenQuestionsChanged, getRequestWorkedOn, noteAskedUnderRequest, checkIsWithdrawnInTime, hourMs,
   } = ports;
   const retryDelayMs = ports.retryDelayMs ?? tellRetryDelayMs;
 
@@ -195,16 +181,6 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   const replyRetryTimers = new Map<string, NodeJS.Timeout>();
   /** The records whose message says the server did not confirm the «go on» reply, by conversation and record id (in memory only: a restart leaves the note, which stays true). */
   const notTakenNotes = new Set<string>();
-  /**
-   * The questions whose agent's server has not confirmed the «go on», by conversation and request: such a request is raised again, and one
-   * whose question ended meanwhile must not be asked anew. In memory only.
-   */
-  const untoldQuestions = new Map<string, UntoldQuestion>();
-  /**
-   * What ended in a conversation before it was opened, by conversation: its agent may stand on the question, which is raised then with a
-   * request nobody has seen. In memory only, until {@link forgetQuestionsEndedUnopened}.
-   */
-  const questionsEndedUnopened = new Map<string, QuestionEndedUnopened[]>();
   /**
    * The record whose question is the last thing the agent said, by conversation: an option's number typed now is meant for it. In memory
    * only: after a restart nobody knows what the agent said last.
@@ -233,30 +209,58 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /** @description Whether a message shows a question of `key` that can still be answered, an open or a withdrawn one. */
   function checkIsQuestionMessage(key: SessionKey, messageId: number): boolean {
-    return listAnswerableRecords(key).some((record) => checkIsOpenQuestionMessage(record, messageId));
+    return listAnswerableRecords(key).some((record) => checkIsMessageOfRecord(record, messageId));
   }
 
-  /** Saved on disk before it returns: a question must not be asked, or answered, twice because the bot died a moment later. */
-  async function saveRecords(key: SessionKey, records: readonly OpenQuestionRecord[]): Promise<void> {
-    await getState().setOpenQuestions(key, records);
-    noteOpenQuestionsChanged(key);
-    await getState().flush();
+  /** The conversation's questions whose agent did not confirm yet that it goes on, oldest first. */
+  function getUntoldQuestions(key: SessionKey): UntoldQuestionRecord[] {
+    return getState().getUntoldQuestions()[keyToString(key)] ?? [];
   }
 
   function saveUpdatedRecord(key: SessionKey, updated: OpenQuestionRecord): Promise<void> {
-    return saveRecords(key, getOpenRecords(key).map((candidate) => (candidate.id === updated.id ? updated : candidate)));
+    return saveQuestions(key, { open: getOpenRecords(key).map((candidate) => (candidate.id === updated.id ? updated : candidate)) });
   }
 
-  /** {@link saveRecords} for what changes of the withdrawn questions, or of both lists. */
+  /** Saved on disk before it returns: a question must not be asked, or answered, twice because the bot died a moment later. */
   async function saveQuestions(key: SessionKey, changes: QuestionStoreChanges): Promise<void> {
     await getState().updateQuestions(key, changes);
     if (changes.open !== undefined) noteOpenQuestionsChanged(key);
     await getState().flush();
   }
 
-  /** Put `updated` in the place of the withdrawn record of its id, or drop that record (`null`). */
-  function replaceWithdrawnRecord(key: SessionKey, recordId: string, updated: WithdrawnQuestionRecord | null): Promise<void> {
+  /**
+   * What the end of `records` changes of the questions whose agent was not told to go on: raised again, it is told how its question
+   * ended. Belongs in the save that ends them; nothing for a question whose agent went on.
+   */
+  function buildUntoldEnding(key: SessionKey, records: readonly OpenQuestionRecord[], ending: QuestionOver): Pick<QuestionStoreChanges, 'untold'> {
+    const untold = getUntoldQuestions(key);
+    const checkIsEnded = (candidate: UntoldQuestionRecord): boolean => records.some((record) => record.id === candidate.recordId);
+    return untold.some(checkIsEnded) ? { untold: untold.map((candidate) => (checkIsEnded(candidate) ? { ...candidate, ending } : candidate)) } : {};
+  }
+
+  /** The same for a question its agent now stands on with `requestId`. */
+  function buildUntoldQuestion(key: SessionKey, requestId: string, recordId: string): Pick<QuestionStoreChanges, 'untold'> {
+    const others = getUntoldQuestions(key).filter((candidate) => candidate.requestId !== requestId);
+    return { untold: [...others, { requestId, recordId }].slice(-maxUntoldQuestions) };
+  }
+
+  /** The agent went on, or stands on no such question any more: the same words asked from now on are a new question. */
+  async function forgetUntoldQuestion(key: SessionKey, requestId: string): Promise<void> {
+    const untold = getUntoldQuestions(key);
+    const kept = untold.filter((candidate) => candidate.requestId !== requestId);
+    if (kept.length < untold.length) await saveQuestions(key, { untold: kept });
+  }
+
+  /** {@link forgetUntoldQuestion} from outside the lifecycle queue; never rejects: at worst its agent is told once more how it ended. */
+  function forgetUntoldQuestionInTurn(key: SessionKey, requestId: string): void {
+    runQuestionLifecycleOp(key, () => forgetUntoldQuestion(key, requestId))
+      .catch((error) => console.error(`[openQuestions] ${keyToString(key)}: forgetting the request ${requestId} failed:`, error));
+  }
+
+  /** Put `updated` in the place of the withdrawn record of its id, or drop that record (`null`). `changes`: what the same save changes besides. */
+  function replaceWithdrawnRecord(key: SessionKey, recordId: string, updated: WithdrawnQuestionRecord | null, changes: Pick<QuestionStoreChanges, 'untold'> = {}): Promise<void> {
     return saveQuestions(key, {
+      ...changes,
       withdrawn: getWithdrawnRecords(key).flatMap((candidate) => {
         if (candidate.id !== recordId) return [candidate];
         return updated === null ? [] : [updated];
@@ -291,32 +295,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     return questionsInWork.has(keyToString(key));
   }
 
-  /** `record` is over: its request, should it be raised again, is told so. */
-  function noteUntoldQuestionOver(key: SessionKey, record: OpenQuestionRecord, ending: QuestionOver): void {
-    const conversation = keyToString(key);
-    for (const untold of untoldQuestions.values()) {
-      if (untold.conversation === conversation && untold.recordId === record.id) untold.ending = ending;
-    }
-    if (checkIsConversationUnopened(key)) questionsEndedUnopened.set(conversation, [...questionsEndedUnopened.get(conversation) ?? [], { record, ending }]);
-  }
-
-  /** A request raised while its conversation is being opened: is it a question that ended before? Then it is one nobody told to go on. */
-  function recogniseQuestionEndedUnopened(key: SessionKey, asked: OpenCodePendingQuestion): void {
-    const conversation = keyToString(key);
-    const ended = questionsEndedUnopened.get(conversation) ?? [];
-    const record = getOpenQuestionAskedAgain(ended.map((candidate) => candidate.record), asked.questions)?.record;
-    const ending = ended.find((candidate) => candidate.record === record)?.ending;
-    if (record && ending) untoldQuestions.set(getAttemptKey(key, asked.requestId), { conversation, recordId: record.id, ending });
-  }
-
-  /** @description The conversation is open, and what its agent stands on was raised: the same question asked from now on is a new one. */
-  function forgetQuestionsEndedUnopened(key: SessionKey): void {
-    questionsEndedUnopened.delete(keyToString(key));
-  }
-
   /** How the question of a request that is raised again ended, `null` for one that is open or was never asked. An answer on its way counts. */
   function getQuestionOver(key: SessionKey, requestId: string): QuestionOver | null {
-    const untold = untoldQuestions.get(getAttemptKey(key, requestId));
+    const untold = getUntoldQuestions(key).find((candidate) => candidate.requestId === requestId);
     if (!untold) return null;
     return untold.ending ?? (answeringRecords.has(getAttemptKey(key, untold.recordId)) ? 'answered' : null);
   }
@@ -337,7 +318,6 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     const inWork = questionsInWork.get(kStr) ?? new Set<string>();
     if (inWork.has(asked.requestId)) return;
     questionsInWork.set(kStr, inWork.add(asked.requestId));
-    recogniseQuestionEndedUnopened(key, asked);
     const isAskedAgain = getQuestionOver(key, asked.requestId) !== null || getOpenQuestionAskedAgain(getOpenRecords(key), asked.questions) !== null;
     const prepared = isAskedAgain ? null : prepareForQuestion(key);
     runQuestionLifecycleOp(key, () => askQuestion(key, asked, prepared)).catch((error) => {
@@ -371,7 +351,8 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     if (again) {
       await (prepared ?? Promise.resolve());
       const shown = await postUnpostedQuestion(key, again.record);
-      if (shown) await tellAgentQuestionIsOpen(key, asked, shown, again.answers);
+      // As it stands now: an answer whose next question could not be posted was not taken.
+      if (shown) await tellAgentQuestionIsOpen(key, asked, shown, getOpenQuestionAskedAgain([shown], asked.questions)?.answers ?? again.answers);
       else await tellAgentQuestionIsNotShown(key, asked, again.answers);
       return;
     }
@@ -398,38 +379,57 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       ...(openRequestId === undefined ? {} : { openRequestId }),
     };
     // The oldest question is closed only for one that is in the topic, so until then there may be one more.
-    await saveRecords(key, [...getOpenRecords(key), record]);
+    await saveQuestions(key, { open: [...getOpenRecords(key), record], ...buildUntoldQuestion(key, asked.requestId, record.id) });
     const posted = await postUnpostedQuestion(key, record);
     if (!posted) {
       await tellAgentQuestionIsNotShown(key, asked, record.answers);
       return;
     }
     const { records, evicted } = addOpenQuestion(getOpenRecords(key).filter((candidate) => candidate.id !== posted.id), posted);
-    if (evicted.length > 0) await saveRecords(key, records);
+    if (evicted.length > 0) await saveQuestions(key, { open: records, ...buildUntoldEnding(key, evicted, 'closed') });
     await tellAgentQuestionIsOpen(key, asked, posted, posted.answers, { evicted, earlierAnswers });
     for (const closedRecord of evicted) await closeOpenRecord(key, closedRecord, 'unanswered');
   }
 
   /**
    * Put a saved question that is not in the topic there: posted, its message id saved ahead of everything else, pinned with its one
-   * notification. One the bot died on before its pin is pinned now; any other whose question is there, or may be, is handed back as it
-   * is. `null`: it could not be posted, the record is gone.
+   * notification. One the bot died on before its pin is pinned now, and an answered question it did not close yet closes; any other whose
+   * question is there, or may be, is handed back as it is. `null`: it could not be posted, the record is gone.
    */
   async function postUnpostedQuestion(key: SessionKey, record: OpenQuestionRecord): Promise<OpenQuestionRecord | null> {
+    const posted = await putQuestionInTopic(key, record);
+    if (posted?.answeredStep === undefined) return posted;
+    const finished = await finishAnsweredStep(key, posted, posted.answeredStep);
+    return finished.record;
+  }
+
+  /**
+   * The post and the pin of {@link postUnpostedQuestion}. The next question of a call an answer moved on is silent: its call was
+   * notified. When that one cannot be posted, the answer is not taken: the record stands on the answered question again.
+   */
+  async function putQuestionInTopic(key: SessionKey, record: OpenQuestionRecord): Promise<OpenQuestionRecord | null> {
     if (record.messageId !== null) return pinDueQuestion(key, record);
     if (record.isPostUnconfirmed === true) return record;
     const target = getOpenAnswerTarget(record);
     const post: QuestionPostOutcome = target ? await postQuestion(key, record, target) : { kind: 'failed' };
     if (post.kind === 'failed') {
       console.warn(`[openQuestions] ${keyToString(key)}: the question ${record.id} could not be posted`);
-      await saveRecords(key, getOpenRecords(key).filter((candidate) => candidate.id !== record.id));
+      if (record.answeredStep !== undefined) {
+        await saveUpdatedRecord(key, record.answeredStep.before);
+        return record.answeredStep.before;
+      }
+      await saveQuestions(key, {
+        open: getOpenRecords(key).filter((candidate) => candidate.id !== record.id),
+        untold: getUntoldQuestions(key).filter((candidate) => candidate.recordId !== record.id),
+      });
       return null;
     }
+    const isNextOfCall = record.answeredStep !== undefined;
     const shown: OpenQuestionRecord = { ...record, countedFrom: Date.now() };
-    const posted: OpenQuestionRecord = post.kind === 'sent' ? { ...shown, messageId: post.messageId, pinDue: 'notifying' } : { ...shown, isPostUnconfirmed: true };
+    const posted: OpenQuestionRecord = post.kind === 'sent' ? { ...shown, messageId: post.messageId, pinDue: isNextOfCall ? 'silent' : 'notifying' } : { ...shown, isPostUnconfirmed: true };
     await saveShownQuestion(key, posted);
     if (posted.messageId !== null) return pinDueQuestion(key, posted);
-    if (posted.openRequestId !== undefined) await noteAskedUnderRequest(key, posted.openRequestId);
+    if (posted.openRequestId !== undefined && !isNextOfCall) await noteAskedUnderRequest(key, posted.openRequestId);
     return posted;
   }
 
@@ -447,6 +447,23 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     // The question is in the topic now, for its requester too.
     if (pinDue === 'notifying' && record.openRequestId !== undefined) await noteAskedUnderRequest(key, record.openRequestId);
     return pinned;
+  }
+
+  /** The question an answer moved the call on from says what was answered, and its pin goes. Resolves the edit, and whether the pin is off. */
+  async function showAnsweredStep(key: SessionKey, { before, answer }: AnsweredQuestionStep): Promise<{ edit: QuestionMessageEdit; isUnpinned: boolean }> {
+    const question = getOpenAnswerTarget(before)?.question;
+    if (before.messageId === null || !question) return { edit: 'gone', isUnpinned: true };
+    const edit = await closeQuestionMessage(key, before.messageId, question, { answer: answer.join(', ') });
+    const isUnpinned = await unpinMessage(key, before.messageId);
+    return { edit, isUnpinned };
+  }
+
+  /** The last part of a step to the next question, which is in the topic now. Resolves the record without the step, and whether the topic shows the answer. */
+  async function finishAnsweredStep(key: SessionKey, record: OpenQuestionRecord, step: AnsweredQuestionStep): Promise<{ record: OpenQuestionRecord; isAnswerShown: boolean }> {
+    const { edit } = await showAnsweredStep(key, step);
+    const { answeredStep: _finished, ...finished } = record;
+    await saveUpdatedRecord(key, finished);
+    return { record: finished, isAnswerShown: edit === 'edited' };
   }
 
   /** The withdrawn question `questions` ask again, unless its answer is on its way. */
@@ -493,7 +510,8 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       isWithdrawnInTime: checkIsWithdrawnInTime(key),
       earlierAnswers,
     });
-    untoldQuestions.set(getAttemptKey(key, asked.requestId), { conversation: keyToString(key), recordId: record.id });
+    const isKnown = getUntoldQuestions(key).some((candidate) => candidate.requestId === asked.requestId && candidate.recordId === record.id);
+    if (!isKnown) await saveQuestions(key, buildUntoldQuestion(key, asked.requestId, record.id));
     await tellAgent(key, asked.requestId, { text, answers, recordId: record.id });
     await recordQuestionMessage(key, record.messageId);
   }
@@ -516,7 +534,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
         endQuestionWork(key, requestId);
         if (server === 'none') {
           console.warn(`[openQuestions] ${keyToString(key)}: the agent holds no question ${requestId} any more, there is nobody to tell`);
-          untoldQuestions.delete(getAttemptKey(key, requestId));
+          await forgetUntoldQuestion(key, requestId);
         } else countReplyFailure(key, requestId, told.recordId, `did not confirm that it holds the question ${requestId} (${server})`);
       }
     }
@@ -538,7 +556,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
         return;
       }
       replyFailures.delete(getAttemptKey(key, requestId));
-      untoldQuestions.delete(getAttemptKey(key, requestId));
+      forgetUntoldQuestionInTurn(key, requestId);
       if (recordId !== null && notTakenNotes.delete(getAttemptKey(key, recordId))) void rewriteQuestionNote(key, recordId, null);
     };
   }
@@ -586,7 +604,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     if (outcome === 'readFailed') countReplyFailure(key, requestId, recordId, `could not be read to find the question ${requestId} again`);
     else if (outcome === 'none') {
       replyFailures.delete(getAttemptKey(key, requestId));
-      untoldQuestions.delete(getAttemptKey(key, requestId));
+      forgetUntoldQuestionInTurn(key, requestId);
     }
   }
 
@@ -626,14 +644,15 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    * @description End a record that is no longer open (closed by a sixth question, ended with its conversation): its
    * message is closed without deleting it, and its pin is released. Resolves `false` when Telegram did not take one of the two for now.
    */
-  async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd, over: QuestionOver = 'closed'): Promise<boolean> {
+  async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd): Promise<boolean> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
-    noteUntoldQuestionOver(key, record, over);
+    const step = record.answeredStep === undefined ? null : await showAnsweredStep(key, record.answeredStep);
+    const isStepShown = step === null || (step.edit !== 'failedForNow' && step.isUnpinned);
     const question = getOpenAnswerTarget(record)?.question ?? record.questions[0];
-    if (record.messageId === null || !question) return true;
+    if (record.messageId === null || !question) return isStepShown;
     const edit = await closeQuestionMessage(key, record.messageId, question, ending);
     const isUnpinned = await unpinMessage(key, record.messageId);
-    return edit !== 'failedForNow' && isUnpinned;
+    return edit !== 'failedForNow' && isUnpinned && isStepShown;
   }
 
   /** An open question got another message (`post`): it is the record's now, pinned without a notification. */
@@ -691,7 +710,10 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       const reAskedRecord = savedReAsk ? createRecordOfReAskedQuestion(await createId(), savedReAsk, nowMs) : null;
       const waitingRecord = savedWaiting ? createRecordOfWaitingQuestion(await createId(), savedWaiting, nowMs) : null;
       const added = [reAskedRecord, waitingRecord].filter((record): record is OpenQuestionRecord => record !== null);
-      await getState().setOpenQuestions(key, [...getOpenRecords(key), ...added]);
+      await getState().updateQuestions(key, {
+        open: [...getOpenRecords(key), ...added],
+        ...(savedWaiting && waitingRecord ? buildUntoldQuestion(key, savedWaiting.data.requestId, waitingRecord.id) : {}),
+      });
       if (savedReAsk) await getState().clearReAskedQuestion(key);
       if (savedWaiting) await getState().clearPendingQuestion(key);
       for (const record of added) {
@@ -835,14 +857,14 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     answer: { shown: string[]; attributed: string[] },
   ): Promise<boolean> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
-    noteUntoldQuestionOver(key, record, 'answered');
+    const untoldEnding = buildUntoldEnding(key, [record], 'answered');
     if (checkIsWithdrawnRecord(record)) {
       const answers = record.answers.map((given, answerIndex) => (answerIndex === index ? answer.attributed : given));
       const { isMessageDue: _over, isPostUnconfirmed: _answered, originalMessageId: _original, ...kept } = record;
       const isRestUntold = !record.isAgentTold && answers.includes(null);
-      await replaceWithdrawnRecord(key, record.id, isRestUntold ? { ...kept, messageId: null, answers, lateFromIndex: index + 1 } : null);
+      await replaceWithdrawnRecord(key, record.id, isRestUntold ? { ...kept, messageId: null, answers, lateFromIndex: index + 1 } : null, untoldEnding);
     } else {
-      await saveRecords(key, getOpenRecords(key).filter((candidate) => candidate.id !== record.id));
+      await saveQuestions(key, { open: getOpenRecords(key).filter((candidate) => candidate.id !== record.id), ...untoldEnding });
     }
     if (record.messageId === null) return false;
     const edit = await closeQuestionMessage(key, record.messageId, question, { answer: answer.shown.join(', ') });
@@ -851,28 +873,31 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   }
 
   /**
-   * One answer of a record with more questions still open. The next open question is posted FIRST, as a message of its own; only once
-   * it is there is the answer kept in the saved record and the answered question's message closed with it
-   * («✅ Answer: …», its pin released, the new message pinned). A post that fails changes nothing — the answer is not taken, the
-   * record stays on this question — and resolves `null`. Otherwise resolves whether the answered question's message shows the answer.
+   * One answer of a record with more questions still open. It is saved FIRST, with the step it makes (`answeredStep`), so a stop from here
+   * on loses nothing; then the next open question is posted as a message of its own, and only once it is there does the answered
+   * question's message close with the answer («✅ Answer: …», its pin released, the new message pinned). A post that fails changes nothing —
+   * the answer is not taken, the record stands on this question again — and resolves `null`. Otherwise resolves whether the answered
+   * question's message shows the answer.
    * `answer` is the plain one (the note under the question), `attributed` the one the record keeps for the agent.
    */
-  async function collectLateAnswer(key: SessionKey, record: OpenQuestionRecord, open: { index: number; question: OpenCodeQuestion }, answer: string[], attributed: string[]): Promise<boolean | null> {
+  async function collectLateAnswer(key: SessionKey, given: OpenQuestionRecord, open: { index: number }, answer: string[], attributed: string[]): Promise<boolean | null> {
+    // The step before this one, when a stop left it half done.
+    let record = given;
+    if (given.answeredStep !== undefined) {
+      const finished = await finishAnsweredStep(key, given, given.answeredStep);
+      record = finished.record;
+    }
     const answers = record.answers.slice();
     answers[open.index] = attributed;
-    // The first message of the answered question is not the next one's.
-    const { originalMessageId: _answeredOriginal, ...kept } = record;
-    const next = getOpenAnswerTarget({ ...kept, answers });
-    const post: QuestionPostOutcome = next ? await postQuestion(key, record, next) : { kind: 'failed' };
-    if (post.kind === 'failed') {
-      console.warn(`[openQuestions] the next question of record ${record.id} could not be posted; the answer was not taken`);
-      return null;
-    }
-    await showInNewMessage(key, { ...kept, answers, countedFrom: Date.now() }, post);
-    if (record.messageId === null) return false;
-    const edit = await closeQuestionMessage(key, record.messageId, open.question, { answer: answer.join(', ') });
-    await unpinMessage(key, record.messageId);
-    return edit === 'edited';
+    // Nothing of the answered question's message is the next one's.
+    const { originalMessageId: _original, isPostUnconfirmed: _unconfirmed, pinDue: _pin, ...kept } = record;
+    const moved: OpenQuestionRecord = { ...kept, messageId: null, answers, answeredStep: { before: record, answer } };
+    await saveUpdatedRecord(key, moved);
+    const posted = await putQuestionInTopic(key, moved);
+    if (posted?.answeredStep === undefined) return null;
+    await recordQuestionMessage(key, posted.messageId);
+    const { isAnswerShown } = await finishAnsweredStep(key, posted, posted.answeredStep);
+    return isAnswerShown;
   }
 
   /** What the topic is told when an answer was not taken: the question is no longer open, or the next question could not be posted. */
@@ -1052,7 +1077,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       const record = getCloseQuestionTarget(records, messageId);
       if (!record) return closeWithdrawnQuestion(key, messageId, reason) ?? buildNothingToCloseText(records, messageId);
       if (answeringRecords.has(getAttemptKey(key, record.id))) return answerOnItsWayText;
-      await saveRecords(key, records.filter((candidate) => candidate.id !== record.id));
+      await saveQuestions(key, { open: records.filter((candidate) => candidate.id !== record.id), ...buildUntoldEnding(key, [record], 'closed') });
       await closeOpenRecord(key, record, closeReasonEndings[reason]);
       return buildQuestionClosedText(record);
     });
@@ -1063,7 +1088,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     const record = messageId === undefined ? null : getCloseQuestionTarget(getWithdrawnRecords(key), messageId);
     if (!record) return null;
     if (answeringRecords.has(getAttemptKey(key, record.id))) return Promise.resolve(answerOnItsWayText);
-    return replaceWithdrawnRecord(key, record.id, null)
+    return replaceWithdrawnRecord(key, record.id, null, buildUntoldEnding(key, [record], 'closed'))
       .then(() => closeOpenRecord(key, record, closeReasonEndings[reason]))
       .then(() => buildWithdrawnQuestionClosedText(record));
   }
@@ -1086,6 +1111,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       await saveQuestions(key, {
         open: open.filter((record) => !due.includes(record)),
         withdrawn: listKeptWithdrawnQuestions([...getWithdrawnRecords(key), ...withdrawn]),
+        ...buildUntoldEnding(key, due, 'withdrawn'),
       });
       for (const record of withdrawn) await showWithdrawal(key, record);
       return withdrawn.length;
@@ -1094,9 +1120,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /** The message of a withdrawn question says so, and its pin goes. What Telegram does not take for now stays due and changes nothing else. */
   async function showWithdrawal(key: SessionKey, record: WithdrawnQuestionRecord): Promise<void> {
-    const isShown = await closeOpenRecord(key, record, { withdrawnAfterHours: getWithdrawnWaitHours(record, hourMs) }, 'withdrawn');
+    const isShown = await closeOpenRecord(key, record, { withdrawnAfterHours: getWithdrawnWaitHours(record, hourMs) });
     if (!isShown) return;
-    const { isMessageDue: _shown, ...shown } = record;
+    const { isMessageDue: _shown, answeredStep: _stepShown, ...shown } = record;
     await replaceWithdrawnRecord(key, record.id, shown);
   }
 
@@ -1154,19 +1180,15 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   function closeOpenQuestions(key: SessionKey): Promise<void> {
     return runQuestionLifecycleOp(key, async () => {
       const records = getOpenRecords(key);
-      forgetQuestionsEndedUnopened(key);
-      if (getWithdrawnRecords(key).length > 0) await saveQuestions(key, { withdrawn: [] });
-      if (records.length === 0) return;
-      await saveRecords(key, []);
+      if (records.length === 0 && getWithdrawnRecords(key).length === 0 && getUntoldQuestions(key).length === 0) return;
+      // The turns that asked them are over too: none of their requests is raised again.
+      await saveQuestions(key, { open: [], withdrawn: [], untold: [] });
       for (const record of records) await closeOpenRecord(key, record, 'unanswered');
-      // The turns that asked them are over too.
-      for (const [attemptKey, untold] of untoldQuestions) if (untold.conversation === keyToString(key)) untoldQuestions.delete(attemptKey);
     });
   }
 
   return {
     handleQuestionAsked,
-    forgetQuestionsEndedUnopened,
     checkIsQuestionInWork,
     checkIsQuestionMessage,
     registerOpenQuestionCallbacks,

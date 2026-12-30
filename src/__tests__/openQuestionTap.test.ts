@@ -80,7 +80,6 @@ describe('a tap on a set-aside question, through the module', () => {
       getRequestWorkedOn: () => undefined,
       noteAskedUnderRequest: async () => {},
       checkIsWithdrawnInTime: () => true,
-      checkIsConversationUnopened: () => false,
     hourMs: 3_600_000,
     });
     setAside.registerOpenQuestionCallbacks(harness.core.bot);

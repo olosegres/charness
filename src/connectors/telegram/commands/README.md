@@ -321,11 +321,11 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   told once more; a read that fails counts as one more failure, so the chain never ends silently. After `tellRetryLimit` tries the topic is told
   (`agent.set_aside_reply_failed_notice`) and the question gets a note (`agent.question_set_aside_not_taken_note`: the server did not CONFIRM the message —
   never a claim that the agent waits now, which no signal could take back reliably). A later telling that is taken removes the note.
-  `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow. A question that is answered or closed before its agent could be told is
-  remembered by its request (`untoldQuestions`, in memory): raised again, it is not posted anew, the agent reads how it ended (`getQuestionOverText`).
-- **A conversation the start left unopened** (`openCodeReopening.ts`: its OpenCode server is silent): its questions can be answered, but whether its agent
-  still stands on one is not known. What ends there meanwhile is remembered by its words (`questionsEndedUnopened`, in memory) until the conversation is
-  open (`forgetQuestionsEndedUnopened`): raised then, it is no new question, the agent reads how it ended.
+  `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow.
+- **An agent that did not confirm that it goes on** is raised again with the same request, after a restart too (all three backends keep the request's id).
+  `state.json` `untoldQuestions` holds such requests: the entry is saved with the record, gets the question's ending in the save that ends it, and goes once
+  the agent's side took the word or holds no such question. Raised again after its question ended, it is not posted anew: the agent reads how it ended
+  (`getQuestionOverText`). At most `maxUntoldQuestions` per conversation, the newest.
 - **While a question is in work** (`checkIsQuestionInWork`: from the ask to the outcome of the telling) nothing needs to free the agent's turn.
 - **Buttons**: `qs_<record id>_<option>`, and `_<question index>` behind it for a later question of a call. Record ids come from a per-topic counter that
   only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question, and a button counts on whichever message it is while its
@@ -350,8 +350,10 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   `not_needed`. The message says which, buttons and pin go. An answer that is on its way wins; an unknown id, or none with several open, closes nothing and
   names the open ones. Answers a half-answered call has kept go to the agent in the tool's result, as they do when a sixth question closes the call
   (`formatEarlierAnswers`): nobody else would hand them over.
-- **Giving it** (`giveOpenAnswer`): the questions of one call are answered in order. While another one is open the answer is kept, the next question is
-  posted first and only then the answered one closes; a post that fails takes nothing (the owner is told to try again). The last answer sends ONE message
+- **Giving it** (`giveOpenAnswer`): the questions of one call are answered in order. While another one is open the answer is kept: it is saved
+  first (`answeredStep`, with the record as it was), then the next question is posted, silently, and only then does the answered one close. A start after a
+  stop anywhere in between does the rest (`postUnpostedQuestion`). A post that fails takes nothing: the record is put back (live, the owner is told to try
+  again). The last answer sends ONE message
   (`buildAnswerPrompt`) through `deliverLateAnswerPrompt` (`bot.ts`: written to the live session, buffered behind a start, or waking a sleeping one; it
   cancels an armed usage-limit wait first), and only once a session took it is the record over. With no session it stays open: a tap lost nothing, while
   the words of a reply are lost and the notice says so (`isTapped`). An answer is meant for the question it was given on (`LateAnswerTarget`: record, question

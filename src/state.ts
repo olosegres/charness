@@ -11,6 +11,7 @@ import {
   type ReAskedQuestionRecord,
   type OpenQuestionRecord,
   type QuestionStoreChanges,
+  type UntoldQuestionRecord,
   type WithdrawnQuestionRecord,
   type ToolRequestRecord,
   type WebSearchConsentRecord,
@@ -897,6 +898,8 @@ export interface StateV1 {
   setAsideQuestionSequences?: Record<string, number>;
   /** The questions of each conversation nobody answered in time, oldest first (at most `maxWithdrawnQuestions`): a late answer still finds its question. */
   withdrawnQuestions?: Record<string, WithdrawnQuestionRecord[]>;
+  /** The questions of each conversation whose agent did not confirm yet that it goes on, oldest first (at most `maxUntoldQuestions`). */
+  untoldQuestions?: Record<string, UntoldQuestionRecord[]>;
   /** When a person last wrote or tapped in a conversation that has open or withdrawn questions, epoch ms: the note about a withdrawal says whether anybody did. */
   questionPersonWroteAt?: Record<string, number>;
   /** When the bot learned that a person had written or tapped beside a conversation's questions and it had to drop that, epoch ms. */
@@ -1133,7 +1136,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWordsMissedAt' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWordsMissedAt' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'untoldQuestions' | 'wakeWaitNotices' | 'withdrawnQuestions';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -4417,6 +4420,11 @@ export class StateStore {
     return { ...(this.state.withdrawnQuestions ?? {}) };
   }
 
+  /** @description Every conversation's {@link StateV1.untoldQuestions}, keyed by {@link SessionKey} string (a copy of the map). */
+  getUntoldQuestions(): Record<string, UntoldQuestionRecord[]> {
+    return { ...(this.state.untoldQuestions ?? {}) };
+  }
+
   /** @description A person wrote or tapped in `key`'s conversation at `wroteAtMs`: kept while it has questions ({@link StateV1.questionPersonWroteAt}). */
   notePersonWroteBesideQuestions(key: SessionKey, wroteAtMs: number): void {
     const k = keyToString(key);
@@ -4491,6 +4499,10 @@ export class StateStore {
       if (changes.withdrawn !== undefined) {
         if (changes.withdrawn.length === 0) this.dropOptionalMapEntry('withdrawnQuestions', k);
         else (this.state.withdrawnQuestions ??= {})[k] = [...changes.withdrawn];
+      }
+      if (changes.untold !== undefined) {
+        if (changes.untold.length === 0) this.dropOptionalMapEntry('untoldQuestions', k);
+        else (this.state.untoldQuestions ??= {})[k] = [...changes.untold];
       }
       if (!this.checkHasQuestions(k)) this.dropPersonBesideQuestions(k);
       this.scheduleSave();

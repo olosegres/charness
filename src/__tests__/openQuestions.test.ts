@@ -23,9 +23,9 @@ import type { ThreadMessageEdit } from '../connectors/telegram/commands/botCore'
 import type { LatePromptOutcome } from '../utils/promptDelivery';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { keyToString, type SessionKey } from '../sessionKey';
-import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, SurfaceOpenQuestionOutcome } from '../types';
+import type { AgentAdapter, OpenCodePendingQuestion, OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord, SurfaceOpenQuestionOutcome, UntoldQuestionRecord } from '../types';
 import type { QuestionEnd } from '../openCodeQuestionFlow';
-import { getQuestionOverText, maxOpenQuestions, questionNotShownText } from '../utils/openQuestionPlan';
+import { getQuestionOverText, maxOpenQuestions, maxUntoldQuestions, questionNotShownText } from '../utils/openQuestionPlan';
 import { enDict } from '../i18n/en';
 import { createSerialQueue } from '../utils/serialQueue';
 import { createArrivingInputs, type ArrivingInputTicket } from '../utils/arrivingInputs';
@@ -64,6 +64,8 @@ interface Harness {
   unpins: number[];
   pins: Array<{ messageId: number; isSilent: boolean }>;
   savedRecords: Map<string, OpenQuestionRecord[]>;
+  /** The questions saved as «its agent was not told to go on yet», by conversation. */
+  savedUntold: Map<string, UntoldQuestionRecord[]>;
   /** What an older version of the bot left in the state. */
   waiting: Record<string, PendingQuestionState>;
   reAsked: Record<string, ReAskedQuestionRecord>;
@@ -80,7 +82,7 @@ interface Harness {
   requestNotes: string[];
   /** Resolves once everything queued in the question lifecycle queue so far has run, and what follows it. */
   settle: () => Promise<void>;
-  /** The bot died: a new module over what was saved. */
+  /** The bot stopped: a new module over what was saved. */
   restart: () => ReturnType<typeof createOpenQuestions>;
 }
 
@@ -97,6 +99,7 @@ interface HarnessOptions {
   adapterThrows?: boolean;
   takeSequence?: () => Promise<number>;
   existingRecords?: OpenQuestionRecord[];
+  existingUntold?: UntoldQuestionRecord[];
   deliverLateAnswer?: (arrival: ArrivingInputTicket | undefined) => Promise<LatePromptOutcome>;
   retryDelayMs?: number;
   /** What becomes of each post, in order (default: it lands under the next free message id). */
@@ -109,8 +112,6 @@ interface HarnessOptions {
   requestWorkedOn?: string;
   /** The setting says «never». */
   isNeverWithdrawn?: boolean;
-  /** The start of the bot left the conversation unopened, as long as it says so. */
-  checkIsUnopened?: () => boolean;
   /** The messages that are not in the topic any more. */
   goneMessageIds?: number[];
 }
@@ -125,6 +126,8 @@ function createHarness(options: HarnessOptions = {}): Harness {
   const pins: Harness['pins'] = [];
   const savedRecords = new Map<string, OpenQuestionRecord[]>();
   if (options.existingRecords) savedRecords.set(keyString, options.existingRecords);
+  const savedUntold: Harness['savedUntold'] = new Map();
+  if (options.existingUntold) savedUntold.set(keyString, options.existingUntold);
   const waiting: Harness['waiting'] = {};
   const reAsked: Harness['reAsked'] = {};
   const delivered: Harness['delivered'] = [];
@@ -169,13 +172,15 @@ function createHarness(options: HarnessOptions = {}): Harness {
     getState: () => ({
       takeNextOpenQuestionSequence: options.takeSequence ?? (async () => { sequence += 1; return sequence; }),
       getOpenQuestions: () => Object.fromEntries(savedRecords),
-      setOpenQuestions: async (savedKey, records) => {
-        savedRecords.set(keyToString(savedKey), [...records]);
-        events.push(`save:${records.map((record) => `${record.id}@${record.messageId ?? 'none'}`).join(',')}`);
-      },
       // Nothing is withdrawn here: `questionWithdrawal.test.ts` runs both modules over the real store.
       getWithdrawnQuestions: () => ({}),
-      updateQuestions: async () => {},
+      getUntoldQuestions: () => Object.fromEntries(savedUntold),
+      updateQuestions: async (savedKey, { open, untold }) => {
+        if (untold !== undefined) savedUntold.set(keyToString(savedKey), [...untold]);
+        if (open === undefined) return;
+        savedRecords.set(keyToString(savedKey), [...open]);
+        events.push(`save:${open.map((record) => `${record.id}@${record.messageId ?? 'none'}`).join(',')}`);
+      },
       flush: async () => { events.push('flush'); },
       pushMessageId: async (_key, messageId) => { pushedMessageIds.push(messageId); },
       recordAgentMessageIds: async (_key, messageIds) => { agentMessageIds.push(...messageIds); },
@@ -230,19 +235,27 @@ function createHarness(options: HarnessOptions = {}): Harness {
     getRequestWorkedOn: () => options.requestWorkedOn,
     noteAskedUnderRequest: async (_key, requestId) => { events.push('noteRequest'); requestNotes.push(requestId); },
     checkIsWithdrawnInTime: () => options.isNeverWithdrawn !== true,
-    checkIsConversationUnopened: () => options.checkIsUnopened?.() === true,
     hourMs: 3_600_000,
     retryDelayMs: options.retryDelayMs,
   };
   const settle = async (): Promise<void> => { await queue.run(async () => {}); await sleep(0); };
   return {
-    ports, questions: createOpenQuestions(ports), events, adapterCalls, surfaceCalls, edits, closes, unpins, pins, savedRecords, waiting, reAsked, delivered, replies,
+    ports, questions: createOpenQuestions(ports), events, adapterCalls, surfaceCalls, edits, closes, unpins, pins, savedRecords, savedUntold, waiting, reAsked, delivered, replies,
     resyncRequestIds, sentQuestions, pushedMessageIds, agentMessageIds, requestNotes, settle, restart: () => createOpenQuestions(ports),
   };
 }
 
 function getSaved(harness: Harness): OpenQuestionRecord[] {
   return harness.savedRecords.get(keyString) ?? [];
+}
+
+function getSavedUntold(harness: Harness): UntoldQuestionRecord[] {
+  return harness.savedUntold.get(keyString) ?? [];
+}
+
+/** The bot stopped, or died: what the next one finds is what was saved until then, and nothing else. */
+function startAnew(harness: Harness, options: HarnessOptions = {}): Harness {
+  return createHarness({ ...options, existingRecords: getSaved(harness), existingUntold: getSavedUntold(harness) });
 }
 
 function getButtonData(keyboard: InlineKeyboardMarkup | undefined): string[] {
@@ -543,6 +556,107 @@ describe('the bot died during an ask', () => {
     assert.deepEqual(getSaved(harness)[0].answers, [['Push now'], null], 'the answer given is kept');
   });
 
+  describe('while an answer moves a call on to its next question', () => {
+    const twoQuestions = createRecord('1', 500, { questions: [deployQuestion, docsQuestion], answers: [null, null], originalMessageId: 400 });
+    const giveFirstAnswer = (harness: Harness): ReturnType<Harness['questions']['giveOpenAnswer']> =>
+      harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 500 }, answer: ['Push now'], isTapped: true });
+    const assertMovedOn = (harness: Harness): void => {
+      assert.deepEqual(getSaved(harness).map(({ messageId, answers, originalMessageId }) => ({ messageId, answers, originalMessageId })), [{ messageId: 901, answers: [['Push now'], null], originalMessageId: undefined }]);
+      assert.deepEqual(harness.closes, [{ messageId: 500, ending: { answer: 'Push now' } }], 'the answered question says what was answered');
+      assert.deepEqual(harness.unpins, [500]);
+    };
+
+    it('ahead of the post: the answer is kept, the start posts the next question silently and closes the answered one', async () => {
+      const died = createHarness({ isPostStuck: true, existingRecords: [{ ...twoQuestions, openRequestId: 'request_1' }] });
+      void giveFirstAnswer(died);
+      await waitUntil('the post to begin', () => died.events.includes('post'));
+      const harness = startAnew(died);
+
+      await harness.questions.postUnpostedQuestions(key);
+
+      assert.deepEqual(harness.sentQuestions.map(({ question }) => question), [docsQuestion]);
+      assert.deepEqual(harness.pins, [{ messageId: 901, isSilent: true }]);
+      assert.deepEqual(harness.requestNotes, [], 'its requester heard of the call already');
+      assertMovedOn(harness);
+      const next = startAnew(harness);
+      await next.questions.postUnpostedQuestions(key);
+      assert.deepEqual([next.sentQuestions, next.pins, next.closes], [[], [], []], 'a further start finds nothing left to do');
+    });
+
+    it('ahead of the close of the answered one: the start closes it', async () => {
+      const died = createHarness({ isPinStuck: true, existingRecords: [twoQuestions] });
+      void giveFirstAnswer(died);
+      await waitUntil('the pin to begin', () => died.events.includes('pin:901'));
+      const harness = startAnew(died);
+
+      await harness.questions.postUnpostedQuestions(key);
+
+      assert.deepEqual(harness.sentQuestions, []);
+      assertMovedOn(harness);
+    });
+
+    it('the agent raised ahead of the start\'s own look finds the same call, moved on', async () => {
+      const died = createHarness({ isPostStuck: true, existingRecords: [twoQuestions] });
+      void giveFirstAnswer(died);
+      await waitUntil('the post to begin', () => died.events.includes('post'));
+      const harness = startAnew(died);
+
+      await ask(harness, createAsk('req_a', { questions: [deployQuestion, docsQuestion] }));
+
+      assertMovedOn(harness);
+      assert.deepEqual(harness.adapterCalls[0].givenAnswers, [['Push now'], null]);
+    });
+
+    it('the start cannot post the next one either: the call stands on the answered question again, as the topic shows it', async () => {
+      const died = createHarness({ isPostStuck: true, existingRecords: [twoQuestions] });
+      void giveFirstAnswer(died);
+      await waitUntil('the post to begin', () => died.events.includes('post'));
+      const harness = startAnew(died, { posts: [{ kind: 'failed' }] });
+
+      await captureWarnings(() => ask(harness, createAsk('req_a', { questions: [deployQuestion, docsQuestion] })));
+
+      assert.deepEqual(getSaved(harness), [twoQuestions]);
+      assert.deepEqual(harness.closes, []);
+      assert.deepEqual(harness.adapterCalls[0].givenAnswers, [null, null]);
+      assert.ok(harness.adapterCalls[0].text.includes('Its message id is 500'), harness.adapterCalls[0].text);
+    });
+
+    it('a post nobody knows the outcome of keeps the answer, and the answered question closes', async () => {
+      const harness = createHarness({ posts: [{ kind: 'unknown' }], existingRecords: [twoQuestions] });
+
+      assert.equal((await giveFirstAnswer(harness)).outcome, 'collected');
+
+      assert.deepEqual(getSaved(harness).map(({ messageId, isPostUnconfirmed, answers }) => ({ messageId, isPostUnconfirmed, answers })), [{ messageId: null, isPostUnconfirmed: true, answers: [['Push now'], null] }]);
+      assert.deepEqual(harness.closes, [{ messageId: 500, ending: { answer: 'Push now' } }]);
+    });
+
+    it('a second reply to the answered question while the next one is being posted is told, never handed on as words', async () => {
+      const harness = createHarness({ isPostStuck: true, existingRecords: [twoQuestions] });
+      void giveFirstAnswer(harness);
+      await waitUntil('the post to begin', () => harness.events.includes('post'));
+
+      void harness.questions.answerOpenQuestionByReply(undefined, key, operatorReply(700, 'Wait', 500), 'admin');
+      await waitUntil('the reply to be taken as an answer', () => harness.pushedMessageIds.includes(700));
+
+      const restarted = startAnew(harness);
+      assert.equal(await restarted.questions.answerOpenQuestionByReply(undefined, key, operatorReply(701, 'Wait', 400), 'admin'), true);
+      assert.deepEqual(restarted.replies, ['That question is already answered or closed — this changed nothing.']);
+      assert.deepEqual(getSaved(restarted)[0].answers, [['Push now'], null]);
+    });
+
+    it('the conversation ends there: the answered question closes with its answer, not as one nobody answered', async () => {
+      const died = createHarness({ isPostStuck: true, existingRecords: [twoQuestions] });
+      void giveFirstAnswer(died);
+      await waitUntil('the post to begin', () => died.events.includes('post'));
+      const harness = startAnew(died);
+
+      await harness.questions.closeOpenQuestions(key);
+
+      assert.deepEqual(harness.closes, [{ messageId: 500, ending: { answer: 'Push now' } }]);
+      assert.deepEqual(harness.unpins, [500]);
+    });
+  });
+
   it('between the pin and the word to the agent: the record is found, the agent goes on, nothing is posted or pinned again', async () => {
     const harness = createHarness({ existingRecords: [createRecord('1', 500)] });
 
@@ -562,7 +676,8 @@ describe('the same question asked again', () => {
 
     await ask(harness, createAsk('req_b'));
 
-    assert.deepEqual(harness.events, ['tell', 'working']);
+    assert.deepEqual(harness.events, ['flush', 'tell', 'working'], 'saved is only that its agent stands on it');
+    assert.deepEqual(getSavedUntold(harness), [{ requestId: 'req_b', recordId: '1' }]);
     assert.equal(getSaved(harness).length, 1);
   });
 
@@ -878,65 +993,132 @@ describe('an agent whose side does not hold the question, or did not take the wo
   });
 });
 
-describe('a conversation the start of the bot left unopened (its OpenCode server is silent)', () => {
-  /** The question `1` stands in the topic, its agent on it still; `end` ends it, then the server answers and the conversation is opened. */
-  async function openAfter(end: (harness: Harness) => Promise<void>, { isRaised }: { isRaised: boolean }): Promise<Harness> {
-    let isUnopened = true;
-    const harness = createHarness({ existingRecords: [createRecord('1', 501)], checkIsUnopened: () => isUnopened });
-    await end(harness);
-    assert.deepEqual(getSaved(harness), [], 'precondition: the question is over');
-    if (isRaised) harness.questions.handleQuestionAsked(key, createAsk('req_a'));
-    isUnopened = false;
-    // In the tick the conversation is open, ahead of what the question's queue does with the raised one.
-    harness.questions.forgetQuestionsEndedUnopened(key);
-    await harness.settle();
+describe('the bot stops while an agent was not told to go on yet', () => {
+  /** The agent asked `req_a`, and its side never took the word to go on. */
+  async function askUntold(): Promise<Harness> {
+    const harness = createHarness({ withSurface: true });
+    await ask(harness, createAsk('req_a'));
+    await captureWarnings(async () => { harness.adapterCalls[0].onSettled?.(false); });
     return harness;
   }
   const answer = async (harness: Harness): Promise<void> => {
-    await harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 501 }, answer: ['Push now'], isTapped: true });
+    const { outcome } = await harness.questions.giveOpenAnswer(key, { target: { recordId: '1', questionIndex: 0, messageId: 901 }, answer: ['Push now'], isTapped: true });
+    assert.equal(outcome, 'answered', 'precondition: the answer was taken');
   };
+  /** `harness` is raised the question again, as a start does. */
+  async function assertToldOver(harness: Harness, ending: 'answered' | 'closed'): Promise<void> {
+    await ask(harness, createAsk('req_a'));
+    assert.deepEqual(harness.sentQuestions, [], 'not asked again');
+    assert.deepEqual(harness.pins, [], 'nobody is notified again');
+    assert.deepEqual(harness.adapterCalls.map(({ requestId, text }) => [requestId, text]), [['req_a', getQuestionOverText(ending)]]);
+  }
 
-  it('a question answered meanwhile is not asked a second time: its agent is told that the answer is on the way', async () => {
-    const harness = await openAfter(answer, { isRaised: true });
+  it('a question answered before the stop does not come back: its agent is told that the answer is on the way', async () => {
+    const harness = await askUntold();
+    await answer(harness);
 
-    assert.deepEqual(harness.sentQuestions, []);
-    assert.deepEqual(harness.pins, []);
-    assert.deepEqual(harness.adapterCalls.map(({ requestId, text }) => [requestId, text]), [['req_a', getQuestionOverText('answered')]]);
-    assert.equal(harness.delivered.length, 1);
+    await assertToldOver(startAnew(harness), 'answered');
   });
 
-  it('nor is one that was closed meanwhile', async () => {
-    const harness = await openAfter(async ({ questions }) => { await questions.closeQuestionByAgent(key, { reason: 'not_needed' }); }, { isRaised: true });
+  it('nor does it come back after a second stop: answered after the first one, while the agent\'s server was still silent', async () => {
+    const second = startAnew(await askUntold());
+    await answer(second);
 
-    assert.deepEqual(harness.sentQuestions, []);
-    assert.deepEqual(harness.adapterCalls.map(({ text }) => text), [getQuestionOverText('closed')]);
+    const third = startAnew(second);
+    await assertToldOver(third, 'answered');
+    await captureWarnings(async () => { third.adapterCalls[0].onSettled?.(false); });
+
+    await assertToldOver(startAnew(third), 'answered');
   });
 
-  it('a server that did not take the word is told the same at the next try', async () => {
-    const harness = await openAfter(answer, { isRaised: true });
-    await captureWarnings(async () => { harness.adapterCalls[0].onSettled?.(false); });
+  it('nor does one its agent closed, or one a sixth question closed', async () => {
+    const closed = startAnew(await askUntold());
+    await closed.questions.closeQuestionByAgent(key, { reason: 'not_needed' });
+    await assertToldOver(startAnew(closed), 'closed');
+
+    const crowded = await askUntold();
+    for (let index = 0; index < maxOpenQuestions; index += 1) await ask(crowded, createAsk(`req_${index}`, { questions: [createNumberedQuestion(index)] }));
+    assert.ok(!getSaved(crowded).some((record) => record.id === '1'), 'precondition: the sixth question closed it');
+    await assertToldOver(startAnew(crowded), 'closed');
+  });
+
+  it('the bot died before it ever told the agent: the question is known by its request all the same', async () => {
+    const died = createHarness({ isPinStuck: true });
+    died.questions.handleQuestionAsked(key, createAsk('req_a'));
+    await waitUntil('the pin to begin', () => died.events.includes('pin:901'));
+    const second = startAnew(died);
+    await answer(second);
+
+    await assertToldOver(startAnew(second), 'answered');
+  });
+
+  it('one an older version of the bot left is known by its request too', async () => {
+    const harness = createHarness();
+    harness.waiting[keyString] = { data: { requestId: 'req_a', questions: [deployQuestion] }, messageId: 901, answers: [null], currentIndex: 0, askedAt: 5 };
+    await harness.questions.convertSavedQuestions(() => key);
+    await answer(harness);
+
+    await assertToldOver(startAnew(harness), 'answered');
+  });
+
+  it('an agent that took the word stands on nothing: nothing is kept, and the same words asked anew are a new question', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a'));
+    assert.deepEqual(getSavedUntold(harness), [{ requestId: 'req_a', recordId: '1' }], 'precondition: kept until the agent took it');
+    harness.adapterCalls[0].onSettled?.(true);
+    await harness.settle();
+    assert.deepEqual(getSavedUntold(harness), []);
+    await answer(harness);
+
+    const next = startAnew(harness);
+    await ask(next, createAsk('req_b'));
+
+    assert.equal(next.sentQuestions.length, 1);
+  });
+
+  it('the server holds the question no more: nothing is kept', async () => {
+    const atOnce = createHarness({ adapterReturns: false, resync: 'none' });
+    await captureWarnings(() => ask(atOnce, createAsk('req_a')));
+    assert.deepEqual(getSavedUntold(atOnce), []);
+
+    const later = createHarness({ withSurface: true, retryDelayMs: 5, surfaceOutcome: 'none' });
+    await captureWarnings(async () => {
+      await ask(later, createAsk('req_a'));
+      later.adapterCalls[0].onSettled?.(false);
+      await waitUntil('the question to be forgotten', () => getSavedUntold(later).length === 0);
+    });
+  });
+
+  it('a question that could not be posted is asked anew when its agent still stands on it', async () => {
+    const harness = createHarness({ posts: [{ kind: 'failed' }], withSurface: true });
+    await captureWarnings(async () => {
+      await ask(harness, createAsk('req_a'));
+      harness.adapterCalls[0].onSettled?.(false);
+    });
+    assert.deepEqual(getSavedUntold(harness), []);
 
     await ask(harness, createAsk('req_a'));
 
-    assert.deepEqual(harness.sentQuestions, []);
-    assert.equal(harness.adapterCalls[1].text, getQuestionOverText('answered'));
-  });
-
-  it('once the conversation is open the same question is a new one: its agent did not stand on it', async () => {
-    const harness = await openAfter(answer, { isRaised: false });
-
-    await ask(harness, createAsk('req_b'));
-
     assert.equal(harness.sentQuestions.length, 1);
   });
 
-  it('in a conversation that is open, a question asked again after its answer is a new one', async () => {
-    const harness = createHarness({ existingRecords: [createRecord('1', 501)] });
-    await answer(harness);
+  it('the end of the conversation ends that too, with no question open any more as well', async () => {
+    const open = await askUntold();
+    await open.questions.closeOpenQuestions(key);
+    assert.deepEqual(getSavedUntold(open), []);
 
-    await ask(harness, createAsk('req_b'));
+    const answered = await askUntold();
+    await answer(answered);
+    await answered.questions.closeOpenQuestions(key);
+    assert.deepEqual(getSavedUntold(answered), []);
+  });
 
-    assert.equal(harness.sentQuestions.length, 1);
+  it('agents that never take the word do not fill the state: the newest are kept', async () => {
+    const harness = createHarness();
+    for (let index = 0; index < maxUntoldQuestions + 2; index += 1) await ask(harness, createAsk(`req_${index}`, { questions: [createNumberedQuestion(index)] }));
+
+    assert.equal(getSavedUntold(harness).length, maxUntoldQuestions);
+    assert.equal(getSavedUntold(harness).at(-1)?.requestId, `req_${maxUntoldQuestions + 1}`);
   });
 });
 
