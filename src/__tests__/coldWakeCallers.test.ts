@@ -46,9 +46,10 @@ const namedCallers: Record<string, string> = {
   'startAgentByCommand: const ensured = await ensureAgentSession(key, { args: freshStartText, claimArgs: claimText, accountChoice: \'person\' });': '`/claude`, `/opencode` on a sleeping topic (its account chosen with places: S3)',
   'startAgentByCommand: await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'the same command taking the topic back from the bot\'s own move: the agent it just started goes on with the interrupted work (TGC-143)',
   'ensureAgentSessionForWordsNow: return await ensureAgentSessionNow(key, { accountChoice: \'person\' });': 'the ensure for a person\'s words; its two callers are named here (S3)',
-  "command('schedule'): const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
+  "command('schedule'): : await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));": '`/schedule` (a person\'s words to the agent: its account chosen with places, S3)',
   'executeBackendSwitch: const isAgentUp = await resumeTopicOnNewSession(key, {': 'the operator\'s move onto the other backend',
   // No slot needed by construction:
+  "startSessionForKeptPrompt: const ensured = await ensureAgentSession(key, { fallbackAdapterName: getConversationAdapterName(key), ...(isPerson ? { accountChoice: 'person' as const } : {}) });": 'what was kept until OpenCode was ready (`openCodeKeptPrompts.ts`): a person\'s message as if just sent; a bot\'s post only on OpenCode, which the queue does not count, else by `postToSession`',
   'ensureAgentSession: return sessionTransitions.run(keyToString(key), () => ensureAgentSessionNow(key, options));': 'the queued form of the ensure itself',
   'resumeTopicOnNewSession: const ensured = await ensureAgentSession(key);': 'the second half of a move; its callers are named here',
   'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {}).catch((e) => {': 'the prompts a stop held, right after that stop: warm',
@@ -76,7 +77,7 @@ test('the gated callers really pass the gate before their ensure', () => {
   assert.match(getFunctionBody('createSessionPostDeps'), /\.\.\.\(wakeOrigin === 'bot' \? \{ awaitWakeSlot: async \(conversationKey: string\) => \{ await awaitColdWakeSlot\(keyFromString\(conversationKey\)\); \} \} : \{\}\),/);
   assert.match(botSource, /coldWakeGate: \{\s*checkIsNeeded: \(key\) => checkNeedsColdWakeSlot\(key\),\s*awaitSlot: async \(key\) => \{ await awaitColdWakeSlot\(key\); \},/);
   // The bot's posts wait; the tracker requester's post (a person's) never does.
-  assert.match(botSource, /createScheduleDelivery\(\{\s*\.\.\.createSessionPostDeps\('bot'\),/);
+  assert.match(botSource, /createScheduleDeliveryDeps = \(keptPrompt\) => \(\{\s*\.\.\.createSessionPostDeps\('bot', keptPrompt\),/);
   assert.match(getFunctionBody('createLostWorkPostDeps'), /\.\.\.createSessionPostDeps\('bot'\),/);
   assert.match(getFunctionBody('createJiraSessionDeps'), /const sessionPostDeps = createSessionPostDeps\('person'\);/);
 });

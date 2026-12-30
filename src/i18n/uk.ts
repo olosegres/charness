@@ -310,6 +310,21 @@ export const ukDict: Record<string, string> = {
     'Знову OpenCode 1: попередня розмова триває. Сказаного після на OpenCode 2 в ній немає.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 у {account} потрібно увійти знову.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} ще не готовий: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} ще не готовий: {reason}. Ваше повідомлення збережено.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} ще не готовий: {reason}. Ваше повідомлення збережено до перезапуску бота.',
+  'openCodeSwitch.messageKept': 'Ваше повідомлення збережено.',
+  'openCodeSwitch.noSpaceReason':
+    'на диску немає місця',
+  'openCodeSwitch.serverDownReason':
+    'його сервер не запускається',
+  'openCodeSwitch.commandTryAgainSoon':
+    'OpenCode перемикається — спробуйте за хвилину',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} не готовий: {reason}. Що робити далі — /opencode2 у General.',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',
   'agent.prompt_not_delivered': '⚠️ Агент не отримав твоє останнє повідомлення: не вдалося записати його у ввід агента ({error}). Надішли його ще раз.',
   'agent.session_ended': '{label}: сесію завершено',

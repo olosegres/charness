@@ -305,6 +305,21 @@ export const jaDict: Record<string, string> = {
     'OpenCode 1 に戻りました：以前の会話が続きます。その後 OpenCode 2 で話した内容は含まれていません。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 では {account} へのサインインが必要です。',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} はまだ準備できていません：{reason}。',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} はまだ準備できていません：{reason}。メッセージは保存されています。',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} はまだ準備できていません：{reason}。メッセージはボットが再起動するまで保存されています。',
+  'openCodeSwitch.messageKept': 'メッセージは保存されています。',
+  'openCodeSwitch.noSpaceReason':
+    'ディスクに空きがありません',
+  'openCodeSwitch.serverDownReason':
+    'サーバーが起動しません',
+  'openCodeSwitch.commandTryAgainSoon':
+    'OpenCode を切り替えています。1 分後にもう一度お試しください',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} は準備できていません：{reason}。続け方は General の /opencode2 にあります。',
   'agent.no_session': 'エージェントが実行中ではありません。/claude または /opencode で起動。',
   'agent.prompt_not_delivered': '⚠️ エージェントは最後のメッセージを受け取っていません: エージェントの入力への書き込みに失敗しました（{error}）。もう一度送ってください。',
   'agent.session_ended': '{label}: セッション終了',

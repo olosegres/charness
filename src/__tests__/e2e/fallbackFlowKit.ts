@@ -15,6 +15,7 @@ import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTeleg
 import type { TopicDriver } from '../telegramE2e/topicDriver';
 import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeProfileRecord, CompactIdleTrackingEntry, OpenCodeSignInWaitRecord, ParkedSession } from '../../state';
 import type { ClaudeProfileOverrideSource } from '../../accountLoad/wakeAdmission';
+import type { LimitHeldPrompt } from '../../utils/limitHeldPrompts';
 import type { OpenRequestState } from '../../requests/types';
 import type { ScheduleRecord } from '../../scheduler/types';
 import type { ClaudeAccountAlertState } from '../../utils/claudeAccountAlert';
@@ -77,6 +78,8 @@ export interface PersistedState {
   openCodeOrigins?: Record<string, OpenCodeOriginRecord>;
   openCodeHandovers?: Record<string, OpenCodeHandoverRecord>;
   openCodeSwitch?: OpenCodeSwitchRecord;
+  /** What waits for each topic's agent: over a usage limit, a pause, or until OpenCode is ready. */
+  limitHeldPrompts?: Record<string, LimitHeldPrompt[]>;
   /** The armed API-error retries (a usage-limit wait among them), keyed by the topic. */
   apiRetries?: Record<string, { kind: string; attempt: number; fireAt: number; isLimitProbe?: boolean; resumeOn?: FallbackChainEntry }>;
   /** The last conversation cost each topic's Claude session reported (`utils/claudeApiSpend.ts`), keyed by the topic. */

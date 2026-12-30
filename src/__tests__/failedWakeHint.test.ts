@@ -55,6 +55,7 @@ function createSleepingTopic(wake: LateWakeResult) {
     checkIsTelegramForward: () => false,
     checkIsForeignWords: () => false,
     checkIsArrivalRoutedAtWrite: () => false,
+    checkIsMessageKeptForOpenCode: () => false,
     checkIsGeneral: () => false,
     checkIsTerminalTopic: () => false,
     conversationEndings: { checkIsRefusingMessages: () => false },

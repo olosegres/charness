@@ -97,6 +97,8 @@ the scheduler's would owe an answer nobody asked for.
 - Timers re-arm from `state.json` at boot; a run missed while the bot was down fires ONE catch-up annotated
   with the missed time. During an armed usage-limit wait a due run is HELD and rides the resume
   (`holdForLimitResume` in `postToSession.ts`).
+- A run due while OpenCode is not ready (`../openCodeHold.ts`) is kept as the run, not as its text: it is posted like a fire once OpenCode is
+  (`postKeptScheduledRun`), without a second announcement, unless its job was removed meanwhile.
 - **The boot never waits for a catch-up's delivery.** `rearmAll()` arms every job and hands each missed one to the
   same tracked chain a due timer uses (so the no-overlap guard and the error containment apply), then resolves. A
   delivery waits for its agent to go idle (up to `waitIdleTimeoutMs`), and an agent mid-turn may be waiting for the

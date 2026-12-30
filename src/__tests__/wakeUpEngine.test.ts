@@ -201,6 +201,15 @@ describe('two requesters in one conversation', () => {
     assert.deepEqual(await engine.cancelConversation(topicKey), [], 'a second cancel closes nothing, so it names nothing');
   });
 
+  it('a request whose prompt is kept for the agent the conversation moves to stays open; the others close', async () => {
+    const ledger = await createLedger();
+    const engine = createEngine(ledger);
+    const kept = await ledger.createRequest(topicKey, operatorOrigin, { createPrompt: () => 'fix the build' });
+    const unread = await ledger.createRequest(topicKey, colleagueOrigin, { createPrompt: () => 'and the docs' });
+    assert.deepEqual(await engine.cancelConversation(topicKey, new Set(), new Set([kept.id])), [unread.id]);
+    assert.deepEqual(ledger.listOpenRequestsOf(topicKey).map(({ id }) => id), [kept.id]);
+  });
+
   describe('what the live process says at the command decides «never taken in», not only the mark the poll writes (review 26 #1)', () => {
     const livePid = 7;
     /** A person's request whose prompt was written to the live process `livePid`, tracked; its mark not yet written by any poll. */

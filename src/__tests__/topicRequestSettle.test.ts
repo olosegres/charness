@@ -117,3 +117,10 @@ describe('tracking a turn', () => {
     assert.equal(warnings.length, 2, 'a prompt buffered behind a start is tracked, and its failed track reports the same way');
   });
 });
+
+describe('a prompt kept until OpenCode is ready', () => {
+  test('its request stays open and unwatched: whoever hands the prompt on settles it', async () => {
+    await createSettler().settleAfterDelivery(key, { requestId }, 'held');
+    assert.deepEqual([tracked, cancelled], [[], []]);
+  });
+});

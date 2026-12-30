@@ -423,6 +423,8 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   private isBeingRemoved = false;
   private displayPrefsReader: DisplayPrefsReader | null = null;
   private threadLocaleReader: ThreadLocaleReader | null = null;
+  /** Since this start of the bot ({@link checkHasServerAnswered}). */
+  private hasServerAnswered = false;
   private seenWatermarkWriter: SeenWatermarkWriter | null = null;
   private topicFolderReader: TopicFolderReader | null = null;
   /** How far each topic has been shown its agent's answer (`createAdapter.registerShownAnswers`). */
@@ -532,11 +534,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       throw new AgentBackendNoticeError(this.label, `${this.label}: ${reason}`, new Error(reason));
     }
     try {
-      return await this.server.ensure();
+      const connection = await this.server.ensure();
+      this.hasServerAnswered = true;
+      return connection;
     } catch (error) {
       if (!(error instanceof OpenCodeV2ServerRefusedError)) throw error;
       throw new AgentBackendNoticeError(this.label, getOpenCodeServerCheckLine(error.check) ?? error.message, error);
     }
+  }
+
+  checkHasServerAnswered(): boolean {
+    return this.hasServerAnswered;
+  }
+
+  async bringServerUp(): Promise<void> {
+    await this.connect();
   }
 
   // — Accounts: signing in and out (`signIn.ts`) —

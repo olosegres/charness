@@ -309,6 +309,21 @@ export const enDict: Record<string, string> = {
     'OpenCode 1 again: the earlier conversation goes on. What was said since on OpenCode 2 is missing.',
   'openCodeSwitch.signInNeeded':
     '{account} needs signing in for OpenCode 2.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} is not ready yet: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} is not ready yet: {reason}. Your message is kept.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} is not ready yet: {reason}. Your message is kept until the bot restarts.',
+  'openCodeSwitch.messageKept': 'Your message is kept.',
+  'openCodeSwitch.noSpaceReason':
+    'no space left on the disk',
+  'openCodeSwitch.serverDownReason':
+    'its server does not start',
+  'openCodeSwitch.commandTryAgainSoon':
+    'Switching OpenCode — try again in a minute',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} is not ready: {reason}. /opencode2 in General has the way on.',
   'agent.no_session': 'No agent running. /claude or /opencode to start.',
   'agent.prompt_not_delivered': '⚠️ The agent did not get your last message: writing it into the agent\'s input failed ({error}). Send it again.',
   'agent.session_ended': '{label}: session ended',

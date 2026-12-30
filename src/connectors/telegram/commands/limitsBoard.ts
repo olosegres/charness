@@ -441,8 +441,8 @@ export function createLimitsBoard(ports: LimitsBoardPorts) {
 
     bot.action(boardUnsetCallback, (ctx) => handleTap(ctx, async (key, isGeneral, messageId) => {
       if (messageId === null || !isGeneral || getSnapshot(key, messageId)?.kind !== 'page') { await answerStale(ctx, key, messageId, isGeneral); return; }
-      await setOpenCodeForAllTopics(key, null);
-      await answerWithWholeText(ctx, key, t('model.general.notSet', { program: t('fallback.backendOpenCode') }));
+      const refusal = await setOpenCodeForAllTopics(key, null);
+      await answerWithWholeText(ctx, key, refusal ?? t('model.general.notSet', { program: t('fallback.backendOpenCode') }));
       await rerenderBoard(key, messageId, isGeneral);
     }));
 

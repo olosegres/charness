@@ -71,10 +71,10 @@ test('the live forward awaits the write\'s outcome — except for a person\'s ow
   assert.match(body, /\n\s*written = adapter\.sendInputAndWait \? adapter\.sendInputAndWait\(key, promptText, sendInputOptions\) : \(adapter\.sendInput\(key, promptText, sendInputOptions\), Promise\.resolve\(\)\);/);
   // The write carries the mid-turn answer watch decided at the person's write (`utils/midTurnAnswerWatch.ts`), never re-derived here.
   assert.ok(body.includes('const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true, isPersonInput: options.isPersonInput === true };'));
-  const personBranch = body.indexOf('if (options.isPersonInput === true) {');
+  const personBranch = body.indexOf('if (options.isPersonInput === true && options.keptPrompt === undefined) {');
   const awaitWritten = body.indexOf('await written;');
   assert.ok(personBranch > body.indexOf('written = adapter.sendInputAndWait'), 'the write is handed over first');
-  assert.match(body.slice(personBranch), /^if \(options\.isPersonInput === true\) \{\n\s*void written\.then\(noteToldIfDelivered, \(error: unknown\) => reportUndeliveredTopicPrompt\(key, error\)\);\n\s*return 'forwarded';\n\s*\}/, 'a person\'s message: not awaited, the person told on failure');
+  assert.match(body.slice(personBranch), /^if \(options\.isPersonInput === true && options\.keptPrompt === undefined\) \{\n\s*void written\.then\(noteToldIfDelivered, \(error: unknown\) => reportUndeliveredTopicPrompt\(key, error\)\);\n\s*return 'forwarded';\n\s*\}/, 'a person\'s message: not awaited, the person told on failure');
   assert.ok(!body.includes('checkIsTelegramKey(key)'), 'decided by who wrote the prompt, never by the platform: a wake-up, a scheduled run, a retry\'s nudge in a topic await it');
   assert.ok(awaitWritten > personBranch, 'every other prompt awaits it');
   assert.ok(body.indexOf('noteToldIfDelivered();') > awaitWritten, 'the note counts as told only after the write');
@@ -111,7 +111,7 @@ test('the lost-work wake of a request a passing watch holds tells the requester 
 test('a tracker fire whose ridden request owes nothing, or with no request open, asks for the lost-work note\'s optional wording — the fire\'s header already says to answer only if the requester must know (review 14 #3)', () => {
   const body = getFunctionBody('forwardScheduledRun');
   assert.match(body, /const lostWorkTelling: LostWorkTelling = !checkIsTelegramKey\(key\) && ridden\?\.isAnswerOwed !== true \? 'runHeader' : 'plain';/);
-  assert.match(body, /\{ isAccountsNoteCarrier: true, lostWorkTelling \}/);
+  assert.match(body, /\{ isAccountsNoteCarrier: true, lostWorkTelling, keptPrompt \}/);
 });
 
 test('the turn probe reads the startup buffer\'s replay as the start, and the held prompts of a limit wait are forwarded inside the replay (review 15 #1)', () => {
@@ -169,7 +169,7 @@ test('an API error that arms nothing holds the turn end until its stop, move or 
 
 test('a prompt that waits for an adopted replay keeps its lost-work wording when it lands in a start window (review 16 nit 7)', () => {
   const body = getFunctionBody('forwardPromptToAgent');
-  assert.ok(body.includes('const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival };'));
+  assert.ok(body.includes('const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival, keptPrompt: options.keptPrompt };'));
   assert.equal(body.match(/, bufferedOptions\)/g)?.length, 2, 'a person\'s prompt and a bot-made one alike');
 });
 
@@ -181,9 +181,9 @@ test('a bot-made prompt that waits for an adopt replay behind a start counts onl
   assert.match(buffer, /reroute\.delivery = await waitForPromptInSession\(\(onBufferedSettled\) => deliverPromptOrBuffer\(key, bufferedText, onBufferedSettled, bufferedOptions\)\);/);
   // A re-route that found no session is the forward's answer: the caller closes what it opened for the prompt — the scheduler's request
   // a topic fire opened (review 2 of t80, #1).
-  assert.match(body, /if \(outcome === 'buffered' && reroute\.delivery === 'noSession'\) return 'noSession';\n\s*return outcome;\n\}/);
+  assert.match(body, /if \(outcome === 'buffered' && reroute\.delivery !== 'forwarded'\) return reroute\.delivery;\n\s*return outcome;\n\}/);
   // A person's prompt there has the person's own settle (review 19 #1): told and its request closed when it is dropped.
-  assert.match(buffer, /if \(isPersonInput\) \{\n\s*options\.arrival\?\.keepPastHandling\(\);\n\s*await deliverPromptOrBuffer\(key, bufferedText, createPersonBufferedSettle\(key, options\.requestId \?\? null, options\.arrival\), bufferedOptions\);\n\s*return;\n\s*\}/);
+  assert.match(buffer, /if \(isPersonInput && options\.keptPrompt === undefined\) \{\n\s*options\.arrival\?\.keepPastHandling\(\);\n\s*await deliverPromptOrBuffer\(key, bufferedText, createPersonBufferedSettle\(key, options\.requestId \?\? null, options\.arrival\), bufferedOptions\);\n\s*return;\n\s*\}/);
 });
 
 test('a session post (a tracker\'s request or update, a scheduled run, the lost-work note) whose prompt waited for the session start counts only once it was replayed', () => {
@@ -191,7 +191,7 @@ test('a session post (a tracker\'s request or update, a scheduled run, the lost-
   // Wrapped in `deliverHeldOrWrittenPost`: a task pause that holds the prompt at its last check reads as held (S4b), any other failure stays the post's.
   assert.match(postDeps, /return deliverHeldOrWrittenPost\(\(\) => deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
   const lostWork = getFunctionBody('createLostWorkPostDeps');
-  assert.match(lostWork, /await deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
+  assert.match(lostWork, /return deliverHeldOrWrittenPost\(\(\) => deliverPromptToSession\(\(onBufferedSettled\) => deliverPostPrompt\(/);
 });
 
 test('an untold lost-work note rides a request\'s reminder too (the restart wake of a tracker request), never a slash command, a technical prompt or a shell line', () => {

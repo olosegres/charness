@@ -305,6 +305,21 @@ export const zhDict: Record<string, string> = {
     '回到 OpenCode 1：之前的对话继续。此后在 OpenCode 2 上说的内容缺失。',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 需要登录 {account}。',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} 尚未就绪：{reason}。',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} 尚未就绪：{reason}。您的消息已保留。',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} 尚未就绪：{reason}。您的消息会保留到机器人重启为止。',
+  'openCodeSwitch.messageKept': '您的消息已保留。',
+  'openCodeSwitch.noSpaceReason':
+    '磁盘空间不足',
+  'openCodeSwitch.serverDownReason':
+    '其服务器无法启动',
+  'openCodeSwitch.commandTryAgainSoon':
+    '正在切换 OpenCode，请一分钟后再试',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} 未就绪：{reason}。后续操作见 General 中的 /opencode2。',
   'agent.no_session': '没有运行中的代理。运行 /claude 或 /opencode 启动。',
   'agent.prompt_not_delivered': '⚠️ 代理没有收到你的上一条消息：写入代理输入失败（{error}）。请再发送一次。',
   'agent.session_ended': '{label}：会话已结束',

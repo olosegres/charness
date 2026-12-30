@@ -64,6 +64,9 @@ describe('L8: which callers of the forward mark their prompt a carrier of the ac
       'forwardScheduledRun',
       'forwardTopicSchedulerRequestRun',
       'promptDeliveryDeps',
+      // Kept with a message until OpenCode is ready, and given back with it.
+      'keepAtWrite',
+      'openCodeHold',
     ].sort());
     // The startup buffer's replay hands every buffered prompt's options on whole, the carrier flag among them.
     assert.ok(getFunctionBody('replayBufferedPrompts').includes('const outcome = await forwardPromptToAgent(key, adapter, prompt, undefined, options);'));
@@ -90,9 +93,9 @@ describe('L8: which callers of the forward mark their prompt a carrier of the ac
 
   it('a tracker\'s post shares one session post that marks the carrier, a scheduled run\'s forwards mark it the same way; the lost-work post overrides that forward and does not', () => {
     const postDeps = botSource.slice(botSource.indexOf('function createSessionPostDeps('), botSource.indexOf('function createSessionPostDeps(') + 3000);
-    assert.match(postDeps, /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true \}, null, pauseItem\)\)\);/);
-    assert.match(getFunctionBody('forwardScheduledRun'), /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling \}, headerRequest, \{ kind: 'scheduler' \}\)\)\);/);
-    assert.match(getFunctionBody('forwardTopicSchedulerRequestRun'), /\$\{text\}`, buffered\.settle, \{ isAccountsNoteCarrier: true \}, headerRequest\);/);
+    assert.match(postDeps, /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, keptPrompt \}, null, pauseItem\)\)\);/);
+    assert.match(getFunctionBody('forwardScheduledRun'), /, text, onBufferedSettled, \{ isAccountsNoteCarrier: true, lostWorkTelling, keptPrompt \}, headerRequest, \{ kind: 'scheduler' \}\)\)\);/);
+    assert.match(getFunctionBody('forwardTopicSchedulerRequestRun'), /\$\{text\}`, buffered\.settle, \{ isAccountsNoteCarrier: true, keptPrompt \}, headerRequest, \{ kind: 'scheduler' \}\);/);
     assert.match(getFunctionBody('createLostWorkPostDeps'), /\.\.\.createSessionPostDeps\('bot'\),\n\s*forwardPrompt: async \(conversationKey\) => \{/);
   });
 });
@@ -120,7 +123,7 @@ describe('where the forward attaches the note, and when it counts as delivered',
   it('a prompt that did not reach the session gives the note back — a failed write, a session that was gone — so two quick carriers never both carry one and a failed one never loses it', () => {
     assert.match(body, /if \(accountsNote !== null\) \{\n\s*if \(adapter\.checkIsActive\(key\)\) accountsNote\.markDelivered\(\);\n\s*else accountsNote\.release\(\);\n\s*\}/);
     assert.match(body, /if \(accountsNote !== null\) void written\.catch\(\(\) => accountsNote\.release\(\)\);/);
-    assert.ok(body.indexOf('void written.catch(() => accountsNote.release());') < body.indexOf('if (options.isPersonInput === true) {'), 'armed before either branch settles the write');
+    assert.ok(body.indexOf('void written.catch(() => accountsNote.release());') < body.indexOf('if (options.isPersonInput === true && options.keptPrompt === undefined) {'), 'armed before either branch settles the write');
   });
 
   it('adds no activity stamp, typing, busy flag or request of its own: the note block holds none of them', () => {

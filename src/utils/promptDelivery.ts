@@ -2,6 +2,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { checkIsTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { BufferedPromptOutcome, BufferedPromptSettled, StartupPromptBuffer } from '../startupPromptBuffer';
 import type { ArrivingInputTicket } from './arrivingInputs';
+import type { KeptPromptWrite } from './limitHeldPrompts';
 import type { LostWorkTelling } from './lostWork';
 import type { ShellInput } from './shellInput';
 
@@ -65,6 +66,8 @@ export interface PromptDeliveryOptions {
   arrival?: ArrivingInputTicket;
   /** All a shell is typed of the prompt, should the topic be a terminal at the write; absent: nothing (`utils/shellInput.ts`). Kept through the buffer. */
   shellInput?: ShellInput;
+  /** The prompt was kept while OpenCode was not ready and is handed on now (`openCodeHold.ts`). Kept through the buffer. */
+  keptPrompt?: KeptPromptWrite;
 }
 
 /**
@@ -74,9 +77,9 @@ export interface PromptDeliveryOptions {
  * start ends — see `onBufferedSettled`), or `noSession` — the forward found no session
  * left to take it (a prompt that waited for a bot restart's replay; the person was
  * told), so nothing will ever answer it: what the caller opened for it must not wait
- * for a turn.
+ * for a turn. `held`: it is kept until OpenCode is ready (`openCodeHold.ts`), and goes to the agent by itself then.
  */
-export type PromptDelivery = 'forwarded' | 'buffered' | 'noSession';
+export type PromptDelivery = 'forwarded' | 'buffered' | 'noSession' | 'held';
 
 /**
  * @description Deliver `text` to a conversation's agent, routed at the MOMENT OF THE WRITE ({@link deliverLatePrompt}): a start's or a
@@ -126,7 +129,7 @@ export async function deliverPromptOrBuffer(
       if (added !== 'firstInWindow' || !checkIsTelegramKey(key)) return;
       // The prompt IS buffered by now (and its settle callback registered), so a notice that fails must not read as a delivery
       // that failed: a caller keeping something until the prompt reached a session would otherwise treat it as spent.
-      deps.announceQueued(key).catch((err) => console.error(`[promptDelivery] queued notice for ${threadId} failed:`, err));
+      if (options.keptPrompt === undefined) deps.announceQueued(key).catch((err) => console.error(`[promptDelivery] queued notice for ${threadId} failed:`, err));
     },
     wake: () => deps.wakeSession(key, options),
     forward: () => deps.forwardPrompt(key, text, options),
@@ -136,7 +139,7 @@ export async function deliverPromptOrBuffer(
   });
   if (isBuffered) return 'buffered';
   // A forward that re-routed the prompt behind a stop window itself registered no `onBufferedSettled`: it reads as forwarded.
-  return outcome === 'noSession' ? 'noSession' : 'forwarded';
+  return outcome === 'noSession' || outcome === 'held' ? outcome : 'forwarded';
 }
 
 /**
@@ -224,6 +227,11 @@ export interface LatePromptDeliveryPorts {
    */
   reportRefused?: () => Promise<void>;
   /**
+   * Keep the prompt until OpenCode is ready, when it has to wait for that: asked before each routing, ahead of any window or wake, and
+   * keeps it in that very tick. `null`: nothing holds it. Absent: never kept.
+   */
+  hold?: () => Promise<'held' | 'noSession'> | null;
+  /**
    * The ticket of the message a person sent it in (`utils/arrivingInputs.ts`), claimed ahead of either report: a stop of the bot while the
    * line goes out does not tell them to send it again as well, and one that has told them so already is the only one they hear.
    */
@@ -233,9 +241,9 @@ export interface LatePromptDeliveryPorts {
 /**
  * @description Where {@link deliverLatePrompt} put the prompt; `noSession` — nowhere: nothing to deliver it to (the wake found
  * nothing to resume, or the forward itself ended so); `dropped` — a technical prompt that found no live session, left alone
- * on purpose (nothing buffered, woken or said).
+ * on purpose (nothing buffered, woken or said); `held` — kept until OpenCode is ready ({@link PromptDelivery}).
  */
-export type LatePromptOutcome = 'buffered' | 'forwarded' | 'noSession' | 'dropped';
+export type LatePromptOutcome = 'buffered' | 'forwarded' | 'noSession' | 'dropped' | 'held';
 
 /**
  * How many times one prompt may wake its conversation: a wake awaits (its start, the notice it posts), and the session it brought up
@@ -266,6 +274,8 @@ async function routeLatePrompt(ports: LatePromptDeliveryPorts, wakesLeft: number
   });
   if (route === 'drop') return 'dropped';
   if (route === 'refuse') return reportRefused(ports);
+  const held = ports.hold?.() ?? null;
+  if (held !== null) return held;
   if (route === 'buffer') {
     await ports.buffer();
     return 'buffered';
@@ -294,6 +304,17 @@ export const noSessionForPostError = 'the session went away before the prompt wa
 
 /** Why a post whose prompt waited for a session start failed: the window dropped it. */
 export const bufferedPromptDroppedError = 'the prompt waited for the session to start and never reached the agent';
+
+/**
+ * @description Thrown by a bot post's write when the prompt waits elsewhere now and goes to the agent from there: a task pause holds the
+ * conversation, or OpenCode is not ready. Nothing is written, and the post is no failure.
+ */
+export class PromptHeldError extends Error {
+  constructor() {
+    super('the prompt is held: it goes to the agent from where it waits');
+    this.name = 'PromptHeldError';
+  }
+}
 
 /** @description How a prompt that waited in the startup buffer ended ({@link createBufferedOutcome}). */
 export interface BufferedOutcome {
@@ -326,13 +347,13 @@ export function createBufferedOutcome(): BufferedOutcome {
 /**
  * @description Deliver a bot-made prompt through `deliver` (handed the buffer's settle callback) and resolve once it reached the
  * session — `forwarded` at once, `buffered` once its window replayed it (answered `forwarded`) — or with `noSession` when no session
- * was left to take it (logged; the caller closes what it opened for the prompt). Rejects when the window dropped it
+ * was left to take it (logged; the caller closes what it opened for the prompt), or `held`. Rejects when the window dropped it
  * ({@link bufferedPromptDroppedError}). A delivery that is not `buffered` never settles the callback (one that routed again after a
  * `waitBeforeRoute` and found the window closed forwards it, or finds no session), so the replay is waited for only on `buffered`.
  */
 export async function waitForPromptInSession(
   deliver: (onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>,
-): Promise<'forwarded' | 'noSession'> {
+): Promise<Exclude<PromptDelivery, 'buffered'>> {
   const buffered = createBufferedOutcome();
   const delivery = await deliver(buffered.settle);
   if (delivery !== 'buffered') return delivery;
@@ -342,8 +363,10 @@ export async function waitForPromptInSession(
 
 /**
  * @description {@link waitForPromptInSession} for a post that fails when its prompt found no session: rejects with
- * {@link noSessionForPostError} then, as on a drop.
+ * {@link noSessionForPostError} then, as on a drop; with {@link PromptHeldError} when it is held.
  */
 export async function deliverPromptToSession(deliver: (onBufferedSettled: BufferedPromptSettled) => Promise<PromptDelivery>): Promise<void> {
-  if ((await waitForPromptInSession(deliver)) === 'noSession') throw new Error(noSessionForPostError);
+  const delivery = await waitForPromptInSession(deliver);
+  if (delivery === 'noSession') throw new Error(noSessionForPostError);
+  if (delivery === 'held') throw new PromptHeldError();
 }

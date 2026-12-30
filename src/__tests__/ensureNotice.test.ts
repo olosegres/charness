@@ -102,7 +102,7 @@ describe('the notice after an agent was to be brought up for a person (TGC-99)',
     // End to end, for Claude and OpenCode 2: openCodeV2LimitHeldMessageE2e.test.ts › "a wake that breaks off with an internal error". What
     // the end of the window does: startupPromptBuffer.test.ts › "an error that breaks a start off".
     assert.match(getFunctionBody('ensureAgentSessionForWordsNow'), /try \{\n\s*return await ensureAgentSessionNow\([^]*\} catch \(e\) \{[^]*reason: 'start-failed'/);
-    assert.match(getFunctionBody('ensureAgentSessionNow'), /return startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => bringAgentSessionUp\(key, options\)\);/);
+    assert.match(getFunctionBody('ensureAgentSessionNow'), /return runAheadOfKeptPrompts\(key, \(\) => startupPromptBuffer\.runStart\(keyToString\(key\), \(\) => bringAgentSessionUp\(key, options\)\)\);/);
   });
 
   it('a wake says it for a person\'s message, `/schedule` for a text typed with it — a bare `/schedule` loses nothing', () => {

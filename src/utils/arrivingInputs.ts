@@ -32,6 +32,8 @@ export interface LostInput<K> extends ArrivingInput<K> {
 export interface ArrivingInputTicket {
   /** {@link ArrivingInput.isForShell} */
   readonly isForShell?: boolean;
+  /** {@link ArrivingInput.messageId} */
+  readonly messageId?: number;
   /** The bot stops and the person is told to send it again: nothing more is to be done for it. */
   checkIsLost(): boolean;
   /**
@@ -82,6 +84,7 @@ export function createArrivingInputs<K>({ waitLimitMs, getNowMs = Date.now }: Ar
     try {
       return await handle({
         isForShell: input.isForShell === true,
+        messageId: input.messageId,
         checkIsLost,
         claimHandOver: () => {
           settle();

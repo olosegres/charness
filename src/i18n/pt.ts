@@ -305,6 +305,21 @@ export const ptDict: Record<string, string> = {
     'OpenCode 1 de novo: a conversa anterior continua. Falta o que foi dito depois no OpenCode 2.',
   'openCodeSwitch.signInNeeded':
     '{account} precisa de login para o OpenCode 2.',
+  'openCodeSwitch.notReady':
+    'O OpenCode {version} ainda não está pronto: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'O OpenCode {version} ainda não está pronto: {reason}. Sua mensagem está guardada.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'O OpenCode {version} ainda não está pronto: {reason}. Sua mensagem está guardada até o bot reiniciar.',
+  'openCodeSwitch.messageKept': 'Sua mensagem está guardada.',
+  'openCodeSwitch.noSpaceReason':
+    'não há espaço no disco',
+  'openCodeSwitch.serverDownReason':
+    'o servidor não inicia',
+  'openCodeSwitch.commandTryAgainSoon':
+    'Trocando o OpenCode — tente de novo em um minuto',
+  'openCodeSwitch.commandNotReady':
+    'O OpenCode {version} não está pronto: {reason}. Como continuar: /opencode2 em General.',
   'agent.no_session': 'Sem agente em execução. /claude ou /opencode para iniciar.',
   'agent.prompt_not_delivered': '⚠️ O agente não recebeu a tua última mensagem: a escrita na entrada do agente falhou ({error}). Envia-a de novo.',
   'agent.session_ended': '{label}: sessão terminada',

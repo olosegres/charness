@@ -10,7 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createScheduleDelivery, ScheduledRunTargetClosedError, type ScheduleDeliveryDeps, type TopicRunPorts } from '../scheduler/delivery';
+import { createScheduleDelivery, postKeptScheduledRun, ScheduledRunTargetClosedError, type ScheduleDeliveryDeps, type TopicRunPorts } from '../scheduler/delivery';
 import type { CheckRunResult } from '../scheduler/checkRun';
 import type { FireContext, ScheduleRecord } from '../scheduler/types';
 import type { OpenRequestState, RequestOrigin } from '../requests/types';
@@ -282,4 +282,34 @@ test('a second closed target in the same fire is not picked around again: the po
   const outcome = await createScheduleDelivery(deps)(makeJob({ requestId: firstRequest.id }), onTime);
   assert.equal(outcome.status, 'failed');
   assert.equal(getSteps().filter((step) => step === 'forwardRun').length, 2, 'picked once more, never a third time');
+});
+
+test('a run kept while OpenCode was not ready rides the request that is open once it goes, without a second announcement', async () => {
+  const operatorRequest = makeRequest('req_Operator1', operatorOrigin);
+  const job = makeJob({ requestId: operatorRequest.id });
+  const { deps, getSteps, getCall } = createHarness({ openRequestReads: [[operatorRequest]] });
+  const outcome = await postKeptScheduledRun(deps, { job, prompt: markedPrompt, heldPrompt: `[Due 09:30]\n${markedPrompt}` });
+  assert.deepEqual(outcome, { ok: true, isHeld: false });
+  assert.deepEqual(getSteps(), ['ensureSession', 'forwardRun']);
+  const { text, requestId } = getCall<{ text: string; requestId: string }>('forwardRun');
+  assert.equal(requestId, operatorRequest.id);
+  assert.ok(text.endsWith(`[Due 09:30]\n${markedPrompt}`), 'the agent reads when it was due');
+});
+
+test('a kept run whose job was removed meanwhile is not posted; the last run of a one-off, whose job is gone by its nature, is', async () => {
+  const removed = createHarness();
+  await postKeptScheduledRun({ ...removed.deps, checkIsJobPresent: () => false }, { job: makeJob(), prompt: markedPrompt, heldPrompt: undefined });
+  assert.deepEqual(removed.getSteps().filter((step) => step.startsWith('forward')), []);
+  const oneOff = createHarness();
+  await postKeptScheduledRun({ ...oneOff.deps, checkIsJobPresent: () => false }, { job: makeJob({ spec: { kind: 'once', onceAtIso: new Date(firedAtMs).toISOString() } }), prompt: markedPrompt, heldPrompt: undefined });
+  assert.deepEqual(oneOff.getSteps().filter((step) => step.startsWith('forward')), ['forwardOwnRequestRun']);
+});
+
+test('a fire kept at its very write says so to its post, which then counts it as held, not as written', async () => {
+  const operatorRequest = makeRequest('req_Operator1', operatorOrigin);
+  const { deps } = createHarness({ openRequestReads: [[operatorRequest]] });
+  assert.ok(deps.topicRun);
+  const topicRun: TopicRunPorts = { ...deps.topicRun, forwardRun: async () => 'held' };
+  const outcome = await postKeptScheduledRun({ ...deps, topicRun }, { job: makeJob({ requestId: operatorRequest.id }), prompt: markedPrompt, heldPrompt: undefined });
+  assert.deepEqual(outcome, { ok: true, isHeld: true });
 });

@@ -30,7 +30,8 @@ export interface TopicRequestSettler {
   /**
    * The prompt came back from the prompt path with `delivery`: track its turn, or close the request when no session took it. A prompt
    * forwarded, or buffered behind a session start (the turn probe holds a starting session, so tracking now is right either way), has its
-   * turn tracked fire and forget: a failed track is logged, never thrown.
+   * turn tracked fire and forget: a failed track is logged, never thrown. One that is `held` until OpenCode is ready leaves the request
+   * open and unwatched: whoever hands it on settles it then (`openCodeHold.ts`).
    */
   settleAfterDelivery: (key: SessionKey, opening: TopicRequestRef, delivery: LatePromptOutcome) => Promise<void>;
 }
@@ -45,6 +46,7 @@ export function createTopicRequestSettler(ports: TopicRequestSettlePorts): Topic
   };
 
   const settleAfterDelivery = async (key: SessionKey, opening: TopicRequestRef, delivery: LatePromptOutcome): Promise<void> => {
+    if (delivery === 'held') return;
     if (delivery !== 'noSession') {
       trackTurn(key, opening);
       return;

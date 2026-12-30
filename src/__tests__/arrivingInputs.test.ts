@@ -186,7 +186,7 @@ describe('the bot\'s list of what is on its way', () => {
     assert.equal(buffers.length, 2, 'at its own write, and after an adopt replay');
     const settle = getFunctionBody('createPersonBufferedSettle');
     assert.match(settle, /if \(arrival\?\.checkIsLost\(\) === true\) return;\n\s*arrival\?\.settle\(\);/, 'its sender was told already, or is told now');
-    assert.match(botSource, /forwardPrompt: \(key, text, options\) => forwardPromptToAgent\([^\n]*arrival: options\.arrival \}\),/);
+    assert.match(botSource, /forwardPrompt: \(key, text, options\) => forwardPromptToAgent\([^\n]*arrival: options\.arrival, keptPrompt: options\.keptPrompt \}\),/);
   });
 
   it('the open request that keeps the words of a lost message is closed on disk before its sender is told: it would post them after the start', () => {

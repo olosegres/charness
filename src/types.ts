@@ -1547,6 +1547,15 @@ export interface AgentAdapter extends EventEmitter {
   readConversationForHandover?(key: SessionKey, workDir: string, sessionId: string, turnLimit: number): Promise<ConversationForHandover>;
 
   /**
+   * @description Whether the backend's server has answered at least once since the bot started. Starts nothing. Optional: only the two
+   * OpenCode backends, whose topics' messages are kept until it has (`openCodeHold.ts`).
+   */
+  checkHasServerAnswered?(): boolean;
+
+  /** @description Bring the backend's server up when it is down, within its own retries; rejects when it stays down. */
+  bringServerUp?(): Promise<void>;
+
+  /**
    * @description Assemble the post-restart recap for `sessionId`: how many
    * assistant messages were produced while the bot was down (vs the persisted
    * {@link SeenWatermark}) plus the last few turns and a best-effort

@@ -305,6 +305,21 @@ export const deDict: Record<string, string> = {
     'Wieder OpenCode 1: Das frühere Gespräch geht weiter. Was seitdem auf OpenCode 2 gesagt wurde, fehlt.',
   'openCodeSwitch.signInNeeded':
     'Für OpenCode 2 ist bei {account} eine neue Anmeldung nötig.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} ist noch nicht bereit: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} ist noch nicht bereit: {reason}. Deine Nachricht ist aufgehoben.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} ist noch nicht bereit: {reason}. Deine Nachricht ist aufgehoben, bis der Bot neu startet.',
+  'openCodeSwitch.messageKept': 'Deine Nachricht ist aufgehoben.',
+  'openCodeSwitch.noSpaceReason':
+    'kein Platz mehr auf der Festplatte',
+  'openCodeSwitch.serverDownReason':
+    'der Server startet nicht',
+  'openCodeSwitch.commandTryAgainSoon':
+    'OpenCode wird umgestellt – versuch es in einer Minute noch einmal',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} ist nicht bereit: {reason}. Wie es weitergeht: /opencode2 in General.',
   'agent.no_session': 'Kein Agent läuft. /claude oder /opencode zum Starten.',
   'agent.prompt_not_delivered': '⚠️ Der Agent hat deine letzte Nachricht nicht erhalten: Sie ließ sich nicht in seine Eingabe schreiben ({error}). Sende sie noch einmal.',
   'agent.session_ended': '{label}: Session beendet',

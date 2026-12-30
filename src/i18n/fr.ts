@@ -305,6 +305,21 @@ export const frDict: Record<string, string> = {
     'De nouveau OpenCode 1 : la conversation précédente continue. Ce qui a été dit depuis sur OpenCode 2 manque.',
   'openCodeSwitch.signInNeeded':
     '{account} : il faut se connecter pour OpenCode 2.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} n’est pas encore prêt : {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} n’est pas encore prêt : {reason}. Votre message est conservé.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} n’est pas encore prêt : {reason}. Votre message est conservé jusqu’au redémarrage du bot.',
+  'openCodeSwitch.messageKept': 'Votre message est conservé.',
+  'openCodeSwitch.noSpaceReason':
+    'plus de place sur le disque',
+  'openCodeSwitch.serverDownReason':
+    'son serveur ne démarre pas',
+  'openCodeSwitch.commandTryAgainSoon':
+    'Changement d’OpenCode en cours — réessayez dans une minute',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} n’est pas prêt : {reason}. Pour la suite : /opencode2 dans General.',
   'agent.no_session': 'Aucun agent en cours. /claude ou /opencode pour démarrer.',
   'agent.prompt_not_delivered': '⚠️ L\'agent n\'a pas reçu votre dernier message : son écriture dans l\'entrée de l\'agent a échoué ({error}). Renvoyez-le.',
   'agent.session_ended': '{label} : session terminée',

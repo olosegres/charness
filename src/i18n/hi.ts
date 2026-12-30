@@ -305,6 +305,21 @@ export const hiDict: Record<string, string> = {
     'फिर से OpenCode 1: पहले वाली बातचीत आगे चल रही है। उसके बाद OpenCode 2 पर कही गई बातें इसमें नहीं हैं।',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 के लिए {account} में साइन इन करना ज़रूरी है।',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} अभी तैयार नहीं है: {reason}।',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} अभी तैयार नहीं है: {reason}। आपका संदेश सुरक्षित है।',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} अभी तैयार नहीं है: {reason}। आपका संदेश बॉट के फिर से शुरू होने तक सुरक्षित है।',
+  'openCodeSwitch.messageKept': 'आपका संदेश सुरक्षित है।',
+  'openCodeSwitch.noSpaceReason':
+    'डिस्क पर जगह नहीं बची',
+  'openCodeSwitch.serverDownReason':
+    'इसका सर्वर शुरू नहीं हो रहा',
+  'openCodeSwitch.commandTryAgainSoon':
+    'OpenCode बदला जा रहा है — एक मिनट में फिर कोशिश करें',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} तैयार नहीं है: {reason}। आगे क्या करें: General में /opencode2।',
   'agent.no_session': 'कोई एजेंट नहीं चल रहा। /claude या /opencode से शुरू करें।',
   'agent.prompt_not_delivered': '⚠️ एजेंट को आपका पिछला संदेश नहीं मिला: उसे एजेंट के इनपुट में लिखना विफल रहा ({error})। इसे फिर से भेजें।',
   'agent.session_ended': '{label}: सत्र समाप्त',

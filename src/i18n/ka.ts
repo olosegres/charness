@@ -305,6 +305,21 @@ export const kaDict: Record<string, string> = {
     'ისევ OpenCode 1: ადრინდელი საუბარი გრძელდება. მას შემდეგ OpenCode 2-ზე ნათქვამი აკლია.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2-ისთვის საჭიროა {account}-ში შესვლა.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} ჯერ მზად არ არის: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} ჯერ მზად არ არის: {reason}. თქვენი შეტყობინება შენახულია.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} ჯერ მზად არ არის: {reason}. თქვენი შეტყობინება ბოტის გადატვირთვამდეა შენახული.',
+  'openCodeSwitch.messageKept': 'თქვენი შეტყობინება შენახულია.',
+  'openCodeSwitch.noSpaceReason':
+    'დისკზე ადგილი აღარ არის',
+  'openCodeSwitch.serverDownReason':
+    'მისი სერვერი არ ირთვება',
+  'openCodeSwitch.commandTryAgainSoon':
+    'OpenCode იცვლება — სცადეთ ერთ წუთში',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} მზად არ არის: {reason}. როგორ გააგრძელოთ — /opencode2 General-ში.',
   'agent.no_session': 'აგენტი არ არის გაშვებული. /claude ან /opencode გასაშვებად.',
   'agent.prompt_not_delivered': '⚠️ აგენტმა თქვენი ბოლო შეტყობინება ვერ მიიღო: მისი აგენტის შესასვლელში ჩაწერა ვერ მოხერხდა ({error}). გაგზავნეთ ხელახლა.',
   'agent.session_ended': '{label}: სესია დასრულდა',

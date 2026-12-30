@@ -807,6 +807,16 @@ blocked: the engine decides nothing for the conversation (no sweep wake, follow-
 hold, `holdForLimitResume`, gated by «a limit wait OR a pause»; `../utils/limitHeldPromptQueue.ts`), each item with its kind and request,
 under its own header; a pause that ends without a resume releases them to their own paths.
 
+## A message kept until OpenCode is ready (`../openCodeHold.ts`)
+
+While OpenCode is not ready for a conversation, what is written to it is kept in `state.json`, a request's own prompt too. The request
+stays open and unwatched, and is not marked as taken in: whoever hands the prompt on tracks its turn after the write
+(`settleAfterDelivery` does nothing for `'held'`). Meanwhile nobody else posts or reminds: the turn probe reports a blocked turn end and
+input nobody has read, though not a busy agent (`checkIsHeldForOpenCode`), and a limit's resume leaves the kept prompts out
+(`getRequestPromptsToPostAgain`). A scheduled run is kept as the run itself and rides the request that is open when it goes
+(`postKeptScheduledRun`). `/quit` and the like close the requests of the messages they drop, once told; a move to another agent leaves
+them open, for the messages go there (`cancelConversation`, `keptOpen`).
+
 ## A tracker's queue requests (S4c, `../trackers/projectBalance.ts`)
 
 A tracker connector may open requests of its task queue (origin attribute `queue`): the balancer's OFFER the agent writes to a waiting

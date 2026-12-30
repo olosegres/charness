@@ -608,14 +608,16 @@ export class RequestWakeUpEngine {
    * conversation tells those people, since nobody reads their words (review 25 #3, review 26 #2);
    * an interrupt closes silently. «Never taken in» reads the persisted mark and `reachedOrHeld`
    * ({@link readPromptsReachedOrHeld}), read by default when this is called — synchronously, before
-   * the first await, so off the process the command has not stopped yet.
+   * the first await, so off the process the command has not stopped yet. The requests in `keptOpen` stay open: their prompts are kept
+   * for the agent the conversation moves to (`openCodeHold.ts`).
    */
-  async cancelConversation(key: SessionKey, reachedOrHeld: ReadonlySet<string> = this.readPromptsReachedOrHeld(key)): Promise<string[]> {
+  async cancelConversation(key: SessionKey, reachedOrHeld: ReadonlySet<string> = this.readPromptsReachedOrHeld(key), keptOpen: ReadonlySet<string> = new Set()): Promise<string[]> {
     this.unwatchConversation(key);
     // The conversation's writes end with it: its next watch is named from a write of the next conversation (review 23 nit 6).
     this.writtenProcesses.delete(keyToString(key));
     const unreadRequestIds: string[] = [];
     for (const request of this.deps.ledger.listOpenRequestsOf(key)) {
+      if (keptOpen.has(request.id)) continue;
       const isUnreadPersonWords = request.origin.kind !== 'scheduledRun' && getPromptNotTakenIn(request) !== undefined && !reachedOrHeld.has(request.id);
       // Named only when THIS close closed it: one another path closed meanwhile is that path's to tell.
       const closed = await this.deps.ledger.closeRequest(request.id, 'cancelled');

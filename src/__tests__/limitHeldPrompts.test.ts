@@ -269,7 +269,8 @@ describe('the bot holds and releases them (R23)', () => {
   };
 
   it('only an ARMED usage-limit wait (or a task pause, S4b) holds; the open request\'s own prompt stays with its request', () => {
-    const hold = getFunction('function holdPromptForLimitResume(');
+    assert.match(getFunction('function holdPromptForLimitResume('), /\{\n\s*if \(holdPromptForLimitOrPause\(key, text, heldText, pauseItem\)\) return true;/, 'ahead of a hold for OpenCode');
+    const hold = getFunction('function holdPromptForLimitOrPause(');
     assert.match(hold, /if \(!isPauseHolding && getArmedApiRetry\(key\)\?\.kind !== 'usageLimit'\) return false;/);
     assert.match(hold, /if \(checkIsPromptKeptByItsRequest\(key, text, pauseItem\)\) \{/);
     const kept = getFunction('function checkIsPromptKeptByItsRequest(');
@@ -284,9 +285,9 @@ describe('the bot holds and releases them (R23)', () => {
   });
 
   it('the scheduler and the Jira connector post through the same hold', () => {
-    assert.match(getFunction('function createSessionPostDeps('), /holdForLimitResume: \(conversationKey, text, heldText, pauseItem\) => holdPromptForLimitResume\(keyFromString\(conversationKey\), text, heldText, pauseItem\),/);
+    assert.match(getFunction('function createSessionPostDeps('), /holdForLimitResume: \(conversationKey, text, heldText, pauseItem\) => \{\n\s*const key = keyFromString\(conversationKey\);\n\s*if \(keptPrompt === undefined\) return holdPromptForLimitResume\(key, text, heldText, pauseItem\);/);
     assert.match(getFunction('function createJiraSessionDeps('), /const sessionPostDeps = createSessionPostDeps\('person'\);/);
-    assert.match(getFunction('function wireScheduler('), /\.\.\.createSessionPostDeps\('bot'\),/);
+    assert.match(getFunction('function wireScheduler('), /\.\.\.createSessionPostDeps\('bot', keptPrompt\),/);
   });
 
   it('ending the wait never drops them: cancelling it leaves them alone', () => {
@@ -327,5 +328,52 @@ describe('the bot holds and releases them (R23)', () => {
     assert.match(jiraSessionDeps, /const trackerTurnPoster = createTrackerTurnPoster\(\{\n\s+post: \(key, prompt, options\) => postToSession\(sessionPostDeps, keyToString\(key\), prompt, adapterName, options\),/);
     // The connector's request and update posts are that poster's.
     assert.match(jiraSessionDeps, /postRequest: trackerTurnPoster\.postRequest,\n\s+postUpdate: trackerTurnPoster\.postUpdate,/);
+  });
+});
+
+describe('what is kept while OpenCode is not ready, in the same list', () => {
+  const createQueue = (gate: { isLimitArmed: boolean; isPaused: boolean }): { queue: LimitHeldPromptQueue; list: () => LimitHeldPrompt[] } => {
+    let held: LimitHeldPrompt[] = [];
+    const queue = new LimitHeldPromptQueue({
+      store: { getLimitHeldPrompts: () => held, setLimitHeldPrompts: (_key, next) => { held = [...next]; } },
+      checkIsLimitWaitArmed: () => gate.isLimitArmed,
+      checkIsPauseHolding: () => gate.isPaused,
+    });
+    return { queue, list: () => held };
+  };
+
+  it('is taken by no limit, no pause and no new session, and counts against no cap', () => {
+    const gate = { isLimitArmed: true, isPaused: false };
+    const { queue, list } = createQueue(gate);
+    for (let index = 0; index <= limitHeldPromptsMax; index += 1) queue.addOpenCodePrompt(topicKey, { kind: 'person', text: `m${index}`, messageId: index });
+    queue.holdPrompt(topicKey, scheduledRun);
+    gate.isPaused = true;
+    queue.holdPrompt(topicKey, otherScheduledRun, undefined, { kind: 'scheduler' });
+    assert.equal(list().length, limitHeldPromptsMax + 3);
+    Object.assign(gate, { isLimitArmed: false, isPaused: false });
+    assert.equal(queue.releaseAll(topicKey), scheduledRun);
+    assert.deepEqual(queue.takePauseItems(topicKey).map(({ text }) => text), [otherScheduledRun]);
+    assert.equal(queue.releaseWithForward(topicKey, 'now'), 'now');
+    assert.equal(queue.listOpenCodePrompts(topicKey).length, limitHeldPromptsMax + 1);
+  });
+
+  it('a limit still holds the words that are kept there already', () => {
+    const { queue, list } = createQueue({ isLimitArmed: true, isPaused: false });
+    queue.addOpenCodePrompt(topicKey, { kind: 'scheduler', text: scheduledRun });
+    queue.holdPrompt(topicKey, scheduledRun);
+    assert.equal(list().length, 2);
+  });
+
+  it('a recurring job that fires again is kept once, two jobs of the same words twice', () => {
+    const { queue } = createQueue({ isLimitArmed: false, isPaused: false });
+    const createRun = (jobId: string) => ({
+      kind: 'scheduler' as const,
+      text: scheduledRun,
+      run: {
+        job: { id: jobId, threadKey: '-1001234567890:42', name: 'digest', spec: { kind: 'cron' as const, cronExpr: '0 9 * * *' }, prompt: 'Collect the news.', createdBy: 'user' as const, createdAt: '', updatedAt: '', nextRunAt: null },
+        prompt: scheduledRun,
+      },
+    });
+    assert.deepEqual([queue.addOpenCodePrompt(topicKey, createRun('a')), queue.addOpenCodePrompt(topicKey, createRun('a')), queue.addOpenCodePrompt(topicKey, createRun('b'))], [true, false, true]);
   });
 });

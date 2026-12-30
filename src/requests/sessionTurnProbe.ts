@@ -38,6 +38,8 @@ import { checkHasOwnLastingWork, checkHasOwnPendingWork } from '../utils/working
  *    backstop window is shorter than the start;
  *  - a task pause's RESUME whose continue prompt is not written yet: that prompt carries everything held over the pause, and a wake
  *    beside it would be a second turn of the same resume (no sweep wake, follow-up, backstop, alert or `restarted` wake);
+ *  - messages KEPT while OpenCode is not ready (`openCodeHold.ts`), and the hold itself: a wake would post what is kept a second time, and
+ *    a start is refused, which would count as a failed wake;
  *  - the REPLAY of the prompts buffered during that start: the window closes before
  *    the first replayed write, and a fresh session reports nothing unread, so without
  *    this every watch made while the session started reads as an ENDED turn at the
@@ -79,6 +81,8 @@ export interface SessionTurnProbeDeps {
   checkIsReplayingBufferedPrompts: (keyString: string) => boolean;
   /** A task pause's resume sends its own continue prompt and it is not written yet (`trackers/taskPause.ts`); absent: never. */
   checkIsResumePromptPending?: (keyString: string) => boolean;
+  /** OpenCode is not ready for the conversation, or something is still kept from when it was not (`openCodeHold.ts`); absent: never. */
+  checkIsHeldForOpenCode?: (key: SessionKey) => boolean;
   serializeKey: (key: SessionKey) => string;
 }
 
@@ -90,7 +94,9 @@ export function createSessionTurnProbe(deps: SessionTurnProbeDeps): (key: Sessio
     const isActive = adapter.checkIsActive(key);
     const isWindowOpen = deps.checkIsSessionStarting(keyString);
     const isStarting = isWindowOpen || deps.checkIsReplayingBufferedPrompts(keyString);
+    const isHeldForOpenCode = deps.checkIsHeldForOpenCode?.(key) === true;
     const isTurnEndBlocked =
+      isHeldForOpenCode ||
       deps.checkHasPendingQuestion(keyString) ||
       deps.checkHasQuestionPin(keyString) ||
       (adapter.isQuestionPending?.(key) ?? false) ||
@@ -119,7 +125,7 @@ export function createSessionTurnProbe(deps: SessionTurnProbeDeps): (key: Sessio
       ...(isActive && checkHasOwnLastingWork(backgroundSignals) ? { hasOwnLastingWork: true } : {}),
       ...(processGeneration === undefined ? {} : { processGeneration }),
       ...(isWindowOpen ? { isWindowOpen: true } : {}),
-      hasUnconsumedInput: isStarting
+      hasUnconsumedInput: isStarting || isHeldForOpenCode
         ? true
         : adapter.checkHasUnconsumedInput ? adapter.checkHasUnconsumedInput(key) : null,
       isTurnEndBlocked,

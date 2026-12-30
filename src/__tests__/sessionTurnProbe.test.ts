@@ -35,6 +35,7 @@ interface ProbeScenario {
   startingKeys: Set<string>;
   replayingKeys: Set<string>;
   resumePromptPendingKeys: Set<string>;
+  openCodeHeldKeys: Set<string>;
   hasUnconsumedInput: boolean | undefined;
   /** What the adapter's `getProcessGeneration` answers; `undefined`: an adapter without it. */
   processGeneration: number | undefined;
@@ -68,6 +69,7 @@ function createProbe(): ReturnType<typeof createSessionTurnProbe> {
     checkIsSessionStarting: (keyString) => scenario.startingKeys.has(keyString),
     checkIsReplayingBufferedPrompts: (keyString) => scenario.replayingKeys.has(keyString),
     checkIsResumePromptPending: (keyString) => scenario.resumePromptPendingKeys.has(keyString),
+    checkIsHeldForOpenCode: (key) => scenario.openCodeHeldKeys.has(keyToString(key)),
     serializeKey: keyToString,
   };
   return createSessionTurnProbe(deps);
@@ -91,6 +93,7 @@ beforeEach(() => {
     apiErrorKeys: new Set(),
     startingKeys: new Set(),
     replayingKeys: new Set(),
+    openCodeHeldKeys: new Set(),
     resumePromptPendingKeys: new Set(),
     hasUnconsumedInput: undefined,
     processGeneration: undefined,
@@ -298,5 +301,14 @@ describe('createSessionTurnProbe', () => {
     scenario.backgroundSignals = [{ kind: 'backgroundTasks', count: 1 }];
     scenario.isActive = false;
     assert.equal(createProbe()(topicKey).hasOwnPendingWork, undefined, 'a gone session waits on nothing');
+  });
+
+  it('a topic held while OpenCode is not ready: no turn end, its prompt not taken in, and not at work', () => {
+    scenario.openCodeHeldKeys.add(topicKeyString);
+    for (const isActive of [true, false]) {
+      scenario.isActive = isActive;
+      const probe = createProbe()(topicKey);
+      assert.deepEqual([probe.isTurnEndBlocked, probe.hasUnconsumedInput, probe.isBusy], [true, true, false], isActive ? 'live' : 'asleep');
+    }
   });
 });

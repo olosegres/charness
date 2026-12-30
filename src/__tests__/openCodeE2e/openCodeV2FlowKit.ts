@@ -45,6 +45,8 @@ const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 const serverPassword = 'fake-password-of-the-loopback-server';
 const fakeOpenCodeV1Version = '1.17.11';
 const defaultTurnModel = { providerID: 'openai', id: 'gpt-5.4' };
+/** In the data folder of a store whose server does not start ({@link OpenCodeV2Flow.breakServer}). */
+const brokenServerMark = 'flow-server-is-broken';
 const turnEndedLogLine = '[OpenCode 2] turn ended: ';
 
 export type TurnEnd = 'succeeded' | 'failed' | 'interrupted';
@@ -162,6 +164,17 @@ export class OpenCodeV2Flow {
     this.server?.getStoreData(getOpenCodeV2StoreDataHome(this.getLayout().dataDir, storeName)).activeSessionIds.clear();
   }
 
+  /** From now on the store's server dies as it starts, until {@link mendServer}; one that runs goes on. */
+  breakServer(storeName?: string): void {
+    const dataHome = getOpenCodeV2StoreDataHome(this.getLayout().dataDir, storeName);
+    fs.mkdirSync(dataHome, { recursive: true });
+    fs.writeFileSync(path.join(dataHome, brokenServerMark), '');
+  }
+
+  mendServer(storeName?: string): void {
+    fs.rmSync(path.join(getOpenCodeV2StoreDataHome(this.getLayout().dataDir, storeName), brokenServerMark));
+  }
+
   /** Put the stand-in at the managed path of the pinned binary. */
   writeServerBinary(): void {
     assert.ok(this.server);
@@ -171,6 +184,7 @@ export class OpenCodeV2Flow {
       '#!/bin/sh',
       `export ${fakeServeUpstreamEnvName}='${this.server.url}'`,
       `export ${fakeServeUpstreamPasswordEnvName}='${serverPassword}'`,
+      `[ -e "$XDG_DATA_HOME/${brokenServerMark}" ] && exit 1`,
       `exec '${process.execPath}' --import '${pathToFileURL(tsxLoaderPath).href}' '${path.join(__dirname, 'fakeOpenCodeV2Serve.ts')}' "$@"`,
       '',
     ].join('\n'), { mode: 0o755 });

@@ -16,7 +16,7 @@ import { getStatePath, openLimitsBoard, readPersistedState, restartCharnessWithS
 import type { FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
 import type { FakeOpenCodeV2Model, FakeOpenCodeV2Request, FakeOpenCodeV2StoreData } from './fakeOpenCodeV2Server';
-import { flowGroup, OpenCodeV2Flow, type FakeTurnError } from './openCodeV2FlowKit';
+import { flowGroup, OpenCodeV2Flow, type FakeTurnError, type OpenCodeV2FlowOptions } from './openCodeV2FlowKit';
 
 export interface MoveTopic {
   threadId: number;
@@ -54,8 +54,8 @@ export function getRung(store: StoreName, modelId: string = mainModel): Fallback
 export class OpenCodeV2MoveFlow extends OpenCodeV2Flow {
   private turnCount = 0;
 
-  constructor(prefix: string, topics: readonly MoveTopic[]) {
-    super({ prefix, folders: [...new Set(topics.map((topic) => topic.folder))], models: flowModels, isServerOwned: true, isSigningIn: true, isEndingInterrupted: true });
+  constructor(prefix: string, topics: readonly MoveTopic[], timings?: OpenCodeV2FlowOptions['timings']) {
+    super({ prefix, timings, folders: [...new Set(topics.map((topic) => topic.folder))], models: flowModels, isServerOwned: true, isSigningIn: true, isEndingInterrupted: true });
   }
 
   /** `setUp`, the accounts and their logins. */

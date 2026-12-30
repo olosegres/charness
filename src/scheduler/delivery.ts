@@ -30,6 +30,7 @@ import { getWorkerWatchEnd, workerWatchSilenceMinutes, workerWatchUnreportedMinu
 import { postToSession, type PostToSessionDeps, type SessionPromptText } from '../postToSession';
 import type { OpenRequestState } from '../requests/types';
 import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
+import type { HeldScheduledRun } from '../utils/limitHeldPrompts';
 import {
   buildTopicScheduledRunHeader,
   buildTrackerScheduledRunHeader,
@@ -208,13 +209,14 @@ export interface TrackerRunPorts {
  * view may have changed). `getRequestView` — `null`: the view has no requests (the stream view), the fire is a plain prompt; else
  * whether the requester sees the agent's plain text. `forwardRun` writes the text into the session and watches the turn it starts as
  * the scheduled run of the request it rides (`RiddenRequest`, as a tracker's); `forwardOwnRequestRun` opens the scheduler's request for the text, forwards
- * it behind that request's header and watches the turn as the request's own scheduled run.
+ * it behind that request's header and watches the turn as the request's own scheduled run. `'held'`: OpenCode is not ready, the run is
+ * kept until it is (`openCodeHold.ts`).
  */
 export interface TopicRunPorts {
   getRequestView: (threadKey: string) => { isPlainTextHidden: boolean } | null;
   listOpenRequests: (threadKey: string) => OpenRequestState[];
-  forwardRun: (threadKey: string, text: string, ridden: RiddenRequest) => Promise<void>;
-  forwardOwnRequestRun: (threadKey: string, text: string) => Promise<void>;
+  forwardRun: (threadKey: string, text: string, ridden: RiddenRequest) => Promise<void | 'held'>;
+  forwardOwnRequestRun: (threadKey: string, text: string) => Promise<void | 'held'>;
 }
 
 /**
@@ -420,30 +422,26 @@ function createTopicPost(
   };
   const promptText: SessionPromptText = { fullText: buildText(prompt), buildText: () => buildText(prompt) };
   const heldText = heldPrompt === undefined ? undefined : buildText(heldPrompt);
-  const forwardPicked = async (conversationKey: string): Promise<void> => {
+  const forwardPicked = (conversationKey: string): Promise<void | 'held'> => {
     const text = buildText(prompt);
     const picked: TopicRunTarget | null = target;
-    // A topic is never paused (a task pause is a tracker's), so its forward is never held there.
-    if (picked === null) {
-      await deps.forwardPrompt(conversationKey, text);
-      return;
-    }
-    await (picked.kind === 'request' ? ports.forwardRun(conversationKey, text, getRiddenRequest(job, picked.request)) : ports.forwardOwnRequestRun(conversationKey, text));
+    if (picked === null) return deps.forwardPrompt(conversationKey, text, { kind: 'scheduler', run: { job, prompt, heldPrompt } });
+    return picked.kind === 'request' ? ports.forwardRun(conversationKey, text, getRiddenRequest(job, picked.request)) : ports.forwardOwnRequestRun(conversationKey, text);
   };
-  const forwardPrompt = (conversationKey: string): Promise<void> => topicRunForwardQueue.run(conversationKey, async () => {
+  const forwardPrompt = (conversationKey: string): Promise<void | 'held'> => topicRunForwardQueue.run(conversationKey, async () => {
     // Picked once no command ends or replaces the conversation: a move or a /resume pick that runs while this fire waits its turn in the
     // queue closes the requests it leaves, and a fire that picked before would ride a closed one, unwatched, under a header the next agent
     // cannot answer (review 28 nit 3). The write waits once more before each of its routings (`deliverPostPrompt`).
     await deps.waitForConversationChange?.(conversationKey);
     try {
-      await forwardPicked(conversationKey);
+      return await forwardPicked(conversationKey);
     } catch (error) {
       // A command ran since the pick and closed the request picked — one that began during a wake the write made, or began and ended
       // between two routings (an adopt replay's wait, a wake's notice), seen by the conversation's refusal serial read at the pick: picked
       // again from the conversation that follows, once; a second such command in the same fire fails the post (mini-review of round 28,
       // #3; of round 29, #2).
       if (!(error instanceof ScheduledRunTargetClosedError)) throw error;
-      await forwardPicked(conversationKey);
+      return forwardPicked(conversationKey);
     }
   });
   return { postDeps: { ...deps, forwardPrompt }, promptText, heldText };
@@ -518,14 +516,26 @@ function postTrackerRun(
   checkIsStillDue: () => boolean,
 ): ReturnType<typeof postToSession> {
   const { postDeps, promptText, heldText } = createTrackerPost(deps, ports, job, conversationLabel, prompt, heldPrompt);
-  return postToSession(postDeps, job.threadKey, promptText, ports.fallbackAdapterName, { heldText, checkIsStillDue, pauseItem: { kind: 'scheduler' } });
+  return postToSession(postDeps, job.threadKey, promptText, ports.fallbackAdapterName, { heldText, checkIsStillDue, pauseItem: { kind: 'scheduler', run: { job, prompt, heldPrompt } } });
 }
 
 /** A topic's post: through its request ports when it has them ({@link createTopicPost}), else the shared forward as it is. */
 function postTopicRun(deps: ScheduleDeliveryDeps, job: ScheduleRecord, prompt: string, heldPrompt: string | undefined, checkIsStillDue: () => boolean): ReturnType<typeof postToSession> {
-  if (deps.topicRun === undefined) return postToSession(deps, job.threadKey, prompt, job.lastAdapterName, { heldText: heldPrompt, checkIsStillDue });
+  // A topic is never paused, but its OpenCode may be not ready: what is kept then is the run itself (`openCodeHold.ts`).
+  const pauseItem = { kind: 'scheduler' as const, run: { job, prompt, heldPrompt } };
+  if (deps.topicRun === undefined) return postToSession(deps, job.threadKey, prompt, job.lastAdapterName, { heldText: heldPrompt, checkIsStillDue, pauseItem });
   const { postDeps, promptText, heldText } = createTopicPost(deps, deps.topicRun, job, prompt, heldPrompt);
-  return postToSession(postDeps, job.threadKey, promptText, job.lastAdapterName, { heldText, checkIsStillDue });
+  return postToSession(postDeps, job.threadKey, promptText, job.lastAdapterName, { heldText, checkIsStillDue, pauseItem });
+}
+
+/**
+ * @description Post a run that was kept while OpenCode was not ready, as a fire does: it rides the request that is open by now, and says
+ * when it was due. One of a job that was removed meanwhile is not wanted any more; a job's last run outlives the job by its nature.
+ */
+export function postKeptScheduledRun(deps: ScheduleDeliveryDeps, { job, prompt, heldPrompt }: HeldScheduledRun): ReturnType<typeof postToSession> {
+  const checkIsJobPresent = (jobId: string): boolean => checkIsFinalRun(job.spec) || (deps.checkIsJobPresent?.(jobId) ?? true);
+  const trackerLabel = deps.trackerRun?.describeConversation(job.threadKey) ?? null;
+  return postRunToAgent({ ...deps, checkIsJobPresent }, job, heldPrompt ?? prompt, { trackerLabel });
 }
 
 /**

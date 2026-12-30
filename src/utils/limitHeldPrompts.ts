@@ -13,6 +13,7 @@
  */
 
 import type { PromptsNotTakenIn } from '../requests/requestHeader';
+import type { ScheduleRecord } from '../scheduler/types';
 
 /** Held per conversation at most; a scheduler firing all through a long wait must not flood the resume. */
 export const limitHeldPromptsMax = 10;
@@ -35,6 +36,44 @@ export const pauseHeldPromptsHeader = '[Held while this issue was paused — not
  */
 export type PauseHeldKind = 'scheduler' | 'lostWork' | 'note' | 'update' | 'request' | 'prompt';
 
+/** A scheduled run as it fired, for the bot to post again: a one-time job is gone from the schedules by then. */
+export interface HeldScheduledRun {
+  job: ScheduleRecord;
+  prompt: string;
+  /** What the run says once it arrives late. */
+  heldPrompt?: string;
+}
+
+/** What a prompt kept while OpenCode is not ready is: `person` is a message of a person's, the rest as over a pause. */
+export type OpenCodeHeldKind = PauseHeldKind | 'person';
+
+/**
+ * @name OpenCodeHeldPrompt
+ * @description A prompt kept while OpenCode is not ready (`openCodeHold.ts`). It leaves one at a time, each with its own write.
+ */
+export interface OpenCodeHeldPrompt {
+  /** Its place in the queue, for the one who takes it out. */
+  id: string;
+  kind: OpenCodeHeldKind;
+  /** As it is written to the agent, its request's header included. */
+  text: string;
+  requestId?: string;
+  /** The person's message it came in: the same words sent twice are two messages, the same message is one. */
+  messageId?: number;
+  sentAtMs?: number;
+  isMidTurnAnswerWatched?: boolean;
+  isAccountsNoteCarrier?: boolean;
+  run?: HeldScheduledRun;
+}
+
+/** A kept prompt on its way to the agent. */
+export interface KeptPromptWrite {
+  /** When its person sent it. */
+  sentAtMs?: number;
+  /** The write landed: called in that very tick, ahead of any save, so that the save has it as kept no more. */
+  onDelivered: () => void;
+}
+
 /**
  * @name LimitHeldPrompt
  * @description A prompt held over a usage-limit wait. `text` is the prompt as it
@@ -48,18 +87,43 @@ export interface LimitHeldPrompt {
   /**
    * Held while a tracker issue was PAUSED (or its resume's continue prompt was pending), a limit wait beside it or not: no cap drops it,
    * and it leaves the hold only with a write that lands (the resume's prompt, a newer request's, or its own path when the pause ends
-   * without a resume). Absent: a usage-limit wait's item, held and released as before S4b.
+   * without a resume). `openCode`: kept while OpenCode was not ready ({@link openCode}). Absent: a usage-limit wait's item, held and
+   * released as before S4b.
    */
-  heldFor?: 'pause';
+  heldFor?: 'pause' | 'openCode';
   /** A pause item's kind ({@link PauseHeldKind}). */
   kind?: PauseHeldKind;
   /** The request a pause item belongs to (a comment's target, a request's own prompt). */
   requestId?: string;
+  /** All there is to know of an `openCode` item: only its own keeper (`openCodeHold.ts`) takes it, no limit or pause does. */
+  openCode?: OpenCodeHeldPrompt;
 }
 
 /** @description Whether `prompt` was held over a pause (see {@link LimitHeldPrompt.heldFor}). */
 export function checkIsPauseHeldPrompt(prompt: Pick<LimitHeldPrompt, 'heldFor'>): boolean {
   return prompt.heldFor === 'pause';
+}
+
+/** @description Whether `prompt` was held over a usage-limit wait: neither a pause's nor OpenCode's. */
+export function checkIsLimitHeldPrompt(prompt: Pick<LimitHeldPrompt, 'heldFor'>): boolean {
+  return prompt.heldFor === undefined;
+}
+
+/** Whether `kept` is the same prompt as `added`, held once already. */
+function checkIsSameOpenCodePrompt(kept: OpenCodeHeldPrompt, added: Omit<OpenCodeHeldPrompt, 'id'>): boolean {
+  if (kept.kind !== added.kind) return false;
+  if (added.kind === 'person') return added.messageId !== undefined && kept.messageId === added.messageId && kept.text === added.text;
+  // A recurring job that fires all through a long hold runs once after it.
+  if (kept.run !== undefined && added.run !== undefined) return kept.run.job.id === added.run.job.id && kept.run.prompt === added.run.prompt;
+  return kept.requestId === added.requestId && kept.text === added.text;
+}
+
+/**
+ * @description `held` with `added` behind what is kept for OpenCode, under no cap; `null` when it is kept already.
+ */
+export function getHeldPromptsWithOpenCodePrompt(held: readonly LimitHeldPrompt[], added: OpenCodeHeldPrompt): LimitHeldPrompt[] | null {
+  if (held.some(({ openCode }) => openCode !== undefined && checkIsSameOpenCodePrompt(openCode, added))) return null;
+  return [...held, { text: added.text, heldFor: 'openCode', openCode: added }];
 }
 
 /** What a held prompt says when it is finally delivered. */
@@ -77,13 +141,13 @@ export function getHeldPromptsWith(
   held: readonly LimitHeldPrompt[],
   prompt: LimitHeldPrompt,
 ): { held: LimitHeldPrompt[]; droppedCount: number } {
-  if (held.some((heldPrompt) => heldPrompt.text === prompt.text)) return { held: [...held], droppedCount: 0 };
+  if (held.some((heldPrompt) => heldPrompt.heldFor !== 'openCode' && heldPrompt.text === prompt.text)) return { held: [...held], droppedCount: 0 };
   const next = [...held, prompt];
-  // Only the limit wait's items count against the cap, and only they are dropped: a pause item leaves only with a write that lands.
-  const droppedCount = Math.max(0, next.filter((heldPrompt) => !checkIsPauseHeldPrompt(heldPrompt)).length - limitHeldPromptsMax);
+  // Only the limit wait's items count against the cap, and only they are dropped: any other item leaves only with a write that lands.
+  const droppedCount = Math.max(0, next.filter(checkIsLimitHeldPrompt).length - limitHeldPromptsMax);
   let toDrop = droppedCount;
   const kept = next.filter((heldPrompt) => {
-    if (toDrop === 0 || checkIsPauseHeldPrompt(heldPrompt)) return true;
+    if (toDrop === 0 || !checkIsLimitHeldPrompt(heldPrompt)) return true;
     toDrop -= 1;
     return false;
   });

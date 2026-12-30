@@ -308,6 +308,21 @@ export const ruDict: Record<string, string> = {
     'Снова OpenCode 1: прежний разговор продолжается. Сказанного после на OpenCode 2 в нём нет.',
   'openCodeSwitch.signInNeeded':
     'Для OpenCode 2 в {account} нужно войти заново.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} ещё не готов: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} ещё не готов: {reason}. Ваше сообщение сохранено.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} ещё не готов: {reason}. Ваше сообщение сохранено до перезапуска бота.',
+  'openCodeSwitch.messageKept': 'Ваше сообщение сохранено.',
+  'openCodeSwitch.noSpaceReason':
+    'на диске нет места',
+  'openCodeSwitch.serverDownReason':
+    'его сервер не запускается',
+  'openCodeSwitch.commandTryAgainSoon':
+    'OpenCode переключается — попробуйте через минуту',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} не готов: {reason}. Что делать дальше — /opencode2 в General.',
   'agent.no_session': 'Агент не запущен. /claude или /opencode — старт.',
   'agent.prompt_not_delivered': '⚠️ Агент не получил твоё последнее сообщение: не удалось записать его во ввод агента ({error}). Отправь его ещё раз.',
   'agent.session_ended': '{label}: сессия завершена',

@@ -696,7 +696,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
   });
 
   it('the kick waits for the pause of the conversation it is about to resume', () => {
-    assert.match(kickPorts, /\n {2}awaitPauseLifted: async \(key\) => \{ await taskPause\?\.awaitPauseLifted\(key\); \},/);
+    assert.match(kickPorts, /\n {2}awaitPauseLifted: async \(key\) => \{\n\s*await taskPause\?\.awaitPauseLifted\(key\);\n\s*await openCodeHold\.waitUntilOpen\(key\);\n\s*\},/);
   });
 
   it('the session is the thread\'s own for EVERY platform (R26, L-D4): the ensure resumes a sleeping session, no separate resume port', () => {
@@ -722,7 +722,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     // A prompt the backend still holds goes out with the nudge: posted again beside it, it would run twice. A backend that cannot say holds none.
     const promptsToPostAgain = getFunction('function getRequestPromptsToPostAgain(');
     assert.ok(promptsToPostAgain.includes('const openRequests = requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [];'));
-    assert.ok(promptsToPostAgain.includes('return getPromptsNotTakenIn(openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) !== true));'));
+    assert.ok(promptsToPostAgain.includes('return getPromptsNotTakenIn(openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) !== true && !keptForOpenCode.includes(request.id)));'));
     const resumeMessage = getFunction('function buildLimitResumeMessage(');
     assert.ok(resumeMessage.includes("return getLimitResumeMessage({ continueNudge: t('apiRetry.continueNudge'), untakenRequestPrompts: getRequestPromptsToPostAgain(key) });"));
     assert.ok(getFunction('async function releaseAccountWait(').includes('getFirstPrompt: () => buildLimitResumeMessage(key)'), 'so does the end of an account wait');
@@ -737,7 +737,7 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     // The buffer-or-forward unit the whole bot shares: buffered text replays in order once the start finishes.
     assert.ok(getFunction('function deliverPromptOrBuffer(').includes('return deliverPromptWithDeps(promptDeliveryDeps, key, promptText, onBufferedSettled, options);'));
     // A nudge is no person's message: its forward waits for the write (no `isPersonInput` from the kick's port).
-    assert.match(botSource, /startupBuffer: startupPromptBuffer,\n\s*forwardPrompt: \(key, text, options\) => forwardPromptToAgent\(key, getThreadAdapter\(key\), text, undefined, \{ isPersonInput: options\.isPersonInput, isMidTurnAnswerWatched: options\.isMidTurnAnswerWatched, isAccountsNoteCarrier: options\.isAccountsNoteCarrier, lostWorkTelling: options\.lostWorkTelling, waitBeforeRoute: options\.waitBeforeRoute, shellInput: options\.shellInput, arrival: options\.arrival \}\),/);
+    assert.match(botSource, /startupBuffer: startupPromptBuffer,\n\s*forwardPrompt: \(key, text, options\) => forwardPromptToAgent\(key, getThreadAdapter\(key\), text, undefined, \{ isPersonInput: options\.isPersonInput, isMidTurnAnswerWatched: options\.isMidTurnAnswerWatched, isAccountsNoteCarrier: options\.isAccountsNoteCarrier, lostWorkTelling: options\.lostWorkTelling, waitBeforeRoute: options\.waitBeforeRoute, shellInput: options\.shellInput, arrival: options\.arrival, keptPrompt: options\.keptPrompt \}\),/);
   });
 
   it('both ways out of a startup window settle what it held: the replay on a started session, the discard on a failed start', () => {

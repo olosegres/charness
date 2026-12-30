@@ -1,11 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import { keyToString, type SessionKey } from '../sessionKey';
 import {
+  checkIsLimitHeldPrompt,
   checkIsPauseHeldPrompt,
   getHeldPromptsText,
   getHeldPromptsWith,
+  getHeldPromptsWithOpenCodePrompt,
   getTextWithHeldPrompts,
   limitHeldPromptsMax,
+  type HeldScheduledRun,
   type LimitHeldPrompt,
+  type OpenCodeHeldPrompt,
   type PauseHeldKind,
 } from './limitHeldPrompts';
 
@@ -37,6 +42,8 @@ export interface LimitHeldPromptQueueDeps {
 export interface PauseHeldItem {
   kind: PauseHeldKind;
   requestId?: string;
+  /** A scheduled run as it fired: what is kept while OpenCode is not ready posts it anew ({@link OpenCodeHeldPrompt.run}). */
+  run?: HeldScheduledRun;
 }
 
 /**
@@ -60,7 +67,8 @@ function getItemIdentity(prompt: LimitHeldPrompt): string {
  * holds the conversation, released — never dropped — once neither does: after the next prompt forwarded to the conversation's session
  * (the resume's, the operator's next message, a later post), or on their own when a session starts. One gate for holding AND releasing:
  * «a limit wait OR a pause». An item held while a pause holds (`heldFor: 'pause'`) is counted by no cap and leaves only with a write
- * that lands; a taker that carries such items claims them for the length of its write.
+ * that lands; a taker that carries such items claims them for the length of its write. The third kind, what is kept while OpenCode is not
+ * ready, lies in the same list and is nobody's here: only its keeper (`openCodeHold.ts`) takes it out, one by one.
  */
 export class LimitHeldPromptQueue {
   /** Per conversation, the pause items a taker is writing now: every other taker skips them. Memory only. */
@@ -69,7 +77,7 @@ export class LimitHeldPromptQueue {
   constructor(private readonly deps: LimitHeldPromptQueueDeps) {}
 
   /** Whether the gate is closed for `key`: a usage-limit wait is armed, or a pause holds it. */
-  private checkIsGateClosed(key: SessionKey): boolean {
+  checkIsGateClosed(key: SessionKey): boolean {
     return this.deps.checkIsLimitWaitArmed(key) || this.deps.checkIsPauseHolding?.(key) === true;
   }
 
@@ -174,11 +182,31 @@ export class LimitHeldPromptQueue {
     return taken;
   }
 
+  /** @description Keep `prompt` for the time OpenCode is not ready, behind what is kept already; `false`: this very one is. */
+  addOpenCodePrompt(key: SessionKey, prompt: Omit<OpenCodeHeldPrompt, 'id'>): boolean {
+    const held = getHeldPromptsWithOpenCodePrompt(this.deps.store.getLimitHeldPrompts(key), { ...prompt, id: randomUUID() });
+    if (held === null) return false;
+    this.deps.store.setLimitHeldPrompts(key, held);
+    return true;
+  }
+
+  /** @description What is kept for `key` while OpenCode is not ready, in the order it came. */
+  listOpenCodePrompts(key: SessionKey): OpenCodeHeldPrompt[] {
+    return this.deps.store.getLimitHeldPrompts(key).flatMap(({ openCode }) => openCode ?? []);
+  }
+
+  /** @description The prompt reached the agent, or never will: it is kept no more. */
+  removeOpenCodePrompt(key: SessionKey, id: string): void {
+    const held = this.deps.store.getLimitHeldPrompts(key);
+    const kept = held.filter(({ openCode }) => openCode?.id !== id);
+    if (kept.length !== held.length) this.deps.store.setLimitHeldPrompts(key, kept);
+  }
+
   private takeHeldPrompts(key: SessionKey, options: { isPauseItemTaken: boolean } = { isPauseItemTaken: true }): LimitHeldPrompt[] {
     if (this.checkIsGateClosed(key)) return [];
     const claimed = this.claimedIdentities.get(keyToString(key));
     const held = this.deps.store.getLimitHeldPrompts(key);
-    const taken = held.filter((prompt) => (checkIsPauseHeldPrompt(prompt) ? options.isPauseItemTaken && claimed?.has(getItemIdentity(prompt)) !== true : true));
+    const taken = held.filter((prompt) => (checkIsPauseHeldPrompt(prompt) ? options.isPauseItemTaken && claimed?.has(getItemIdentity(prompt)) !== true : checkIsLimitHeldPrompt(prompt)));
     if (taken.length === 0) return [];
     this.deps.store.setLimitHeldPrompts(key, held.filter((prompt) => !taken.includes(prompt)));
     console.log(`[limitHeld] ${keyToString(key)}: ${taken.length} held prompt(s) released`);

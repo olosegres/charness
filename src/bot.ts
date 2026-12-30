@@ -196,7 +196,7 @@ import { OpenBindMessages } from './connectors/telegram/openBindMessages';
 import { stripStaleKeyboards, sweepOpenBindMessages } from './connectors/telegram/bindSweep';
 import { buildTopicLink, createTopicCommand, type WorkFolderResult } from './connectors/telegram/commands/topicCommand';
 import { getCallbackMessageId } from './connectors/telegram/commands/callbackMessage';
-import { answerCallbackQuerySafely } from './connectors/telegram/commands/callbackToast';
+import { answerCallbackQuerySafely, createWholeTextAnswerer } from './connectors/telegram/commands/callbackToast';
 import { formatSharedTopicList, type SharedTopic } from './connectors/telegram/bindingWelcome';
 import { BindPickerClaims } from './connectors/telegram/bindPickerClaims';
 import { getAutoBindTopicName, getFreshPendingTopicName, getTrustedPendingTopicName, type PendingTopicName } from './connectors/telegram/pendingTopicName';
@@ -275,7 +275,7 @@ import { getLimitResumeMessage, getTextWithHeldPrompts, type LimitResumeMessage 
 import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
 import { createTrackerTurnPoster } from './requests/trackerTurnPoster';
-import { bufferedPromptDroppedError, createBufferedOutcome, deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, deliverPromptToSession, noSessionForPostError, waitForPromptInSession, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
+import { bufferedPromptDroppedError, createBufferedOutcome, deliverLatePrompt, deliverPromptOrBuffer as deliverPromptWithDeps, deliverPromptToSession, noSessionForPostError, PromptHeldError, waitForPromptInSession, type LatePromptOutcome, type LateWakeResult, type PromptDelivery, type PromptDeliveryDeps, type PromptDeliveryOptions } from './utils/promptDelivery';
 import { restoreApiRetryTimers, restoreFiredLimitProbes, retargetArmedLimitWait, runApiRetryKick, type ApiRetryKickDeps, type ApiRetryTimerEntry } from './apiRetryKick';
 import { LimitHeldPromptQueue } from './utils/limitHeldPromptQueue';
 import { getLogTailToReadOnFrom, getSealedLogTail } from './utils/logTailRecord';
@@ -433,7 +433,7 @@ import { requestRequesterAttribute } from './requests/requestGroup';
 import { formatTaskQueueIssue, formatTaskQueuePicture } from './trackers/taskQueueText';
 import { TaskPause, taskPauseCompactionThresholdTokens, type TaskPauseContinuePrompt } from './trackers/taskPause';
 import { buildTaskPauseInTurnNotice, buildTaskPauseNote, buildTaskPauseResumeHeader } from './trackers/taskPauseText';
-import type { LimitHeldPrompt, PauseHeldKind } from './utils/limitHeldPrompts';
+import type { KeptPromptWrite, LimitHeldPrompt, PauseHeldKind } from './utils/limitHeldPrompts';
 import type { PauseHeldItem } from './utils/limitHeldPromptQueue';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
 import { setContextCapReader, setIdleCompactionReader } from './utils/claudeAutoCompactWindow';
@@ -492,7 +492,7 @@ import {
 } from './utils/jsonStreamHost';
 import { RunLedger } from './scheduler/runLedger';
 import { removeScheduleCompletely, type ScheduleRemovalPorts } from './scheduler/scheduleRemoval';
-import { createScheduleDelivery, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
+import { createScheduleDelivery, postKeptScheduledRun, ScheduledRunTargetClosedError, unboundDeliveryError, type ScheduleDeliveryDeps } from './scheduler/delivery';
 import { readWorkerProcesses, stopWorkerProcess } from './scheduler/workerStop';
 import { buildSleepNote, getSleepJob, getSleepNoteWorker, getSleepSchedulePlan, getSleepWorker, getSleepWorkerPids, getStoppedTasks, mergeSleepNotes, type SleepAttempt, type SleepNoteRecord, type SleepSchedulePlan, type SleepOutcome, type SleepJob, type SleepTopicAgent, type SleepTopicReading, type SleepWorker } from './utils/sleepPlan';
 import { createSleep } from './connectors/telegram/commands/sleep';
@@ -585,7 +585,10 @@ import {
 import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './openCodeAccountRemoval';
 import { createOpenCodeSignInWaits } from './openCodeSignInWaits';
 import { createOpenCodeHandovers, type TakenOpenCodeHandover } from './openCodeHandover';
+import { createOpenCodeHold } from './openCodeHold';
+import { createKeptPromptDelivery, type KeptPromptStart } from './openCodeKeptPrompts';
 import type { OpenCodeHandoverRecord } from './utils/openCodeCarryOver';
+import { getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { deleteOpenCodeV2StoresLeftAside } from './openCodeV2/removeStore';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
@@ -1352,6 +1355,17 @@ bot.use(async (ctx, next) => {
   return next();
 });
 
+// While the bot changes its OpenCode version, a button that starts, moves or ends a conversation is answered with the reason
+// (`utils/openCodeHeldCommands.ts`), here, ahead of its handler; the button stays for later. A stranger's tap goes on to the gate that refuses it.
+bot.use(async (ctx, next) => {
+  const data = ctx.callbackQuery && 'data' in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
+  const key = data === undefined ? null : getThreadKey(ctx);
+  if (data === undefined || key === null) return next();
+  const refusal = getHeldRefusal(key, getHeldButtonReach(data, { isGeneral: checkIsGeneral(key) }));
+  if (refusal === null || (await authoriseContext(ctx)) === null) return next();
+  await createWholeTextAnswerer(replyToThread)(ctx, key, refusal);
+});
+
 // ═══════════════════════════════════════════════════════════════════════════════
 //  Constants
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1498,6 +1512,10 @@ let state!: StateStore;
  * threading the instance through every caller. `null` until boot wires it.
  */
 let schedulerEngine: SchedulerEngine | null = null;
+/** How a scheduled run is posted, `keptPrompt` when it was kept until OpenCode was ready ({@link openCodeHold}); set by {@link wireScheduler}. */
+let createScheduleDeliveryDeps: (keptPrompt?: KeptPromptWrite) => ScheduleDeliveryDeps = () => {
+  throw new Error('the scheduler is not up yet');
+};
 /**
  * The request wake-up engine (request/answer core S4), assigned once by
  * `startBot` after the request ledger loads. Module-level like
@@ -1634,17 +1652,6 @@ let taskAgentSlots: TaskAgentSlots | null = null;
 /** The task pauses (`trackers/taskPause.ts`): a working tracker conversation paused for a top-priority issue; built with the slots. */
 let taskPause: TaskPause | null = null;
 
-/**
- * Thrown by a bot post's last check before a routing (`deliverPostPrompt`) when a task pause holds the conversation: the prompt was held
- * there (it rides the pause's resume) and nothing is written.
- */
-class PromptHeldForPauseError extends Error {
-  constructor(conversationKey: string) {
-    super(`${conversationKey}: the prompt is held while the conversation is paused`);
-    this.name = 'PromptHeldForPauseError';
-  }
-}
-
 /** `settings.json`'s `todo` (on / off, the reminder's interval), re-read when the file changes. */
 const readTodoSettings = createTodoSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
 
@@ -1729,7 +1736,7 @@ function getTodoRepositories(): RepositoryIdentityReader {
 }
 
 /** What the boards need of the Jira connector (D55, D57); set at boot when it is loaded. */
-let todoJiraConversations: Pick<JiraConnector, 'getConversationRepositoryNames' | 'getConversationTitle'> | null = null;
+let todoJiraConversations: Pick<JiraConnector, 'adapterName' | 'getConversationRepositoryNames' | 'getConversationTitle'> | null = null;
 
 /**
  * A bound conversation as the project grouping sees it before git is asked: complete (a Jira issue, a folder that does
@@ -2826,6 +2833,103 @@ const limitHeldPrompts = new LimitHeldPromptQueue({
   checkIsPauseHolding: (key) => taskPause?.checkIsHolding(key) ?? false,
 });
 
+/** @description The agent `key`'s conversation has, or would start with; a topic that never had one: `undefined`. */
+function getConversationAdapterName(key: SessionKey): string | undefined {
+  return getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name ?? (checkIsTelegramKey(key) ? undefined : todoJiraConversations?.adapterName);
+}
+
+function checkIsOnOpenCode(key: SessionKey): boolean {
+  return getConversationAdapterName(key) === openCodeAdapterName;
+}
+
+/** What is kept for the topics while the bot changes its OpenCode version and OpenCode is not ready (`openCodeHold.ts`). */
+const openCodeHold = createOpenCodeHold({
+  queue: limitHeldPrompts,
+  listKeysWithHeldPrompts: () => state.listLimitHeldPromptKeys(),
+  listKeysWithOpenRequest: () => (topicRequestLedger?.listOpenRequests() ?? []).map(({ key }) => key),
+  checkIsOnOpenCode,
+  checkIsTerminal: checkIsTerminalTopic,
+  getSignInOf: (key) => ({ account: state.getAgent(key)?.openCodeProfileId ?? null, provider: loadRecordedModel(key)?.split('/').at(0) ?? null }),
+  checkIsHandoverPending: (key) => openCodeHandovers.checkIsPending(key, openCodeAdapterName),
+  checkHasServerAnswered: (key) => getAdapter(openCodeAdapterName, key).checkHasServerAnswered?.() ?? true,
+  bringServerUp: async (key) => { await getAdapter(openCodeAdapterName, key).bringServerUp?.(); },
+  waitForConversationChange: (key) => conversationEndings.waitForMessagesAccepted(keyToString(key)),
+  checkIsDeliveryBlocked: (key) => !checkIsTopicServed(key) || limitHeldPrompts.checkIsGateClosed(key) || apiRetryKicksInFlight.has(keyToString(key)),
+  deliver: createKeptPromptDelivery({
+    checkIsOnOpenCode,
+    checkHasConversation: checkHasConversationForMessage,
+    startSession: startSessionForKeptPrompt,
+    deliverPersonPrompt: (key, prompt, keptPrompt) => waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
+      isPersonInput: true,
+      isMidTurnAnswerWatched: prompt.isMidTurnAnswerWatched,
+      isAccountsNoteCarrier: prompt.isAccountsNoteCarrier,
+      keptPrompt,
+    })),
+    settleRequest: (key, requestId, outcome) => settleTopicRequestAfterDelivery(key, { requestId }, outcome),
+    tellNoSession: async (key) => { await replyToThread(key, t('agent.no_session')); },
+    postRun: (_key, run, keptPrompt) => postKeptScheduledRun(createScheduleDeliveryDeps(keptPrompt), run),
+    post: (key, text, { isPerson, onForwarded }, keptPrompt) => postToSession(createSessionPostDeps(isPerson ? 'person' : 'bot', keptPrompt), keyToString(key), text, getConversationAdapterName(key), { afterForward: onForwarded }),
+    listOpenRequests: (key) => topicRequestLedger?.listOpenRequestsOf(key) ?? [],
+    trackTurn: async (key, requestId, turn) => { await requestWakeUpEngine?.trackForwardedTurn(key, requestId, turn); },
+    getAgentLabel: (key) => getThreadAdapter(key).label,
+  }),
+  resumeOpenRequests: (key) => {
+    if (!getThreadAdapter(key).checkIsActive(key)) scheduleTrackerRestartWake(key, 'OpenCode is ready again and a request is open');
+  },
+  save: () => state.flush(),
+  tellTopic: (key, getText) => {
+    withThreadLocale(key, () => replyToThread(key, getText())).catch((error) =>
+      console.warn(`[openCodeHold] ${keyToString(key)}: the topic could not be told:`, error instanceof Error ? error.message : error));
+  },
+  getVersion: () => (getOpenCodeV2Activation() ? '2' : '1'),
+});
+
+/** Whether `key`'s topic has a conversation a person's message goes into: running, on its way up, or one to go on with. */
+function checkHasConversationForMessage(key: SessionKey): boolean {
+  return startupPromptBuffer.checkIsStarting(keyToString(key)) || getThreadAdapter(key).checkIsActive(key) || (state.getBinding(key) !== undefined && checkHasConversationToGoOnWith(key));
+}
+
+/** Whether a person's message that comes now is kept: OpenCode is not ready, and there is a conversation the message is for. */
+function checkIsMessageKeptForOpenCode(key: SessionKey): boolean {
+  return openCodeHold.checkIsLineNeeded(key) && checkHasConversationForMessage(key);
+}
+
+/** Why no session of `adapterName` may start in `key`'s topic now (`openCodeHold.ts`); `null`: one may. */
+function getOpenCodeStartRefusal(key: SessionKey, adapterName: string | undefined): string | null {
+  return openCodeHold.getCommandRefusal(key) ?? (adapterName === openCodeAdapterName ? openCodeHold.getCommandRefusalForAll() : null);
+}
+
+/** What a command or button that reaches so far is answered with now; `null`: it works as always. */
+function getHeldRefusal(key: SessionKey, reach: HeldCommandReach | null): string | null {
+  if (reach === null) return null;
+  return reach === 'topic' ? openCodeHold.getCommandRefusal(key) : getOpenCodeStartRefusal(key, openCodeAdapterName);
+}
+
+/** Have the agent up for a kept prompt. What a start that went well says goes to the topic, as ahead of any message that starts one. */
+async function startSessionForKeptPrompt(key: SessionKey, isPerson: boolean): Promise<KeptPromptStart> {
+  return withThreadLocale(key, async () => {
+    const ensured = await ensureAgentSession(key, { fallbackAdapterName: getConversationAdapterName(key), ...(isPerson ? { accountChoice: 'person' as const } : {}) });
+    if (!ensured.ok) return { isUp: false, isHopeless: ensured.reason === 'unbound' || ensured.reason === 'no-adapter', text: ensured.message };
+    if (ensured.message !== '' && checkIsTelegramKey(key)) await replyToThread(key, ensured.message);
+    return { isUp: true };
+  });
+}
+
+/**
+ * @description Run what may bring `key`'s server up or move the topic to another agent, and then hand on what was kept for it: with the
+ * server that answers now, also for the other topics that waited for it.
+ */
+async function runAheadOfKeptPrompts<TResult>(key: SessionKey, run: () => Promise<TResult>): Promise<TResult> {
+  const checkHasServerAnswered = (): boolean => getThreadAdapter(key).checkHasServerAnswered?.() === true;
+  const wasServerUp = checkHasServerAnswered();
+  try {
+    return await run();
+  } finally {
+    if (!wasServerUp && checkHasServerAnswered()) openCodeHold.review();
+    void openCodeHold.open(key);
+  }
+}
+
 /**
  * Last RAW prompt forwarded to each thread (pre-preamble), kept so a wedged
  * OpenCode session (accepted a prompt but ran no turn) can be recovered by
@@ -3110,8 +3214,18 @@ function checkIsTopicAccountUsageExhausted(key: SessionKey, readingNotBeforeMs?:
  * usage-limit wait is armed: post as usual. The open request's own prompt is
  * not copied into {@link limitHeldPrompts}: its request keeps it (R21), the
  * resume posts it from there, and a request superseded meanwhile is never posted.
+ *
+ * While OpenCode is not ready the prompt is kept too ({@link openCodeHold}), a request's own as well: only from there it is posted.
  */
 function holdPromptForLimitResume(key: SessionKey, text: string, heldText?: string, pauseItem?: PauseHeldItem): boolean {
+  if (holdPromptForLimitOrPause(key, text, heldText, pauseItem)) return true;
+  if (!openCodeHold.checkIsLineNeeded(key)) return false;
+  void openCodeHold.keep(key, { kind: pauseItem?.kind ?? 'prompt', text: heldText ?? text, requestId: pauseItem?.requestId, run: pauseItem?.run });
+  return true;
+}
+
+/** The first half of {@link holdPromptForLimitResume}: a usage limit or a pause, which a prompt kept for OpenCode meets as well. */
+function holdPromptForLimitOrPause(key: SessionKey, text: string, heldText?: string, pauseItem?: PauseHeldItem): boolean {
   const isPauseHolding = taskPause?.checkIsHolding(key) === true;
   if (!isPauseHolding && getArmedApiRetry(key)?.kind !== 'usageLimit') return false;
   // A person's words held while a resume's continue prompt waits in the wake queue send it at once (S4b).
@@ -3143,12 +3257,14 @@ function checkIsPromptKeptByItsRequest(key: SessionKey, text: string, pauseItem:
 
 /**
  * @description The prompts a resume after a limit posts again: those of the open requests the agent never took in, unless the backend
- * still holds the prompt itself (`checkIsInputKept`, by the request id its header names) — the resume's own prompt takes that one along.
+ * still holds the prompt itself (`checkIsInputKept`, by the request id its header names) — the resume's own prompt takes that one along —
+ * or it is kept for OpenCode ({@link openCodeHold}).
  */
 function getRequestPromptsToPostAgain(key: SessionKey): PromptsNotTakenIn | undefined {
   const adapter = getThreadAdapter(key);
   const openRequests = requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [];
-  return getPromptsNotTakenIn(openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) !== true));
+  const keptForOpenCode = openCodeHold.listKeptRequestIds(key);
+  return getPromptsNotTakenIn(openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) !== true && !keptForOpenCode.includes(request.id)));
 }
 
 /**
@@ -3185,6 +3301,7 @@ async function fireApiRetry(key: SessionKey): Promise<void> {
   } finally {
     // The wait is no longer armed (the entry stays in memory, its timer is gone): the topic is no longer stuck on it.
     topicIndicator.requestRefresh(key);
+    void openCodeHold.open(key);
   }
 }
 
@@ -3196,7 +3313,10 @@ const apiRetryKickDeps: ApiRetryKickDeps<TopicMove<SharedMoveState>> = {
   entries: apiRetryTimers,
   unservedTopicHold: { checkIsServed: checkIsTopicServed, fire: (key) => { void fireApiRetry(key); } },
   kicksInFlight: apiRetryKicksInFlight,
-  awaitPauseLifted: async (key) => { await taskPause?.awaitPauseLifted(key); },
+  awaitPauseLifted: async (key) => {
+    await taskPause?.awaitPauseLifted(key);
+    await openCodeHold.waitUntilOpen(key);
+  },
   now: () => Date.now(),
   // Only a limit's resume carries stopped work on: a pick has nothing to take over from the short retry of a transient error.
   beginMove: (key, retryKind) => {
@@ -3632,6 +3752,7 @@ function cancelApiRetry(key: SessionKey): void {
   balanceExhaustedNoticedThreads.delete(k);
   fallbackSwitchOffers.delete(k);
   topicIndicator.requestRefresh(key);
+  void openCodeHold.open(key);
   // NOTE: intentionally does NOT touch the logged-out notice. `cancelApiRetry`
   // fires on EVERY inbound message (user takeover); clearing the auth notice here
   // would drop the one-notice guard so the user's next prompt (into the STILL
@@ -6740,7 +6861,8 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // words the agent never read is told (review 25 #3).
   if (prevName && !checkIsSameConversationSwitch(prevName, newName)) {
     // A bridged move hands in what it read ahead of its bridge, so the reading and the bridge describe the same moment (review 27 nit 5).
-    cancelEndingConversationRequests(key, options.endReading);
+    // What is kept for OpenCode goes to the agent that takes over, and nowhere from a shell.
+    cancelEndingConversationRequests(key, options.endReading, { isKeptForNextAgent: newName !== terminalAdapterName });
     // Nor does the conversation left behind get its re-asked question answered: its buttons would send the label into the new one.
     closeReAskedQuestion(key);
     // What a tool server asked in it goes too: the stop below reaches only a session that is up.
@@ -7244,10 +7366,10 @@ const sessionTransitions = new KeyedTransitionQueue();
  * wait for itself.
  */
 function runCommandSessionTransition<TResult>(key: SessionKey, transition: () => Promise<TResult>): Promise<TResult> {
-  return sessionTransitions.run(keyToString(key), async () => {
+  return runAheadOfKeptPrompts(key, () => sessionTransitions.run(keyToString(key), async () => {
     await waitForPendingRespawn(key);
     return transition();
-  });
+  }));
 }
 
 /**
@@ -7275,7 +7397,7 @@ async function waitForPendingRespawn(key: SessionKey): Promise<void> {
  * and leaves no startup window open and no prompt held, whoever made the wake: a person's message among them is told as not delivered.
  */
 function ensureAgentSessionNow(key: SessionKey, options: EnsureAgentSessionOptions): Promise<EnsureAgentSessionResult> {
-  return startupPromptBuffer.runStart(keyToString(key), () => bringAgentSessionUp(key, options));
+  return runAheadOfKeptPrompts(key, () => startupPromptBuffer.runStart(keyToString(key), () => bringAgentSessionUp(key, options)));
 }
 
 async function bringAgentSessionUp(
@@ -7286,6 +7408,8 @@ async function bringAgentSessionUp(
     console.log(`[topic-isolation] ${keyToString(key)}: no session is started or resumed for a topic this instance does not serve`);
     return { ok: false, reason: 'not-served', message: '' };
   }
+  const refusalBeforeWaits = getOpenCodeStartRefusal(key, undefined);
+  if (refusalBeforeWaits !== null) return { ok: false, reason: 'start-failed', message: refusalBeforeWaits };
   await waitForPendingRespawn(key);
   await openCodeAccountRemovals.waitForEnd(key);
   // General's OpenCode change reaches the topic before the words that bring it here do.
@@ -7302,6 +7426,9 @@ async function bringAgentSessionUp(
     null;
   // A conversation that is not running wakes in its topic's Claude mode, General's while the topic chose none.
   const adapterName = keptAdapterName === null ? null : getNextBackendName(key, keptAdapterName);
+  // The last line of defence: whoever may wait asks ahead of its ensure, and keeps the prompt or the retry.
+  const openCodeRefusal = getOpenCodeStartRefusal(key, adapterName ?? undefined);
+  if (openCodeRefusal !== null) return { ok: false, reason: 'start-failed', message: openCodeRefusal };
   // L-D10: a session start or resume on the per-turn pick for a conversation whose last known CLI is below
   // the gate keeps the PICK (a Jira `jira.json` pick included) and runs this one session without the per-turn
   // stop — the stop gate refuses every auto-stop of an old process, which is the idle lifecycle on that CLI.
@@ -7869,7 +7996,7 @@ async function forwardPromptToAgent(
   const isTechnicalPrompt = options.isTechnicalPrompt === true;
   const isPersonInput = options.isPersonInput === true;
   // Where the buffer port's own routing put a bot-made prompt: one that found no session there answers `noSession` below.
-  const reroute: { delivery: 'forwarded' | 'noSession' } = { delivery: 'forwarded' };
+  const reroute: { delivery: Exclude<PromptDelivery, 'buffered'> } = { delivery: 'forwarded' };
   const outcome = await deliverLatePrompt({
     isTechnical: isTechnicalPrompt,
     // A post waits again here, after the replay wait: a move may have begun during it (review 28 nit 2).
@@ -7886,9 +8013,9 @@ async function forwardPromptToAgent(
     buffer: async () => {
       const bufferedText = `${options.requestHeader ?? ''}${getPromptWithMessageContext(text, options.messageContext)}`;
       // A post's wait is for this delivery's own routing; the startup buffer keeps none for the replay (`deliverPromptOrBuffer`).
-      const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival };
+      const bufferedOptions: PromptDeliveryOptions = { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, arrival: options.arrival, keptPrompt: options.keptPrompt };
       // A person's prompt that is dropped there is told about and closes its request, as at the person's own buffer.
-      if (isPersonInput) {
+      if (isPersonInput && options.keptPrompt === undefined) {
         options.arrival?.keepPastHandling();
         await deliverPromptOrBuffer(key, bufferedText, createPersonBufferedSettle(key, options.requestId ?? null, options.arrival), bufferedOptions);
         return;
@@ -7901,6 +8028,7 @@ async function forwardPromptToAgent(
     wake: () => wakeSleepingSessionForPrompt(key, undefined, isPersonInput ? 'person' : 'bot', isPersonInput && options.isTapped !== true, { arrival: options.arrival, requestId: options.requestId }),
     forward: () => forwardPromptToLiveAgent(key, getThreadAdapter(key), text, sentAtMs, options),
     reportNoSession: async (isAlreadyTold) => {
+      if (options.keptPrompt !== undefined) return;
       console.warn(`[adopt] ${keyToString(key)}: no session is left to take the prompt that waited for the replay; it is dropped`);
       // As at a person's own write (`deliverPersonPromptAtWrite`).
       if (isPersonInput) await settleTopicRequestAfterDelivery(key, { requestId: options.requestId ?? null }, 'noSession');
@@ -7909,7 +8037,7 @@ async function forwardPromptToAgent(
     arrival: options.arrival,
   });
   if (outcome === 'dropped') console.log(`[adopt] ${keyToString(key)}: the technical prompt found no live, idle session after the replay wait; it is dropped`);
-  if (outcome === 'buffered' && reroute.delivery === 'noSession') return 'noSession';
+  if (outcome === 'buffered' && reroute.delivery !== 'forwarded') return reroute.delivery;
   return outcome;
 }
 
@@ -7946,6 +8074,8 @@ interface PromptForwardOptions {
   arrival?: ArrivingInputTicket;
   /** All a shell is typed of the prompt ({@link typeIntoShell}). */
   shellInput?: ShellInput;
+  /** It was kept until OpenCode was ready ({@link openCodeHold}): its write is waited for, and what becomes of it is told by who kept it. */
+  keptPrompt?: KeptPromptWrite;
 }
 
 /** @description Whether the topic is a terminal: what is written there goes into a shell, and no agent reads it. */
@@ -7998,7 +8128,7 @@ function typeIntoShell(key: SessionKey, adapter: AgentAdapter, { shellInput, isP
 /**
  * @description The forward itself, for a session that is ready to take the prompt: {@link forwardPromptToAgent} minus the replay wait.
  * `noSession`: the bot stops and has told its sender to send it again, so it is not written; or the topic is a terminal, which takes only
- * a person's own words ({@link typeIntoShell}).
+ * a person's own words ({@link typeIntoShell}). `held`, `dropped`: OpenCode is not ready ({@link keepAtWrite}).
  */
 async function forwardPromptToLiveAgent(
   key: SessionKey,
@@ -8006,9 +8136,10 @@ async function forwardPromptToLiveAgent(
   text: string,
   sentAtMs?: number,
   options: PromptForwardOptions = {},
-): Promise<'forwarded' | 'noSession'> {
+): Promise<LatePromptOutcome> {
   if (adapter.name === terminalAdapterName) return typeIntoShell(key, adapter, options);
   if (options.arrival?.checkIsLost() === true) return 'noSession';
+  if (adapter.name === openCodeAdapterName && openCodeHold.checkIsHeld(key) !== null) return keepAtWrite(key, text, sentAtMs, options);
   // A new prompt starts or joins a turn: the watches whose turn already ENDED are settled first, synchronously and before the write
   // (no await may precede it), so the new turn never runs under the watch of the turn before it (`requests/README.md` § Turn starts).
   // Their reminders are delivered once persisted — after this write, which runs in this tick, or, while a post is on its way to its
@@ -8125,7 +8256,7 @@ async function forwardPromptToLiveAgent(
   // to now. Slash commands skip it for the same reason they skip the preamble.
   let promptText = getPromptWithThreadContext(key, body);
   if (state.checkIsTimestampsEnabled(key) && !isSlashCommand) {
-    promptText = `${formatIsoLocalOffset(sentAtMs ?? Date.now())}\n\n${promptText}`;
+    promptText = `${formatIsoLocalOffset(sentAtMs ?? options.keptPrompt?.sentAtMs ?? Date.now())}\n\n${promptText}`;
   }
   // The project board rides every turn start the bot makes (D20: whole on a fresh context, else only what changed),
   // then the todo list's staleness reminder rides the next real prompt from any source (D11 form a) — never a slash
@@ -8185,6 +8316,8 @@ async function forwardPromptToLiveAgent(
     else releaseLostWorkNote?.();
     // The agent is awake and told: the watches `/sleep` made quiet wake it again from here.
     if (sleepNote && adapter.checkIsActive(key)) void state.endSleep(key);
+    // Ahead of the handover, whose save then has both: a kill between two saves would send the one or the other again.
+    if (adapter.checkIsActive(key)) options.keptPrompt?.onDelivered();
     settleTakenHandover(key, adapter, handover);
     // The note is in flight until here: recorded when the session got the prompt, given back when it was gone.
     if (accountsNote !== null) {
@@ -8197,13 +8330,34 @@ async function forwardPromptToLiveAgent(
   // A person's own message never holds the topic's update queue on its write — a CLI that stops reading its input would
   // keep `/esc` and every tap behind it for minutes —: they are told when it failed. Every other prompt (a tracker's post,
   // a wake-up, a scheduled run, a retry's nudge, the todo reminder) awaits it: one that never arrived is retried.
-  if (options.isPersonInput === true) {
+  if (options.isPersonInput === true && options.keptPrompt === undefined) {
     void written.then(noteToldIfDelivered, (error: unknown) => reportUndeliveredTopicPrompt(key, error));
     return 'forwarded';
   }
   await written;
   noteToldIfDelivered();
   return 'forwarded';
+}
+
+/**
+ * @description A prompt that got as far as its write although OpenCode is not ready: kept instead ({@link openCodeHold}). Whoever may wait
+ * asks earlier; this is for what began before the hold did. A reminder of the bot's own (`isTechnicalPrompt`) is dropped, a kept prompt is
+ * kept already.
+ */
+async function keepAtWrite(key: SessionKey, text: string, sentAtMs: number | undefined, options: PromptForwardOptions): Promise<LatePromptOutcome> {
+  if (options.isTechnicalPrompt === true) return 'dropped';
+  if (options.keptPrompt !== undefined) return 'held';
+  if (options.arrival?.claimHandOver() === false) return 'noSession';
+  await openCodeHold.keep(key, {
+    kind: options.isPersonInput === true ? 'person' : 'prompt',
+    text: `${options.requestHeader ?? ''}${getPromptWithMessageContext(text, options.messageContext)}`,
+    requestId: options.requestId ?? undefined,
+    messageId: options.arrival?.messageId,
+    sentAtMs,
+    isMidTurnAnswerWatched: options.isMidTurnAnswerWatched,
+    isAccountsNoteCarrier: options.isAccountsNoteCarrier,
+  });
+  return 'held';
 }
 
 /** @description A prompt that carried `handover` was written: told once the prompt reached a live session, else the next one carries it. */
@@ -8425,10 +8579,15 @@ function command(
   handler: (ctx: CommandContext, key: SessionKey, parsed: InboundCommand) => Promise<void> | void,
   options?: CommandRegistrationOptions,
 ): void {
-  commandRouter.register(name, (event, parsed) =>
-    handler(event.raw as CommandContext, event.key, parsed),
-    options,
-  );
+  commandRouter.register(name, async (event, parsed) => {
+    // One that starts, moves or ends a conversation is answered with the reason while the bot changes its OpenCode version.
+    const refusal = getHeldRefusal(event.key, getHeldCommandReach(parsed.name, { isGeneral: checkIsGeneral(event.key) }));
+    if (refusal !== null) {
+      await replyToThread(event.key, refusal);
+      return;
+    }
+    await handler(event.raw as CommandContext, event.key, parsed);
+  }, options);
 }
 
 /**
@@ -13266,7 +13425,7 @@ async function resumeTopicOnNewSession(
     tellCarriedMessageLost();
     return false;
   }
-  if (delivery === 'forwarded') await trackContinuation(prompt);
+  if (delivery !== 'buffered') await trackContinuation(prompt);
   return true;
 }
 
@@ -14096,6 +14255,8 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
  */
 async function switchTopicByOperator(key: SessionKey, to: FallbackChainEntry, options: { isLoginRemoved?: boolean } = {}): Promise<OperatorSwitchOutcome> {
   try {
+    const heldRefusal = getOpenCodeStartRefusal(key, to.backend === 'opencode' ? openCodeAdapterName : undefined);
+    if (heldRefusal !== null) return { kind: 'refused', text: heldRefusal };
     if (to.backend === 'opencode' && openCodeAccountRemovals.checkIsBeingRemoved(to.account)) return { kind: 'refused', text: getOpenCodeAccountUnavailableText(to.account) };
     // No person's pick for this topic: nothing is held for it and nothing kept as its choice.
     if (options.isLoginRemoved === true) return await makeOperatorSwitch(key, to, { isLoginRemoved: true });
@@ -14389,6 +14550,8 @@ const { registerLimitsBoardCommands, registerLimitsBoardCallbacks } = createLimi
   peekOpenCodeProviderCatalog: () => readOpenCodeProviderCatalog({ isServerStartAllowed: false }),
   getAccountPlaces: readAccountPlacesOf,
   setOpenCodeForAllTopics: async (generalKey, choice) => {
+    const heldRefusal = openCodeHold.getCommandRefusalForAll();
+    if (heldRefusal !== null) return heldRefusal;
     if (openCodeAccountRemovals.checkIsBeingRemoved(choice?.account)) return getOpenCodeAccountUnavailableText(choice?.account);
     await openCodeForAllTopics.pickForAllTopics(generalKey, choice);
     return null;
@@ -15498,7 +15661,10 @@ command('schedule', async (ctx, key, parsed) => {
   // On its way from here, before a sleeping agent is woken for it: a stop of the bot meanwhile tells the person.
   await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id, isForShell: false }, async (arrival) => {
     // The person's words go to the agent: a sleeping conversation wakes as a person's start (S3, its account chosen with places).
-    const result = await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));
+    // Kept while OpenCode is not ready, like any message: whoever hands it on brings the agent up.
+    const result = checkIsMessageKeptForOpenCode(key)
+      ? { ok: true as const, message: '' }
+      : await sessionTransitions.run(keyToString(key), () => ensureAgentSessionForWordsNow(key));
     if (!result.ok) {
       // A bound topic that never started an agent (`no-adapter`) gets a
       // schedule-specific warning: a scheduled run needs an agent to launch,
@@ -16441,7 +16607,7 @@ async function checkFileIntakeGatePassed(
     if (arrival.claimHandOver()) await sendHint(t('agent.queued_prompt_dropped_by_command'));
     return false;
   }
-  if (startupPromptBuffer.checkIsStarting(keyToString(key)) || getThreadAdapter(key).checkIsActive(key)) return true;
+  if (startupPromptBuffer.checkIsStarting(keyToString(key)) || getThreadAdapter(key).checkIsActive(key) || checkIsMessageKeptForOpenCode(key)) return true;
   // A file sent to a sleeping conversation wakes it (L-D4) and is taken in by the resumed session.
   const wake = await resumeSleepingSessionForPrompt(key, arrival, sendHint);
   if (wake.isAwake) return true;
@@ -16537,7 +16703,7 @@ async function saveTelegramFileToThread(
  */
 const promptDeliveryDeps: PromptDeliveryDeps = {
   startupBuffer: startupPromptBuffer,
-  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, shellInput: options.shellInput, arrival: options.arrival }),
+  forwardPrompt: (key, text, options) => forwardPromptToAgent(key, getThreadAdapter(key), text, undefined, { isPersonInput: options.isPersonInput, isMidTurnAnswerWatched: options.isMidTurnAnswerWatched, isAccountsNoteCarrier: options.isAccountsNoteCarrier, lostWorkTelling: options.lostWorkTelling, waitBeforeRoute: options.waitBeforeRoute, shellInput: options.shellInput, arrival: options.arrival, keptPrompt: options.keptPrompt }),
   checkIsSessionActive: (key) => checkIsTakingPrompts(key),
   // A tracker conversation has no topic to say a resume's notice in: it is logged.
   // Only a person's prompt takes a person's start (S3): a bot-made one that finds the conversation asleep takes the plain ensure.
@@ -16547,12 +16713,13 @@ const promptDeliveryDeps: PromptDeliveryDeps = {
   checkIsRefusingMessages: (key) => conversationEndings.checkIsRefusingMessages(keyToString(key)),
   reportNoSession: async (key, isAlreadyTold, options) => {
     console.warn(`[promptDelivery] ${keyToString(key)}: no session is left to take the prompt, and nothing could be woken for it`);
-    // Only a person's own prompt is theirs to be told about; what the bot made says so in its own way (its caller reads `noSession`).
-    if (options.isPersonInput === true && !isAlreadyTold) await replyToThread(key, t('agent.no_session'));
+    // Only a person's own prompt is theirs to be told about; what the bot made says so in its own way (its caller reads `noSession`), and
+    // one that was kept is kept on.
+    if (options.isPersonInput === true && options.keptPrompt === undefined && !isAlreadyTold) await replyToThread(key, t('agent.no_session'));
   },
   reportRefused: async (key, options) => {
     console.warn(`[promptDelivery] ${keyToString(key)}: a command ends or replaces the conversation; the prompt is not delivered`);
-    if (options.isPersonInput === true) await replyToThread(key, t('agent.queued_prompt_dropped_by_command'));
+    if (options.isPersonInput === true && options.keptPrompt === undefined) await replyToThread(key, t('agent.queued_prompt_dropped_by_command'));
   },
   announceQueued: async (key) => {
     // During `/sleep` the message waits for the sleep, not for a start: it wakes the agent once the sleep is over.
@@ -17674,11 +17841,11 @@ bot.action(/^qa_(\d+)_(\d+)$/, async (ctx) => {
  * its write — rather than the live-agent route or the no-agent guidance: the session is starting or being stopped (its window open), or a
  * command ends or replaces the conversation (`ConversationEndings.checkIsRefusingMessages`: the write refuses it, its request closed and
  * the person told — never written into the agent the command ends, never «Run /claude or /opencode» while a move starts the next one,
- * review 25 #1).
+ * review 25 #1), or OpenCode is not ready and the message is kept ({@link openCodeHold}).
  */
 function checkIsArrivalRoutedAtWrite(key: SessionKey): boolean {
   const conversationKey = keyToString(key);
-  return startupPromptBuffer.checkIsStarting(conversationKey) || conversationEndings.checkIsRefusingMessages(conversationKey);
+  return startupPromptBuffer.checkIsStarting(conversationKey) || conversationEndings.checkIsRefusingMessages(conversationKey) || checkIsMessageKeptForOpenCode(key);
 }
 
 /**
@@ -17957,6 +18124,20 @@ function deliverPersonPromptAtWrite(
     // The request closes here, ahead of the line, so a switch closing the conversation's requests meanwhile does not tell it again; the
     // caller's own close of a `noSession` prompt then finds it closed.
     reportRefused: () => reportDroppedPersonPrompt(key, requestId, true),
+    hold: () => {
+      if (!checkIsMessageKeptForOpenCode(key)) return null;
+      // Claimed in the tick it is kept in: a stop of the bot from here on tells nobody to send it again.
+      if (arrival?.claimHandOver() === false) return Promise.resolve('noSession');
+      return openCodeHold.keep(key, {
+        kind: 'person',
+        text: `${requestHeader}${getPromptWithMessageContext(text, messageContext)}`,
+        requestId: requestId ?? undefined,
+        messageId: arrival?.messageId,
+        sentAtMs,
+        isMidTurnAnswerWatched,
+        isAccountsNoteCarrier,
+      }).then(() => 'held');
+    },
     buffer: async () => {
       const bufferedText = `${requestHeader}${getPromptWithMessageContext(text, messageContext)}`;
       arrival?.keepPastHandling();
@@ -19730,7 +19911,7 @@ function createLostWorkPostDeps(notePost: LostWorkNotePost): PostToSessionDeps {
     forwardPrompt: async (conversationKey) => {
       const note = await notePost.takeNoteForWrite();
       if (note === null) return;
-      await deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), note, onBufferedSettled, {}, null, { kind: 'lostWork' }));
+      return deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), note, onBufferedSettled, {}, null, { kind: 'lostWork' })));
     },
     holdForLimitResume: (conversationKey, _text, heldText) => holdPromptForLimitResume(keyFromString(conversationKey), notePost.readNote(), heldText, { kind: 'lostWork' }),
   };
@@ -20309,6 +20490,8 @@ async function reattachExistingSessions(
   for (const { key, sessionId, opencodeAdapter } of openCodeConversations) {
     if (opencodeAdapter.checkIsActive(key)) continue;
     openCodeTopicsToReopen.add(keyToString(key));
+    // OpenCode is not ready: what is kept for the topic, or its next message, opens the conversation.
+    if (openCodeHold.checkIsHeld(key) !== null) continue;
     try {
       const workDirDecision = getWorkDirStartDecision(key);
       if (!workDirDecision.ok) {
@@ -21288,6 +21471,7 @@ const probeThreadTurn = createSessionTurnProbe({
     const key = tryKeyFromString(keyString);
     return key !== null && (taskPause?.checkIsResumePromptPending(key) ?? false);
   },
+  checkIsHeldForOpenCode: (key) => openCodeHold.checkIsLineNeeded(key),
   serializeKey: keyToString,
 });
 
@@ -21370,10 +21554,19 @@ function tellMessageNotRead(key: SessionKey): void {
  *
  * `reading`: how the conversation ends (`requests/conversationEnd.ts`), for good by default. A backend that keeps a message no turn has
  * read says so itself there, so it is told also in a view without requests, and after an interrupt or a limit left it waiting.
+ *
+ * `isKeptForNextAgent`: people's messages kept while OpenCode was not ready ({@link openCodeHold}) go to the agent that takes the topic
+ * over, their requests stay open; else they end with the conversation, and their people are told like the others.
  */
-function cancelEndingConversationRequests(key: SessionKey, reading: ConversationEndReading | undefined = readEndedConversation(key)): void {
+function cancelEndingConversationRequests(
+  key: SessionKey,
+  reading: ConversationEndReading | undefined = readEndedConversation(key),
+  { isKeptForNextAgent = false }: { isKeptForNextAgent?: boolean } = {},
+): void {
   const engine = requestWakeUpEngine;
   if (!engine || !reading) return;
+  const keptOpen = new Set(isKeptForNextAgent ? openCodeHold.listKeptRequestIds(key) : []);
+  const isKeptMessageLost = !isKeptForNextAgent && openCodeHold.dropPersonPrompts(key).isAnyDropped;
   // Not the cancel's to tell: what the live process took in or a window holds, and a person's prompt on its way to its write (review 27 #1)
   // — which its own route refuses, even once this command is over, since the cancel closes its request (review 28 nit 4).
   const promptsReachedOrHeld = new Set([...reading.promptsReachedOrHeld, ...personPromptsInDelivery.keys()]);
@@ -21381,9 +21574,9 @@ function cancelEndingConversationRequests(key: SessionKey, reading: Conversation
     if (conversationKey === keyToString(key)) personPromptsEndedInDelivery.add(requestId);
   }
   void (async () => {
-    const unreadRequestIds = (await engine.cancelConversation(key, promptsReachedOrHeld)).filter((requestId) => !personDropsBeingTold.has(requestId));
+    const unreadRequestIds = (await engine.cancelConversation(key, promptsReachedOrHeld, keptOpen)).filter((requestId) => !personDropsBeingTold.has(requestId));
     // A topic line: a tracker conversation never moves to another agent (its fallback stays within Claude).
-    if ((unreadRequestIds.length === 0 && !reading.isMessageLost) || !checkIsTelegramKey(key)) return;
+    if ((unreadRequestIds.length === 0 && !reading.isMessageLost && !isKeptMessageLost) || !checkIsTelegramKey(key)) return;
     console.warn(`[requests] ${keyToString(key)}: the conversation ended before its agent read ${unreadRequestIds.join(', ') || 'a message'}; the requests are closed and the topic told`);
     tellMessageNotRead(key);
   })().catch((e) =>
@@ -21413,15 +21606,24 @@ interface SchedulerWiringDeps {
  * {@link forwardTopicSchedulerRequestRun}). `wakeOrigin` — whose post it is: a `bot` post's cold wake of a sleeping conversation waits
  * for its account's slot in the wake queue ({@link awaitColdWakeSlot}: a scheduled run, the lost-work note); a `person`'s (a tracker
  * requester's comment or hand-over) is never queued: its ensure chooses its account with places and logs its cold wake (S3).
+ * `keptPrompt`: the post was kept until OpenCode was ready ({@link openCodeHold}), so it is not kept there again; a limit or a pause that
+ * holds it now has it from here on.
  */
-function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps {
+function createSessionPostDeps(wakeOrigin: 'bot' | 'person', keptPrompt?: KeptPromptWrite): PostToSessionDeps {
   return {
-    holdForLimitResume: (conversationKey, text, heldText, pauseItem) => holdPromptForLimitResume(keyFromString(conversationKey), text, heldText, pauseItem),
+    holdForLimitResume: (conversationKey, text, heldText, pauseItem) => {
+      const key = keyFromString(conversationKey);
+      if (keptPrompt === undefined) return holdPromptForLimitResume(key, text, heldText, pauseItem);
+      const isHeld = holdPromptForLimitOrPause(key, text, heldText, pauseItem);
+      if (isHeld) keptPrompt.onDelivered();
+      return isHeld;
+    },
     // A person's post never waits for a slot: its ensure chooses the account and logs the cold wake (`accountChoice: 'person'`).
     ...(wakeOrigin === 'bot' ? { awaitWakeSlot: async (conversationKey: string) => { await awaitColdWakeSlot(keyFromString(conversationKey)); } } : {}),
+    // A kept post does not wait for the turn the one ahead of it started: people's messages may be behind it.
     checkBusy: (conversationKey) => {
       const key = keyFromString(conversationKey);
-      return getThreadAdapter(key).checkIsBusy?.(key) ?? false;
+      return keptPrompt === undefined && (getThreadAdapter(key).checkIsBusy?.(key) ?? false);
     },
     ensureSession: async (conversationKey, fallbackAdapterName) => {
       const result = await ensureAgentSession(keyFromString(conversationKey), { fallbackAdapterName, ...(wakeOrigin === 'person' ? { accountChoice: 'person' as const } : {}) });
@@ -21436,7 +21638,7 @@ function createSessionPostDeps(wakeOrigin: 'bot' | 'person'): PostToSessionDeps 
       // A prompt that waited for the session's start counts only once it reached it (a replay whose write failed is a failed post), and
       // one whose session went to sleep before the write with nothing to wake fails the post: no turn will take it. A pause that landed
       // before the routing held it there: no turn starts.
-      return deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled, { isAccountsNoteCarrier: true }, null, pauseItem)));
+      return deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(keyFromString(conversationKey), text, onBufferedSettled, { isAccountsNoteCarrier: true, keptPrompt }, null, pauseItem)));
     },
     // The watches whose turn ended are settled before the post picks a request and builds its text; the reminders they decided, and the
     // ones handed to the post while it waited, are delivered after the post's own write (`requests/README.md` § Turn starts).
@@ -21478,7 +21680,14 @@ function deliverPostPrompt(
       // a request's own prompt stays with its request (R21), never copied into the held queue beside it.
       if (taskPause?.checkIsHolding(key) === true && (checkIsPromptKeptByItsRequest(key, text, pauseItem) || limitHeldPrompts.holdPrompt(key, text, undefined, pauseItem))) {
         if (pauseItem.kind === 'update' || pauseItem.kind === 'request') taskPause.notePersonWordHeld(key);
-        throw new PromptHeldForPauseError(conversationKey);
+        options.keptPrompt?.onDelivered();
+        throw new PromptHeldError();
+      }
+      // OpenCode is not ready any more, or not yet: kept here, as ahead of the post's ensures ({@link holdPromptForLimitResume}).
+      if (options.keptPrompt !== undefined && openCodeHold.checkIsHeld(key) !== null) throw new PromptHeldError();
+      if (options.keptPrompt === undefined && openCodeHold.checkIsLineNeeded(key)) {
+        await openCodeHold.keep(key, { kind: pauseItem.kind, text, requestId: headerRequest?.requestId ?? pauseItem.requestId, run: pauseItem.run });
+        throw new PromptHeldError();
       }
       // A command ran since the pick — during this wait, or one that began and ended between two routings (an adopt replay's wait, a
       // wake's notice) — and closed the request this run's header names: written now, the agent that follows would read a request it
@@ -21491,14 +21700,14 @@ function deliverPostPrompt(
 }
 
 /**
- * @description A bot post's write (`deliver`), answered `'held'` when a task pause held it at its last check before a routing
- * ({@link PromptHeldForPauseError}); any other failure is the post's.
+ * @description A bot post's write (`deliver`), answered `'held'` when a task pause or OpenCode not being ready held it at its last check
+ * before a routing ({@link PromptHeldError}); any other failure is the post's.
  */
 async function deliverHeldOrWrittenPost(deliver: () => Promise<void>): Promise<void | 'held'> {
   try {
     await deliver();
   } catch (error) {
-    if (error instanceof PromptHeldForPauseError) return 'held';
+    if (error instanceof PromptHeldError) return 'held';
     throw error;
   }
 }
@@ -21542,7 +21751,7 @@ function checkIsHeaderRequestClosedByCommand(conversationKey: string, headerRequ
  * post does: its run records the error, and a check's failure wake clears `isCheckFailing` so its next failing run wakes the agent again
  * (review 21 #2). No turn is watched for it.
  */
-async function forwardScheduledRun(conversationKey: string, text: string, ridden: RiddenRequest | null): Promise<void | 'held'> {
+async function forwardScheduledRun(conversationKey: string, text: string, ridden: RiddenRequest | null, keptPrompt?: KeptPromptWrite): Promise<void | 'held'> {
   const key = keyFromString(conversationKey);
   // Read in the tick of the pick (the caller picked `ridden` and called here with no await between).
   const headerRequest = getScheduledRunHeaderRequest(key, ridden?.requestId ?? null);
@@ -21551,7 +21760,7 @@ async function forwardScheduledRun(conversationKey: string, text: string, ridden
   const lostWorkTelling: LostWorkTelling = !checkIsTelegramKey(key) && ridden?.isAnswerOwed !== true ? 'runHeader' : 'plain';
   // A prompt that waited for the session's start counts only once it reached it: a replay whose write failed is a failed post, and so
   // is one that found no session. It fails before any watch is made.
-  const written = await deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(key, text, onBufferedSettled, { isAccountsNoteCarrier: true, lostWorkTelling }, headerRequest, { kind: 'scheduler' })));
+  const written = await deliverHeldOrWrittenPost(() => deliverPromptToSession((onBufferedSettled) => deliverPostPrompt(key, text, onBufferedSettled, { isAccountsNoteCarrier: true, lostWorkTelling, keptPrompt }, headerRequest, { kind: 'scheduler' })));
   if (written === 'held') return 'held';
   if (ridden !== null) {
     await requestWakeUpEngine?.trackForwardedTurn(key, ridden.requestId, { isRequestPrompt: false, isScheduledRun: true, isRequestJob: ridden.isRequestJob });
@@ -21565,7 +21774,7 @@ async function forwardScheduledRun(conversationKey: string, text: string, ridden
  * replay's re-route's too —, it found no session, or its write failed) closes the request nobody was told about and fails the post, as
  * {@link forwardScheduledRun} does (review 21 #2).
  */
-async function forwardTopicSchedulerRequestRun(conversationKey: string, text: string): Promise<void> {
+async function forwardTopicSchedulerRequestRun(conversationKey: string, text: string, keptPrompt?: KeptPromptWrite): Promise<void | 'held'> {
   const key = keyFromString(conversationKey);
   // Read at the pick, ahead of the open: a command during the open's flush closes the request it opens, and counts.
   const refusalSerialAtPick = conversationEndings.readRefusalSerial(conversationKey);
@@ -21574,8 +21783,13 @@ async function forwardTopicSchedulerRequestRun(conversationKey: string, text: st
   const headerRequest = getScheduledRunHeaderRequest(key, opening.requestId, refusalSerialAtPick);
   let delivery: PromptDelivery;
   try {
-    delivery = await deliverPostPrompt(key, `${opening.header}${text}`, buffered.settle, { isAccountsNoteCarrier: true }, headerRequest);
+    delivery = await deliverPostPrompt(key, `${opening.header}${text}`, buffered.settle, { isAccountsNoteCarrier: true, keptPrompt }, headerRequest, { kind: 'scheduler' });
   } catch (error) {
+    // Kept with the request it names, which stays open for it; a run that was kept already opens its request anew.
+    if (error instanceof PromptHeldError) {
+      if (keptPrompt !== undefined) await settleTopicRequestAfterDelivery(key, opening, 'noSession');
+      return 'held';
+    }
     // The post failed before it could say where the prompt went: a write that failed, or a prompt an adopt replay's re-route buffered and
     // its window dropped. The scheduler's request nobody was told about closes as one that found no session. A request a command closed
     // (the header's own, refused before the routing) is closed already.
@@ -21592,6 +21806,7 @@ async function forwardTopicSchedulerRequestRun(conversationKey: string, text: st
   await settleTopicRequestAfterDelivery(key, { ...opening, isScheduledRun: true }, delivery);
   // Closed by the settle when no session was left to take the prompt: the post fails, not read as delivered.
   if (delivery === 'noSession') throw new Error(noSessionForPostError);
+  if (delivery === 'held') return 'held';
 }
 
 /**
@@ -21605,8 +21820,8 @@ async function forwardTopicSchedulerRequestRun(conversationKey: string, text: st
 function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
   const { jiraConnector } = wiring;
   const ledger = new RunLedger();
-  const delivery = createScheduleDelivery({
-    ...createSessionPostDeps('bot'),
+  createScheduleDeliveryDeps = (keptPrompt) => ({
+    ...createSessionPostDeps('bot', keptPrompt),
     ...checkStatusLinePorts,
     // A run that waited on a busy turn is dropped when its job is gone by its write: `/sleep` removes it while the run waits on the turn
     // it interrupts, and the run must neither be held for the sleep's end nor wake the agent then.
@@ -21668,9 +21883,8 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
         return checkAreRequestsEnabled(view) ? { isPlainTextHidden: !checkIsStreamShown(view) } : null;
       },
       listOpenRequests: (threadKeyStr) => wiring.requestLedger.listOpenRequestsOf(keyFromString(threadKeyStr)),
-      // A topic is never paused: its run is never held at the write.
-      forwardRun: async (threadKeyStr, text, ridden) => { await forwardScheduledRun(threadKeyStr, text, ridden); },
-      forwardOwnRequestRun: forwardTopicSchedulerRequestRun,
+      forwardRun: (threadKeyStr, text, ridden) => forwardScheduledRun(threadKeyStr, text, ridden, keptPrompt),
+      forwardOwnRequestRun: (threadKeyStr, text) => forwardTopicSchedulerRequestRun(threadKeyStr, text, keptPrompt),
     },
     // A Jira issue's fires post nothing there and ride the open request (`scheduler/scheduledRunTarget.ts`).
     ...(jiraConnector
@@ -21681,12 +21895,13 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
             return key.platform === 'jira' ? jiraConnector.describeConversation(key) : null;
           },
           listOpenRequests: (threadKeyStr: string) => wiring.requestLedger.listOpenRequestsOf(keyFromString(threadKeyStr)),
-          forwardRun: forwardScheduledRun,
+          forwardRun: (threadKeyStr: string, text: string, ridden: RiddenRequest | null) => forwardScheduledRun(threadKeyStr, text, ridden, keptPrompt),
           fallbackAdapterName: jiraConnector.adapterName,
         },
       }
       : {}),
   });
+  const delivery = createScheduleDelivery(createScheduleDeliveryDeps());
 
   /**
    * The engine's deliver callback: the S4 pipeline plus the S8 unbound-pause
@@ -22157,6 +22372,8 @@ async function releaseTaskPauseHeldItem(key: SessionKey, item: LimitHeldPrompt, 
       afterForward: async () => {
         if (target !== null) await requestWakeUpEngine?.trackForwardedTurn(key, target.id, { isRequestPrompt: false, isPersonInput: true });
       },
+      // Held once more on the way, it stays a person's word of that request.
+      pauseItem: { kind: 'update', ...(target === null ? {} : { requestId: target.id }) },
     });
     if (!posted.ok) console.warn(`[tasks] ${conversationKey}: a comment held over the pause could not be released (${posted.reason})`);
     return;
@@ -22862,6 +23079,8 @@ export async function startBot(): Promise<void> {
       accountLoad.start();
       // A lost-work resume a restart cut short goes on, through the queue (it joins with the boot's waits).
       resumeLostWorkCutByRestart();
+      // What was kept while OpenCode was not ready goes to its agents, whether or not the bot switched since.
+      void openCodeHold.openAll();
     },
     healActiveSessions: () => {
       // When this boot ADOPTED an already-running opencode, that server may

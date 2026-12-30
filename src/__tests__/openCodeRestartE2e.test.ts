@@ -4,6 +4,8 @@
  * and the fake OpenCode server (`openCodeE2e/fakeOpenCodeServer.ts`). One flow, in order:
  *
  *   boot → the topics bound, each with an OpenCode session
+ *   → a change of the OpenCode version is under way and given up, or the bot stops meanwhile (`openCodeHoldViewKit.ts`): a message written then
+ *     reaches the same conversation of OpenCode 1 once
  *   → two messages in a row get the same long answer, letter for letter: the topic shows both (TGC-159; every other case:
  *     `identicalOutputGuard.test.ts`)
  *   → the bot goes away while an answer is written (TGC-126) — an ordinary stop and a hot reload with words not sent yet, a crash in the middle of a
@@ -54,12 +56,15 @@ import {
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
-import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
+import { readPersistedState, startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { getShownAnswerPath, waitForShownAnswerNoted } from './e2e/shownAnswerFile';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import { keyToString } from '../sessionKey';
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { renderAgentHtml } from '../connectors/telegram/renderAgentHtml';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
+import { createOpenCodeHoldViewControl, type OpenCodeHoldViewControl } from './openCodeE2e/openCodeHoldViewKit';
+import { openCodeNotSwitching } from '../openCodeHold';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -102,6 +107,7 @@ let answerDriver: TopicDriver;
 let firstSharedDriver: TopicDriver;
 let laterSharedDriver: TopicDriver;
 let defaultTmuxSessionsBefore: string[] = [];
+let hold: OpenCodeHoldViewControl;
 let servePidFile = '';
 let serveEnvFile = '';
 let npmCallLogFile = '';
@@ -244,10 +250,46 @@ describe('An OpenCode server that goes down, end to end: built charness, fake Bo
   });
 
   it('boots against the fake server, binds two topics with an OpenCode session each', async () => {
-    charness = await startCharnessOnInstance(getLayout(), fakeTelegram);
+    hold = createOpenCodeHoldViewControl(getLayout());
+    hold.set(openCodeNotSwitching);
+    charness = await startCharnessOnInstance(getLayout(), fakeTelegram, hold.launch);
     for (const [driver, topic] of [[idleDriver, idleTopic], [busyDriver, busyTopic], [answerDriver, answerTopic], [firstSharedDriver, firstSharedTopic], [laterSharedDriver, laterSharedTopic]] as const) {
       await driver.sendAndAwaitReply(`/bind ${topic.folder}`, `Bound to \`${topic.folder}\``);
       await driver.sendAndAwaitReply('/opencode', 'ready in');
+    }
+  });
+
+  it('written while the OpenCode version changes: it reaches the same conversation once when the change is given up, and when the bot stops meanwhile', async () => {
+    const idleTopicKey = keyToString(makeTelegramKey(group.id, idleTopic.threadId));
+    const sessionId = getSessionIdOf(idleTopic.folder);
+    const listArrived = (label: string): string[] => fakeOpenCode.prompts.filter((prompt) => prompt.text.includes(label)).map((prompt) => prompt.sessionId);
+    const answer = 'Gone on.';
+    const goOn: Record<string, () => Promise<void>> = {
+      'HELD-CANCEL': async () => { hold.set(openCodeNotSwitching); },
+      'HELD-STOP': async () => {
+        hold.set(openCodeNotSwitching);
+        await getCharness().stop();
+        await comeBack();
+      },
+    };
+    for (const [label, end] of Object.entries(goOn)) {
+      hold.set({ ...openCodeNotSwitching, isSwitching: true });
+      await getCharness().waitFor('the bot to be told', replyTimeoutMs, () => hold.checkIsTold(getCharness().output));
+      const askedMessageId = fakeTelegram.pushOperatorMessage(idleTopic.threadId, `${label} go on`);
+      await getCharness().waitFor(`${label} to be kept`, replyTimeoutMs, () => readPersistedState(getLayout()).limitHeldPrompts?.[idleTopicKey]?.length === 1);
+      assert.deepEqual(listArrived(label), []);
+      await end();
+      await getCharness().waitFor(`${label} to reach the server`, replyTimeoutMs, () => listArrived(label).length > 0);
+      // A turn that ends without a word would have the bot send the message again.
+      fakeOpenCode.emitSessionBusy(sessionId);
+      fakeOpenCode.beginText(sessionId, `msg_${label}`, `prt_${label}`);
+      fakeOpenCode.streamText(sessionId, `msg_${label}`, `prt_${label}`, answer);
+      fakeOpenCode.endText(sessionId, `msg_${label}`, `prt_${label}`, 'stop');
+      fakeOpenCode.emitSessionIdle(sessionId);
+      await settleTopic(idleDriver);
+      assert.deepEqual(listArrived(label), [sessionId], 'once, in the same conversation');
+      assert.deepEqual(readPersistedState(getLayout()).limitHeldPrompts?.[idleTopicKey] ?? [], []);
+      assert.deepEqual(listShownAfter(idleDriver, askedMessageId).slice(0, -1), [answer], 'nobody is told to send it again');
     }
   });
 

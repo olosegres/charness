@@ -305,6 +305,21 @@ export const esDict: Record<string, string> = {
     'De nuevo OpenCode 1: sigue la conversación anterior. Falta lo que se dijo después en OpenCode 2.',
   'openCodeSwitch.signInNeeded':
     '{account} necesita iniciar sesión para OpenCode 2.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} aún no está listo: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} aún no está listo: {reason}. Tu mensaje está guardado.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} aún no está listo: {reason}. Tu mensaje está guardado hasta que el bot se reinicie.',
+  'openCodeSwitch.messageKept': 'Tu mensaje está guardado.',
+  'openCodeSwitch.noSpaceReason':
+    'no queda espacio en el disco',
+  'openCodeSwitch.serverDownReason':
+    'su servidor no arranca',
+  'openCodeSwitch.commandTryAgainSoon':
+    'Cambiando OpenCode: inténtalo de nuevo en un minuto',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} no está listo: {reason}. Cómo seguir: /opencode2 en General.',
   'agent.no_session': 'No hay agente en ejecución. /claude o /opencode para iniciar.',
   'agent.prompt_not_delivered': '⚠️ El agente no recibió tu último mensaje: no se pudo escribir en su entrada ({error}). Envíalo de nuevo.',
   'agent.session_ended': '{label}: sesión finalizada',

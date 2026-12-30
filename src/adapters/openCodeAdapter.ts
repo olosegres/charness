@@ -1751,6 +1751,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   private mislaunchedServerRecheckDelayMs = mislaunchedServerRecheckDelayMs;
   private serverRestartRetryDelaysMs: readonly number[] = openCodeServerRestartRetryDelaysMs;
   private serverRestartRetryBudgetMs = openCodeServerRestartRetryBudgetMs;
+  /** Since this start of the bot ({@link checkHasServerAnswered}). */
+  private hasServerAnswered = false;
 
   /**
    * @description A test instance's shorter bound on the retries that bring the server up (`CHARNESS_TEST_TIMINGS`,
@@ -1989,7 +1991,10 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     const firstAttemptStartedAt = Date.now();
     for (let retryIndex = 0; ; retryIndex++) {
       try {
-        if (mode === 'ifDown' && await this.serverRestartOps.checkIsServerRunning()) return;
+        if (mode === 'ifDown' && await this.serverRestartOps.checkIsServerRunning()) {
+          this.hasServerAnswered = true;
+          return;
+        }
         console.log(`[OpenCode] Bringing the server up (${mode}, attempt ${retryIndex + 1})...`);
         if (!this.serverRestartOps.checkIsInstalled()) {
           console.log(`[OpenCode] opencode binary not found, installing it first...`);
@@ -2000,6 +2005,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         if (mode === 'replace') await this.serverRestartOps.restartServer();
         else await this.serverRestartOps.ensureServer();
         console.log(`[OpenCode] Server is up`);
+        this.hasServerAnswered = true;
         this.dropServerGenerationState();
         return;
       } catch (e) {
@@ -2020,6 +2026,14 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         await sleep(delayMs);
       }
     }
+  }
+
+  checkHasServerAnswered(): boolean {
+    return this.hasServerAnswered;
+  }
+
+  bringServerUp(): Promise<void> {
+    return this.ensureServerWithRetries('ifDown');
   }
 
   /**

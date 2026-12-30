@@ -305,6 +305,21 @@ export const uzDict: Record<string, string> = {
     'Yana OpenCode 1: avvalgi suhbat davom etadi. Undan keyin OpenCode 2 da aytilganlar yo‘q.',
   'openCodeSwitch.signInNeeded':
     'OpenCode 2 uchun {account} hisobiga kirish kerak.',
+  'openCodeSwitch.notReady':
+    'OpenCode {version} hali tayyor emas: {reason}.',
+  'openCodeSwitch.notReadyMessageKept':
+    'OpenCode {version} hali tayyor emas: {reason}. Xabaringiz saqlab qo‘yildi.',
+  'openCodeSwitch.notReadyMessageKeptUntilRestart':
+    'OpenCode {version} hali tayyor emas: {reason}. Xabaringiz bot qayta ishga tushguncha saqlanadi.',
+  'openCodeSwitch.messageKept': 'Xabaringiz saqlab qo‘yildi.',
+  'openCodeSwitch.noSpaceReason':
+    'diskda joy qolmagan',
+  'openCodeSwitch.serverDownReason':
+    'serveri ishga tushmayapti',
+  'openCodeSwitch.commandTryAgainSoon':
+    'OpenCode almashtirilmoqda — bir daqiqadan keyin urinib ko‘ring',
+  'openCodeSwitch.commandNotReady':
+    'OpenCode {version} tayyor emas: {reason}. Davom etish yo‘li — General’dagi /opencode2.',
   'agent.no_session': 'Agent ishlamayapti. /claude yoki /opencode bilan boshlang.',
   'agent.prompt_not_delivered': '⚠️ Agent oxirgi xabaringizni olmadi: uni agent kirishiga yozib bo\'lmadi ({error}). Qaytadan yuboring.',
   'agent.session_ended': '{label}: seans tugadi',
