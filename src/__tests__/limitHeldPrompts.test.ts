@@ -3,7 +3,8 @@
  * the queue's bound and dedup, what the resume forwards, and that a held prompt
  * is NEVER dropped — it rides the prompt the operator sends to end the wait, or
  * survives a session end (and a restart) to reach the next session. Plus the
- * bot's wiring, shared by the scheduler and Jira.
+ * bot's wiring, shared by the scheduler and Jira. When it leaves the hold, by
+ * what became of the message it rode: `limitHeldPromptsWiring.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -36,6 +37,20 @@ const otherScheduledRun = '[Scheduled run "backup"]\nCheck the backups.';
 /** The same run, as it reads once it arrives late (R27). */
 const scheduledRunDueAt = (clock: string): string => `[Scheduled run "digest" · was due at 2026-10-03 ${clock}]\nCollect the news.`;
 const prompts = (...texts: string[]): LimitHeldPrompt[] => texts.map((text) => ({ text }));
+
+/** What the agent reads of `text` and what is held, taken by it. */
+function forwardWithHeld(queue: LimitHeldPromptQueue, text: string): string {
+  const held = queue.listForForward(topicKey);
+  queue.claim(topicKey, held).commit();
+  return getTextWithHeldPrompts(text, held);
+}
+
+/** What a new session reads on its own, taken by it. */
+function startWithHeld(queue: LimitHeldPromptQueue, key = topicKey): string | null {
+  const held = queue.listForStart(key);
+  queue.claim(key, held).commit();
+  return getHeldPromptsText(held);
+}
 
 describe('getHeldPromptsWith', () => {
   it('appends in order and drops the oldest past the bound', () => {
@@ -167,10 +182,10 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
       { text: 'comment', heldFor: 'pause', kind: 'update', requestId: 'req_a' },
       { text: scheduledRun, heldFor: 'pause', kind: 'prompt' },
     ]);
-    assert.equal(queue.releaseWithForward(topicKey, 'x'), 'x', 'nothing leaves while the pause holds');
+    assert.equal(forwardWithHeld(queue, 'x'), 'x', 'nothing leaves while the pause holds');
     isPauseHolding = false;
-    assert.equal(queue.releaseAll(topicKey), null, 'a session start releases no pause item');
-    assert.equal(queue.releaseWithForward(topicKey, 'newer request'), ['newer request', pauseHeldPromptsHeader, 'comment', scheduledRun].join('\n\n'), 'a newer request\'s prompt carries them');
+    assert.equal(startWithHeld(queue), null, 'a session start releases no pause item');
+    assert.equal(forwardWithHeld(queue, 'newer request'), ['newer request', pauseHeldPromptsHeader, 'comment', scheduledRun].join('\n\n'), 'a newer request\'s prompt carries them');
     assert.deepEqual(store.getLimitHeldPrompts(topicKey), []);
   });
 
@@ -182,7 +197,7 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
     const claim = queue.claimPauseItems(topicKey);
     assert.deepEqual(claim.items.map((item) => item.text), ['first', 'second']);
     assert.deepEqual(queue.takePauseItems(topicKey), [], 'claimed: nobody else takes them');
-    assert.equal(queue.releaseWithForward(topicKey, 'x'), 'x');
+    assert.equal(forwardWithHeld(queue, 'x'), 'x');
     claim.release();
     assert.deepEqual(queue.listPauseItems(topicKey).map((item) => item.text), ['first', 'second'], 'a failed write leaves them held, in order');
     const second = queue.claimPauseItems(topicKey);
@@ -202,8 +217,8 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
     const store = await createStore();
     const queue = createQueue(store);
     assert.equal(queue.holdPrompt(topicKey, scheduledRun), true);
-    assert.equal(queue.releaseWithForward(topicKey, 'continue'), 'continue');
-    assert.equal(queue.releaseAll(topicKey), null);
+    assert.equal(forwardWithHeld(queue, 'continue'), 'continue');
+    assert.equal(startWithHeld(queue), null);
     assert.deepEqual(store.getLimitHeldPrompts(topicKey), prompts(scheduledRun));
   });
 
@@ -218,7 +233,7 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
       { text: otherScheduledRun },
     ]);
     isLimitWaitArmed = false;
-    assert.equal(queue.releaseAll(topicKey), `${scheduledRunDueAt('09:00')}\n\n${otherScheduledRun}`);
+    assert.equal(startWithHeld(queue), `${scheduledRunDueAt('09:00')}\n\n${otherScheduledRun}`);
   });
 
   it('the operator\'s message ends the wait: the held prompts go right after it, in arrival order, once', async () => {
@@ -228,9 +243,9 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
     queue.holdPrompt(topicKey, otherScheduledRun);
 
     isLimitWaitArmed = false; // the operator wrote: the wait is cancelled
-    assert.equal(queue.releaseWithForward(topicKey, 'my question'), `my question\n\n${heldPromptsHeader}\n\n${scheduledRun}\n\n${otherScheduledRun}`);
+    assert.equal(forwardWithHeld(queue, 'my question'), `my question\n\n${heldPromptsHeader}\n\n${scheduledRun}\n\n${otherScheduledRun}`);
     assert.deepEqual(store.getLimitHeldPrompts(topicKey), []);
-    assert.equal(queue.releaseWithForward(topicKey, 'next'), 'next', 'delivered once');
+    assert.equal(forwardWithHeld(queue, 'next'), 'next', 'delivered once');
   });
 
   it('the session ends with the wait: the held prompts outlive it, and a restart, and go to the next session', async () => {
@@ -244,10 +259,45 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
     assert.deepEqual(restartedStore.getLimitHeldPrompts(topicKey), prompts(scheduledRun));
 
     // The next session starts with nothing typed during its boot: they go on their own.
-    assert.equal(restartedQueue.releaseAll(topicKey), scheduledRun);
-    assert.equal(restartedQueue.releaseAll(topicKey), null);
+    assert.equal(startWithHeld(restartedQueue), scheduledRun);
+    assert.equal(startWithHeld(restartedQueue), null);
     await restartedStore.flush();
     assert.deepEqual((await createStore()).getLimitHeldPrompts(topicKey), [], 'the release is saved too');
+  });
+
+  it('a run due again while a message carries it is the same run; a restart meanwhile finds it held', async () => {
+    const store = await createStore();
+    const queue = createQueue(store);
+    queue.holdPrompt(topicKey, scheduledRun);
+    isLimitWaitArmed = false;
+    const claim = queue.claim(topicKey, queue.listForForward(topicKey));
+    await store.flush();
+    assert.deepEqual((await createStore()).getLimitHeldPrompts(topicKey), prompts(scheduledRun));
+    isLimitWaitArmed = true;
+    queue.holdPrompt(topicKey, scheduledRun);
+    queue.addOpenCodePrompt(topicKey, { kind: 'scheduler', text: scheduledRun });
+    claim.commit();
+    claim.release();
+    assert.deepEqual(store.getLimitHeldPrompts(topicKey).map(({ heldFor }) => heldFor), ['openCode'], 'what is kept for OpenCode is another’s to take');
+  });
+
+  it('a claim that held nothing, settled late, leaves a newer message the only one that carries its run', async () => {
+    const store = await createStore();
+    const queue = createQueue(store);
+    queue.holdPrompt(topicKey, scheduledRun);
+    isLimitWaitArmed = false;
+    const firstClaim = queue.claim(topicKey, queue.listForForward(topicKey));
+    const emptyClaim = queue.claimPauseItems(topicKey);
+    assert.deepEqual(emptyClaim.items, []);
+    firstClaim.commit();
+    isLimitWaitArmed = true;
+    queue.holdPrompt(topicKey, otherScheduledRun);
+    isLimitWaitArmed = false;
+    const newerClaim = queue.claim(topicKey, queue.listForForward(topicKey));
+    emptyClaim.commit();
+    assert.equal(forwardWithHeld(queue, 'x'), 'x', 'the run is on its way with the newer message');
+    newerClaim.release();
+    assert.deepEqual(queue.listForForward(topicKey), prompts(otherScheduledRun), 'the newer message failed: the next one may take the run');
   });
 
   it('each conversation keeps its own', async () => {
@@ -255,7 +305,7 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
     const queue = createQueue(store);
     queue.holdPrompt(topicKey, scheduledRun);
     isLimitWaitArmed = false;
-    assert.equal(queue.releaseAll(otherTopicKey), null);
+    assert.equal(startWithHeld(queue, otherTopicKey), null);
     assert.deepEqual(store.getLimitHeldPrompts(topicKey), prompts(scheduledRun));
   });
 });
@@ -296,10 +346,10 @@ describe('the bot holds and releases them (R23)', () => {
 
   it('they ride the next prompt forwarded to a live session — the operator\'s message, the resume\'s nudge — and a recovery replays them', () => {
     const forward = getFunction('async function forwardPromptToLiveAgent(');
-    assert.match(forward, /const quotedBody = isReplayable && adapter\.checkIsActive\(key\) \? limitHeldPrompts\.releaseWithForward\(key, ownBody\) : ownBody;/);
+    assert.match(forward, /const ridingPrompts = isReplayable && adapter\.checkIsActive\(key\) \? limitHeldPrompts\.listForForward\(key\) : \[\];\n\s*const quotedBody = getTextWithHeldPrompts\(ownBody, ridingPrompts\);/);
     // The message's own words take the reply quote / forwarded mark; the held prompts follow the folded text, unmarked.
-    assert.ok(forward.indexOf('const ownBody = getPromptWithMessageContext(text,') < forward.indexOf('limitHeldPrompts.releaseWithForward'));
-    const fold = forward.indexOf('limitHeldPrompts.releaseWithForward');
+    assert.ok(forward.indexOf('const ownBody = getPromptWithMessageContext(text,') < forward.indexOf('limitHeldPrompts.listForForward'));
+    const fold = forward.indexOf('limitHeldPrompts.listForForward');
     const cache = forward.indexOf('lastForwardedPrompt.set(keyToString(key), body);');
     assert.ok(fold > 0 && cache > fold, 'folded before the wedge-recovery cache');
   });
@@ -307,7 +357,7 @@ describe('the bot holds and releases them (R23)', () => {
   it('a new session gets them after anything typed during its boot, or on their own', () => {
     const replay = getFunction('async function replayBufferedPrompts(');
     const loop = replay.indexOf('await startupPromptBuffer.replayPrompts(');
-    const release = replay.indexOf('limitHeldPrompts.releaseAll(key)');
+    const release = replay.indexOf('limitHeldPrompts.listForStart(key)');
     assert.ok(loop > 0 && release > loop);
     assert.match(getFunction('async function startAgentSession('), /void replayBufferedPrompts\(key\);/);
   });
@@ -351,9 +401,9 @@ describe('what is kept while OpenCode is not ready, in the same list', () => {
     queue.holdPrompt(topicKey, otherScheduledRun, undefined, { kind: 'scheduler' });
     assert.equal(list().length, limitHeldPromptsMax + 3);
     Object.assign(gate, { isLimitArmed: false, isPaused: false });
-    assert.equal(queue.releaseAll(topicKey), scheduledRun);
+    assert.equal(startWithHeld(queue), scheduledRun);
     assert.deepEqual(queue.takePauseItems(topicKey).map(({ text }) => text), [otherScheduledRun]);
-    assert.equal(queue.releaseWithForward(topicKey, 'now'), 'now');
+    assert.equal(forwardWithHeld(queue, 'now'), 'now');
     assert.equal(queue.listOpenCodePrompts(topicKey).length, limitHeldPromptsMax + 1);
   });
 

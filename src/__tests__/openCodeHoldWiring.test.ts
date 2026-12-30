@@ -12,6 +12,7 @@ import { openCodeAdapterName } from '../adapters/adapterNames';
 import { t } from '../i18n';
 import { createOpenCodeHold, openCodeNotSwitching, type OpenCodeHoldPorts } from '../openCodeHold';
 import { keyToString, type SessionKey } from '../sessionKey';
+import type { TaskPausePorts } from '../trackers/taskPause';
 import { getHeldCommandReach } from '../utils/openCodeHeldCommands';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
 import type { LimitHeldPrompt } from '../utils/limitHeldPrompts';
@@ -254,6 +255,18 @@ describe('what a topic’s end or change does with its kept messages', () => {
     create(true).noteTopicIsolationChanged({});
     assert.equal(reviews.length, 1);
     assert.match(botSource, /const readTopicIsolation = createTopicIsolationReader\([^\n]*, noteTopicIsolationChanged\);/);
+  });
+
+  it('a tracker issue whose pause is over gets them', () => {
+    const opened: SessionKey[] = [];
+    let ports: Pick<TaskPausePorts, 'handOnKeptPrompts'> | undefined;
+    const bot = createBotFunctions<'createTaskPause', [object, object, null]>(['createTaskPause'], {
+      TaskPause: class { constructor(given: TaskPausePorts) { ports = given; } },
+      openCodeHold: { open: async (key: SessionKey) => { opened.push(key); } },
+    });
+    bot.createTaskPause({}, {}, null);
+    ports?.handOnKeptPrompts(openCodeTopic);
+    assert.deepEqual(opened, [openCodeTopic]);
   });
 
   it('the turn a kept «continue» will start is watched from the moment it is kept: nothing else lifts what a limit stopped', async () => {

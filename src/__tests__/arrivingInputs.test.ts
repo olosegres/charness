@@ -155,7 +155,7 @@ describe('the bot\'s list of what is on its way', () => {
     const write = getFunctionBody('forwardPromptToLiveAgent');
     const claimAt = write.indexOf("if (options.arrival?.claimHandOver() === false) return 'noSession';");
     for (const step of [
-      'limitHeldPrompts.releaseWithForward(key, ownBody)',
+      'limitHeldPrompts.listForForward(key)',
       'state.getLostWork(key)',
       'state.getSleepNote(key)',
       'lastForwardedPrompt.set(keyToString(key), body)',

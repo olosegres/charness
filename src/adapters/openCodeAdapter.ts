@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, ConversationForHandover, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, ConversationForHandover, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, PostedInput, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -126,6 +126,9 @@ interface TakenPrompt {
    * nobody waits, and a post that fails is told in the topic.
    */
   settle: ((outcome: TakenPromptOutcome) => void) | null;
+  /** {@link SendInputOptions.onOutcome}: beside whoever waits, and beside what is told in the topic. */
+  onOutcome: SendInputOptions['onOutcome'];
+  onBeforePost: SendInputOptions['onBeforePost'];
 }
 
 /** `stopped`: a stop came before its post; an error: why the server does not have it. */
@@ -1168,7 +1171,7 @@ const apiRequestTimeoutMs = 30_000;
 const notFoundStatus = 404;
 
 /** The server answered a call with an error status. */
-class OpenCodeApiStatusError extends Error {
+export class OpenCodeApiStatusError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
@@ -2449,7 +2452,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   }
 
   checkHasUnconsumedInput(key: SessionKey): boolean {
-    return (this.sessions.get(keyToString(key))?.unconsumedInputCount ?? 0) > 0;
+    // One that waits for its post (a server restart, a compaction's end) counts as well: the hand-over to another agent quotes it.
+    return (this.sessions.get(keyToString(key))?.unconsumedInputCount ?? 0) > 0 || this.listPromptsNotPosted(key).length > 0;
   }
 
   /**
@@ -2518,6 +2522,18 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     });
   }
 
+  async checkHasPostedInput(_key: SessionKey, { sessionId, messageId }: PostedInput): Promise<boolean> {
+    let records: unknown;
+    try {
+      records = await this.apiRequest<unknown>('GET', `/session/${sessionId}/message`);
+    } catch (e) {
+      if (e instanceof OpenCodeApiStatusError && e.status === notFoundStatus) return false;
+      throw e;
+    }
+    if (!Array.isArray(records)) throw new Error(`the messages of ${sessionId} came in no known shape`);
+    return records.some((record: OpenCodeMessageRecord | null) => record?.info?.id === messageId);
+  }
+
   /** Take a prompt for the topic's agent: it is posted at once, or when what holds it back is over. */
   private sendPromptAsync(key: SessionKey, text: string, options: SendInputOptions = {}, settle: TakenPrompt['settle'] = null): void {
     const prompt: TakenPrompt = {
@@ -2527,6 +2543,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       isStopped: false,
       postedMessageId: null,
       settle,
+      onOutcome: options.onOutcome,
+      onBeforePost: options.onBeforePost,
     };
     const keyString = keyToString(key);
     const notPosted = this.promptsNotPosted.get(keyString) ?? new Set();
@@ -2544,7 +2562,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /** The prompt has no conversation to go into any more, and is not posted. */
   private dropTakenPrompt(key: SessionKey, prompt: TakenPrompt): void {
     this.forgetTakenPrompt(key, prompt);
-    prompt.settle?.(new Error(closedConversationReason));
+    this.settleTakenPrompt(prompt, new Error(closedConversationReason));
+  }
+
+  private settleTakenPrompt(prompt: TakenPrompt, outcome: TakenPromptOutcome): void {
+    prompt.onOutcome?.(outcome === 'accepted');
+    prompt.settle?.(outcome);
   }
 
   /**
@@ -2717,10 +2740,17 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
             return;
           }
         }
+        if (prompt.onBeforePost) {
+          await prompt.onBeforePost({ sessionId: session.sessionId, messageId: postedMessageId });
+          if (!this.checkIsPromptWanted(session, prompt)) {
+            this.takeBackStoppedPrompt(session, prompt);
+            return;
+          }
+        }
         prompt.postedMessageId = postedMessageId;
         this.forgetTakenPrompt(key, prompt);
         await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, body);
-        prompt.settle?.('accepted');
+        this.settleTakenPrompt(prompt, 'accepted');
       } catch (e) {
         this.forgetTakenPrompt(key, prompt);
         // A prompt OpenCode never accepted will never show up as a user message,
@@ -2746,8 +2776,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         }
         console.error(`[OpenCode] Failed to send message:`, e);
         const error = e instanceof Error ? e : new Error(String(e));
+        this.settleTakenPrompt(prompt, error);
         if (prompt.settle === null) this.emit('error', key, error);
-        else prompt.settle(error);
       }
     })();
   }
@@ -2762,7 +2792,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     for (const prompt of stopped) {
       prompt.isStopped = true;
       this.forgetTakenPrompt(key, prompt);
-      prompt.settle?.('stopped');
+      this.settleTakenPrompt(prompt, 'stopped');
     }
     return stopped;
   }

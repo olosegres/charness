@@ -434,8 +434,8 @@ busy turn as always). In a move that is after the bridge:
 the move's second half is an ensure of its own, queued only after its notice, and a post that ensured first started the new backend and
 wrote its prompt there ahead of the bridge — the ordering the refusal of a person's message exists to avoid (review 26 #5, old on
 `main`). The same holds for the prompts held over a limit wait (R23): a replay during such a command leaves them (`afterReplay`), and
-the command's first prompt — a replayable one — carries them after its own text; with none, the next prompt does. A post never waits in
-the queue, so no transition waits for it.
+the command's first prompt — a replayable one — carries them after its own text; with none, the next prompt does. They leave the
+hold only once the backend took the prompt that carries them (`HeldPromptsClaim`). A post never waits in the queue, so no transition waits for it.
 
 **The automatic move's plan is a known window** (decision 85): the move across backends is known only once `planFallbackSwitch` has read
 fresh usage (at most `limitsUsageRefreshBudgetMs`, 2 s) and the fallback options (`detectFallbackOptions`: the models of the OpenCode logins the
@@ -549,7 +549,7 @@ match a process the prompt was not written to:
 | the replay's write of a buffered prompt (`replayBufferedPrompts`) | settled `replayed` | — | settled `dropped` (review 21, own pass: a guard — the replay writes into the process the start brought up, never an adopted one) |
 | the todo list's standalone reminder | posted | never buffered | dropped without a word (a technical prompt) |
 | the wedge recovery's replay of the wedged prompt (`isRecoveryReplay`) | written into the session the recovery just restarted, forked or kept | — | not reached: the recovery restarts or forks a NEW process (never an adopted one), and one it keeps was adopted long before a wedge is seen, so the forward takes the immediate path; its outcome is not read |
-| the held prompts after a replay (`afterReplay`, R23) | written into the process the start brought up | — | not reached, as the replay's own write; a write that throws is logged |
+| the held prompts after a replay (`afterReplay`, R23) | written into the process the start brought up | — | not reached, as the replay's own write; a write that throws is logged, and they stay held |
 | the bot's `/compact` on the frozen tmux Claude (`compaction.ts`) | written | — | not reached: the tmux Claude has no adopt replay, so the forward is always the immediate one |
 
 ## Wake-ups (`wakeUpRules.ts` = pure decisions, `wakeUpEngine.ts` = timers)

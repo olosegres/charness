@@ -351,6 +351,8 @@ export class FakeOpenCodeServer {
   private servedPermissions: FakeServedPermission[] = [];
   /** By part id, what was written so far of the texts that are not over ({@link beginText}). */
   private readonly openTexts = new Map<string, string>();
+  /** While set, a prompt is taken and stored, and the bot never hears so. */
+  isPromptAnswerWithheld = false;
   /** The requests a flow holds: each is let go (or refused) by the first request that matches it, once. */
   private readonly requestHolds: Array<{ method: string; pathPattern: RegExp; outcome: Promise<number | null> }> = [];
 
@@ -919,6 +921,7 @@ export class FakeOpenCodeServer {
       }
       if (session && method === 'POST' && action === '/prompt_async') {
         this.recordPrompt(session, record.body as PromptBody | null, request.headers[fakeOpenCodeLoginHeader]?.toString() ?? null);
+        if (this.isPromptAnswerWithheld) return;
         response.writeHead(noContentStatus);
         response.end();
         return;
@@ -1051,7 +1054,7 @@ export class FakeOpenCodeServer {
     if (this.sessionsServedInOrder.has(session.id)) return this.timelines.get(session.id) ?? [];
     const prompts = this.prompts
       .filter((prompt) => prompt.sessionId === session.id)
-      .map((prompt, index) => ({ info: { id: `msg_${session.id}_${index}`, role: 'user' as const }, parts: [{ type: 'text' as const, text: prompt.text }] }));
+      .map((prompt, index) => ({ info: { id: prompt.messageId ?? `msg_${session.id}_${index}`, role: 'user' as const }, parts: [{ type: 'text' as const, text: prompt.text }] }));
     const summaries = (this.storedSummaries.get(session.id) ?? []).flatMap(({ messageId, text, createdAt, hasReasoning, isFinished }) => [
       { info: { id: `${messageId}_compaction`, role: 'user' as const }, parts: [{ id: `${messageId}_request`, type: 'compaction' }] },
       {

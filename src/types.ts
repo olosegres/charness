@@ -774,6 +774,22 @@ export interface SendInputOptions {
   isMidTurnAnswerWatched?: boolean;
   /** The input is a person's own message (`PromptDeliveryOptions.isPersonInput`), for {@link AgentAdapter.checkHasUnreadMessage}. */
   isPersonInput?: boolean;
+  /**
+   * Called once it is known whether the backend took the input. Only by a backend with {@link AgentAdapter.sendInputUntilAccepted}: any
+   * other has it once its `sendInput` returned or its `sendInputAndWait` resolved. Changes nothing of how a failure is told.
+   */
+  onOutcome?: (isTaken: boolean) => void;
+  /**
+   * Awaited right before the input is posted, once it is known as what: whoever keeps it saves that, and after a stop of the bot asks
+   * {@link AgentAdapter.checkHasPostedInput} instead of sending it again. Only by a backend with that method.
+   */
+  onBeforePost?: (posted: PostedInput) => Promise<void>;
+}
+
+/** @name PostedInput @description An input as its backend stores it: in which conversation, under which id. */
+export interface PostedInput {
+  sessionId: string;
+  messageId: string;
 }
 
 /**
@@ -1129,7 +1145,7 @@ export interface AgentAdapter extends EventEmitter {
    *    together are ONE echo), for as long as they can still be on their way: while a turn
    *    runs, and for a short grace after its end or their write.
    *  - **OpenCode** — prompts sent minus the new user messages seen on the event
-   *    stream.
+   *    stream, and those that still wait to be sent.
    * Optional: a backend without such a signal omits it, and the engine falls
    * back to busy or output seen since the forward. That fallback is exact for
    * the tmux Claude backend only because it interrupts the running turn before
@@ -1316,6 +1332,8 @@ export interface AgentAdapter extends EventEmitter {
    * `sendInput` returns before the server has answered and says nothing of how it went.
    */
   sendInputUntilAccepted?(key: SessionKey, input: string, options?: SendInputOptions): Promise<boolean>;
+  /** Whether the backend has what {@link SendInputOptions.onBeforePost} named; rejects when it does not say. Optional: only OpenCode 1. */
+  checkHasPostedInput?(key: SessionKey, posted: PostedInput): Promise<boolean>;
   sendSignal(key: SessionKey, signal: string): void;
 
   // — Session history —

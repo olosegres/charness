@@ -10,7 +10,7 @@ import type { PostToSessionResult } from './postToSession';
 import type { OpenRequestState } from './requests/types';
 import { keyToString, type SessionKey } from './sessionKey';
 import { getErrorText } from './utils/errorText';
-import type { HeldScheduledRun, KeptPromptWrite, OpenCodeHeldPrompt } from './utils/limitHeldPrompts';
+import type { HeldScheduledRun, KeptPromptWrite, OpenCodeHeldPrompt, PostedKeptPrompt } from './utils/limitHeldPrompts';
 
 /** Why no agent is up: `isHopeless` when none ever will be for this topic as it stands (no folder, no agent chosen). */
 export type KeptPromptStart = { isUp: true } | { isUp: false; isHopeless: boolean; text: string };
@@ -41,6 +41,10 @@ export interface KeptPromptDeliveryPorts {
   listOpenRequests: (key: SessionKey) => readonly Pick<OpenRequestState, 'id' | 'prompt'>[];
   trackTurn: (key: SessionKey, requestId: string, turn: KeptPromptTurn) => Promise<void>;
   getAgentLabel: (key: SessionKey) => string;
+  /** Save as what the kept prompt `id` is about to be posted. */
+  notePosted: (key: SessionKey, id: string, posted: PostedKeptPrompt) => Promise<void>;
+  /** Whether the agent has what was `posted`; what went with it is held no more then. Rejects when the agent does not say. */
+  settleIfPosted: (key: SessionKey, posted: PostedKeptPrompt) => Promise<boolean>;
 }
 
 /** A write that can be asked whether the prompt reached the agent, or another queue that keeps it from here on. */
@@ -69,6 +73,11 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
     return kind === 'update' && target !== undefined ? { requestId: target.id, turn: { isRequestPrompt: false, isPersonInput: true } } : null;
   }
 
+  async function watchTurnOf(key: SessionKey, prompt: OpenCodeHeldPrompt): Promise<void> {
+    const target = getTurnOf(key, prompt);
+    if (target !== null) await ports.trackTurn(key, target.requestId, target.turn);
+  }
+
   /** Nothing will ever take the prompt: a person is told so, and their request closes. */
   async function giveUp(key: SessionKey, { kind, requestId }: OpenCodeHeldPrompt): Promise<KeptPromptDelivery> {
     console.log(`[openCodeHold] ${keyToString(key)}: no agent is there for a kept prompt (${kind}); it is dropped`);
@@ -88,11 +97,7 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
 
   function post(key: SessionKey, prompt: OpenCodeHeldPrompt, write: KeptPromptWrite): Promise<PostToSessionResult> {
     if (prompt.run !== undefined) return ports.postRun(key, prompt.run, write);
-    const onForwarded = async (): Promise<void> => {
-      const target = getTurnOf(key, prompt);
-      if (target !== null) await ports.trackTurn(key, target.requestId, target.turn);
-    };
-    return ports.post(key, prompt.text, { isPerson: checkIsInPersonsWord(prompt), onForwarded }, write);
+    return ports.post(key, prompt.text, { isPerson: checkIsInPersonsWord(prompt), onForwarded: () => watchTurnOf(key, prompt) }, write);
   }
 
   async function deliverBotPrompt(key: SessionKey, prompt: OpenCodeHeldPrompt, write: WatchedWrite): Promise<KeptPromptDelivery> {
@@ -118,6 +123,7 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
     const write: WatchedWrite = {
       sentAtMs: prompt.sentAtMs,
       checkHasLanded: () => hasLanded,
+      onBeforePost: (posted) => ports.notePosted(key, prompt.id, posted),
       onDelivered: () => {
         hasLanded = true;
         onDelivered();
@@ -132,9 +138,17 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
         if (start.isHopeless) return await giveUp(key, prompt);
         return start.text === '' ? { isOver: false } : { isOver: false, getText: () => withMessageKept(start.text) };
       }
+      const hasArrived = prompt.posted === undefined ? false : await ports.settleIfPosted(key, prompt.posted);
+      if (hasArrived) {
+        console.log(`[openCodeHold] ${keyToString(key)}: a kept prompt (${prompt.kind}) had reached the agent before the bot stopped`);
+        write.onDelivered();
+        if (isPerson) await ports.settleRequest(key, prompt.requestId ?? null, 'forwarded');
+        else await watchTurnOf(key, prompt);
+        return over;
+      }
       return isPerson ? await deliverPersonPrompt(key, prompt, write) : await deliverBotPrompt(key, prompt, write);
     } catch (error) {
-      console.warn(`[openCodeHold] ${keyToString(key)}: a kept prompt (${prompt.kind}) was not handed on:`, error instanceof Error ? error.message : error);
+      console.warn(`[openCodeHold] ${keyToString(key)}: a kept prompt (${prompt.kind}) was not handed on:`, getErrorText(error));
       return hasLanded ? over : { isOver: false, getText: () => withMessageKept(getFailureText(key, error)) };
     }
   };
