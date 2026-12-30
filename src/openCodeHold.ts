@@ -17,15 +17,10 @@
 import { AgentBackendNoticeError, AgentBackendUnavailableError } from './adapters/backendUnavailableError';
 import { checkIsTelegramKey } from './connectors/telegram/sessionKeyCodec';
 import { t } from './i18n';
+import type { KeyRef } from './opencodeProvision/carryKeys';
 import { keyToString, type SessionKey } from './sessionKey';
 import type { LimitHeldPromptQueue } from './utils/limitHeldPromptQueue';
 import type { OpenCodeHeldPrompt } from './utils/limitHeldPrompts';
-
-/** One sign-in: of a named account, or (`null`) of a provider in the login that is no account. */
-export interface OpenCodeKeyRef {
-  account: string | null;
-  provider: string;
-}
 
 /** Where the switch stands, as far as it concerns the topics. Handed over at every change of it. */
 export interface OpenCodeHoldView {
@@ -33,7 +28,7 @@ export interface OpenCodeHoldView {
   /** Why the version that is to run cannot, in the words the topic is told. */
   failure: string | null;
   /** Sign-ins that were brought along and not tried yet. */
-  untriedKeys: readonly OpenCodeKeyRef[];
+  untriedKeys: readonly KeyRef[];
 }
 
 export type OpenCodeHoldReason =
