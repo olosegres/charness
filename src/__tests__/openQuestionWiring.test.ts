@@ -140,7 +140,8 @@ test('a backend switch closes the open questions only when the operator chose it
   const resumeOnRungStart = botSource.indexOf('resumeOnRung: async (key, rung, move) => {');
   const resumeOnRungEnd = botSource.indexOf('clearSavedRetry: clearSavedApiRetry,', resumeOnRungStart);
   assert.ok(resumeOnRungStart >= 0 && resumeOnRungEnd > resumeOnRungStart, 'the retry kick\'s resumeOnRung port');
-  assert.match(botSource.slice(resumeOnRungStart, resumeOnRungEnd), /switchTopicToFallbackEntry\(key,\s*from,\s*rung,\s*\{\s*isAnnounced:\s*true,\s*isAutomatic:\s*true,\s*move\s*\}\)/, 'the wait that ends on another rung');
+  assert.match(botSource.slice(resumeOnRungStart, resumeOnRungEnd), /await checkIsWorkMoved\(key, from, rung, move\)/, 'the wait that ends on another rung');
+  assert.match(getFunctionBody('checkIsWorkMoved'), /switchTopicToFallbackEntry\(key, from, rung, \{ isAnnounced: true, isAutomatic: true, move, picked, isFailedPickLeftToCaller: true \}\)/, 'and its move');
   assert.match(getFunctionBody('moveInterruptedWork'), /switchTopicToFallbackEntry\(key, from, to, \{ isAnnounced: true, isAutomatic: true, reason, ending, move, picked, isFailedPickLeftToCaller: true \}\)/, 'the bot\'s own move of stopped work');
   assert.match(getFunctionBody('announceUsageLimitOrSwitch'), /await moveInterruptedWork\(key, plan, move\)/, 'after a usage limit');
   assert.match(getFunctionBody('decideAfterUsedUpBalance'), /await moveInterruptedWork\(key, plan, move, /, 'after a used-up balance');

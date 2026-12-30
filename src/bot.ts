@@ -13446,8 +13446,8 @@ async function returnToStoppedWork(key: SessionKey, move: TopicMove<SharedMoveSt
   if (from.backend === 'claude') {
     if (state.resolveClaudeProfileName(key) !== from.profile) await state.setClaudeProfileOverride(key, from.profile, 'limit');
   } else if (from.account !== getTopicOpenCodeLoginId(key)) {
-    const { status, text } = await applyOpenCodeAccountMove(key, from, { isAfterLimit: true });
-    if (status !== 'moved') console.warn(`[fallback] ${k}: the topic did not go back to ${formatFallbackEntryById(from)}:`, text);
+    const { status, notMovedReason } = await applyOpenCodeAccountMove(key, from, { isAfterLimit: true });
+    if (status !== 'moved') console.warn(`[fallback] ${k}: the topic did not go back to ${formatFallbackEntryById(from)}:`, notMovedReason ?? status);
   }
 }
 
@@ -14450,30 +14450,51 @@ function readOpenCodeAccountUsageSource(target: { provider: string; account?: st
 async function removeOpenCodeLogin(profile: OpenCodeProfile): Promise<OpenCodeLoginRemoval> {
   const store = getOpenCodeV2AccountStore(profile);
   if (store !== null) return openCodeAccountRemovals.remove(profile, store);
-  const { moved, stayed } = await removeNamedOpenCodeLogin(profile);
+  const { moved, notMovedReasons } = await removeNamedOpenCodeLogin(profile);
   const name = getOpenCodeAccountName(state.getOpenCodeDefaultLabels(), { provider: profile.provider });
-  return { kind: 'removed', movedTo: moved === 0 ? [] : [{ name, count: moved }], stayed };
+  if (notMovedReasons.length === 0) return { kind: 'removed', movedTo: moved === 0 ? [] : [{ name, count: moved }] };
+  return {
+    kind: 'failed',
+    text: [
+      t('accounts.openCodeNotRemovedTopics', { name: profile.label || profile.id }),
+      ...(moved > 0 ? [t('accounts.openCodeRemovedMoved', { count: moved, store: name })] : []),
+      t('accounts.openCodeNotMoved', { count: notMovedReasons.length, store: name, reason: notMovedReasons[0] }),
+    ].join('\n'),
+  };
 }
 
 /**
  * @description Remove a named OpenCode login (D21): its sign-ins under way stop first (none may write into it afterwards), each topic that
- * runs on it moves to the provider's store login with its conversation, even mid-turn — its server stops with the login (`moved`); a topic
- * the store login cannot take (no sign-in or no model of that provider) keeps its conversation and meets the provider's sign-in error at
- * its next prompt (`stayed`). A topic waiting on a usage limit of the removed login does not keep that wait (D21, agent): it moves the way
- * an operator's pick does (`switchTopicByOperator` — the limit move: the wait is dropped and the work continues at once). Then the
- * login's files go, its server stops and its usage record is dropped. For OpenCode 1, whose accounts share one session store.
+ * runs on it moves to the provider's store login with its conversation, even mid-turn — its server stops with the login (`moved`). A topic
+ * waiting on a usage limit of the removed login does not keep that wait (D21, agent): it moves the way an operator's pick does
+ * (`switchTopicByOperator` — the limit move: the wait is dropped and the work continues at once). Then the login's files go, its server
+ * stops and its usage record is dropped. A topic that does not get off the login — its move breaks off, or the store login cannot take it
+ * (no sign-in or no model of that provider) — does not stop the others, but the login stays for it (`notMovedReasons`, one per topic);
+ * what named the login for topics to come is dropped all the same, so nothing new goes there and the next removal finds only such topics.
+ * For OpenCode 1, whose accounts share one session store.
  */
-async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ moved: number; stayed: number }> {
+async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ moved: number; notMovedReasons: string[] }> {
   await cancelOpenCodeOAuthLoginsOfAccount(profile.id);
   await state.clearOpenCodeAccountChoices((choice) => choice.account === profile.id);
   let moved = 0;
-  let stayed = 0;
+  const notMovedReasons: string[] = [];
   for (const { key } of state.listBindings()) {
-    if (state.getAgent(key)?.openCodeProfileId !== profile.id) continue;
-    const isMoved = getTopicBackendFamily(key) === 'opencode' && await moveTopicOffRemovedOpenCodeLogin(key);
-    if (isMoved) moved += 1;
-    else stayed += 1;
+    if (state.getAgent(key)?.openCodeProfileId !== profile.id || getTopicBackendFamily(key) !== 'opencode') continue;
+    let reason: string;
+    try {
+      reason = await moveTopicOffRemovedOpenCodeLogin(key);
+    } catch (e) {
+      reason = e instanceof Error ? e.message : 'unknown error';
+    }
+    // Read off the topic, not the outcome: a move that broke off may have brought it to the store login all the same.
+    if (state.getAgent(key)?.openCodeProfileId !== profile.id) {
+      moved += 1;
+      continue;
+    }
+    console.warn(`[accounts] ${keyToString(key)}: the topic did not get off the OpenCode login ${profile.id}, which is being removed:`, reason);
+    notMovedReasons.push(reason);
   }
+  if (notMovedReasons.length > 0) return { moved, notMovedReasons };
   // A topic that parked this login with its OpenCode session (a round trip through Claude) comes back on the store login.
   for (const { key } of state.listBindings()) {
     const parked = state.getParkedSession(key);
@@ -14484,25 +14505,27 @@ async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ mov
   }
   await removeOpenCodeAccount(profile);
   state.deleteOpenCodeAccountUsage(profile.id);
-  return { moved, stayed };
+  return { moved, notMovedReasons };
 }
 
-/** One topic of {@link removeNamedOpenCodeLogin} onto the store login: the limit move while a usage-limit wait is armed, else a move now. */
-async function moveTopicOffRemovedOpenCodeLogin(key: SessionKey): Promise<boolean> {
+/**
+ * One topic of {@link removeNamedOpenCodeLogin} onto the store login: the limit move while a usage-limit wait is armed, else a move now.
+ * Resolves with what the move says about its end, the reason when the topic is still on the login.
+ */
+async function moveTopicOffRemovedOpenCodeLogin(key: SessionKey): Promise<string> {
   if (getArmedApiRetry(key)?.kind !== 'usageLimit') {
     return runAsPick(key, async (move) => {
-      const { status } = await moveOpenCodeAccount(key, undefined, null, { isBusyIgnored: true });
+      const { status, text } = await moveOpenCodeAccount(key, undefined, null, { isBusyIgnored: true });
       if (status === 'moved') move.notePlacePicked();
-      return status === 'moved';
+      return text;
     });
   }
   // Nothing to stay on: the store login takes the topic also when it does not answer this minute.
   const target = await resolveOpenCodeMoveTarget(key, undefined, null, { modelList: {} });
   const to = getRungOfAccountTarget(target);
-  if (to === undefined) return false;
-  await switchTopicByOperator(key, to, { isLoginRemoved: true });
-  // Read off the topic, not the outcome: one whose agent did not start on the store login has left the removed one all the same.
-  return state.getAgent(key)?.openCodeProfileId === undefined;
+  if (to === undefined) return t('accounts.openCodeProfileUnavailable');
+  const outcome = await switchTopicByOperator(key, to, { isLoginRemoved: true });
+  return outcome.kind === 'asked' ? '' : outcome.text;
 }
 
 /**

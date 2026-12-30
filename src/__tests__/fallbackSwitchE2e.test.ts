@@ -672,15 +672,19 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
       assert.ok(offer.text.startsWith(`${failedStart}Failed to start Claude stream session: `) && offer.text.endsWith(failedEnd), `the notice says that the move failed, and why: ${offer.text}`);
       assert.equal(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length, 1, 'the wait stays armed, as the notice says');
 
+      // The topic is back on the account whose reset resumes it: the ✓ is there, and the account that failed can be picked again.
       // No process runs now, as after a wait longer than the idle mark: the move starts one.
       const board = await openBoard(thirdTopic, thirdTopicThreadId);
+      const [checkedRow] = thirdTopic.getKeyboardLabels(board.message).flat().filter((label) => label.startsWith('✓'));
+      assert.ok(checkedRow.includes(exhaustedAccountName), `the topic is on the account it waits for: ${checkedRow}`);
       const failedStarts = countTexts(claudeNotStartedText);
-      const toast = await thirdTopic.tapAndAwaitAnswer(board.message, board.rowData(exhaustedAccountName));
+      const toast = await thirdTopic.tapAndAwaitAnswer(board.message, board.rowData(takeoverAccount));
       assert.equal(
         toast,
-        enDict['backendSwitch.failed'].replace('{to}', `Claude «${exhaustedAccountName}»`).replace('{error}', enDict['backendSwitch.agentNotStarted']),
+        enDict['fallback.switchFailed'].replace('{to}', `Claude «${takeoverAccount}»`).replace('{error}', enDict['backendSwitch.agentNotStarted']),
         'the tap is not answered as a switch',
       );
+      assert.equal(Object.keys(readPersistedState(getLayout()).apiRetries ?? {}).length, 1, 'the wait stays armed, as the answer says');
       assert.equal(countTexts(claudeNotStartedText), failedStarts + 1, 'why the start failed is told once');
     } finally {
       writeFakeClaudeLauncher(getLayout(), null);
