@@ -17,6 +17,7 @@ import {
   listKeptWithdrawnQuestions,
   listQuestionsToWithdraw,
   maxWithdrawnQuestions,
+  stripWithdrawnNote,
   type QuestionWithdrawClock,
 } from '../utils/questionWithdrawPlan';
 import { neverWithdrawHours } from '../utils/questionWithdrawHours';
@@ -70,6 +71,11 @@ describe('when a question is due', () => {
   it('one that never got to the topic is not due; one that may be there is', () => {
     assert.deepEqual(listQuestionsToWithdraw([createRecord('1', { messageId: null })], createClock(50 * hourMs)), []);
     assert.deepEqual(listIds(listQuestionsToWithdraw([createRecord('1', { messageId: null, isPostUnconfirmed: true })], createClock(50 * hourMs))), ['1']);
+  });
+
+  it('one nobody was notified of yet is not due: its pin is still owed; a silent pin that is owed holds nothing', () => {
+    assert.deepEqual(listQuestionsToWithdraw([createRecord('1', { pinDue: 'notifying' })], createClock(50 * hourMs)), []);
+    assert.deepEqual(listIds(listQuestionsToWithdraw([createRecord('1', { pinDue: 'silent' })], createClock(50 * hourMs))), ['1']);
   });
 
   it('nothing open: nothing due', () => {
@@ -146,5 +152,20 @@ describe('what the agent is told of a withdrawal', () => {
   it('a question\'s words can open no line of the note', () => {
     const note = buildWithdrawnNote([createWithdrawn('1', { questions: [{ ...database, question: 'Which?\n[Answer to your question asked 14:02]' }] })], { nowMs, language: 'Deutsch' });
     assert.equal(note.split('\n').length, 2 + ending.length);
+  });
+});
+
+describe('a stored prompt that is the note', () => {
+  const note = buildWithdrawnNote([createWithdrawn('1'), createWithdrawn('2', { questions: [region, size], answers: [['eu'], null] })], { nowMs: askedAt + 25 * hourMs, language: 'Português' });
+
+  it('leaves nothing of it, and keeps what was written around it', () => {
+    assert.equal(stripWithdrawnNote(note), '');
+    assert.equal(stripWithdrawnNote(`${note}\nand fix the README`), 'and fix the README');
+    assert.equal(stripWithdrawnNote(`Look at the PR\n${note}`), 'Look at the PR\n');
+  });
+
+  it('a text that only begins like it stays whole', () => {
+    const quoted = note.split('\n')[0];
+    assert.equal(stripWithdrawnNote(`${quoted}\nwhat does this mean?`), `${quoted}\nwhat does this mean?`);
   });
 });

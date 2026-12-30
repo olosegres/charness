@@ -47,9 +47,9 @@ function checkIsInTopic(record: OpenQuestionRecord): boolean {
   return record.messageId !== null || record.isPostUnconfirmed === true;
 }
 
-/** @description When a question's time is over, epoch ms; `null`: never, or it is not in the topic yet. */
+/** @description When a question's time is over, epoch ms; `null`: never, or nobody was notified of it yet. */
 export function getWithdrawalDueAt(record: OpenQuestionRecord, clock: QuestionWithdrawClock): number | null {
-  if (clock.hours === neverWithdrawHours || !checkIsInTopic(record)) return null;
+  if (clock.hours === neverWithdrawHours || !checkIsInTopic(record) || record.pinDue === 'notifying') return null;
   return Math.max(record.countedFrom ?? record.askedAt, clock.sinceMs) + clock.hours * clock.hourMs;
 }
 
@@ -97,6 +97,9 @@ function formatWithdrawnRecord(record: WithdrawnQuestionRecord, firstNumber: num
   return [...open.map(describe), ...(earlierAnswers === null ? [] : [`   ${earlierAnswers}`])];
 }
 
+const withdrawnNoteFirstLine = '[Charness] Nobody answered in time, so these questions of yours are withdrawn:';
+const withdrawnNoteLastLineStart = 'Do not ask again out of habit. Write to the user IN ';
+
 /** @description The note that tells an agent which of its questions were withdrawn, and leaves to it what becomes of each. */
 export function buildWithdrawnNote(records: readonly WithdrawnQuestionRecord[], { nowMs, language }: { nowMs: number; language: string }): string {
   let nextNumber = 1;
@@ -106,12 +109,24 @@ export function buildWithdrawnNote(records: readonly WithdrawnQuestionRecord[], 
     return recordLines;
   });
   return [
-    '[Charness] Nobody answered in time, so these questions of yours are withdrawn:',
+    withdrawnNoteFirstLine,
     ...lines,
     'This is a note from the bot, not a message from the user. Look through the conversation first, then decide for each question:',
     '- The answer is there already: the user may have given it in an ordinary message. Act on it.',
     '- It still matters and only the user can decide: ask it again with your question tool, with what has changed since.',
     '- It no longer matters, or you can decide it safely yourself: drop it, and say in one line what you went with.',
-    `Do not ask again out of habit. Write to the user IN ${language}.`,
+    `${withdrawnNoteLastLineStart}${language}.`,
   ].join('\n');
+}
+
+/**
+ * @description A stored prompt without the note of {@link buildWithdrawnNote}: from its first line to its last, wherever it sits (the CLI
+ * joins messages queued behind each other into one turn). A text that only begins like the note stays whole.
+ */
+export function stripWithdrawnNote(text: string): string {
+  const start = text.indexOf(withdrawnNoteFirstLine);
+  const lastLineStart = start === -1 ? -1 : text.indexOf(`\n${withdrawnNoteLastLineStart}`, start);
+  if (lastLineStart === -1) return text;
+  const end = text.indexOf('\n', lastLineStart + 1);
+  return text.slice(0, start) + (end === -1 ? '' : text.slice(end + 1));
 }

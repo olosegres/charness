@@ -710,7 +710,7 @@ describe('json-stream /esc on a pending AskUserQuestion', () => {
       response: { subtype: 'success', request_id: 'req_question', response: { behavior: 'deny', message: questionInterruptedText, toolUseID: 'toolu_question' } },
     });
     assert.deepEqual((frames[1].request as Record<string, unknown>).subtype, 'interrupt');
-    assert.ok(!/declined/i.test(questionInterruptedText) && questionInterruptedText.includes('stays open'), 'the agent never reads that the person declined');
+    assert.ok(!/declined/i.test(questionInterruptedText) && /stays open until it is answered or withdrawn/.test(questionInterruptedText), 'the agent never reads that the person declined');
   });
 
   it('with no question pending, /esc sends the interrupt alone', () => {

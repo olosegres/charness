@@ -26,6 +26,7 @@ import {
   buildOpenQuestionsNote,
   buildQuestionAskedText,
   buildQuestionClosedText,
+  buildWithdrawnQuestionClosedText,
   checkIsOpenQuestionMessage,
   createRecordOfReAskedQuestion,
   createRecordOfWaitingQuestion,
@@ -390,13 +391,14 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /**
    * Make the pin a record still owes its question (`pinDue`), and resolve the record without it. A stop between the pin and the save
-   * makes it a second time: two notifications of a question are better than none.
+   * makes it a second time: two notifications of a question are better than none. Its time counts from the notification.
    */
   async function pinDueQuestion(key: SessionKey, record: OpenQuestionRecord): Promise<OpenQuestionRecord> {
-    const { pinDue, ...pinned } = record;
+    const { pinDue, ...kept } = record;
     if (record.messageId === null || pinDue === undefined) return record;
     // Not through the pin of a scraped question, which would retire the pin of the question before this one.
     await pinMessage(key, record.messageId, { isSilent: pinDue === 'silent' });
+    const pinned: OpenQuestionRecord = pinDue === 'notifying' ? { ...kept, countedFrom: Date.now() } : kept;
     await saveUpdatedRecord(key, pinned);
     // The question is in the topic now, for its requester too.
     if (pinDue === 'notifying' && record.openRequestId !== undefined) await noteAskedUnderRequest(key, record.openRequestId);
@@ -580,9 +582,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    * @description End a record that is no longer open (closed by a sixth question, ended with its conversation): its
    * message is closed without deleting it, and its pin is released.
    */
-  async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd): Promise<void> {
+  async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd, over: QuestionOver = 'closed'): Promise<void> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
-    noteUntoldQuestionOver(key, record.id, 'closed');
+    noteUntoldQuestionOver(key, record.id, over);
     const question = getOpenAnswerTarget(record)?.question ?? record.questions[0];
     if (record.messageId === null || !question) return;
     await closeQuestionMessage(key, record.messageId, question, ending);
@@ -760,12 +762,21 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
         isSubagent: step.record.isSubagent,
       });
       const delivery = await deliverLateAnswer(key, prompt, request.isTapped, request.arrival);
-      if (delivery === 'noSession') return { outcome: 'noSession', isAnswerShown: false };
+      if (delivery === 'noSession') {
+        await runQuestionLifecycleOp(key, () => restartQuestionTime(key, step.record.id));
+        return { outcome: 'noSession', isAnswerShown: false };
+      }
       const isAnswerShown = await runQuestionLifecycleOp(key, () => finishAnsweredRecord(key, step.record, step.open, { shown: request.answer, attributed }));
       return { outcome: 'answered', isAnswerShown };
     } finally {
       answeringRecords.delete(answeringKey);
     }
+  }
+
+  /** An answer found no session: somebody is there, so the question, if it is open still, is not withdrawn a moment later. */
+  async function restartQuestionTime(key: SessionKey, recordId: string): Promise<void> {
+    const record = getOpenRecords(key).find((candidate) => candidate.id === recordId);
+    if (record) await saveUpdatedRecord(key, { ...record, countedFrom: Date.now() });
   }
 
   /**
@@ -905,7 +916,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     const speaker = await authoriseSpeaker(ctx);
     if (!speaker) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
     const tappedMessageId = getCallbackMessageId(ctx);
-    const record = getOpenRecords(speaker.key).find((candidate) => tappedMessageId !== null && candidate.messageId === tappedMessageId);
+    const record = listAnswerableRecords(speaker.key).find((candidate) => tappedMessageId !== null && candidate.messageId === tappedMessageId);
     const isOpenQuestion = record !== undefined && (questionIndex === null || getOpenAnswerTarget(record)?.index === questionIndex);
     await answerOpenQuestionTap(ctx, speaker, isOpenQuestion ? record : undefined, optionIndex);
   }
@@ -934,7 +945,8 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /**
    * @description A text or a transcript that replies to nothing and is only an option number or an option's own words answers the question
-   * that is the last thing the agent said (`getPlainWordsAnswer`) — of the operator and of a topic member alike. Resolves whether it was
+   * that is the last thing the agent said (`getPlainWordsAnswer`) — of the operator and of a topic member alike. An open one only: after
+   * a withdrawal a bare number may be meant for anything. Resolves whether it was
    * taken; otherwise it is an ordinary message. The caller asks once nothing else in the topic waits for a number.
    */
   async function answerOpenQuestionByPlainWords(from: User | undefined, key: SessionKey, message: OpenQuestionReplyCandidate, role: 'admin' | 'talker', arrival?: ArrivingInputTicket): Promise<boolean> {
@@ -945,7 +957,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       messageId: message.message_id,
       replyToMessageId: message.replyToMessageId,
       isForwarded: message.isForwarded,
-      records: listAnswerableRecords(key),
+      records: getOpenRecords(key),
       lastSaidRecordId: lastSaidQuestions.get(keyToString(key)) ?? null,
     });
     if (answer === null) return false;
@@ -1008,17 +1020,19 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     if (answeringRecords.has(getAttemptKey(key, record.id))) return Promise.resolve(answerOnItsWayText);
     return replaceWithdrawnRecord(key, record.id, null)
       .then(() => closeOpenRecord(key, record, closeReasonEndings[reason]))
-      .then(() => buildQuestionClosedText(record));
+      .then(() => buildWithdrawnQuestionClosedText(record));
   }
 
   // ── the withdrawal (`questionWithdrawal.ts` decides when) ──
 
   /**
    * @description Withdraw the open questions `listDue` names, read in the lifecycle queue: they leave the open ones and are saved as
-   * withdrawn, then their messages lose the buttons and the pin. Resolves how many. Not one whose answer is on its way.
+   * withdrawn, then their messages lose the buttons and the pin. Resolves how many. Not one whose answer is on its way, and none while
+   * the agent is being told to go on after a question it just asked.
    */
   function withdrawQuestions(key: SessionKey, listDue: (records: readonly OpenQuestionRecord[]) => OpenQuestionRecord[], waitedHours: number): Promise<number> {
     return runQuestionLifecycleOp(key, async () => {
+      if (checkIsQuestionInWork(key)) return 0;
       const open = getOpenRecords(key);
       const due = listDue(open).filter((record) => !answeringRecords.has(getAttemptKey(key, record.id)));
       if (due.length === 0) return 0;
@@ -1036,7 +1050,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /** The message of a question that was just withdrawn says so; a failed edit changes nothing else. */
   async function showWithdrawal(key: SessionKey, record: WithdrawnQuestionRecord): Promise<void> {
-    await closeOpenRecord(key, record, { withdrawnAfterHours: record.waitedHours });
+    await closeOpenRecord(key, record, { withdrawnAfterHours: record.waitedHours }, 'withdrawn');
     const { isMessageDue: _shown, ...shown } = record;
     await replaceWithdrawnRecord(key, record.id, shown);
   }

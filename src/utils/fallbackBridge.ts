@@ -13,7 +13,7 @@
  * directive. Pure: the turns and labels come from the caller, so the shape is unit-tested.
  */
 
-import { getUserPromptWithoutGlue } from '../threadContextPreamble';
+import { checkIsSpokenTurn, getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type { RecentTurn } from '../types';
 import { buildEarlierConversationBlock, splitEarlierConversationBlock } from './earlierConversationBlock';
 
@@ -102,10 +102,15 @@ export function buildUpgradeHandover(conversation: HandedOverConversation | null
   return buildEarlierConversationBlock(lines);
 }
 
-/** A backend may keep its compaction summary as an answer too: told as the summary, it is no turn beside it. */
+/**
+ * The turns worth handing over. A backend may keep its compaction summary as an answer too: told as the summary, it is no turn beside it. A
+ * prompt that was only the bot's own is none either, unless it told of a still earlier session.
+ */
 function getTurnsBesideSummary({ turns, compactionSummary }: HandedOverConversation): RecentTurn[] {
   const summary = compactionSummary?.trim();
-  return turns.filter((turn) => !summary || turn.role !== 'assistant' || turn.text.trim() !== summary);
+  return turns
+    .filter((turn) => checkIsSpokenTurn(turn) || splitEarlierConversationBlock(turn.text).block !== null)
+    .filter((turn) => !summary || turn.role !== 'assistant' || turn.text.trim() !== summary);
 }
 
 /**
@@ -126,7 +131,7 @@ function getConversationLines({ turns, compactionSummary }: HandedOverConversati
     if (earlier !== null) lines.push('', 'Told to the agent ahead of the next message, about a still earlier session:', truncateTurnText(earlier, fallbackBridgeSummaryMaxChars));
     // The accounts note's figures are of the moment it was written: a new agent must not read them as today's.
     const text = (turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text).trim();
-    lines.push('', `${label}:`, index > lastAnswerIndex ? text : truncateTurnText(text));
+    if (text !== '') lines.push('', `${label}:`, index > lastAnswerIndex ? text : truncateTurnText(text));
   }
   lines.push('', endLine);
   return lines;

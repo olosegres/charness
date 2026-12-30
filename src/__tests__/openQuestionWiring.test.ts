@@ -140,8 +140,10 @@ test('the withdrawal: started once the wake queue is open, stopped with the bot,
   const started = botSource.indexOf('questionWithdrawal.start();');
   assert.ok(opened !== -1 && started > opened && started < botSource.indexOf('void openCodeHold.openAll();', opened));
   assert.match(botSource, /cleanupTimers: \(\) => \{[^]*?questionWithdrawal\.stop\(\);/);
-  assert.match(getFunctionBody('notePersonClock'), /notePersonIdleClock\(key\);\s*questionWithdrawal\.notePersonIsBack\(key\);/);
-  assert.equal(botSource.match(/notePersonIdleClock\(/g)?.length, 1, 'nothing goes past the one that ends an absence');
+  // Every message, command and button of a person goes through one of the two gates, also the taps and the typed time of a settings screen.
+  assert.match(getFunctionBody('noteAcceptedUpdate'), /questionWithdrawal\.notePersonIsBack\(key\);/);
+  assert.match(getFunctionBody('authoriseContext'), /noteAcceptedUpdate\(ctx, key\);\s*return key;/);
+  assert.match(getFunctionBody('authoriseTopicSpeaker'), /noteAcceptedUpdate\(ctx, groupSpeaker\.key\);/);
   assert.match(getFunctionBody('runTopicSleep'), /questionWithdrawal\.noteTopicSleeps\(key\);/);
   assert.match(getFunctionBody('restoreOpenQuestions'), /Object\.keys\(state\.getWithdrawnQuestions\(\)\)/, 'a conversation released while the bot was down drops its withdrawn questions too');
 });

@@ -4676,7 +4676,7 @@ async function authoriseContext(ctx: Context): Promise<SessionKey | null> {
     }
     return null;
   }
-  noteGroupTitle(ctx, key);
+  noteAcceptedUpdate(ctx, key);
   return key;
 }
 
@@ -4696,8 +4696,17 @@ async function authorisePairingTap(ctx: Context): Promise<SessionKey | null> {
 }
 
 /**
+ * The one place every update the bot accepts from a person goes through: a message, a command, a button of any screen. Somebody is there,
+ * so questions kept through an absence get their whole time again.
+ */
+function noteAcceptedUpdate(ctx: Context, key: SessionKey): void {
+  noteGroupTitle(ctx, key);
+  questionWithdrawal.notePersonIsBack(key);
+}
+
+/**
  * Refresh the group-title cache from an accepted update — supergroups always carry `chat.title`. Feeds the thread-context
- * preamble (S2). Cheap, idempotent, and the one place every accepted update funnels through. A private chat (DM key) has
+ * preamble (S2). Cheap and idempotent. A private chat (DM key) has
  * no `title`, so there is nothing to cache (the preamble falls back to the bot name) — skip it explicitly.
  */
 function noteGroupTitle(ctx: Context, key: SessionKey): void {
@@ -4744,7 +4753,7 @@ async function getRoleInTopic(key: SessionKey, userId: number): Promise<SenderRo
 async function authoriseTopicSpeaker(ctx: Context): Promise<TopicSpeaker | null> {
   const groupSpeaker = await getGroupSpeakerRole(ctx);
   if (groupSpeaker?.role === 'talker') {
-    noteGroupTitle(ctx, groupSpeaker.key);
+    noteAcceptedUpdate(ctx, groupSpeaker.key);
     return { key: groupSpeaker.key, role: 'talker' };
   }
   const adminKey = await authoriseContext(ctx);
@@ -8588,7 +8597,7 @@ const readCompactionSettings = createCompactionSettingsReader(() => getInstanceS
 const {
   checkIsThreadCompacting,
   noteThreadActivity,
-  notePersonClock: notePersonIdleClock,
+  notePersonClock,
   noteThreadTurnContext,
   markThreadTurnProducedOutput,
   postOwnCompactionInstructionGaps,
@@ -8641,12 +8650,6 @@ const readInstanceQuestionWithdrawHours = createQuestionWithdrawSettingsReader((
 /** The ONE reader of the `/question_wait` setting: after how many hours `key`'s unanswered question is withdrawn (`0` = never). */
 function readQuestionWithdrawHours(key: SessionKey): number {
   return resolveQuestionWithdrawHours(state.getQuestionWithdrawOverride(key), readInstanceQuestionWithdrawHours() ?? undefined);
-}
-
-/** A person wrote or tapped in the topic: the idle time counts from now, and questions kept through an absence get their whole time again. */
-function notePersonClock(key: SessionKey): void {
-  notePersonIdleClock(key);
-  questionWithdrawal.notePersonIsBack(key);
 }
 
 const {

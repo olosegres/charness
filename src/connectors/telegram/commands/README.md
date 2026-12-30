@@ -378,20 +378,23 @@ again, still pinned: a topic nobody writes in is left alone after its first with
   longest overdue first; with its first due question go those due within a tenth of the period, an hour at most: one note, one wake.
 - **A sweep that comes more than five periods after the last one withdraws nothing**, nor does any after it until the updates that waited are handled: a boot, a
   downtime and a suspended server take in what people wrote first.
-- **The time counts** from `countedFrom` — the moment the question got into the topic, a later question of a call from its own —, never from before
-  `questionWithdrawSince`, the first start of a version that withdraws.
+- **The time counts** from `countedFrom` — the notification of the question, a later question of a call from its own; an answer no session took starts it
+  anew —, never from before `questionWithdrawSince`, the first start of a version that withdraws. One whose pin is still owed (`pinDue: 'notifying'`) is never due.
 - **One withdrawal per absence** (`isWithdrawnOncePerAbsence`, the one switch of this rule): a withdrawal, or `/sleep`, sets `questionAbsences`; the next word or tap
-  of a person (`notePersonClock` in `bot.ts`) ends it, and the open questions get their whole time again from then.
+  of a person ends it, on any screen (`noteAcceptedUpdate` in `bot.ts`, behind both gates), and the open questions get their whole time again from then.
 - **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` and the absence starts, in ONE save (`updateQuestions`) → the message is edited
-  and unpinned (`isMessageDue` until then: the next start does it) → the note. A failed edit changes nothing else. A question whose answer is on its way is left.
+  and unpinned (`isMessageDue` until then: the next start does it) → the note. A failed edit changes nothing else. A question whose answer is on its way is left,
+  and so is the whole conversation while its agent is being told to go on after another question. An agent that was never told of a question which is withdrawn by
+  then reads that (`QuestionOver` `withdrawn`), and the question is not asked anew.
 - **The note** is a post of the bot like the lost-work note (`createSessionPostDeps('bot')`: the wake queue, no request, no turn cut off). It is worded at the write from
   what is still untold (`isAgentTold`), so an answer that comes while it waits drops out of it, and nothing left means no note. A usage limit, a pause, `/sleep` or an
   OpenCode that is not ready holds it WITHOUT a copy; the sweep posts it afterwards. A write that failed leaves the questions untold; the next try waits for a
   running agent.
 - **A withdrawn question** (the newest five are kept) is no open one: the ❓, the cap of five and «asked again» never read it. A reply, a button that was on its way,
-  and an option typed right below still answer it, at once and with the answers its call had got, unless the note carried them; the questions of the call after it
+  and one on a second copy of its message still answer it (a bare number does not), at once and with the answers its call had got, unless the note carried them; the questions of the call after it
   stay for the note. The same question asked again takes its place, answers included, and the old message says «↓ Asked again below». `close_question` with its message id
-  ends it too.
+  ends it too, in words of its own.
+- **Read back**, the note is no word of the person: `getUserPromptWithoutGlue` cuts it (`stripWithdrawnNote`), so the recap, the hand-over and the session titles leave it out.
 
 ## `autoContinueLimits.ts`
 

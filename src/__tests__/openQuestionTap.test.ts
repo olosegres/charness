@@ -20,7 +20,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOpenQuestions } from '../connectors/telegram/commands/openQuestions';
 import type { LatePromptOutcome } from '../utils/promptDelivery';
-import type { OpenCodeQuestion, OpenQuestionRecord } from '../types';
+import type { OpenCodeQuestion, OpenQuestionRecord, WithdrawnQuestionRecord } from '../types';
 import { enDict } from '../i18n/en';
 import { keyToString } from '../sessionKey';
 import { createSerialQueue } from '../utils/serialQueue';
@@ -30,6 +30,8 @@ const question: OpenCodeQuestion = { question: 'Push the fix to main now, or wai
 const secondQuestion: OpenCodeQuestion = { question: 'Which environment?', header: 'Env', options: [{ label: 'Staging' }, { label: 'Production' }] };
 const recordMessageId = 600;
 const record: OpenQuestionRecord = { id: '1', messageId: recordMessageId, questions: [question], answers: [null], lateFromIndex: 0, askedAt: 1, setAsideAt: 2 };
+
+const withdrawnRecord: WithdrawnQuestionRecord = { ...record, withdrawnAt: 3, waitedHours: 24, isAgentTold: true };
 
 let harness: CommandHarness;
 /** The late-answer messages the agent was sent, and the one the test still holds back. */
@@ -149,6 +151,29 @@ describe('a tap on a set-aside question, through the module', () => {
     assert.equal(getLastToast(), enDict['cb.no_pending_question'], 'never given to the next question');
     assert.deepEqual(getOpenQuestions()[0].answers, [['Push now'], null]);
     assert.deepEqual(delivered, []);
+  });
+
+  it('a question that was withdrawn: a button on a second copy, which nobody took away, still answers it, once', async () => {
+    const copyMessageId = recordMessageId - 1;
+    await harness.state.updateQuestions(harness.key, { open: [], withdrawn: [withdrawnRecord] });
+
+    await harness.tapButton(copyMessageId, 'qs_1_0');
+    await harness.tapButton(copyMessageId, 'qs_1_1');
+
+    assert.equal(delivered.length, 1);
+    assert.match(delivered[0], /, withdrawn [^\]]*\][^]*Answer: Push now/);
+    assert.equal(getLastToast(), enDict['cb.no_pending_question'], 'the second tap');
+    assert.deepEqual(harness.state.getWithdrawnQuestions(), {});
+  });
+
+  it('a question that was withdrawn: a button an older version put under it still answers it', async () => {
+    for (const data of ['qa_0_1', 'reask_1']) {
+      delivered = [];
+      await harness.state.updateQuestions(harness.key, { open: [], withdrawn: [withdrawnRecord] });
+      await harness.tapButton(recordMessageId, data);
+      assert.equal(delivered.length, 1, data);
+      assert.match(delivered[0], /Answer: Wait for the review/);
+    }
   });
 
   it('a button of another record answers nothing', async () => {

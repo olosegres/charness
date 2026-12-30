@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { getUserPromptWithoutGlue } from './threadContextPreamble';
+import { checkIsSpokenTurn, getUserPromptWithoutGlue } from './threadContextPreamble';
 import type { RecentTurn } from './types';
 import { closeCodeBlock, getCodeBlockState, openCodeBlockAgain } from './utils/codeBlocks';
 import { getSurrogateSafeCutIndex } from './utils/surrogateSafeCut';
@@ -79,7 +79,7 @@ function getLastTurns(turns: RecentTurn[], maxLength: number): { turns: RecentTu
 
 /**
  * @description Render the short resume context block from the last conversational
- * turns of a resumed session. `turns` must already be chronological
+ * turns of a resumed session. `storedTurns` must already be chronological
  * (oldest→newest) and capped to {@link resumeContextTurnLimit} by the caller
  * (the adapter's `getRecentTurns`).
  *
@@ -92,7 +92,8 @@ function getLastTurns(turns: RecentTurn[], maxLength: number): { turns: RecentTu
  *
  * Pure (only reads i18n, no I/O) so it is unit-testable without a live backend.
  */
-export function formatResumeContext(turns: RecentTurn[]): string | null {
+export function formatResumeContext(storedTurns: RecentTurn[]): string | null {
+  const turns = storedTurns.filter(checkIsSpokenTurn);
   if (turns.length === 0) return null;
 
   const header = t('resume.context_header', { count: turns.length });
@@ -154,7 +155,8 @@ export function formatReattachRecap(args: {
   isActive: boolean;
   isWatermarkKnown: boolean;
 }): string | null {
-  const { missedCount, turns, isActive, isWatermarkKnown } = args;
+  const { missedCount, isActive, isWatermarkKnown } = args;
+  const turns = args.turns.filter(checkIsSpokenTurn);
   if (turns.length === 0) return null;
 
   const header =

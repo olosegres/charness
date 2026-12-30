@@ -112,7 +112,7 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
       const hours = readQuestionWithdrawHours(key);
       if (hours === neverWithdrawHours) continue;
       const count = await ports.withdrawQuestions(key, (records) => listDueQuestions(key, records), hours);
-      // None: the only due question is being answered right now, and must not hold up the others.
+      // None: the due question is being answered, or its agent told of another one, right now. It must not hold up the other topics.
       if (count === 0) continue;
       console.log(`[questionWithdrawal] ${keyToString(key)}: ${count} question(s) withdrawn after ${hours} h without an answer`);
       return;

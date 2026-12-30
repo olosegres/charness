@@ -61,8 +61,13 @@ interface World {
   postNote: (notePost: WithdrawnNotePost) => Promise<PostToSessionResult>;
   deliverAnswer: (text: string) => Promise<LatePromptOutcome>;
   isEditFailing: boolean;
+  /** The topic's messages were deleted. */
+  isTopicCleared: boolean;
   /** The agent's server refuses every word: the agent stands on its question still. */
   isTellingRefused: boolean;
+  /** Set: the server has not said yet whether it took the word; the test does it. */
+  heldTellings: Array<() => void> | null;
+  isPinHeld: Promise<void> | null;
 }
 
 let dataDir: string;
@@ -91,20 +96,25 @@ function createWorld(): World {
     getThreadAdapter: () => ({
       setQuestionAside: (_key: SessionKey, _requestId: string, text: string, _answers: (string[] | null)[], onSettled?: (isSent: boolean) => void) => {
         created.toolResults.push(text);
-        if (created.isTellingRefused) onSettled?.(false);
+        const settleTelling = (): void => onSettled?.(!created.isTellingRefused);
+        if (created.heldTellings) created.heldTellings.push(settleTelling);
+        else settleTelling();
         return true;
       },
     }),
     runQuestionLifecycleOp,
     prepareQuestionPost: async () => {},
     editQuestionMessageWithNote: async () => true,
-    redrawQuestionMessage: async () => 'edited',
+    redrawQuestionMessage: async () => (created.isTopicCleared ? 'gone' : 'edited'),
     closeQuestionMessage: async (_key, messageId, _question, ending) => {
       created.closes.push({ messageId, ending });
       return !created.isEditFailing;
     },
     unpinMessage: async (_key, messageId) => { created.unpins.push(messageId); },
-    pinMessage: async () => true,
+    pinMessage: async () => {
+      await created.isPinHeld;
+      return true;
+    },
     sendQuestionMessage: async (_key, question) => {
       nextMessageId += 1;
       created.posts.push({ question: question.question, messageId: nextMessageId });
@@ -134,7 +144,7 @@ function createWorld(): World {
     hourMs,
   });
   const created: World = {
-    questions, withdrawal, hours: 24, isReady: true, isNoteHeld: false, isSessionLive: true, isEditFailing: false, isTellingRefused: false,
+    questions, withdrawal, hours: 24, isReady: true, isNoteHeld: false, isSessionLive: true, isEditFailing: false, isTopicCleared: false, isTellingRefused: false, heldTellings: null, isPinHeld: null,
     toolResults: [], answers: [], notes: [], closes: [], unpins: [], posts: [],
     postNote: writeNote,
     deliverAnswer: async (text) => { created.answers.push(text); return 'forwarded'; },
@@ -242,6 +252,50 @@ describe('a question nobody answered in time', () => {
     await pass(10 * hourMs);
     assert.equal(getOpen().length, 1, '30 h after the ask, 10 h after the second question appeared');
     await pass(14 * hourMs);
+    assert.equal(getOpen().length, 0);
+  });
+
+  it('is counted from its notification, when that came later than its message', async () => {
+    let releasePin: () => void = () => {};
+    world.isPinHeld = new Promise((resolve) => { releasePin = resolve; });
+    nextRequestId += 1;
+    world.questions.handleQuestionAsked(topic, { requestId: `req_${nextRequestId}`, questions: [database] });
+    while (getOpen()[0]?.pinDue !== 'notifying') await new Promise((resolve) => setTimeout(resolve, 1));
+    mock.timers.setTime(startAt + 5 * hourMs);
+    releasePin();
+    await settle();
+    assert.equal(getOpen()[0].countedFrom, startAt + 5 * hourMs);
+  });
+
+  it('put into the topic again after its messages were deleted: it goes on counting', async () => {
+    await ask([database]);
+    mock.timers.setTime(startAt + 20 * hourMs);
+    world.isTopicCleared = true;
+    await world.questions.showOpenQuestionsAgainWhenGone(topic);
+    assert.equal(world.posts.length, 2, 'precondition: it was posted again');
+    assert.equal(getOpen()[0].countedFrom, startAt);
+  });
+
+  it('while its agent is being told to go on after another question: nothing is withdrawn there, and another topic is not held up', async () => {
+    await ask([database]);
+    await ask([region], otherTopic);
+    world.heldTellings = [];
+    await ask([size]);
+    await pass(24 * hourMs);
+    assert.deepEqual([getOpen().length, getOpen(otherTopic).length], [2, 0]);
+    for (const settleTelling of world.heldTellings) settleTelling();
+    await tick();
+    assert.ok(getWithdrawn().some((record) => record.questions[0].question === 'Which database?'));
+  });
+
+  it('whose answer no session took has its whole time again: somebody is there', async () => {
+    const asked = await ask([database]);
+    await pass(23 * hourMs);
+    world.deliverAnswer = async () => 'noSession';
+    await reply(asked.messageId ?? 0, '1');
+    await pass(23 * hourMs);
+    assert.equal(getOpen().length, 1);
+    await pass(hourMs);
     assert.equal(getOpen().length, 0);
   });
 
@@ -408,6 +462,17 @@ describe('an answer after the withdrawal', () => {
     assert.equal(await reply(asked.messageId ?? 0, '1'), false, 'the question is over');
     assert.equal(world.answers.length, 1);
     assert.match(world.answers[0], /Answer: neither, use a file/);
+  });
+
+  it('a bare number, or an option\'s own words, right below it is no answer: it goes to the agent as it is', async () => {
+    await ask([database]);
+    await pass(24 * hourMs);
+    for (const text of ['1', 'Postgres']) {
+      const isTaken = await world.questions.answerOpenQuestionByPlainWords(undefined, topic, { message_id: 9001, replyToMessageId: null, text, isForwarded: false }, 'admin');
+      assert.equal(isTaken, false, text);
+    }
+    assert.equal(world.answers.length, 0);
+    assert.equal(getWithdrawn().length, 1);
   });
 
   it('that comes while the note waits for its turn takes the question out of it', async () => {
@@ -593,7 +658,7 @@ describe('what ends a withdrawn question', () => {
     assert.equal(world.notes.length, 0);
   });
 
-  it('a call that was never told to go on, raised again after it: told that it is closed, no new message and no new pin', async () => {
+  it('a call that was never told to go on, raised again after it: told that it is withdrawn, no new message and no new pin', async () => {
     world.isTellingRefused = true;
     await ask([database]);
     const requestId = `req_${nextRequestId}`;
@@ -604,7 +669,7 @@ describe('what ends a withdrawn question', () => {
     world.questions.handleQuestionAsked(topic, { requestId, questions: [database] });
     await settle();
 
-    assert.equal(world.toolResults.at(-1), getQuestionOverText('closed'));
+    assert.equal(world.toolResults.at(-1), getQuestionOverText('withdrawn'));
     assert.equal(world.posts.length, posts);
     assert.deepEqual(getOpen(), []);
   });
@@ -613,7 +678,7 @@ describe('what ends a withdrawn question', () => {
     world.isNoteHeld = true;
     const asked = await ask([database]);
     await pass(24 * hourMs);
-    assert.match(await world.questions.closeQuestionByAgent(topic, { messageId: asked.messageId ?? 0, reason: 'answered' }), /closed/i);
+    assert.match(await world.questions.closeQuestionByAgent(topic, { messageId: asked.messageId ?? 0, reason: 'answered' }), /^Noted\. "Which database\?" .*withdrawn already/);
     assert.deepEqual(getEnding(asked.messageId), 'answeredInWords');
     world.isNoteHeld = false;
     await tick();

@@ -116,14 +116,15 @@ export function buildQuestionAskedText(input: QuestionAskedTextInput): string {
  * What a Claude agent reads as the result of a question it stood on when its turn was interrupted or its process ended: a person who
  * interrupts did not answer, and did not decline either.
  */
-export const questionInterruptedText = 'Your turn was interrupted before anybody answered this question. This is NOT an answer, and the user did not refuse to give one: the question stays open while this conversation goes on.';
+export const questionInterruptedText = 'Your turn was interrupted before anybody answered this question. This is NOT an answer, and the user did not refuse to give one: the question stays open until it is answered or withdrawn, and you are told either way.';
 
 /** How a question ended whose agent was not told to go on yet. */
-export type QuestionOver = 'answered' | 'closed';
+export type QuestionOver = 'answered' | 'closed' | 'withdrawn';
 
 const questionOverTexts: Record<QuestionOver, string> = {
   answered: '[Charness] The user has answered this question. The answer is on its way to you as a new message headed "[Answer to your question …]". Go on now; do not ask it again.',
   closed: '[Charness] This question is closed. This is NOT an answer. Go on without it.',
+  withdrawn: '[Charness] Nobody answered this question in time, so it is withdrawn. This is NOT an answer. Go on now; a note about the withdrawn question tells you what to do with it.',
 };
 
 /** @description What the agent reads as the result of a question that ended before it could be told to go on (its server did not take the word). */
@@ -420,6 +421,12 @@ export function getCloseQuestionTarget<TRecord extends OpenQuestionRecord>(recor
 export function buildQuestionClosedText(record: OpenQuestionRecord): string {
   const earlierAnswers = formatEarlierAnswers(record);
   return `Closed: ${formatUnansweredQuestions(record)}.${earlierAnswers === null ? '' : ` ${earlierAnswers}.`}`;
+}
+
+/** @description What `close_question` answers for a question that was withdrawn already: its answers given before, as for an open one. */
+export function buildWithdrawnQuestionClosedText(record: OpenQuestionRecord): string {
+  const earlierAnswers = formatEarlierAnswers(record);
+  return `Noted. ${formatUnansweredQuestions(record)} was withdrawn already; nothing more comes about it.${earlierAnswers === null ? '' : ` ${earlierAnswers}.`}`;
 }
 
 /** @description What `close_question` answers when nothing was closed: why, and which questions are open. */

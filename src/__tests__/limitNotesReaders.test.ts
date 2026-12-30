@@ -8,9 +8,11 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderTurns } from '../resumeContext';
+import { formatResumeContext, renderTurns } from '../resumeContext';
+import type { RecentTurn, WithdrawnQuestionRecord } from '../types';
+import { buildWithdrawnNote } from '../utils/questionWithdrawPlan';
 import { buildFallbackBridgePrompt } from '../utils/fallbackBridge';
-import { getSessionTitleLine } from '../utils/claudeSessionTitle';
+import { getSessionTitleCandidate, getSessionTitleLine } from '../utils/claudeSessionTitle';
 import { buildSessionTitleSnippet } from '../openCodeSessionTitle';
 import { buildThreadContextPreamble, getUserPromptWithoutGlue, prependThreadContextPreamble } from '../threadContextPreamble';
 import { appendLimitNote, limitNoteReminderInstructionLine } from '../limitNotes/noteText';
@@ -36,6 +38,26 @@ describe('getUserPromptWithoutGlue: the ONE rule for a stored user prompt', () =
     assert.equal(getUserPromptWithoutGlue(mergedUserTurn), `Run the review\n\n${todoLine}\nand also fix the README`);
     assert.equal(getUserPromptWithoutGlue(mergedUserTurnWithHeader), `Run the review\n\n${todoLine}\n[Request req_7 · from: Anna]\n\nand also fix the README`);
     assert.equal(getUserPromptWithoutGlue('plain words'), 'plain words');
+  });
+});
+
+describe('the bot\'s note about withdrawn questions, stored as a prompt of its own', () => {
+  const question = { question: 'Which database?', options: [{ label: 'Postgres' }] };
+  const withdrawn: WithdrawnQuestionRecord = { id: '1', messageId: 7, questions: [question], answers: [null], lateFromIndex: 0, askedAt: 1, setAsideAt: 1, withdrawnAt: 2, waitedHours: 24, isAgentTold: true };
+  const withdrawnNote = prependThreadContextPreamble(preamble, buildWithdrawnNote([withdrawn], { nowMs: 3, language: 'English' }));
+  const turns: RecentTurn[] = [{ role: 'user', text: 'Run the review' }, { role: 'assistant', text: 'Done' }, { role: 'user', text: withdrawnNote }, { role: 'assistant', text: 'I asked again' }];
+
+  it('is no word of the person: the recap and the hand-over leave the turn out, no title is made of it', () => {
+    const recap = formatResumeContext(turns) ?? '';
+    const bridge = buildFallbackBridgePrompt({ fromLabel: 'Claude · work', toLabel: 'OpenCode · openai/gpt-5', reason: 'limit', replyLanguage: 'English', resetsAtText: null, turns });
+    for (const text of [recap, bridge]) {
+      assert.ok(text.includes('Run the review') && text.includes('I asked again'), text);
+      assert.doesNotMatch(text, /Which database|Nobody answered/);
+    }
+    assert.equal(recap.split('\n\n').length, 4, 'a header and three turns');
+    assert.match(bridge, /Last 3 turn\(s\)/);
+    assert.equal(getSessionTitleCandidate(withdrawnNote), null);
+    assert.equal(buildSessionTitleSnippet(withdrawnNote), '');
   });
 });
 
