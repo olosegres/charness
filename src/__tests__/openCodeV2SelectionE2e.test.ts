@@ -12,7 +12,8 @@
  *     pick the first answer's `Model:` line names what runs
  *   → General picks an OpenCode model for all topics: a topic that chose none goes on in its conversation on that model with its next
  *     message, and one with its own pick stays
- *   → another version behind the server's URL: a start and `/model` tell the topic which one was found
+ *   → `/version` and `/doctor` speak of the operator's server, not of a binary the bot does not use
+ *   → another version behind the server's URL: a start and `/model` tell the topic which one was found, and `/version` and `/doctor` too
  *
  * What the unit tests cover instead: which file selects which backend and the adapter's members (`openCodeV2Selector.test.ts`,
  * `openCodeV2Adapter.test.ts`, `openCodeV2History.test.ts`), the bot's own server with the real binary (`openCodeV2Harness/openCodeV2ServerLive.test.ts`).
@@ -259,6 +260,13 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
     assert.deepEqual(own && { providerID: own.providerID, id: own.id }, defaultModel, 'its own pick');
   });
 
+  it('/version and /doctor name the version of the operator\'s server, and /doctor its address', async () => {
+    const topic = createDriver(newTopic.threadId);
+    await topic.sendAndAwaitReply('/version', `opencode: ${pinnedOpenCodeV2Version}`);
+    const doctor = await topic.sendAndAwaitReply('/doctor', `OpenCode ${pinnedOpenCodeV2Version} · `);
+    assert.ok(doctor.text.includes(fakeOpenCodeV2.url), doctor.text);
+  });
+
   it('another version behind the URL: the topic is told what was found', async () => {
     fakeOpenCodeV2.setVersion('9.9.9');
     const line = enDict['openCodeServer.wrongVersionNotice'].replace('{version}', pinnedOpenCodeV2Version).replace('{found}', '9.9.9');
@@ -266,5 +274,8 @@ describe('an instance moved to OpenCode 2 end to end: built charness, fake Bot A
     await topic.sendAndAwaitReply(`/bind ${laterTopic.folder}`, `Bound to \`${laterTopic.folder}\``);
     await topic.sendAndAwaitReply('/opencode', line);
     await topic.sendAndAwaitReply('/model', line);
+    await topic.sendAndAwaitReply('/version', 'opencode: 9.9.9');
+    const doctor = await topic.sendAndAwaitReply('/doctor', line.replace(' /doctor', ''));
+    assert.ok(doctor.text.includes(fakeOpenCodeV2.url), doctor.text);
   });
 });
