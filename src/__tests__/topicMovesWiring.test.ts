@@ -127,7 +127,7 @@ describe('the moves of one topic in bot.ts (TGC-143)', () => {
     assert.equal(botSource.match(/topicMoves\.begin\(/g)?.length, botSource.match(/topicMoves\.begin\([^\n]*\{ isPick: /g)?.length, 'every begin says whose move it is');
   });
 
-  it('an effort pick and every move of the topic between accounts and programs wait for each other in the one queue of the topic', () => {
+  it('an effort pick and every move of the topic between OpenCode accounts and between programs wait for each other in the one queue of the topic', () => {
     assert.match(getSourceSlice('} = createModelProviders({', '\n});'), /\n\s*runInTransition: runCommandSessionTransition,\n/, 'the pick');
     assert.match(getFunctionBody('applyOpenCodeAccountMove'), /return runCommandSessionTransition\(key, /, 'the bot\'s move and a person\'s');
     assert.match(getSourceSlice('const openCodeForAllTopics = createOpenCodeForAllTopics({', '\n});'), /runInTransition: \(key, move\) => runCommandSessionTransition\(key, /, "General's change");

@@ -7050,8 +7050,9 @@ const sessionTransitions = new KeyedTransitionQueue();
  * pick, the wedge recovery's restart or fork — as the conversation's one transition, like an ensure or an idle stop. No two of them
  * overlap, so no startup window is opened by one and ended by another, and an ensure that comes meanwhile waits for it instead of
  * starting or resuming a second session beside it (review 20 nit 3). An `/effort` pick is one too: a move of the topic to another
- * account or program that comes meanwhile waits for it, and starts the conversation with it. Never call it from inside a transition:
- * the queue would wait for itself.
+ * OpenCode account or to the other program that comes meanwhile waits for it, and starts the conversation with it. A move to another
+ * Claude account is none: the adapter makes it ({@link waitForPendingRespawn}). Never call it from inside a transition: the queue would
+ * wait for itself.
  */
 function runCommandSessionTransition<TResult>(key: SessionKey, transition: () => Promise<TResult>): Promise<TResult> {
   return sessionTransitions.run(keyToString(key), async () => {

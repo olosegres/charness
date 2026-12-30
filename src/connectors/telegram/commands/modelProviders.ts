@@ -481,8 +481,8 @@ export interface ModelProvidersPorts
   /** Move the topic's OpenCode conversation onto `modelId` of a named login (`undefined`: OpenCode's own store login), as a pick in `/accounts` does; `asked`: the topic was told, `text` is empty. */
   moveOpenCodeAccount: (key: SessionKey, loginId: string | undefined, modelId: string) => Promise<{ status: 'moved' | 'deferred' | 'asked' | 'refused'; text: string }>;
   /**
-   * Run `step` as the conversation's own, in its queue: no start, stop or move of the topic goes on beside it. Never call it from inside
-   * such a step: the queue would wait for itself.
+   * Run `step` as the conversation's own, in its queue: no start, stop or move of the topic goes on beside it, but for a move to another
+   * Claude account, which the adapter makes. Never call it from inside such a step: the queue would wait for itself.
    */
   runInTransition: <TResult>(key: SessionKey, step: () => Promise<TResult>) => Promise<TResult>;
   /** Make a person's pick with General's pending OpenCode move held back (`openCodeForAllTopics.ts` `runPersonPick`). */
@@ -566,7 +566,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   /**
    * @description Wake a sleeping conversation first (L-D4), then set `level` on the agent the topic runs once it is up. The agent is read
    * inside the conversation's queue: a move queued ahead has the topic on the other one now (review 24 nit 2), and one that comes while
-   * the level is still looked up waits, so the conversation comes up with it on the account the move goes to. An adapter with no effort
+   * the level is still looked up waits, so the conversation comes up with it on the OpenCode account the move goes to. An adapter with no effort
    * contract there refuses it.
    */
   function setEffortOnWokenAgent(key: SessionKey, level: string): Promise<EffortPickOutcome> {
