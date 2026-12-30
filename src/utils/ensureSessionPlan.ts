@@ -43,6 +43,11 @@ export interface EnsureSessionPlanInput {
   persistedIds: PersistedSessionIds | null;
   /** Resume a sleeping session but never start a fresh one. */
   isResumeOnly: boolean;
+  /**
+   * The conversation goes on in a new session, because the bot runs another OpenCode version (`openCodeHandover.ts`): starting it is no
+   * fresh start — the next prompt tells it what was said —, so a resume-only caller starts it too.
+   */
+  isGoingOnInNewSession: boolean;
 }
 
 /**
@@ -69,7 +74,7 @@ export function getEnsureSessionPlan(input: EnsureSessionPlanInput): EnsureSessi
   if (!input.adapterName || isShell) return { kind: 'noAdapter' };
   const sessionId = getPersistedSessionIdForAdapter(input.persistedIds, input.adapterName, input.isClaudeBackend);
   if (sessionId) return { kind: 'resume', adapterName: input.adapterName, sessionId };
-  if (input.isResumeOnly) return { kind: 'nothingToResume' };
+  if (input.isResumeOnly && !input.isGoingOnInNewSession) return { kind: 'nothingToResume' };
   return { kind: 'start', adapterName: input.adapterName };
 }
 

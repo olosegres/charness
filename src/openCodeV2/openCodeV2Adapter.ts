@@ -53,7 +53,7 @@ import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
   ClaudeAccountChange, ClaudeAccountConnectResult,
-  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, ConversationForHandover, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
 } from '../types';
@@ -63,7 +63,7 @@ import { KeyedTransitionQueue } from '../utils/keyedTransitionQueue';
 import type { LostWork } from '../utils/lostWork';
 import { getOpenCodeErrorLogText, getOpenCodeErrorMessage } from '../utils/openCodeErrorText';
 import { createOpenCodeMessageId } from '../utils/openCodeMessageId';
-import { clearEffortPref, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
+import { clearEffortPref, loadFormerModel, loadSavedEffort, loadSavedModel, saveEffortPref, saveModelPref } from '../utils/openCodePrefs';
 import { pickDefaultOpenCodeModel } from '../utils/pickDefaultOpenCodeModel';
 import { getShownPositionAtRestart, missedTextsMax, noteConversationFollowed, type AgentTextPosition, type ShownAnswersOfTopic } from '../utils/shownAnswers';
 import { getSubagentPartAction } from '../utils/subagentRender';
@@ -90,6 +90,7 @@ import {
   buildOpenCodeV2Recap,
   getLatestOpenCodeV2Answer,
   getOpenCodeV2CompactionSummary,
+  getOpenCodeV2MessageModel,
   getOpenCodeV2MissedMessages,
   getOpenCodeV2SucceededTools,
   getOpenCodeV2Turns,
@@ -938,7 +939,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       this.startingCount += 1;
       try {
         await this.openEventStream();
-        const { model, isModelOpen, expectedModel } = await this.chooseSignedInModel(key, workDir, null);
+        const { model, isModelOpen, expectedModel } = await this.chooseSignedInModel(key, workDir, this.getFormerModel(key));
         // No title: the server names the conversation after its first prompt.
         const { id } = await client.createSession({ directory: workDir, ...(model ? { model } : {}) });
         console.log(`[OpenCode 2] started session ${id} for ${conversation} in ${workDir}`);
@@ -3446,19 +3447,46 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   /** The newest messages of a session, asleep on whichever account, newest first; `null` when they cannot be read. */
   private async readNewestMessages(sessionId: string, type?: string): Promise<OpenCodeV2Message[] | null> {
     try {
-      const home = await this.findHome(sessionId);
-      const client = await home.connectClient();
-      return await client.listMessages(sessionId, { limit: historyPageSize, type }, historyPageSize);
+      return await this.fetchNewestMessages(sessionId, type);
     } catch (error) {
       console.warn(`[OpenCode 2] the messages of ${sessionId} could not be read:`, error instanceof Error ? error.message : error);
       return null;
     }
   }
 
+  private async fetchNewestMessages(sessionId: string, type?: string): Promise<OpenCodeV2Message[]> {
+    const home = await this.findHome(sessionId);
+    const client = await home.connectClient();
+    return client.listMessages(sessionId, { limit: historyPageSize, type }, historyPageSize);
+  }
+
   /** Read for a hand-over to another agent: what the person sent and the model has not read yet belongs to it, as the last thing said. */
   async getRecentTurns(key: SessionKey, _workDir: string, sessionId: string, limit: number): Promise<RecentTurn[]> {
-    const waiting = this.listUnreadRecords(key).filter((record) => record.sessionId === sessionId && !record.isNote);
-    const messages = await this.readNewestMessages(sessionId) ?? [];
+    const waiting = this.listUnreadRecordsOf(key, sessionId);
+    return this.buildTurnsWithUnread(await this.readNewestMessages(sessionId) ?? [], waiting, limit);
+  }
+
+  async getSessionCompactionSummary(_key: SessionKey, _workDir: string, sessionId: string): Promise<string | null> {
+    return getOpenCodeV2CompactionSummary(await this.fetchNewestMessages(sessionId, 'compaction'));
+  }
+
+  async readConversationForHandover(key: SessionKey, _workDir: string, sessionId: string, turnLimit: number): Promise<ConversationForHandover> {
+    const waiting = this.listUnreadRecordsOf(key, sessionId);
+    const messages = await this.fetchNewestMessages(sessionId);
+    const compactions = await this.fetchNewestMessages(sessionId, 'compaction');
+    const answer = messages.find((message) => message.type === 'assistant' && getOpenCodeV2MessageModel(message) !== null);
+    return {
+      turns: this.buildTurnsWithUnread(messages, waiting, turnLimit),
+      compactionSummary: getOpenCodeV2CompactionSummary(compactions),
+      model: answer ? getOpenCodeV2MessageModel(answer) : null,
+    };
+  }
+
+  private listUnreadRecordsOf(key: SessionKey, sessionId: string): OpenCodePromptRecord[] {
+    return this.listUnreadRecords(key).filter((record) => record.sessionId === sessionId && !record.isNote);
+  }
+
+  private buildTurnsWithUnread(messages: readonly OpenCodeV2Message[], waiting: readonly OpenCodePromptRecord[], limit: number): RecentTurn[] {
     // One taken in while the history was read is in it already.
     const unread = waiting.filter((record) => !messages.some((message) => message.id === record.messageId));
     const turns = getOpenCodeV2Turns(messages, limit);
@@ -3558,12 +3586,21 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return model !== null && (model.providerID === provider || model.providerID === loadSavedModel(key)?.providerID);
   }
 
-  /** What a new session of the folder would run for the topic, for the screens: its `/model` pick, else the account's or the server's default. */
+  /** What a new conversation goes on with in place of the one the topic had on OpenCode 1 ({@link loadFormerModel}). */
+  private getFormerModel(key: SessionKey): OpenCodeV2ModelRef | null {
+    const former = loadFormerModel(key);
+    return former && { providerID: former.providerID, id: former.modelID };
+  }
+
+  /** What a new session of the folder would run for the topic, for the screens: its `/model` pick, else what its former conversation ran, else the account's or the server's default. */
   private async findNextModel(key: SessionKey, directory: string | undefined): Promise<OpenCodeV2ModelInfo | null> {
     const models = await this.listEnabledChatModels(directory);
     const saved = loadSavedModel(key);
     const picked = saved ? findOpenCodeV2Model(`${saved.providerID}/${saved.modelID}`, models) : null;
     if (picked) return picked;
+    const former = this.getFormerModel(key);
+    const kept = former && this.checkIsModelOfAccount(key, former) ? findOpenCodeV2Model(getOpenCodeV2ModelLabel(former), models) : null;
+    if (kept) return kept;
     if (this.profile) {
       const { model } = await this.findAccountModel(this.profile.provider, directory, models);
       return model;

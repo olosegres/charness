@@ -578,9 +578,14 @@ import { createAgentLogin, formatOpenCodeAccountTitle, type ClaudeLoginProfile, 
 import { formatOpenCodeMoveWait } from './utils/openCodeMoveWait';
 import { formatRunningWork } from './utils/runningWorkText';
 import { createPendingOpenCodeMoves, getRungOfAccountTarget, type OpenCodeAccountTarget, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
-import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader, saveModelPref } from './utils/openCodePrefs';
+import {
+  clearEffortPref as clearOpenCodeEffortPref, clearModelPref, loadRecordedModel, loadSavedEffort as loadSavedOpenCodeEffort, registerFormerOpenCodeModelReader, registerInheritedOpenCodeModelReader,
+  saveEffortPref as saveOpenCodeEffortPref, saveModelPref,
+} from './utils/openCodePrefs';
 import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './openCodeAccountRemoval';
 import { createOpenCodeSignInWaits } from './openCodeSignInWaits';
+import { createOpenCodeHandovers, type TakenOpenCodeHandover } from './openCodeHandover';
+import type { OpenCodeHandoverRecord } from './utils/openCodeCarryOver';
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { deleteOpenCodeV2StoresLeftAside } from './openCodeV2/removeStore';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
@@ -2236,6 +2241,36 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
     }
   }),
 });
+/** What the topics' agents are told of the conversations they cannot see once the bot runs the other OpenCode version (`openCodeHandover.ts`). */
+const openCodeHandovers = createOpenCodeHandovers({
+  getState: () => state,
+  getDataDirectory: () => resolveDataDir(),
+  getOpenCodeAdapter: (account) => {
+    if (account === undefined) return getOpenCodeProfileAdapter();
+    const profile = getOpenCodeProfile(resolveDataDir(), account);
+    return profile && getOpenCodeProfileAdapter(profile);
+  },
+  getWorkDir: (key) => getBoundWorkDir(key),
+  getPicks: (keyString) => {
+    const key = keyFromString(keyString);
+    return {
+      model: loadRecordedModel(key) ?? undefined,
+      effort: loadSavedOpenCodeEffort(key) ?? undefined,
+      choice: state.getTopicChoices(key).openCode,
+    };
+  },
+  restorePicks: (keyString, { model, effort }) => {
+    const key = keyFromString(keyString);
+    if (model === undefined) clearModelPref(key);
+    else saveModelPref(key, model);
+    if (effort === undefined) clearOpenCodeEffortPref(key);
+    else saveOpenCodeEffortPref(key, effort);
+  },
+  tellTopic: (key, getText) => {
+    // A tracker's issue is told nothing of the bot's own changes.
+    if (checkIsTelegramKey(key)) void withThreadLocale(key, () => replyToThread(key, getText()));
+  },
+});
 /**
  * @description Per-thread id of the PINNED "the limit reset, work resumed" notice
  * (in-memory). A limit wait can run for hours in a MUTED topic, so the one message
@@ -2909,7 +2944,7 @@ function handleApiError(key: SessionKey, cls: AgentApiErrorClass, options: Handl
       void markClaudeAccountRefused(cls.refusedClaudeAccount, buildClaudeAuthRefusal(cls.refusedClaudeAccount, cls.authReason ?? 'signedOut', cls.authDetail))
         .catch((e) => console.warn(`[accounts] ${k}: keeping the refusal failed:`, e instanceof Error ? e.message : e));
     }
-    holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeSignInNeeded(key, cls.signedOutProvider, { isTurnRefused: cls.isNothingSent !== true }));
+    holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeAccountSignedOut(key, cls.signedOutProvider, cls.isNothingSent !== true));
     return;
   }
 
@@ -3823,6 +3858,22 @@ async function surfaceOpenCodeSignInNeeded(
     promiseLine,
   });
   return { isPosted, text: `${noticeLine}\n${promiseLine}` };
+}
+
+/**
+ * @description {@link surfaceOpenCodeSignInNeeded} for an account that refused the topic. One nobody signed in to for OpenCode 2 yet was
+ * never signed out: the first line says what it is for, until the topic had its first answer there.
+ */
+async function surfaceOpenCodeAccountSignedOut(key: SessionKey, provider: string, isTurnRefused: boolean): Promise<SignInNoticeOutcome> {
+  const agent = state.getAgent(key);
+  const hasAnsweredThere = agent?.opencodeSessionId !== undefined && agent.seenWatermark?.sessionId === agent.opencodeSessionId;
+  if (state.getOpenCodeSwitch()?.runs !== 2 || state.getOpenCodeOrigin(key) === null || hasAnsweredThere) {
+    return surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused });
+  }
+  const accountId = agent?.openCodeProfileId;
+  const title = await getOpenCodeAccountTitle(provider, accountId === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), accountId));
+  const firstLine = withThreadLocale(key, () => t('openCodeSwitch.signInNeeded', { account: formatOpenCodeAccountTitle(title) }));
+  return surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused, firstLine });
 }
 
 /** @description Send the messages kept for a sign-in, with nothing of the bot's own, and follow the turn they start. */
@@ -5029,7 +5080,7 @@ function getTopicIndicatorInputs(key: SessionKey): TopicStatusInputs {
     watchedWorkerCount: getTopicWorkers(key).count,
     hasOpenQuestion: pendingQuestions.has(k) || (state.getSetAsideQuestions()[k]?.length ?? 0) > 0 || toolRequests.checkHasToolRequest(key),
     isStuck: checkIsTopicStuck(key),
-    hasResumableSession: getResumableSessionId(key) !== null,
+    hasResumableSession: checkHasConversationToGoOnWith(key),
   });
 }
 
@@ -6750,7 +6801,7 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // (L-D4: a sleeping conversation is woken, `/new` is the fresh start). The reattach loop never reads the parked
   // slot, so the audit S12 bug (both ids on the live row) stays fixed.
   const parkedBefore = state.getParkedSession(key);
-  const switched = getAdapterSwitchSessionIds({ previousName: prevName, nextName: newName, agent, parked: parkedBefore, parkedAt: new Date().toISOString() });
+  const switched = getAdapterSwitchSessionIds({ previousName: prevName, nextName: newName, agent, parked: parkedBefore, parkedAt: new Date().toISOString(), isOpenCodeGoingOnInNewSession: openCodeHandovers.checkIsPending(key, openCodeAdapterName) });
   if (switched.ids.claudeSessionId) next.claudeSessionId = switched.ids.claudeSessionId;
   if (switched.ids.opencodeSessionId) next.opencodeSessionId = switched.ids.opencodeSessionId;
   // The login: the caller's target when it names one (`null` = the store login), else the one the topic keeps or gets back.
@@ -7045,6 +7096,9 @@ async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () 
     // releaseThreadSession first, so this correctly resets it.
     await state.setAgentStartedAt(key, formatIsoLocalOffset(Date.now()));
 
+    // Ahead of the replay, whose answer it explains. It stands for the ready notice.
+    const isConversationLineTold = adapter.checkIsActive(key) && openCodeHandovers.tellTopicOfNewConversation(key, adapter.name);
+
     // Session is active now — replay anything the user typed while it booted,
     // in arrival order, through the normal forward path. Fire-and-forget so the
     // `ready` message isn't delayed; `replayPrompts` closes the window synchronously
@@ -7052,6 +7106,7 @@ async function startAgentSession(key: SessionKey, args?: string, claimArgs?: () 
     // return — no message can slip into a second buffer.
     void replayBufferedPrompts(key);
 
+    if (isConversationLineTold) return '';
     const { subdir, model, effort } = getReadyNoticeDetails(key, adapter);
     return getStartReadyMessage(adapter, subdir, args, model, effort);
   } catch (e) {
@@ -7266,6 +7321,7 @@ async function bringAgentSessionUp(
     isClaudeBackend: adapterName !== null && checkIsClaudeBackend(adapterName),
     persistedIds: state.getAgent(key) ?? null,
     isResumeOnly: options.isResumeOnly === true,
+    isGoingOnInNewSession: openCodeHandovers.checkIsPending(key, adapterName),
   });
   switch (plan.kind) {
     case 'ready':
@@ -7320,13 +7376,21 @@ async function bringAgentSessionUp(
 /**
  * @description The sleeping session's id a conversation would resume, or `null`
  * when it has none for its adapter (never started, released by `/quit` / `/new`,
- * or an id of another backend family). The "is there something to wake" probe
- * behind the prompt handlers and the commands that need a live agent.
+ * or an id of another backend family). Whether there is something to wake is
+ * {@link checkHasConversationToGoOnWith}.
  */
 function getResumableSessionId(key: SessionKey): string | null {
   const adapterName = getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name;
   if (!adapterName) return null;
   return getPersistedSessionIdForAdapter(state.getAgent(key) ?? null, adapterName, checkIsClaudeBackend(adapterName));
+}
+
+/**
+ * @description The "is there something to wake" probe behind the prompt handlers and the commands that need a live agent: a session to
+ * resume, or a conversation that goes on in a new one because the bot runs another OpenCode version (`openCodeHandover.ts`).
+ */
+function checkHasConversationToGoOnWith(key: SessionKey): boolean {
+  return getResumableSessionId(key) !== null || openCodeHandovers.checkIsPending(key, getThreadAdapterNameRaw(key) ?? state.getAgent(key)?.name);
 }
 
 /**
@@ -7399,7 +7463,7 @@ function wakeSleepingSession(key: SessionKey): Promise<string | null> {
   // leaves none, and a fresh agent is not started for the pick; a move hands the topic over first, and the caller reads the adapter
   // after this (review 24 nit 2). A resume that fails still starts fresh, as any ensure's does.
   return sessionTransitions.run(keyToString(key), async () => {
-    if (getResumableSessionId(key) === null) return null;
+    if (!checkHasConversationToGoOnWith(key)) return null;
     return (await ensureAgentSessionNow(key, {})).message;
   });
 }
@@ -7491,7 +7555,7 @@ function getSuspendStop(adapter: AgentAdapter, isForced: boolean): ((key: Sessio
 async function resumeForHeldPrompts(key: SessionKey): Promise<void> {
   const kStr = keyToString(key);
   if (!startupPromptBuffer.checkHasPrompts(kStr)) return;
-  if (conversationEndings.checkIsEnding(kStr) || getResumableSessionId(key) === null) {
+  if (conversationEndings.checkIsEnding(kStr) || !checkHasConversationToGoOnWith(key)) {
     console.log(`[compact-on-idle] ${kStr}: a command ends the conversation (or it has no id left); the prompts the stop held are dropped`);
     startupPromptBuffer.discardPrompts(kStr);
     return;
@@ -7678,9 +7742,9 @@ async function wakeSleepingSessionForPrompt(
   isMessage = origin === 'person',
   message: MessageOnItsWay = {},
 ): Promise<LateWakeResult> {
-  if (!state.getBinding(key) || getResumableSessionId(key) === null) return { isAwake: false, isFailureTold: false };
+  if (!state.getBinding(key) || !checkHasConversationToGoOnWith(key)) return { isAwake: false, isFailureTold: false };
   const ensured = await sessionTransitions.run(keyToString(key), async () => {
-    if (!state.getBinding(key) || getResumableSessionId(key) === null) return null;
+    if (!state.getBinding(key) || !checkHasConversationToGoOnWith(key)) return null;
     // A person's message is never queued for an account's slot: the ensure chooses its account and logs its cold wake.
     return origin === 'person' ? ensureAgentSessionForWordsNow(key) : ensureAgentSessionNow(key, {});
   });
@@ -8033,7 +8097,11 @@ async function forwardPromptToLiveAgent(
   let wakeNote: string | null = null;
   if (sleepNote) wakeNote = buildSleepNote(sleepNote, lostWorkRecord ?? null, replyLanguage);
   else if (lostWorkRecord) wakeNote = buildLostWorkNote(lostWorkRecord, replyLanguage, { telling: options.lostWorkTelling ?? 'plain' });
-  const body = wakeNote === null ? messageBody : `${wakeNote}\n\n${messageBody}`;
+  // What the agent cannot see of the conversation before comes first: the notes and the words are about it.
+  const handover = isLostWorkNoteCarried ? openCodeHandovers.take(key, adapter.name) : null;
+  if (handover !== null) openCodeHandovers.tellTopic(key, adapter.name);
+  const toldAhead = [handover?.block ?? null, wakeNote].filter((block) => block !== null).join('\n\n');
+  const body = toldAhead === '' ? messageBody : `${toldAhead}\n\n${messageBody}`;
   // Cache the (reply-folded) prompt so a wedged OpenCode session can be recovered
   // by restarting fresh and replaying it — replaying WITH the quote is correct.
   // A genuine new prompt also opens a fresh recovery episode (clears the guard).
@@ -8082,6 +8150,7 @@ async function forwardPromptToLiveAgent(
   const releaseLostWorkNote = lostWorkRecord ? markLostWorkNoteInFlight(key) : null;
   let written: Promise<void>;
   try {
+    handover?.markInFlight();
     // A backend that can tell whether the prompt reached the agent (the json-stream host's stdin write) is asked to: a
     // write that failed rejects this forward, so its caller — a tracker post, a wake-up — knows the prompt never arrived
     // and retries, instead of believing it delivered. The input is handed over synchronously either way; only its outcome is awaited.
@@ -8095,6 +8164,7 @@ async function forwardPromptToLiveAgent(
     written = adapter.sendInputAndWait ? adapter.sendInputAndWait(key, promptText, sendInputOptions) : (adapter.sendInput(key, promptText, sendInputOptions), Promise.resolve());
     // A write that failed keeps the lost-work record: the note is no longer in flight, the next prompt (or the queued lost-work post) carries it.
     if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());
+    if (handover !== null) void written.catch(() => handover.release());
     // S2 busy-onset arm: start the Claude liveness loop the moment the prompt is
     // forwarded — driven by `checkIsBusy`, not by waiting for an opportunistic
     // scrape emit that may never come during a long quiet think. The arming grace
@@ -8105,15 +8175,17 @@ async function forwardPromptToLiveAgent(
     startClaudeLiveness(key, 'busyOnset');
   } catch (error) {
     releaseLostWorkNote?.();
+    handover?.release();
     throw error;
   }
-  if (wakeNote !== null) lastWakeNotes.set(keyToString(key), { text: wakeNote, sleepNote, lostWork: lostWorkRecord });
+  if (toldAhead !== '') lastWakeNotes.set(keyToString(key), { text: toldAhead, sleepNote, lostWork: lostWorkRecord, handover: handover?.record });
   // Told only once the prompt carrying the note reached a live session: a forward that failed keeps it for the next.
   const noteToldIfDelivered = (): void => {
     if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key).finally(() => releaseLostWorkNote?.());
     else releaseLostWorkNote?.();
     // The agent is awake and told: the watches `/sleep` made quiet wake it again from here.
     if (sleepNote && adapter.checkIsActive(key)) void state.endSleep(key);
+    settleTakenHandover(key, adapter, handover);
     // The note is in flight until here: recorded when the session got the prompt, given back when it was gone.
     if (accountsNote !== null) {
       if (adapter.checkIsActive(key)) accountsNote.markDelivered();
@@ -8134,11 +8206,18 @@ async function forwardPromptToLiveAgent(
   return 'forwarded';
 }
 
-/** What a prompt told the agent ahead of its own words: what `/sleep` did, the loss of its process. */
+/** @description A prompt that carried `handover` was written: told once the prompt reached a live session, else the next one carries it. */
+function settleTakenHandover(key: SessionKey, adapter: AgentAdapter, handover: TakenOpenCodeHandover | null): void {
+  if (adapter.checkIsActive(key)) handover?.markDelivered();
+  else handover?.release();
+}
+
+/** What a prompt told the agent ahead of its own words: the conversation it cannot see, what `/sleep` did, the loss of its process. */
 interface CarriedWakeNote {
   text: string;
   sleepNote: SleepNoteRecord | undefined;
   lostWork: LostWorkRecord | undefined;
+  handover: OpenCodeHandoverRecord | undefined;
 }
 
 /** The last such note each conversation's prompt carried: told once it was handed over, though the agent may not have read it yet. */
@@ -8156,6 +8235,7 @@ function getWakeNoteStillKept(key: SessionKey): CarriedWakeNote | null {
  */
 async function restoreWakeNote(key: SessionKey, note: CarriedWakeNote): Promise<void> {
   lastWakeNotes.delete(keyToString(key));
+  if (note.handover !== undefined) state.restoreOpenCodeHandover(key, note.handover);
   if (note.sleepNote !== undefined) await state.setSleepNote(key, { ...note.sleepNote, quietWorkers: [] });
   if (note.lostWork !== undefined) await foldLostWorkIntoNextPrompt(key, note.lostWork);
 }
@@ -8864,7 +8944,7 @@ async function replyWithConversationStatus(key: SessionKey): Promise<void> {
   await replyToThread(key, getThreadStatusReport({
     agentLabel: adapterName ? formatStatusAgentLabel(adapter.label, adapterName) : null,
     isActive,
-    isSleeping: !isActive && getResumableSessionId(key) !== null,
+    isSleeping: !isActive && checkHasConversationToGoOnWith(key),
     folder,
     model,
     effort: effortView?.level ?? null,
@@ -10234,6 +10314,7 @@ async function startAgentByCommand(
   const freshStartText = getFreshStartText({
     text,
     hasMessageContext: startText?.messageContext !== undefined,
+    isHandoverAhead: openCodeHandovers.checkIsPending(key, adapterName),
     isOpeningRequest: text !== undefined && checkShouldOpenTopicRequest(state.getDisplayPrefs(key).view, checkIsSlashCommandPrompt(text, startText?.messageContext)),
   });
   // The switch runs as the conversation's one transition, after a re-spawn — a start or resume of the old backend in flight is over first
@@ -10268,7 +10349,7 @@ async function startAgentByCommand(
     // A person's start: with a per-account cap set, its account is chosen with places (`applyPersonStartAccountChoice`).
     if (getThreadAdapter(key).checkIsActive(key)) {
       started = getRunningAgentStartOutcome(key, text);
-    } else if (getResumableSessionId(key) !== null) {
+    } else if (checkHasConversationToGoOnWith(key)) {
       const ensured = await ensureAgentSession(key, { args: freshStartText, claimArgs: claimText, accountChoice: 'person' });
       const isWakeAnnounced = checkIsWakeAnnounced({ text, isSessionUp: ensured.ok, isFresh: ensured.ok && ensured.isFresh });
       started = {
@@ -12489,15 +12570,22 @@ async function readConversationCompactionSummary(key: SessionKey): Promise<strin
  * @description The context bridge for a cross-backend switch (`utils/fallbackBridge.ts`), built BEFORE the old
  * adapter is stopped: its last turns off its own transcript (an unreadable one yields a bridge without turns) and the
  * summary of its own earlier compaction, if any.
- * `reason` is why the agent changes — a usage limit or the operator's own switch.
+ * `reason` is why the agent changes — a usage limit or the operator's own switch —, `to` the agent it is for.
  */
 async function buildFallbackBridge(
   key: SessionKey,
-  input: { fromLabel: string; toLabel: string; reason: 'limit' | 'manual'; resetsAtText: string | null; userMessage?: string },
+  { to, ...input }: { to: BackendFamily; fromLabel: string; toLabel: string; reason: 'limit' | 'manual'; resetsAtText: string | null; userMessage?: string },
 ): Promise<string> {
   const turns = await readConversationTurns(key, fallbackBridgeTurnLimit) ?? [];
   const compactionSummary = await readConversationCompactionSummary(key);
-  return buildFallbackBridgePrompt({ ...input, turns, compactionSummary, replyLanguage: getLocaleEndonym(getActiveLang()) });
+  return buildFallbackBridgePrompt({
+    ...input,
+    turns,
+    compactionSummary,
+    // Its prompt carries what is still to be told of the conversation before (`openCodeHandover.ts`).
+    isEarlierConversationAbove: openCodeHandovers.checkHasNews(key, to === 'claude' ? claudeJsonStreamAdapterName : openCodeAdapterName),
+    replyLanguage: getLocaleEndonym(getActiveLang()),
+  });
 }
 
 /** The backend the topic's agent runs on, by name (`Claude` / `OpenCode`), for a label whose rung is unknown. */
@@ -12924,6 +13012,7 @@ async function switchTopicToFallbackEntryNow(
       try {
         if (to.backend === 'opencode' && !await checkIsOpenCodeTargetOffered(key, to, { isSignInRequired })) return await fail(t('accounts.openCodeProfileUnavailable'));
         const text = await buildFallbackBridge(key, {
+          to: to.backend,
           fromLabel: limited ? formatFallbackEntryById(limited) : formatThreadBackend(key),
           toLabel: formatFallbackEntryById(to),
           reason: 'limit',
@@ -13195,6 +13284,8 @@ function getTopicBackendFamily(key: SessionKey): BackendFamily | null {
  */
 async function checkHasConversationToHandOver(key: SessionKey): Promise<boolean> {
   if (getTopicBackendFamily(key) === null) return false;
+  // Told by the first prompt over there, whatever this agent knows of it (`openCodeHandover.ts`).
+  if (openCodeHandovers.checkHasNews(key, getThreadAdapter(key).name)) return true;
   if (!getThreadAdapter(key).checkIsActive(key) && getResumableSessionId(key) === null) return false;
   const turns = await readConversationTurns(key, 1);
   return turns === null || turns.length > 0;
@@ -13275,6 +13366,7 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
       if (openCodeTarget !== null && !await checkIsOpenCodeTargetOffered(key, openCodeTarget)) throw new Error(t('accounts.openCodeProfileUnavailable'));
       const bridge = options.isBridged
         ? await buildFallbackBridge(key, {
+          to: target.backend,
           fromLabel: formatThreadBackend(key),
           toLabel: formatBackendSwitchBridgeLabel(target),
           reason: 'manual',
@@ -14649,6 +14741,7 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     closeSetAsideQuestionsInBackground(key);
     // The conversation a sign-in was awaited in is not the topic's any more.
     if (!isSameConversation) openCodeSignInWaits.end(key);
+    if (!isSameConversation) await openCodeHandovers.forgetAtPick(key, adapter.name);
     // Persist the PICKED id — without this the next restart re-attaches to
     // whatever id the last fresh start wrote, silently dropping the user's
     // pick (live incident 2026-06-10).
@@ -14775,7 +14868,7 @@ command(['quit', 'q'], async (_ctx, key) => {
 
     if (!primaryActive) {
       // A sleeping conversation is released for good: the next message gets the no-agent hint, /claude or /opencode starts a fresh one.
-      if (getResumableSessionId(key) !== null) {
+      if (checkHasConversationToGoOnWith(key)) {
         await releaseConversationIds(key);
         return t('agent.sleeping_released');
       }
@@ -14868,7 +14961,7 @@ async function readSleepTopic(key: SessionKey): Promise<SleepTopicReading> {
   return {
     agent: getSleepTopicAgent(key),
     isProcessActive: getThreadAdapter(key).checkIsActive(key),
-    hasConversation: getResumableSessionId(key) !== null,
+    hasConversation: checkHasConversationToGoOnWith(key),
     isTurnRunning: checkIsSleepTurnRunning(key),
     isRetryArmed: getArmedApiRetry(key) !== null,
     isIdleWorkArmed: checkIsIdleWorkArmed(key),
@@ -20504,7 +20597,7 @@ function restoreSetAsideQuestions(): void {
       continue;
     }
     if (!checkIsServedConversation(key, ENV.servedPlatforms)) continue;
-    if (getThreadAdapter(key).checkIsActive(key) || getResumableSessionId(key) !== null) continue;
+    if (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key)) continue;
     closeSetAsideQuestionsInBackground(key);
   }
 }
@@ -20533,7 +20626,7 @@ function restoreReAskedQuestions(): void {
     // A question waits already (restored a moment ago, or asked anew by the agent that reattached): the copy's buttons would
     // deliver their label into IT, and a question asked again now would sit beside it. Nor is there anything to deliver a label
     // to once the conversation is gone.
-    const isConversationResumable = !pendingQuestions.has(keyStr) && (getThreadAdapter(key).checkIsActive(key) || getResumableSessionId(key) !== null);
+    const isConversationResumable = !pendingQuestions.has(keyStr) && (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key));
     if (isConversationResumable) {
       if (saved.isPosted === false) {
         // The bot stopped between the start of an idle compaction and its re-ask: the question was rejected on the agent's side
@@ -22271,6 +22364,7 @@ export async function startBot(): Promise<void> {
   });
   registerOpenCodeProfileReader((key) => getOpenCodeProfile(resolveDataDir(), openCodeForAllTopics.getAccountId(key)));
   registerInheritedOpenCodeModelReader((key) => openCodeForAllTopics.getInheritedModel(key));
+  registerFormerOpenCodeModelReader((key) => openCodeHandovers.getFormerModel(key));
   setOpenCodeAccountLabelReader((id) => getOpenCodeProfile(resolveDataDir(), id)?.label);
   setOpenCodeStoreLabelsReader(() => state.getOpenCodeDefaultLabels());
   // A Claude Agent account of OpenCode is signed in, and pays, as its Claude account does.

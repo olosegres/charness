@@ -295,6 +295,16 @@ export const deDict: Record<string, string> = {
   'agent.ready': '{label} bereit in {subdir}{argsSuffix}\n{infoBlock}Sende eine Nachricht:',
   'agent.ready_resumed': '{label} bereit in {subdir} — dein Gespräch geht weiter\n{infoBlock}Sende eine Nachricht:',
   'agent.ready_model': '🧠 Modell: {model}',
+  'openCodeSwitch.newConversationWithSummary':
+    'OpenCode {version}: ein neues Gespräch. Der Agent hat eine Zusammenfassung des letzten bekommen.',
+  'openCodeSwitch.newConversationUnread':
+    'OpenCode {version}: ein neues Gespräch. Das letzte ließ sich nicht lesen — schreib dem Agenten, wo ihr wart.',
+  'openCodeSwitch.earlierConversationWithSummary':
+    'Wieder OpenCode 1: Das frühere Gespräch geht weiter. Der Agent hat eine Zusammenfassung dessen bekommen, was seitdem gesagt wurde.',
+  'openCodeSwitch.earlierConversationUnread':
+    'Wieder OpenCode 1: Das frühere Gespräch geht weiter. Was seitdem auf OpenCode 2 gesagt wurde, fehlt.',
+  'openCodeSwitch.signInNeeded':
+    'Für OpenCode 2 ist bei {account} eine neue Anmeldung nötig.',
   'agent.no_session': 'Kein Agent läuft. /claude oder /opencode zum Starten.',
   'agent.prompt_not_delivered': '⚠️ Der Agent hat deine letzte Nachricht nicht erhalten: Sie ließ sich nicht in seine Eingabe schreiben ({error}). Sende sie noch einmal.',
   'agent.session_ended': '{label}: Session beendet',

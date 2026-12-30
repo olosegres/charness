@@ -6,12 +6,16 @@
  * (user and assistant; a long one is cut, unless the agent has not answered it), and the instruction to establish
  * the state of the work from the project itself before carrying on — then to say in one short message what the task is, what is done and what remains.
  *
+ * A topic whose bot changed its OpenCode version gets the same turns and summary another way ({@link buildUpgradeHandover}): the agent
+ * is told of them ahead of the person's next message and answers that message, instead of reporting where the work stands.
+ *
  * English on purpose (an agent-facing template, like the thread-context preamble) with a baked reply-language
  * directive. Pure: the turns and labels come from the caller, so the shape is unit-tested.
  */
 
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type { RecentTurn } from '../types';
+import { buildEarlierConversationBlock, splitEarlierConversationBlock } from './earlierConversationBlock';
 
 /** How many of the previous agent's last turns the bridge carries (user and assistant turns alike). */
 export const fallbackBridgeTurnLimit = 6;
@@ -34,6 +38,8 @@ const bridgeMarker = '[Backend switch]';
  * `userMessage` is text the operator sent together with a manual switch (`/opencode do X`), led by the message it replied to; passed on as it is.
  * `compactionSummary` is the summary the previous agent's own compaction left of the earlier conversation: it goes in
  * under its own heading, as context, never as a turn of the user.
+ * `isEarlierConversationAbove`: the prompt opens with what an earlier session said ({@link buildUpgradeHandover}), so a bridge with
+ * nothing of its own must not say that nothing is known.
  */
 export function buildFallbackBridgePrompt(input: {
   fromLabel: string;
@@ -43,16 +49,19 @@ export function buildFallbackBridgePrompt(input: {
   resetsAtText: string | null;
   userMessage?: string;
   compactionSummary?: string | null;
+  isEarlierConversationAbove?: boolean;
   replyLanguage: string;
 }): string {
+  const isEarlierConversationAbove = input.isEarlierConversationAbove === true;
+  const turns = getTurnsBesideSummary(input);
   const why = input.reason === 'limit'
     ? `which hit a usage limit${input.resetsAtText ? ` (it resets at ${input.resetsAtText})` : ''}`
     : "because the operator switched this topic's agent";
   const readableParts: string[] = [];
   if (input.compactionSummary) readableParts.push('the summary of the earlier conversation');
-  if (input.turns.length > 0) readableParts.push('the recent turns');
-  const readStep = readableParts.length > 0
-    ? `Read ${readableParts.join(' and ')} below to understand the task and where it stopped.`
+  if (turns.length > 0) readableParts.push('the recent turns');
+  const readStep = readableParts.length > 0 || isEarlierConversationAbove
+    ? `Read ${[...(isEarlierConversationAbove ? ['the earlier conversation above'] : []), ...(readableParts.length > 0 ? [`${readableParts.join(' and ')} below`] : [])].join(', then ')} to understand the task and where it stopped.`
     : 'Find out the task and where it stopped; none of the previous conversation is available below.';
   const lines: string[] = [
     `${bridgeMarker} You (${input.toLabel}) are taking this conversation over from ${input.fromLabel}, ${why}. You work in the same project folder, but you cannot see its transcript.`,
@@ -64,23 +73,69 @@ export function buildFallbackBridgePrompt(input: {
     '4. Then continue the work from where it stopped, without redoing what is done.',
   ];
   if (input.userMessage) lines.push('', 'The operator also wrote, together with the switch:', input.userMessage);
-  if (input.compactionSummary) {
-    lines.push('', '--- Summary of the earlier conversation (written by the previous agent\'s own compaction; not a message of the user) ---', truncateTurnText(input.compactionSummary.trim(), fallbackBridgeSummaryMaxChars), '--- End of the summary ---');
-  }
-  if (input.turns.length === 0) {
-    if (!input.compactionSummary) lines.push('', 'No turns of the previous agent are available: start from the project state and ask the user what the task is if it is not evident.');
+  if (turns.length === 0 && !input.compactionSummary) {
+    if (!isEarlierConversationAbove) lines.push('', 'No turns of the previous agent are available: start from the project state and ask the user what the task is if it is not evident.');
     return lines.join('\n');
   }
-  lines.push('', `--- Last ${input.turns.length} turn(s) of ${input.fromLabel} (oldest first) ---`);
-  const lastAnswerIndex = input.turns.map((turn) => turn.role).lastIndexOf('assistant');
-  for (const [index, turn] of input.turns.entries()) {
+  lines.push(...getConversationLines({ turns, compactionSummary: input.compactionSummary }, { turnsOf: ` of ${input.fromLabel}`, endLine: "--- End of the previous agent's turns ---" }));
+  return lines.join('\n');
+}
+
+/** What was read of a conversation for the agent that goes on without it. */
+export interface HandedOverConversation {
+  turns: readonly RecentTurn[];
+  compactionSummary?: string | null;
+}
+
+/**
+ * @description The block told ahead of the next message once the bot has moved to the other OpenCode version: what was said in the
+ * session the agent cannot see. `isConversationKept`: the agent is back in its own earlier conversation and is told only what was said
+ * since elsewhere; else it starts a new one. `conversations` are chronological; `isPartMissing`: a part of it could not be read.
+ */
+export function buildUpgradeHandover(input: { conversations: readonly HandedOverConversation[]; isPartMissing: boolean; isConversationKept: boolean }): string {
+  const isAnyRead = input.conversations.length > 0;
+  const lines = [input.isConversationKept
+    ? 'This conversation was continued in another session for a while, because the bot ran another version of OpenCode. You cannot see that session.'
+    : "The bot has moved to another version of OpenCode, so this topic's conversation goes on in a new session. You cannot see the earlier one."];
+  if (isAnyRead) lines.push('What follows is from it. Use it as context, do not retell it, and answer the message below it.');
+  if (input.isPartMissing) lines.push(`${isAnyRead ? 'A part of it' : 'It'} could not be read. If the message below refers to something you do not know, say so and ask.`);
+  for (const conversation of input.conversations) {
+    lines.push(...getConversationLines({ ...conversation, turns: getTurnsBesideSummary(conversation) }, { turnsOf: '', endLine: '--- End of the turns ---', isKnownPartLeftOut: input.isConversationKept }));
+  }
+  return buildEarlierConversationBlock(lines);
+}
+
+/** A backend may keep its compaction summary as an answer too: told as the summary, it is no turn beside it. */
+function getTurnsBesideSummary({ turns, compactionSummary }: HandedOverConversation): RecentTurn[] {
+  const summary = compactionSummary?.trim();
+  return turns.filter((turn) => !summary || turn.role !== 'assistant' || turn.text.trim() !== summary);
+}
+
+/**
+ * The summary and the turns under their headings, each cut to its length. What a turn's prompt itself told of a still earlier session
+ * stays, cut like a summary — unless the agent told is the one it came from (`isKnownPartLeftOut`).
+ */
+function getConversationLines(
+  { turns, compactionSummary }: HandedOverConversation,
+  { turnsOf, endLine, isKnownPartLeftOut = false }: { turnsOf: string; endLine: string; isKnownPartLeftOut?: boolean },
+): string[] {
+  const lines: string[] = [];
+  if (compactionSummary) {
+    lines.push('', '--- Summary of the earlier conversation (written by the previous agent\'s own compaction; not a message of the user) ---', truncateTurnText(compactionSummary.trim(), fallbackBridgeSummaryMaxChars), '--- End of the summary ---');
+  }
+  if (turns.length === 0) return lines;
+  lines.push('', `--- Last ${turns.length} turn(s)${turnsOf} (oldest first) ---`);
+  const lastAnswerIndex = turns.map((turn) => turn.role).lastIndexOf('assistant');
+  for (const [index, turn] of turns.entries()) {
     const label = turn.role === 'user' ? 'User' : 'Assistant';
+    const earlier = turn.role === 'user' && !isKnownPartLeftOut ? splitEarlierConversationBlock(turn.text).block : null;
+    if (earlier !== null) lines.push('', 'Told to the agent ahead of the next message, about a still earlier session:', truncateTurnText(earlier, fallbackBridgeSummaryMaxChars));
     // The accounts note's figures are of the moment it was written: a new agent must not read them as today's.
     const text = (turn.role === 'user' ? getUserPromptWithoutGlue(turn.text) : turn.text).trim();
     lines.push('', `${label}:`, index > lastAnswerIndex ? text : truncateTurnText(text));
   }
-  lines.push('', '--- End of the previous agent\'s turns ---');
-  return lines.join('\n');
+  lines.push('', endLine);
+  return lines;
 }
 
 /** Cut the middle of an over-long turn, keeping its head and tail (the ask and the outcome are at the ends). */

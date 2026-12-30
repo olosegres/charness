@@ -117,6 +117,7 @@ function createWorld() {
     toolRequests: { handleRequestText: async () => 'none' },
     // The topic is not on its way to General's OpenCode account.
     openCodeForAllTopics: { checkIsMoving: () => false },
+    openCodeHandovers: { take: () => null },
     webSearchConsent: { rejectByMessage: async () => false },
     // Telegram.
     t: (name: string, vars: Record<string, string> = {}) => [name, ...Object.values(vars)].join(' '),
@@ -261,7 +262,7 @@ describe('a terminal is typed what the person said, and nothing of the bot\'s ow
   });
 
   it('nothing is started for a prompt in a terminal topic, and none goes into the shell that runs: the topic has no agent', () => {
-    const topic = { isActive: true, isStarting: false, hasBinding: true, adapterName: terminalAdapterName, isClaudeBackend: false, persistedIds: null, isResumeOnly: false };
+    const topic = { isActive: true, isStarting: false, hasBinding: true, adapterName: terminalAdapterName, isClaudeBackend: false, persistedIds: null, isResumeOnly: false, isGoingOnInNewSession: false };
     assert.deepEqual(getEnsureSessionPlan(topic), { kind: 'noAdapter' });
     assert.deepEqual(getEnsureSessionPlan({ ...topic, isActive: false }), { kind: 'noAdapter' });
     assert.deepEqual(getEnsureSessionPlan({ ...topic, isActive: false, isStarting: true }), { kind: 'noAdapter' });

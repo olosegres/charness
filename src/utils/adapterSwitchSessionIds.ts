@@ -39,8 +39,10 @@ export function getAdapterSwitchSessionIds(input: {
   agent: SessionIds;
   parked: ParkedSession | null;
   parkedAt: string;
+  /** The thread's OpenCode conversation goes on in a new session that has not begun (`openCodeHandover.ts`): it has a login, but no id. */
+  isOpenCodeGoingOnInNewSession: boolean;
 }): AdapterSwitchSessionIds {
-  const { previousName, nextName, agent, parked, parkedAt } = input;
+  const { previousName, nextName, agent, parked, parkedAt, isOpenCodeGoingOnInNewSession } = input;
   const ids: SessionIds = {};
   // Both Claude backends share the on-disk transcript, so the id stays across tmux-scrape ↔ json-stream.
   if (checkIsClaudeBackend(nextName) && agent.claudeSessionId) ids.claudeSessionId = agent.claudeSessionId;
@@ -53,17 +55,18 @@ export function getAdapterSwitchSessionIds(input: {
   let leftBehind: ParkedSession | null = null;
   if (previousName && checkIsClaudeBackend(previousName) && !checkIsClaudeBackend(nextName) && agent.claudeSessionId) {
     leftBehind = { adapterName: previousName, claudeSessionId: agent.claudeSessionId, parkedAt };
-  } else if (previousName === openCodeAdapterName && nextName !== openCodeAdapterName && agent.opencodeSessionId) {
+  } else if (previousName === openCodeAdapterName && nextName !== openCodeAdapterName && (agent.opencodeSessionId || isOpenCodeGoingOnInNewSession)) {
     // The login is parked with the session: a round trip through Claude comes back to the same account.
-    leftBehind = { adapterName: previousName, opencodeSessionId: agent.opencodeSessionId, ...(agent.openCodeProfileId === undefined ? {} : { openCodeProfileId: agent.openCodeProfileId }), parkedAt };
+    leftBehind = { adapterName: previousName, ...(agent.opencodeSessionId ? { opencodeSessionId: agent.opencodeSessionId } : {}), ...(agent.openCodeProfileId === undefined ? {} : { openCodeProfileId: agent.openCodeProfileId }), parkedAt };
   }
 
   let isRestored = false;
   if (parked && checkIsClaudeBackend(nextName) && !ids.claudeSessionId && parked.claudeSessionId) {
     ids.claudeSessionId = parked.claudeSessionId;
     isRestored = true;
-  } else if (parked && nextName === openCodeAdapterName && !ids.opencodeSessionId && parked.opencodeSessionId) {
-    ids.opencodeSessionId = parked.opencodeSessionId;
+  } else if (parked?.adapterName === openCodeAdapterName && nextName === openCodeAdapterName && !ids.opencodeSessionId) {
+    // No id: the conversation set aside was left behind on the other OpenCode version, and goes on in a new session on its login.
+    if (parked.opencodeSessionId) ids.opencodeSessionId = parked.opencodeSessionId;
     if (parked.openCodeProfileId !== undefined) ids.openCodeProfileId = parked.openCodeProfileId;
     isRestored = true;
   }

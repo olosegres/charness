@@ -41,6 +41,16 @@ export interface RecentTurn {
   text: string;
 }
 
+/** What a conversation leaves to the session that goes on without it (`AgentAdapter.readConversationForHandover`). */
+export interface ConversationForHandover {
+  /** Its last turns, oldest first, a message the agent has not read yet included; a compaction summary is no turn. */
+  turns: RecentTurn[];
+  /** The newest summary its own compaction left; `null`: none. */
+  compactionSummary: string | null;
+  /** The `provider/model` of its last answer; `null`: it gave none. */
+  model: string | null;
+}
+
 /**
  * @description Per-thread "seen" watermark — how far the LIVE relay had shown
  * the agent's persistent record at the last turn end. Persisted in `state.json`
@@ -1527,6 +1537,14 @@ export interface AgentAdapter extends EventEmitter {
    * backend whose transcript carries the summary implements it.
    */
   getSessionCompactionSummary?(key: SessionKey, workDir: string, sessionId: string): Promise<string | null>;
+
+  /**
+   * @description What the conversation `sessionId`, asleep or not, leaves to the session that goes on without it when the bot changes
+   * its OpenCode version (`openCodeHandover.ts`). Unlike {@link getRecentTurns} it REJECTS when the conversation cannot be read: there
+   * «nothing was said» and «nobody knows» are different things to tell. Starts the backend's server when it is down. Optional: only
+   * the two OpenCode backends.
+   */
+  readConversationForHandover?(key: SessionKey, workDir: string, sessionId: string, turnLimit: number): Promise<ConversationForHandover>;
 
   /**
    * @description Assemble the post-restart recap for `sessionId`: how many

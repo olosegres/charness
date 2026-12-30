@@ -68,6 +68,9 @@ import type { OpenRequestState, UnreleasedRequestAlert } from './requests/types'
 import type { StoredTrackerPriority, TaskAgentWaitEntry } from './trackers/types';
 import type { LostWorkRecord } from './utils/lostWork';
 import type { SleepNoteRecord } from './utils/sleepPlan';
+import {
+  carryOpenCodeConversationsOver, listOpenCodePlaces, type OpenCodeCarryOver, type OpenCodeHandoverRecord, type OpenCodeOriginRecord, type OpenCodePicks, type OpenCodeSwitchRecord,
+} from './utils/openCodeCarryOver';
 import { requestGroupKeyToString, type RequestGroupKey } from './requests/requestGroup';
 import type { Locale } from './i18n';
 import type { LimitHeldPrompt } from './utils/limitHeldPrompts';
@@ -981,6 +984,14 @@ export interface StateV1 {
    */
   sleepNotes?: Record<string, SleepNoteRecord>;
   /**
+   * The last change of the OpenCode version the topics went through, and what it left them: each topic's conversation on OpenCode 1,
+   * for the way back, and what its agent is still to be told of the conversation it cannot see, both per {@link SessionKey} string
+   * (`utils/openCodeCarryOver.ts`). Optional — absent when no such change was made, each map absent when empty.
+   */
+  openCodeSwitch?: OpenCodeSwitchRecord;
+  openCodeOrigins?: Record<string, OpenCodeOriginRecord>;
+  openCodeHandovers?: Record<string, OpenCodeHandoverRecord>;
+  /**
    * The messages that told of an armed usage-limit wait and promise its resume (the plain notice, a request's answer), per
    * {@link SessionKey} string, with the text `/sleep` rewrites them into when it cancels the wait. Dropped with the saved retry. Optional.
    */
@@ -1117,7 +1128,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeWaitingMoves' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeOrigins' | 'openCodeWaitingMoves' | 'openRequests' | 'sleepNotes' | 'wakeWaitNotices';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1927,9 +1938,11 @@ export class StateStore {
       const droppedMarker = this.dropLimitEpisodeRecovered(k);
       // The model a limit move brought belongs to the conversation that goes away.
       const droppedModelRun = this.deleteClaudeModelRunOfKey(k);
+      // Nothing is told of a conversation that was let go, and the way back does not bring it back.
+      const droppedOpenCodePast = this.forgetOpenCodePast(k);
       const existing = this.state.agents[k];
       if (!existing) {
-        if (droppedMarker || droppedModelRun) this.scheduleSave();
+        if (droppedMarker || droppedModelRun || droppedOpenCodePast) this.scheduleSave();
         return;
       }
       const { claudeSessionId, opencodeSessionId, jsonStreamTail, startedAt, mcpToolDigest, ...rest } = existing;
@@ -1968,6 +1981,88 @@ export class StateStore {
     if (!this.state.parkedSessions) return;
     delete this.state.parkedSessions[k];
     if (Object.keys(this.state.parkedSessions).length === 0) delete this.state.parkedSessions;
+  }
+
+  // ── the change of the OpenCode version (`utils/openCodeCarryOver.ts`) ──
+
+  getOpenCodeSwitch(): OpenCodeSwitchRecord | null {
+    return this.state.openCodeSwitch ?? null;
+  }
+
+  /** @description The conversations that have an OpenCode conversation now, set aside behind another agent or not. */
+  listOpenCodeConversations(): Array<{ key: SessionKey; sessionId: string; account: string | undefined }> {
+    return listOpenCodePlaces(this.state).flatMap(({ keyString, sessionId, record }) => {
+      const key = tryKeyFromString(keyString);
+      return key === null ? [] : [{ key, sessionId, account: record.openCodeProfileId }];
+    });
+  }
+
+  /**
+   * @description Take every conversation over to the other OpenCode version (`carryOpenCodeConversationsOver`). In memory only: the
+   * caller saves it with {@link flush}, and `undo` puts everything back when that fails.
+   */
+  carryOpenCodeConversationsOver(carryOver: OpenCodeCarryOver): { restoredPicks: Array<{ keyString: string; picks: OpenCodePicks }>; undo: () => void } {
+    return carryOpenCodeConversationsOver(this.state, carryOver);
+  }
+
+  getOpenCodeOrigin(key: SessionKey): OpenCodeOriginRecord | null {
+    return this.state.openCodeOrigins?.[keyToString(key)] ?? null;
+  }
+
+  /** @description What the topic's agent is still to be told of the conversation before the change; `null`: nothing. */
+  getOpenCodeHandover(key: SessionKey): OpenCodeHandoverRecord | null {
+    return this.state.openCodeHandovers?.[keyToString(key)] ?? null;
+  }
+
+  listOpenCodeHandoverKeys(): SessionKey[] {
+    return Object.keys(this.state.openCodeHandovers ?? {}).flatMap((keyString) => {
+      const key = tryKeyFromString(keyString);
+      return key === null ? [] : [key];
+    });
+  }
+
+  /** @description The topic has its line about the change. Synchronous in memory. */
+  markOpenCodeHandoverTold(key: SessionKey): void {
+    const handover = this.state.openCodeHandovers?.[keyToString(key)];
+    if (handover === undefined || handover.isTold) return;
+    handover.isTold = true;
+    this.scheduleSave();
+  }
+
+  /** @description The conversation the way back brought could not be taken up, so a new one is told, and what it held is missing. */
+  noteOpenCodeConversationLost(key: SessionKey): void {
+    const handover = this.state.openCodeHandovers?.[keyToString(key)];
+    if (handover === undefined) return;
+    delete handover.isConversationKept;
+    handover.isPartMissing = true;
+    this.scheduleSave();
+  }
+
+  /** @description The agent never read the prompt that told it `handover` (`/sleep` took it back): the next one tells it. */
+  restoreOpenCodeHandover(key: SessionKey, handover: OpenCodeHandoverRecord): void {
+    this.state.openCodeHandovers = { ...this.state.openCodeHandovers, [keyToString(key)]: handover };
+    this.scheduleSave();
+  }
+
+  /** @description Drop `handover` once the agent has it; one that took its place meanwhile stays. Synchronous in memory, for one save with what it rode on. */
+  deleteOpenCodeHandover(key: SessionKey, handover: OpenCodeHandoverRecord): void {
+    const k = keyToString(key);
+    if (this.state.openCodeHandovers?.[k] !== handover) return;
+    this.dropOptionalMapEntry('openCodeHandovers', k);
+    this.scheduleSave();
+  }
+
+  /** @description The topic goes on in another conversation: neither is anything told of the one before the change, nor does the way back bring it. */
+  async clearOpenCodePast(key: SessionKey): Promise<void> {
+    await this.withLock(key, async () => {
+      if (this.forgetOpenCodePast(keyToString(key))) this.scheduleSave();
+    });
+  }
+
+  private forgetOpenCodePast(k: string): boolean {
+    const isOriginDropped = this.dropOptionalMapEntry('openCodeOrigins', k);
+    const isHandoverDropped = this.dropOptionalMapEntry('openCodeHandovers', k);
+    return isOriginDropped || isHandoverDropped;
   }
 
   // ── messages (`/clear` support) ──

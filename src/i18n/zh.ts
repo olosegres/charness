@@ -295,6 +295,16 @@ export const zhDict: Record<string, string> = {
   'agent.ready': '{label} 已就绪，在 {subdir}{argsSuffix}\n{infoBlock}发送消息：',
   'agent.ready_resumed': '{label} 已就绪，在 {subdir} — 对话继续\n{infoBlock}发送消息：',
   'agent.ready_model': '🧠 模型：{model}',
+  'openCodeSwitch.newConversationWithSummary':
+    'OpenCode {version}：新的对话。代理已收到上一次对话的摘要。',
+  'openCodeSwitch.newConversationUnread':
+    'OpenCode {version}：新的对话。上一次对话无法读取，请告诉代理你们进行到哪里了。',
+  'openCodeSwitch.earlierConversationWithSummary':
+    '回到 OpenCode 1：之前的对话继续。代理已收到此后内容的摘要。',
+  'openCodeSwitch.earlierConversationUnread':
+    '回到 OpenCode 1：之前的对话继续。此后在 OpenCode 2 上说的内容缺失。',
+  'openCodeSwitch.signInNeeded':
+    'OpenCode 2 需要登录 {account}。',
   'agent.no_session': '没有运行中的代理。运行 /claude 或 /opencode 启动。',
   'agent.prompt_not_delivered': '⚠️ 代理没有收到你的上一条消息：写入代理输入失败（{error}）。请再发送一次。',
   'agent.session_ended': '{label}：会话已结束',

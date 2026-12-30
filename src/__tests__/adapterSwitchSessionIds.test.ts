@@ -18,10 +18,29 @@ const claudeId = '11111111-1111-4111-8111-111111111111';
 const otherClaudeId = '22222222-2222-4222-8222-222222222222';
 const openCodeId = 'ses_open1';
 
-const switchAdapter = (input: { previousName: string | undefined; nextName: string; agent: { claudeSessionId?: string; opencodeSessionId?: string; openCodeProfileId?: string }; parked?: ParkedSession | null }) =>
-  getAdapterSwitchSessionIds({ ...input, parked: input.parked ?? null, parkedAt });
+const switchAdapter = (input: { previousName: string | undefined; nextName: string; agent: { claudeSessionId?: string; opencodeSessionId?: string; openCodeProfileId?: string }; parked?: ParkedSession | null; isOpenCodeGoingOnInNewSession?: boolean }) =>
+  getAdapterSwitchSessionIds({ ...input, parked: input.parked ?? null, parkedAt, isOpenCodeGoingOnInNewSession: input.isOpenCodeGoingOnInNewSession ?? false });
 
 describe('getAdapterSwitchSessionIds', () => {
+  it('an OpenCode conversation that goes on in a new session has no id yet, and its login is set aside and comes back all the same', () => {
+    const left = switchAdapter({
+      previousName: openCodeAdapterName, nextName: claudeJsonStreamAdapterName, agent: { openCodeProfileId: 'work' },
+      parked: { adapterName: claudeJsonStreamAdapterName, claudeSessionId: claudeId, parkedAt }, isOpenCodeGoingOnInNewSession: true,
+    });
+    assert.deepEqual(left, { ids: { claudeSessionId: claudeId }, parked: { adapterName: openCodeAdapterName, openCodeProfileId: 'work', parkedAt }, isRestored: true });
+    assert.deepEqual(
+      switchAdapter({ previousName: claudeJsonStreamAdapterName, nextName: openCodeAdapterName, agent: { claudeSessionId: claudeId }, parked: left.parked }),
+      { ids: { openCodeProfileId: 'work' }, parked: { adapterName: claudeJsonStreamAdapterName, claudeSessionId: claudeId, parkedAt }, isRestored: true },
+    );
+  });
+
+  it('an OpenCode topic with no conversation at all is not set aside, and what is set aside stays', () => {
+    assert.deepEqual(
+      switchAdapter({ previousName: openCodeAdapterName, nextName: claudeJsonStreamAdapterName, agent: { openCodeProfileId: 'work' } }),
+      { ids: {}, parked: undefined, isRestored: false },
+    );
+  });
+
   it('leaving Claude for OpenCode parks the Claude id and brings no OpenCode id', () => {
     assert.deepEqual(
       switchAdapter({ previousName: claudeJsonStreamAdapterName, nextName: openCodeAdapterName, agent: { claudeSessionId: claudeId } }),

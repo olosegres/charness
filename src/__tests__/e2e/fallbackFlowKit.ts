@@ -21,6 +21,7 @@ import type { ClaudeAccountAlertState } from '../../utils/claudeAccountAlert';
 import type { FallbackChainEntry } from '../../utils/fallbackChain';
 import type { ClaudeCostBaseline } from '../../utils/claudeApiSpend';
 import type { LimitNoteRecord } from '../../limitNotes/plan';
+import type { OpenCodeHandoverRecord, OpenCodeOriginRecord, OpenCodeSwitchRecord } from '../../utils/openCodeCarryOver';
 import type { LostInputRecord } from '../../utils/lostInputs';
 import type { LimitReminderChoice } from '../../limitNotes/reminderChoices';
 import type { PendingQuestionState, ReAskedQuestionRecord, SetAsideQuestionRecord, ToolRequestRecord } from '../../types';
@@ -72,6 +73,10 @@ export interface PersistedState {
   /** The folder each topic is bound to, keyed by the topic. */
   bindings?: Record<string, BindingData>;
   parkedSessions?: Record<string, ParkedSession>;
+  /** What a change of the OpenCode version left for each topic (`utils/openCodeCarryOver.ts`), keyed by the topic. */
+  openCodeOrigins?: Record<string, OpenCodeOriginRecord>;
+  openCodeHandovers?: Record<string, OpenCodeHandoverRecord>;
+  openCodeSwitch?: OpenCodeSwitchRecord;
   /** The armed API-error retries (a usage-limit wait among them), keyed by the topic. */
   apiRetries?: Record<string, { kind: string; attempt: number; fireAt: number; isLimitProbe?: boolean; resumeOn?: FallbackChainEntry }>;
   /** The last conversation cost each topic's Claude session reported (`utils/claudeApiSpend.ts`), keyed by the topic. */

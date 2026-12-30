@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, ConversationForHandover, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -737,6 +737,19 @@ export function getLatestOpenCodeCompactionSummary(records: unknown): string | n
     summaryText = getOpenCodeMessageText(parts) || summaryText;
   }
   return summaryText;
+}
+
+/** The `provider/model` of the newest answer in a `GET /session/:id/message` payload; `null`: it holds none that names its model. */
+function getLatestOpenCodeAnswerModel(records: readonly (OpenCodeMessageRecord | null)[]): string | null {
+  const info = records.filter((record) => record?.info?.role === 'assistant' && record.info.providerID && record.info.modelID).at(-1)?.info;
+  return info ? `${info.providerID}/${info.modelID}` : null;
+}
+
+/** The last `limit` turns of the stored `records` and, after them, what was taken for the agent and not posted yet: all of it, whatever the limit. */
+function buildTurnsWithUnread(records: unknown, waiting: readonly TakenPrompt[], limit: number): RecentTurn[] {
+  // One posted while the history was read may be in it already.
+  const unread = waiting.filter(({ postedMessageId }) => postedMessageId === null || findOpenCodeMessageRecord(records, postedMessageId) === null);
+  return [...mapOpenCodeMessagesToTurns(records, limit), ...unread.map(({ text }): RecentTurn => ({ role: 'user', text }))].slice(-Math.max(limit, unread.length));
 }
 
 /** The finished summary of the compaction that started at `startedAtMs`, by a `GET /session/:id/message` payload; `null` when it holds none. */
@@ -3892,17 +3905,37 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
    * said. The limit is for what was said; every message still to be posted goes along.
    */
   async getRecentTurns(key: SessionKey, _workDir: string, sessionId: string, limit: number): Promise<RecentTurn[]> {
-    const heldSessionId = this.sessions.get(keyToString(key))?.sessionId ?? sessionId;
-    const waiting = heldSessionId === sessionId ? this.listPromptsNotPosted(key) : [];
+    const waiting = this.listPromptsNotPostedTo(key, sessionId);
     let records: unknown = null;
     try {
       records = await this.apiRequest<unknown>('GET', `/session/${sessionId}/message`);
     } catch (e) {
       console.error(`[OpenCode] Failed to read recent turns:`, e);
     }
-    // One posted while the history was read may be in it already.
-    const unread = waiting.filter(({ postedMessageId }) => postedMessageId === null || findOpenCodeMessageRecord(records, postedMessageId) === null);
-    return [...mapOpenCodeMessagesToTurns(records, limit), ...unread.map(({ text }): RecentTurn => ({ role: 'user', text }))].slice(-Math.max(limit, unread.length));
+    return buildTurnsWithUnread(records, waiting, limit);
+  }
+
+  async getSessionCompactionSummary(_key: SessionKey, _workDir: string, sessionId: string): Promise<string | null> {
+    return getLatestOpenCodeCompactionSummary(await this.apiRequest<unknown>('GET', `/session/${sessionId}/message`));
+  }
+
+  async readConversationForHandover(key: SessionKey, _workDir: string, sessionId: string, turnLimit: number): Promise<ConversationForHandover> {
+    await this.ensureServerWithRetries('ifDown');
+    const waiting = this.listPromptsNotPostedTo(key, sessionId);
+    const records = await this.apiRequest<unknown>('GET', `/session/${sessionId}/message`);
+    if (!Array.isArray(records)) throw new Error(`the messages of ${sessionId} came in no known shape`);
+    const said = records.filter((record: OpenCodeMessageRecord | null) => record?.info?.summary !== true);
+    return {
+      turns: buildTurnsWithUnread(said, waiting, turnLimit),
+      compactionSummary: getLatestOpenCodeCompactionSummary(records),
+      model: getLatestOpenCodeAnswerModel(said),
+    };
+  }
+
+  /** What was taken for the conversation `sessionId` and is not posted yet. */
+  private listPromptsNotPostedTo(key: SessionKey, sessionId: string): TakenPrompt[] {
+    const heldSessionId = this.sessions.get(keyToString(key))?.sessionId ?? sessionId;
+    return heldSessionId === sessionId ? this.listPromptsNotPosted(key) : [];
   }
 
   /**

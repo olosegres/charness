@@ -17,6 +17,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { t } from '../i18n';
 import { OpenCodeV2Adapter } from '../openCodeV2/openCodeV2Adapter';
+import { registerFormerOpenCodeModelReader, saveModelPref } from '../utils/openCodePrefs';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { startFakeOpenCodeV2Server, type FakeOpenCodeV2Model, type FakeOpenCodeV2Server } from './openCodeE2e/fakeOpenCodeV2Server';
@@ -129,6 +130,34 @@ describe('model and effort on OpenCode 2', () => {
     assert.ok(sessionId);
     return sessionId;
   }
+
+  describe('a conversation that takes the place of one on OpenCode 1', () => {
+    afterEach(() => registerFormerOpenCodeModelReader(() => null));
+
+    test('goes on with its model, which the screens name ahead of the start', async () => {
+      registerFormerOpenCodeModelReader(() => 'openai/gpt-5.4-mini');
+      createTopic();
+      assert.equal(await adapter.getProspectiveModelLabel(key), 'openai/gpt-5.4-mini');
+      assert.equal(getServerModel(await start())?.id, 'gpt-5.4-mini');
+    });
+
+    test('a picked model comes first', async () => {
+      registerFormerOpenCodeModelReader(() => 'openai/gpt-5.4-mini');
+      createTopic();
+      saveModelPref(key, 'openai/gpt-5.4');
+      assert.equal(getServerModel(await start())?.id, 'gpt-5.4');
+    });
+
+    test('a model the server has not is replaced ahead of the first prompt, and the topic is told', async () => {
+      registerFormerOpenCodeModelReader(() => 'openai/gpt-gone');
+      createTopic();
+      const sessionId = await start();
+      await send(sessionId, 'first message');
+      assert.equal(getServerModel(sessionId)?.id, defaultModel.id);
+      assert.deepEqual(getCalls(sessionId).slice(-2), ['model', 'prompt']);
+      assert.ok(outputs.some((text) => text.includes('openai/gpt-gone')));
+    });
+  });
 
   const getServerModel = (sessionId: string) => fake.sessions.find((session) => session.id === sessionId)?.model;
 

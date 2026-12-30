@@ -8,9 +8,9 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { buildFallbackBridgePrompt, checkIsFallbackBridgePrompt, fallbackBridgeSummaryMaxChars, fallbackBridgeTurnMaxChars, truncateTurnText } from '../utils/fallbackBridge';
+import { buildFallbackBridgePrompt, buildUpgradeHandover, checkIsFallbackBridgePrompt, fallbackBridgeSummaryMaxChars, fallbackBridgeTurnMaxChars, truncateTurnText } from '../utils/fallbackBridge';
 import { getPromptWithMessageContext } from '../utils/messageContext';
-import { buildThreadContextPreamble } from '../threadContextPreamble';
+import { buildThreadContextPreamble, getUserPromptWithoutGlue } from '../threadContextPreamble';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
 const base = { fromLabel: 'Claude · work · fable', toLabel: 'OpenCode · openai/gpt-5', reason: 'limit' as const, replyLanguage: 'Deutsch' };
@@ -145,4 +145,37 @@ test('bridge: a typed message that replied to another one keeps the quoted messa
   const userMessage = getPromptWithMessageContext('fix this', { block, isForwarded: false });
   const prompt = buildFallbackBridgePrompt({ ...base, reason: 'manual', resetsAtText: null, userMessage, turns: [] });
   assert.ok(prompt.includes(`The operator also wrote, together with the switch:\n${block}\n\nfix this`), prompt);
+});
+
+test('bridge: what was said before is told above it, so the bridge without turns does not call it unknown', () => {
+  const prompt = buildFallbackBridgePrompt({ ...base, resetsAtText: null, turns: [], isEarlierConversationAbove: true });
+  assert.ok(!prompt.includes('none of the previous conversation is available'), prompt);
+});
+
+test('hand-over to the other OpenCode version: what was said, to be used and not retold; the message below is answered', () => {
+  const block = buildUpgradeHandover({
+    conversations: [{ turns: [{ role: 'user', text: 'Add the retry test' }, { role: 'assistant', text: 'The work so far' }], compactionSummary: 'The work so far' }],
+    isPartMissing: false,
+    isConversationKept: false,
+  });
+  assert.match(block, /do not retell it, and answer the message below it/);
+  assert.match(block, /User:\nAdd the retry test/);
+  assert.equal(block.split('The work so far').length, 2, 'the summary, kept as an answer too, is told once');
+  assert.ok(!block.includes('could not be read'));
+  assert.equal(getUserPromptWithoutGlue(`${block}\n\nand the logout page?`), 'and the logout page?', 'the message is shown without it later');
+});
+
+test('hand-over: what cannot be read is said, alone or beside what could be', () => {
+  assert.match(buildUpgradeHandover({ conversations: [], isPartMissing: true, isConversationKept: false }), /It could not be read/);
+  const partly = buildUpgradeHandover({ conversations: [{ turns: [{ role: 'user', text: 'Add the retry test' }] }], isPartMissing: true, isConversationKept: false });
+  assert.match(partly, /A part of it could not be read[^]*Add the retry test/);
+});
+
+test('hand-over of a conversation that was itself told of an earlier one: a new session hears of both, the earlier one itself only of what it missed', () => {
+  const earlier = buildUpgradeHandover({ conversations: [{ turns: [{ role: 'user', text: 'Fix the login page' }] }], isPartMissing: false, isConversationKept: false });
+  const conversations = [{ turns: [{ role: 'user' as const, text: `${earlier}\n\nand the logout page?` }] }];
+  assert.match(buildUpgradeHandover({ conversations, isPartMissing: false, isConversationKept: false }), /Fix the login page[^]*and the logout page\?/);
+  const back = buildUpgradeHandover({ conversations, isPartMissing: false, isConversationKept: true });
+  assert.match(back, /and the logout page\?/);
+  assert.ok(!back.includes('Fix the login page'), back);
 });

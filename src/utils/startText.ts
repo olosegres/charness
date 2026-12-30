@@ -4,10 +4,11 @@ import { getBackendFamily } from './backendSwitchPlan';
 /**
  * @description What of the text typed with a start command (`/claude <text>`, `/opencode <text>`) a FRESH start is handed, for a backend
  * that sends it itself (`isStartTextTakenOnFreshStart`). A start knows the bare text only, so it is handed none when the message is more
- * than that — it quotes the message it replies to, or opens a request (a view with requests) — and the command sends it instead.
+ * than that — it quotes the message it replies to, or opens a request (a view with requests) — or when something is told ahead of it
+ * (`isHandoverAhead`: what the agent cannot see of the conversation before, `openCodeHandover.ts`), and the command sends it instead.
  */
-export function getFreshStartText(input: { text: string | undefined; hasMessageContext: boolean; isOpeningRequest: boolean }): string | undefined {
-  return input.hasMessageContext || input.isOpeningRequest ? undefined : input.text;
+export function getFreshStartText(input: { text: string | undefined; hasMessageContext: boolean; isOpeningRequest: boolean; isHandoverAhead: boolean }): string | undefined {
+  return input.hasMessageContext || input.isOpeningRequest || input.isHandoverAhead ? undefined : input.text;
 }
 
 /**

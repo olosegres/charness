@@ -527,7 +527,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(getBody('function waitForQueuedSessionTransitions(', '/** Topics a `/sleep` runs in'), /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\}\);/);
     assert.match(suspend, /\} finally \{\n(?:\s*\/\/[^\n]*\n)*\s*rearmThreadIdleTimer\(key\);\n\s*\}\n\}/);
     const resume = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
-    assert.match(resume, /if \(!startupPromptBuffer\.checkHasPrompts\(kStr\)\) return;\n\s*if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{\n[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;\n\s*\}\n\s*const ensured = await ensureAgentSessionNow\(key, \{\}\)\.catch\(/, 'the transition\'s own ensure: the queued one would wait for itself');
+    assert.match(resume, /if \(!startupPromptBuffer\.checkHasPrompts\(kStr\)\) return;\n\s*if \(conversationEndings\.checkIsEnding\(kStr\) \|\| !checkHasConversationToGoOnWith\(key\)\) \{\n[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;\n\s*\}\n\s*const ensured = await ensureAgentSessionNow\(key, \{\}\)\.catch\(/, 'the transition\'s own ensure: the queued one would wait for itself');
   });
 
   it('every start or resume a command makes runs as the conversation\'s one transition, so none shares a startup window with an ensure or a stop (review 20 nit 3)', () => {
@@ -560,8 +560,8 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('the wake a /model, /effort or /compact makes goes through the queue and decides INSIDE it whether there is a conversation to wake: a stop under way is waited for and the conversation resumed after it, so a model pick is never refused as «no agent» in the seconds after a per-turn answer, and a release queued ahead leaves nothing to wake — no fresh agent for the pick (review 23 nit 3, review 24 nit 2)', () => {
     const wake = getBody('function wakeSleepingSession(', 'async function suspendThreadSession(');
-    assert.match(wake, /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(getResumableSessionId\(key\) === null\) return null;\n\s*return \(await ensureAgentSessionNow\(key, \{\}\)\)\.message;\n\s*\}\);/, 'the id is read once the transitions ahead are over; the ensure inside is the queue\'s own (the queued one would wait for itself)');
-    assert.doesNotMatch(wake.slice(0, wake.indexOf('return sessionTransitions.run(')), /getResumableSessionId|await /, 'nothing is decided ahead of the queue');
+    assert.match(wake, /return sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!checkHasConversationToGoOnWith\(key\)\) return null;\n\s*return \(await ensureAgentSessionNow\(key, \{\}\)\)\.message;\n\s*\}\);/, 'the id is read once the transitions ahead are over; the ensure inside is the queue\'s own (the queued one would wait for itself)');
+    assert.doesNotMatch(wake.slice(0, wake.indexOf('return sessionTransitions.run(')), /checkHasConversationToGoOnWith|await /, 'nothing is decided ahead of the queue');
     assert.doesNotMatch(wake.slice(wake.indexOf('function wakeSleepingSession(')), /\.checkIsActive\(key\)|isResumeOnly/, 'a process that still looks live while it is stopped is no reason to skip the queue, and a failed resume still starts fresh');
   });
 
@@ -592,7 +592,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     assert.match(start, /const isLeavingConversation = checkIsStartLeavingConversation\(key, adapterName\);/);
     assert.match(start, /if \(isLeavingConversation\) \{\n\s*const lastPickEnding = await holdForLastPick\(move, ending \?\? conversationEndings\.hold\(key\), \(\) => conversationEndings\.hold\(key\)\);\n[^]*?\n\s*await move\.runSwitch\(async \(\) => \{\n\s*await lastPickEnding\.run\(switchAdapter\);[^}]*\}\);\n\s*\} else \{\n\s*ending\?\.release\(\);\n\s*await runCommandSessionTransition\(key, switchAdapter\);\n\s*\}/, 'its switch queued, held as ending when it leaves the conversation — under the caller\'s hold when it took one');
     const held = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
-    assert.match(held, /if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;/, 'a stop\'s held prompts: a conversation being ended drops them; no id left is the same drop, as a guard');
+    assert.match(held, /if \(conversationEndings\.checkIsEnding\(kStr\) \|\| !checkHasConversationToGoOnWith\(key\)\) \{[^]*?startupPromptBuffer\.discardPrompts\(kStr\);\n\s*return;/, 'a stop\'s held prompts: a conversation being ended drops them; no id left is the same drop, as a guard');
     assert.doesNotMatch(held, /released during the stop/, 'no release can happen during a stop any more: it waits behind it');
   });
 
@@ -636,7 +636,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     // The hold itself — a count, taken before the queue, ended as the command's own transition begins and whatever the end — is
     // `conversationEnding.test.ts`'s.
     const held = getBody('async function resumeForHeldPrompts(', 'const autoStopUnsupportedLoggedKeys');
-    assert.match(held, /if \(conversationEndings\.checkIsEnding\(kStr\) \|\| getResumableSessionId\(key\) === null\) \{[^]*?startupPromptBuffer\.discardPrompts\(kStr\);/, 'a stop\'s held prompts: a conversation being ended drops them');
+    assert.match(held, /if \(conversationEndings\.checkIsEnding\(kStr\) \|\| !checkHasConversationToGoOnWith\(key\)\) \{[^]*?startupPromptBuffer\.discardPrompts\(kStr\);/, 'a stop\'s held prompts: a conversation being ended drops them');
     const replay = getBody('async function replayBufferedPrompts(', 'async function forwardPromptToLiveAgent(');
     assert.ok(replay.indexOf('if (conversationEndings.checkIsEnding(keyToString(key))) {') >= 0 && replay.indexOf('if (conversationEndings.checkIsEnding(keyToString(key))) {') < replay.indexOf('await startupPromptBuffer.replayPrompts('), 'a start\'s or a resume\'s window: dropped before any write');
     assert.match(replay, /if \(conversationEndings\.checkIsEnding\(keyToString\(key\)\)\) \{[^]*?startupPromptBuffer\.discardPrompts\(keyToString\(key\)\);\n\s*return;/);
@@ -782,7 +782,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a person\'s wake decides inside the queue whether there is a conversation to wake: a release ahead leaves none, nothing is started, and the person is told the release ended it (review 25 #2)', () => {
     const wake = getBody('async function wakeSleepingSessionForPrompt(', 'async function replayBufferedPrompts(');
-    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| getResumableSessionId\(key\) === null\) return null;\n(?:\s*\/\/[^\n]*\n)*\s*return origin === 'person' \? ensureAgentSessionForWordsNow\(key\) : ensureAgentSessionNow\(key, \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isFailureTold: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
+    assert.match(wake, /const ensured = await sessionTransitions\.run\(keyToString\(key\), async \(\) => \{\n\s*if \(!state\.getBinding\(key\) \|\| !checkHasConversationToGoOnWith\(key\)\) return null;\n(?:\s*\/\/[^\n]*\n)*\s*return origin === 'person' \? ensureAgentSessionForWordsNow\(key\) : ensureAgentSessionNow\(key, \{\}\);\n\s*\}\);\n\s*if \(ensured === null\) return \{ isAwake: false, isFailureTold: false, isEnded: true \};/, 'read again once the transitions ahead are over; the ensure inside is the queue\'s own; a failed resume still starts fresh');
     assert.doesNotMatch(wake, /ensureAgentSession\(key\)|isResumeOnly/, 'no ensure queued with its decision read before the wait');
   });
 

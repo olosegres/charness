@@ -295,6 +295,16 @@ export const frDict: Record<string, string> = {
   'agent.ready': '{label} prêt dans {subdir}{argsSuffix}\n{infoBlock}Envoyez un message :',
   'agent.ready_resumed': '{label} prêt dans {subdir} — votre conversation continue\n{infoBlock}Envoyez un message :',
   'agent.ready_model': '🧠 Modèle : {model}',
+  'openCodeSwitch.newConversationWithSummary':
+    'OpenCode {version} : une nouvelle conversation. L’agent a reçu un résumé de la dernière.',
+  'openCodeSwitch.newConversationUnread':
+    'OpenCode {version} : une nouvelle conversation. La dernière n’a pas pu être lue — dites à l’agent où vous en étiez.',
+  'openCodeSwitch.earlierConversationWithSummary':
+    'De nouveau OpenCode 1 : la conversation précédente continue. L’agent a reçu un résumé de ce qui a été dit depuis.',
+  'openCodeSwitch.earlierConversationUnread':
+    'De nouveau OpenCode 1 : la conversation précédente continue. Ce qui a été dit depuis sur OpenCode 2 manque.',
+  'openCodeSwitch.signInNeeded':
+    '{account} : il faut se connecter pour OpenCode 2.',
   'agent.no_session': 'Aucun agent en cours. /claude ou /opencode pour démarrer.',
   'agent.prompt_not_delivered': '⚠️ L\'agent n\'a pas reçu votre dernier message : son écriture dans l\'entrée de l\'agent a échoué ({error}). Renvoyez-le.',
   'agent.session_ended': '{label} : session terminée',

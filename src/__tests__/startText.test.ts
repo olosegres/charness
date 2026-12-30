@@ -73,15 +73,16 @@ describe('checkIsWakeAnnounced', () => {
 
 describe('getFreshStartText', () => {
   it('a fresh start is handed the bare text only when that is all there is to send: a quoted message or a request goes with the message the command sends, which a start knows nothing of', () => {
-    assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: false }), text);
-    assert.equal(getFreshStartText({ text, hasMessageContext: true, isOpeningRequest: false }), undefined);
-    assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: true }), undefined);
-    assert.equal(getFreshStartText({ text: undefined, hasMessageContext: false, isOpeningRequest: false }), undefined);
+    assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: false, isHandoverAhead: false }), text);
+    assert.equal(getFreshStartText({ text, hasMessageContext: true, isOpeningRequest: false, isHandoverAhead: false }), undefined);
+    assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: true, isHandoverAhead: false }), undefined);
+    assert.equal(getFreshStartText({ text, hasMessageContext: false, isOpeningRequest: false, isHandoverAhead: true }), undefined, 'what was said before is told ahead of it');
+    assert.equal(getFreshStartText({ text: undefined, hasMessageContext: false, isOpeningRequest: false, isHandoverAhead: false }), undefined);
   });
 
   it('a text the start was not handed is sent by the command, also on a backend that takes one', () => {
     for (const adapter of agents) {
-      const freshStartText = getFreshStartText({ text, hasMessageContext: true, isOpeningRequest: false });
+      const freshStartText = getFreshStartText({ text, hasMessageContext: true, isOpeningRequest: false, isHandoverAhead: false });
       assert.equal(getUntakenStartText({ text, adapter, isSessionUp: true, freshStartText }), text, adapter.name);
     }
   });

@@ -300,6 +300,16 @@ export const ukDict: Record<string, string> = {
   'agent.ready': '{label} готовий у {subdir}{argsSuffix}\n{infoBlock}Надішли повідомлення:',
   'agent.ready_resumed': '{label} готовий у {subdir} — розмова триває\n{infoBlock}Надішли повідомлення:',
   'agent.ready_model': '🧠 Модель: {model}',
+  'openCodeSwitch.newConversationWithSummary':
+    'OpenCode {version}: нова розмова. Агент отримав стислий зміст попередньої.',
+  'openCodeSwitch.newConversationUnread':
+    'OpenCode {version}: нова розмова. Попередню прочитати не вдалося — напишіть агенту, на чому ви зупинилися.',
+  'openCodeSwitch.earlierConversationWithSummary':
+    'Знову OpenCode 1: попередня розмова триває. Агент отримав стислий зміст того, що було сказано після.',
+  'openCodeSwitch.earlierConversationUnread':
+    'Знову OpenCode 1: попередня розмова триває. Сказаного після на OpenCode 2 в ній немає.',
+  'openCodeSwitch.signInNeeded':
+    'Для OpenCode 2 у {account} потрібно увійти знову.',
   'agent.no_session': 'Агент не запущений. /claude або /opencode — щоб запустити.',
   'agent.prompt_not_delivered': '⚠️ Агент не отримав твоє останнє повідомлення: не вдалося записати його у ввід агента ({error}). Надішли його ще раз.',
   'agent.session_ended': '{label}: сесію завершено',

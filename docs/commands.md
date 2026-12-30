@@ -1319,7 +1319,7 @@ The setup of automatic switching on a usage limit, with a short text: a title, w
   (Claude ↔ OpenCode) the topic's agent changes: the old session is stopped
   and its id parked, the new one is started (or resumed, when the topic ran on
   that backend before) and its first prompt is a **context bridge** — why it
-  takes over, the previous agent's last turns verbatim (and, for a Claude
+  takes over, the previous agent's last turns verbatim (and, for a
   conversation that was compacted, the summary of that compaction as context,
   never as something you said), and the instruction to
   check the project state (git status / diff / log) before carrying on and to

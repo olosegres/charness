@@ -35,11 +35,29 @@ export function registerInheritedOpenCodeModelReader(reader: (key: SessionKey) =
   readInheritedModel = reader;
 }
 
-/** The model the topic runs, else the one it would: the recorded one, else the one it takes from its choice or General. */
-export function loadSavedModel(key: SessionKey): { providerID: string; modelID: string } | null {
-  const label = loadRecordedModel(key) ?? readInheritedModel?.(key) ?? null;
+/** The model of the conversation a new one takes the place of (`openCodeHandover.ts`; `bot.ts` registers the reader). */
+let readFormerModel: ((key: SessionKey) => string | null) | null = null;
+
+export function registerFormerOpenCodeModelReader(reader: (key: SessionKey) => string | null): void {
+  readFormerModel = reader;
+}
+
+/**
+ * @description The model the topic's conversation last ran on the other OpenCode version, while the one that takes its place has not
+ * begun. The new session starts on it, not on the server's default: that may be a provider the person would pay with another key.
+ */
+export function loadFormerModel(key: SessionKey): { providerID: string; modelID: string } | null {
+  return splitModelLabel(readFormerModel?.(key) ?? null);
+}
+
+function splitModelLabel(label: string | null): { providerID: string; modelID: string } | null {
   const idx = label?.indexOf('/') ?? -1;
   return label !== null && idx > 0 ? { providerID: label.slice(0, idx), modelID: label.slice(idx + 1) } : null;
+}
+
+/** The model the topic runs, else the one it would: the recorded one, else the one it takes from its choice or General. */
+export function loadSavedModel(key: SessionKey): { providerID: string; modelID: string } | null {
+  return splitModelLabel(loadRecordedModel(key) ?? readInheritedModel?.(key) ?? null);
 }
 
 /** The `provider/model` recorded for the topic itself, or `null`. */

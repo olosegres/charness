@@ -30,6 +30,7 @@ const sleeping: EnsureSessionPlanInput = {
   isClaudeBackend: true,
   persistedIds: { claudeSessionId: 'sess-1' },
   isResumeOnly: false,
+  isGoingOnInNewSession: false,
 };
 
 describe('getEnsureSessionPlan', () => {
@@ -56,6 +57,13 @@ describe('getEnsureSessionPlan', () => {
     assert.deepEqual(getEnsureSessionPlan({ ...sleeping, persistedIds: null }), { kind: 'start', adapterName: 'claude-json-stream' });
     assert.deepEqual(getEnsureSessionPlan({ ...sleeping, persistedIds: {} }), { kind: 'start', adapterName: 'claude-json-stream' });
     assert.deepEqual(getEnsureSessionPlan({ ...sleeping, persistedIds: null, isResumeOnly: true }), { kind: 'nothingToResume' });
+  });
+
+  it('a conversation that goes on in a new session is started for a resume-only caller too: a reminder is told what was said', () => {
+    const goingOn = { ...sleeping, adapterName: 'opencode', isClaudeBackend: false, persistedIds: null, isGoingOnInNewSession: true };
+    assert.deepEqual(getEnsureSessionPlan({ ...goingOn, isResumeOnly: true }), { kind: 'start', adapterName: 'opencode' });
+    assert.deepEqual(getEnsureSessionPlan(goingOn), { kind: 'start', adapterName: 'opencode' });
+    assert.deepEqual(getEnsureSessionPlan({ ...goingOn, persistedIds: { opencodeSessionId: 'oc-1' } }), { kind: 'resume', adapterName: 'opencode', sessionId: 'oc-1' }, 'a session of its own comes first');
   });
 
   it('an id of another backend family is not a sleeping session for this adapter', () => {

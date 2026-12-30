@@ -230,6 +230,41 @@ describe('OpenCodeAdapter.getRecentTurns', () => {
   });
 });
 
+describe('OpenCodeAdapter: a conversation read for the agent that goes on without it', () => {
+  const compacted = [
+    { info: { role: 'user' }, parts: [{ type: 'text', text: 'q1' }] },
+    { info: { role: 'assistant', id: 'msg_1', providerID: 'openai', modelID: 'gpt-6' }, parts: [{ type: 'text', text: 'a1' }] },
+    { info: { role: 'assistant', id: 'msg_2', summary: true, providerID: 'openai', modelID: 'gpt-6-mini' }, parts: [{ type: 'text', text: 'what was done' }] },
+    { info: { role: 'user' }, parts: [{ type: 'text', text: 'q2' }] },
+  ];
+
+  it('its compaction\'s summary can be read back, for a move to Claude too', async () => {
+    const adapter = new OpenCodeAdapter();
+    openCodeServer.answerApiWith(() => compacted);
+    assert.equal(await adapter.getSessionCompactionSummary(key, '/tmp/work', sessionId), 'what was done');
+    openCodeServer.answerApiWith(() => compacted.slice(0, 2));
+    assert.equal(await adapter.getSessionCompactionSummary(key, '/tmp/work', sessionId), null);
+  });
+
+  it('the turns, the summary beside them and the model that answered', async () => {
+    const adapter = new OpenCodeAdapter();
+    openCodeServer.answerApiWith(() => compacted);
+    assert.deepEqual(await adapter.readConversationForHandover(key, '/tmp/work', sessionId, limit), {
+      turns: [{ role: 'user', text: 'q1' }, { role: 'assistant', text: 'a1' }, { role: 'user', text: 'q2' }],
+      compactionSummary: 'what was done',
+      model: 'openai/gpt-6',
+    });
+  });
+
+  it('one that cannot be read is an error, never an empty conversation', async () => {
+    const adapter = new OpenCodeAdapter();
+    openCodeServer.answerApiWith(() => { throw new OpenCodeApiFailure(503, 'server unavailable'); });
+    await assert.rejects(adapter.readConversationForHandover(key, '/tmp/work', sessionId, limit));
+    openCodeServer.answerApiWith(() => ({ not: 'a history' }));
+    await assert.rejects(adapter.readConversationForHandover(key, '/tmp/work', sessionId, limit));
+  });
+});
+
 describe('getFirstOpenCodeParentAssistantCallTokens', () => {
   const assistant = (id: string, tokens: object, extra: Record<string, unknown> = {}) => ({ info: { id, sessionID: sessionId, role: 'assistant', finish: 'stop', tokens, ...extra } });
 

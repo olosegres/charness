@@ -732,7 +732,7 @@ fallback bridge, the `/sessions` titles — decides what is a real message throu
 
 Skipped entries take none of the preview's slots. The compaction summary is no turn, but the fallback bridge still hands
 it to the next agent (`AgentAdapter.getSessionCompactionSummary`, on both Claude backends, read by
-`utils/claudeCompactSummary.ts`) under its own heading, as context, never as something the user said. A new tag or
+`utils/claudeCompactSummary.ts`, and on both OpenCode versions) under its own heading, as context, never as something the user said. A new tag or
 text the CLI injects goes into that one module; what makes a poor TITLE (a bare «yes», the wrapper-less
 `Set model to …` echo) stays in `utils/claudeSessionTitle.ts`.
 

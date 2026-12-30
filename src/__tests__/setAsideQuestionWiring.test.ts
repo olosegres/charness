@@ -41,7 +41,7 @@ test('a conversation that only sleeps or died keeps its set-aside questions: no 
 test('the boot closes the questions of a conversation that cannot be resumed, after the sessions reattached', () => {
   const restore = getFunctionBody('restoreSetAsideQuestions');
   assert.match(restore, /checkIsServedConversation\(\s*key\s*,\s*ENV\.servedPlatforms\s*\)/, 'a platform this instance does not serve is left alone');
-  assert.match(restore, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*getResumableSessionId\(key\)\s*!==\s*null/, 'one that can be resumed keeps them');
+  assert.match(restore, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)/, 'one that can be resumed keeps them');
   assert.match(restore, closeCall);
   const afterReattach = getSourceSlice('restoreAfterReattach: () => {', 'recoverLimitEpisodesFromDisk();');
   assert.ok(afterReattach.indexOf('restoreReAskedQuestions();') !== -1 && afterReattach.indexOf('restoreSetAsideQuestions();') > afterReattach.indexOf('restoreReAskedQuestions();'), 'the step runs in the restore that follows the reattach');
