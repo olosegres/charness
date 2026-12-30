@@ -26,7 +26,8 @@ const withRun = (words: string): string => [words, heldPromptsHeader, run].join(
 type ForwardArgs = [SessionKey, object, string, undefined, object?];
 
 function createWorld() {
-  const world = { held: [{ text: run }] as LimitHeldPrompt[], isStartTaken: true, reported: [] as string[] };
+  /** `startEnd`: how a start's own forward of the held runs ends ahead of its write; `null`: it goes on to the write. */
+  const world = { held: [{ text: run }] as LimitHeldPrompt[], startEnd: null as 'noSession' | 'held' | Error | null, reported: [] as string[] };
   const limitHeldPrompts = new LimitHeldPromptQueue({
     store: { getLimitHeldPrompts: () => world.held, setLimitHeldPrompts: (_key, prompts) => { world.held = [...prompts]; } },
     checkIsLimitWaitArmed: () => false,
@@ -63,7 +64,10 @@ function createWorld() {
       ...scope,
       getThreadAdapter: () => adapter,
       startupPromptBuffer: { checkIsReplaying: () => true, replayPrompts: async (_key: string, { afterReplay }: { afterReplay: () => Promise<void> }) => afterReplay() },
-      forwardPromptToAgent: async (...args: ForwardArgs) => (world.isStartTaken ? forward(...args) : 'noSession'),
+      forwardPromptToAgent: async (...args: ForwardArgs) => {
+        if (world.startEnd instanceof Error) throw world.startEnd;
+        return world.startEnd ?? forward(...args);
+      },
     });
     await replayBufferedPrompts(key);
     await waitForImmediate();
@@ -79,10 +83,13 @@ function createClaude() {
     name: claudeJsonStreamAdapterName,
     written,
     failure: null as Error | null,
-    checkIsActive: () => true,
+    isActive: true,
+    isGoneAfterWrite: false,
+    checkIsActive: () => claude.isActive,
     sendInputAndWait: async (_key: SessionKey, text: string) => {
       if (claude.failure !== null) throw claude.failure;
       written.push(text);
+      if (claude.isGoneAfterWrite) claude.isActive = false;
     },
   };
   return claude;
@@ -136,12 +143,37 @@ describe('a run held over a usage limit, with a message to Claude', () => {
     await topic.startSession(claude);
     assert.deepEqual(topic.listHeld(), [run]);
     claude.failure = null;
-    topic.world.isStartTaken = false;
+    topic.world.startEnd = 'noSession';
     await topic.startSession(claude);
     assert.deepEqual([claude.written, topic.listHeld()], [[], [run]]);
-    topic.world.isStartTaken = true;
+    topic.world.startEnd = null;
     await topic.startSession(claude);
     assert.deepEqual([claude.written, topic.listHeld()], [[run], []]);
+  });
+
+  it('stays held when the session was gone after the write, and goes with the next message', async () => {
+    claude.isGoneAfterWrite = true;
+    await sendByPerson('one');
+    assert.deepEqual([claude.written, topic.listHeld()], [[withRun('one')], [run]]);
+    Object.assign(claude, { isActive: true, isGoneAfterWrite: false });
+    await sendByPerson('two');
+    assert.deepEqual([claude.written[1], topic.listHeld()], [withRun('two'), []]);
+  });
+
+  it('that a new session was to get leaves this hold when it is kept until OpenCode is ready: no message brings it a second time', async () => {
+    topic.world.startEnd = 'held';
+    await topic.startSession(claude);
+    assert.deepEqual(topic.listHeld(), []);
+    await sendByPerson('one');
+    assert.deepEqual(claude.written, ['one']);
+  });
+
+  it('that a new session was to get goes with the next message when the start threw', async () => {
+    topic.world.startEnd = new Error('the start broke');
+    await topic.startSession(claude);
+    assert.deepEqual([claude.written, topic.listHeld()], [[], [run]]);
+    await sendByPerson('one');
+    assert.deepEqual([claude.written, topic.listHeld()], [[withRun('one')], []]);
   });
 });
 
@@ -154,6 +186,9 @@ describe('a run held over a usage limit, with a message to OpenCode 1', () => {
     await topic.forward(key, adapter, words, undefined, options);
     await waitForImmediate();
   };
+  const openSession = (): void => {
+    adapter['sessions'].set(keyToString(key), createOpenCodeSessionFixture({ key, sessionId: 'ses_own', isModelInfoShown: true }));
+  };
   beforeEach(() => {
     topic = createWorld();
     posts = [];
@@ -163,7 +198,7 @@ describe('a run held over a usage limit, with a message to OpenCode 1', () => {
     adapter['apiRequest'] = ((_method: string, path: string, body?: { parts?: Array<{ text: string }> }) => (path.endsWith('/prompt_async')
       ? new Promise<void>((resolve, reject) => { posts.push({ text: body?.parts?.[0]?.text ?? '', resolve, reject }); })
       : Promise.resolve())) as OpenCodeAdapter['apiRequest'];
-    adapter['sessions'].set(keyToString(key), createOpenCodeSessionFixture({ key, sessionId: 'ses_own', isModelInfoShown: true }));
+    openSession();
   });
 
   it('is held until the server took the message, not only until it was sent, and no other message takes it meanwhile', async () => {
@@ -194,6 +229,20 @@ describe('a run held over a usage limit, with a message to OpenCode 1', () => {
     await waitForImmediate();
     assert.deepEqual([posts.length, topic.listHeld()], [0, [run]]);
     adapter['serverRestart'] = null;
+    await send('two');
+    assert.equal(posts[0]?.text, withRun('two'));
+  });
+
+  it('stays held when the server restart its message waited for left no conversation, and goes with the next message to a new one', async () => {
+    let endRestart = (): void => {};
+    adapter['serverRestart'] = new Promise<boolean>((resolve) => { endRestart = () => resolve(false); });
+    await send('one');
+    adapter['sessions'].clear();
+    adapter['serverRestart'] = null;
+    endRestart();
+    await waitForImmediate();
+    assert.deepEqual([posts.length, topic.listHeld()], [0, [run]]);
+    openSession();
     await send('two');
     assert.equal(posts[0]?.text, withRun('two'));
   });
