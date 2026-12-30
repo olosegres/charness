@@ -206,7 +206,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
         removedOpenCodeLogins.push(profile.id);
         removeOpenCodeProfile(profile);
         openCodeAccounts = openCodeAccounts.filter((account) => account.id !== profile.id);
-        return { kind: 'removed', movedTo: [{ name: 'Home', count: 1 }, { name: 'Private', count: 2 }], stayed: 1 };
+        return { kind: 'removed', movedTo: [{ name: 'Home', count: 1 }, { name: 'Private', count: 2 }] };
       },
       getTopicRun: () => topicRun,
       disconnectOpenCodeProvider: async (key, providerId) => {
@@ -1328,7 +1328,7 @@ describe('claudeAccounts: /accounts over its ports', () => {
       assert.equal(fs.existsSync(path.join(second.dataHome, 'label')), false);
       assert.equal(harness.fakeTelegram.callbackAnswers.at(-1), '', 'the tap is answered at once, without a word');
       assert.equal(screenDuringRemoval, '⏳ Removing «Second»: its conversations are being moved…');
-      assert.equal(harness.replies.at(-1)?.text, '✅ OpenCode account «Second» removed.\nTopics moved to «Home»: 1.\nTopics moved to «Private»: 2.\nTopics that could not move: 1 — their next prompt gets the OpenAI sign-in error until you move them.');
+      assert.equal(harness.replies.at(-1)?.text, '✅ OpenCode account «Second» removed.\nTopics moved to «Home»: 1.\nTopics moved to «Private»: 2.');
       assert.match(harness.edits.at(-1)?.text ?? '', /^👤 This topic runs on:/, 'the list again');
     } finally {
       removedOpenCodeLogins.length = 0;

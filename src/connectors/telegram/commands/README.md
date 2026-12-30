@@ -677,7 +677,8 @@ once unless the topic runs on it), whose pick goes through `switchTopicByOperato
 anything else re-renders the screen so the ✓ follows); the page's models are a second per-message snapshot dropped when the screen re-renders. **Removing**
 a named login (`acct_ocrmok_` or `/accounts remove <name>`) goes through the `removeOpenCodeLogin` port (`bot.ts` `removeNamedOpenCodeLogin`, D21): its sign-ins
 under way stop (`cancelOpenCodeOAuthLoginsOfAccount`), the topics on it move to the store login with their conversation, even mid-turn (a topic waiting on a
-usage limit of that login takes the operator-pick path instead: the wait is dropped and the work continues at once), then its files go and its server stops
+usage limit of that login takes the operator-pick path instead: the wait is dropped and the work continues at once), then its files go and its server stops.
+A topic that cannot be moved stops neither the others nor the answer: the login stays while a topic is on it, and the message says how many moved and why it stopped
 (an OpenCode 2 account: `openCodeAccountRemoval.ts`). It may take a while, so the tap is answered at once, the screen says «⏳ Removing …», and how it ended is a message in the topic;
 the confirmation counts the topics and names where they go. A store login's 🗑 (the same button as every account's) disconnects it (`disconnectOpenCodeProvider`, `/disconnect`'s flow). Typed
 `use|login|remove <name>` find a Claude account first, then an OpenCode one by its name; `/accounts use <provider>/<model>` (a value with a `/`; never in General)

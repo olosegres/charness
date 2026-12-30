@@ -40,6 +40,8 @@
 
 **Removing an OpenCode account shows that it is under way and ends with a message in the topic.** Before, the button stayed without an answer until every topic had been moved, and the result was a pop-up that is easy to miss. Now the screen says so at once, and the topic gets the result, with one line for each account its topics went to.
 
+**An OpenCode account is no longer deleted while a topic still runs on it.** Before, one topic that could not be moved stopped the removal half-way without a word, or its account was deleted and its next message ended in a sign-in error. Now the other topics are moved, the account stays for that one, and the message says how many topics moved and why it stopped.
+
 **`/sleep` now names the background tasks it ended.** It said only how many there were («background tasks: 1»), so you could not tell whether your dev server or a finished check had been stopped. Now the reply reads «background tasks: «npm run dev»».
 
 **An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.

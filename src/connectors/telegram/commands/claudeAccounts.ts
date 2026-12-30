@@ -203,8 +203,8 @@ export interface ClaudeAccountsPorts
   getOpenCodeAccountUsage: (account: OpenCodeAccount) => ClaudeProfileUsageSource | undefined;
   /**
    * Remove a named OpenCode login (D21): its sign-ins under way stop, the topics on it move to another login with their conversation
-   * (`movedTo`; those that cannot keep it and meet the sign-in error: `stayed`), then its files go and its server stops. An OpenCode 2
-   * account whose conversations cannot be brought over is not removed.
+   * (`movedTo`), then its files go and its server stops. One that a topic cannot leave, and an OpenCode 2 account whose conversations
+   * cannot be brought over, is not removed (`failed`, whose text says why).
    */
   removeOpenCodeLogin: (profile: OpenCodeProfile) => Promise<OpenCodeLoginRemoval>;
   /** Whether the login keeps its conversations in a store of its own (OpenCode 2): what its removal does to its topics depends on it. */
@@ -1130,12 +1130,11 @@ export function createClaudeAccounts(ports: ClaudeAccountsPorts) {
     if (profile === undefined) return t('connect.accountGone', { name: account.label });
     const removal = await removeOpenCodeLogin(profile);
     if (removal.kind === 'failed') return removal.text;
-    const { movedTo, stayed } = removal;
-    console.log(`[accounts] removed the OpenCode login ${profile.id}: ${movedTo.reduce((sum, { count }) => sum + count, 0)} topic(s) moved, ${stayed} kept`);
+    const { movedTo } = removal;
+    console.log(`[accounts] removed the OpenCode login ${profile.id}: ${movedTo.reduce((sum, { count }) => sum + count, 0)} topic(s) moved`);
     return [
       t('accounts.openCodeRemoved', { name: account.label }),
       ...movedTo.map(({ name, count }) => t('accounts.openCodeRemovedMoved', { count, store: name })),
-      ...(stayed > 0 ? [t('accounts.openCodeRemovedStayed', { count: stayed, provider: account.providerName })] : []),
     ].join('\n');
   }
 
