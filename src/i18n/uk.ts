@@ -877,7 +877,7 @@ export const ukDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'Свій час',
   'questionWait.ownTimeValueButton': 'Свій час: {time}',
   'questionWait.inputPrompt': '⏳ Напишіть, через скільки знімати запитання без відповіді.\n\nНаприклад: 6 год · 2 д · 1 д 12 год\nПросто число — це години. Від 1 години до 30 днів.',
-  'questionWait.inputCancelButton': '✖️ Скасувати',
+  'typedStep.cancelButton': '✖️ Скасувати',
   'questionWait.inputUnclear': 'Не вдалося зрозуміти час, і агенту це не передано. Напишіть так: 6 год, 2 д або 1 д 12 год.',
   'questionWait.inputTooShort': 'Найменше — 1 година, і лише цілі години; агенту це не передано. Напишіть інший час.',
   'questionWait.inputTooLong': 'Найбільше — 30 днів; агенту це не передано. Для довшого натисніть «Скасувати», потім «Ніколи не знімати».',

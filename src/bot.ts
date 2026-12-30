@@ -625,6 +625,7 @@ import { neverWithdrawHours, resolveQuestionWithdrawHours } from './utils/questi
 import { formatHours } from './utils/timeLengthText';
 import { createQuestionWait } from './connectors/telegram/commands/questionWait';
 import { createTopicStatus } from './connectors/telegram/commands/topicStatus';
+import { createTypedSteps } from './connectors/telegram/commands/typedStep';
 import { createTopicAccess } from './connectors/telegram/commands/topicAccess';
 import { createTaskAgents } from './connectors/telegram/commands/taskAgents';
 import { createRunners } from './connectors/telegram/commands/runners';
@@ -1104,7 +1105,7 @@ const telegramOutbound = createTelegramConnectorOutbound({
   sendStandaloneMessage: (key, text, replyMarkup) =>
     replyChunkWithFallback(key, renderAgentHtml(text), text, { replyMarkup }),
   pinMessage: (key, messageId) => {
-    questionWait.endOwnTimeStepInBackground(key);
+    typedSteps.endInBackground(key);
     return pinThreadQuestion(key, messageId);
   },
   setTypingLoader: (key, isActive) => {
@@ -8771,7 +8772,7 @@ const agentRequestPorts = {
   checkHasButtons: (key: SessionKey) => getOutboundFor(key).capabilities.tappableOptions === true,
   landStreamedOutput: async (key: SessionKey) => {
     // As for a question: what is typed next belongs to the request.
-    questionWait.endOwnTimeStepInBackground(key);
+    typedSteps.endInBackground(key);
     await landStreamedOutputWithinLimit(() => landStreamedOutputOfThread(key), keyToString(key));
     // The request replaces the "working" cue: a person is waited for.
     getOutboundFor(key).setActivity(key, 'idle');
@@ -8858,10 +8859,10 @@ async function exitPendingInputModes(key: SessionKey, messageText: string): Prom
   if (hadPendingProviderConnect) void newOpenCodeLogins.releaseAbandoned();
   await cancelSttInput(key);
   await cancelReminderWizard(key);
-  questionWait.endOwnTimeStepInBackground(key);
+  typedSteps.endInBackground(key);
 }
 
-/** Whether a typed step of another feature takes the topic's next text: the «own time» of `/question_wait` gives way to it. */
+/** Whether a typed step of another feature takes the topic's next text: a typed setting (`typedStep.ts`) gives way to it. */
 function checkIsOtherInputAwaited(key: SessionKey): boolean {
   const keyString = keyToString(key);
   return checkIsAuthLoginAwaitingCode(key) || checkIsOpenCodeOAuthAwaitingReply(key) || checkIsAwaitingProfileName(key)
@@ -10735,6 +10736,17 @@ async function handleStartCommand(
   await trackArriving(ctx, { key, kind: 'text', messageId: ctx.message.message_id, isForShell: false }, startWithText);
 }
 
+// ── The typed step of the settings screens: `connectors/telegram/commands/typedStep.ts` ──
+const typedSteps = createTypedSteps({
+  ...botCore,
+  exitOtherInputSteps: async (key) => {
+    cancelProfileNameCapture(key);
+    cancelRunnersAddressWait(key);
+    await exitPendingInputModes(key, '');
+  },
+  checkIsOtherInputAwaited,
+});
+
 const {
   showConnectMethodPicker,
   applyProviderDisconnect,
@@ -10939,19 +10951,13 @@ const { registerBotSkillsCommands, registerBotSkillsCallbacks } = createBotSkill
 registerBotSkillsCommands();
 
 // ── When an unanswered question is withdrawn (`/question_wait`): `connectors/telegram/commands/questionWait.ts` ──
-const questionWait = createQuestionWait({
+const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = createQuestionWait({
   ...botCore,
   readInstanceQuestionWithdrawHours,
   readQuestionWithdrawHours,
   getSettingsPath: () => getInstanceSettingsPath(),
-  exitOtherInputSteps: async (key) => {
-    cancelProfileNameCapture(key);
-    cancelRunnersAddressWait(key);
-    await exitPendingInputModes(key, '');
-  },
-  checkIsOtherInputAwaited,
+  typedSteps,
 });
-const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = questionWait;
 
 registerQuestionWaitCommands();
 
@@ -16222,16 +16228,16 @@ async function handleSpeakerText(
   arrival: ArrivingInputTicket,
 ): Promise<void> {
   const { key } = speaker;
-  // The typed «own time» of `/question_wait` is words for the bot, not for the agent, so it is read before a pending retry is
-  // cancelled. It is read first: a reply that answers a question is for the agent too, and ends the step. A command is no time (it
-  // ends the step below); another typed step armed meanwhile wins (`checkIsOtherInputAwaited`).
-  const isOwnTime = speaker.role !== 'talker' && !ctx.message.text.trim().startsWith('/') && (await questionWait.takeOwnTimeText(key, {
+  // A typed setting («My own time» of `/question_wait`, a model's name) is words for the bot, not for the agent, so it is read before a
+  // pending retry is cancelled. It is read first: a reply that answers a question is for the agent too, and ends the step. A command is
+  // no value (it ends the step below); another typed step armed meanwhile wins (`checkIsOtherInputAwaited`).
+  const isTypedSetting = speaker.role !== 'talker' && !ctx.message.text.trim().startsWith('/') && (await typedSteps.takeText(key, {
     text: ctx.message.text,
     senderId: ctx.from?.id,
     replyToMessageId: getTelegramReplyTargetId(ctx.message),
     isForwarded: checkIsTelegramForward(ctx.message),
   }, arrival));
-  if (isOwnTime) {
+  if (isTypedSetting) {
     await state.pushMessageId(key, ctx.message.message_id);
     return;
   }
@@ -16273,8 +16279,8 @@ async function handleSpeakerText(
     await cancelSttInput(key);
     // ... and the `/runners` address step.
     cancelRunnersAddressWait(key);
-    // ... and the typed «own time» of `/question_wait`.
-    questionWait.endOwnTimeStepInBackground(key);
+    // ... and a typed setting.
+    typedSteps.endInBackground(key);
     if (botCommands.has(cmd)) {
       // No handler took it: a retired name. One for another bot of the group is not ours to answer.
       const unanswered = getTelegramCommand(ctx.message, { username: bot.botInfo?.username });
@@ -19631,7 +19637,7 @@ function buildQuestionTexts(question: OpenCodeQuestion): { html: string; plain: 
  */
 async function sendQuestionMessage(key: SessionKey, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined): Promise<QuestionPostOutcome> {
   // A new question of the agent is what the next typed number answers: not a time, nor a pick from an older `/model` or `/sessions` list.
-  questionWait.endOwnTimeStepInBackground(key);
+  typedSteps.endInBackground(key);
   awaitingModelSelection.delete(keyToString(key));
   awaitingSessionSelection.delete(keyToString(key));
   const { html, plain } = buildQuestionTexts(question);
@@ -22001,7 +22007,7 @@ function getBotIdleVerdict(isUserRequested: boolean): IdleVerdict {
       awaitingSessionSelection.size > 0 ||
       pendingProviderConnects.size > 0 ||
       checkIsAnySttInputAwaited() ||
-      questionWait.checkIsOwnTimeAwaited(),
+      typedSteps.checkIsAwaited(),
     isInputArriving: albumCollector.size > 0 || arrivingInputs.checkIsAnyExpected(),
     isTopicMoving: topicMoves.checkIsAnyExpected() || openCodeAccountRemovals.checkIsAnyExpected(updateWaitLimitMs),
     lastHumanMessageAt: lastHumanInboundAt,

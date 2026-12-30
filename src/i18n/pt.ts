@@ -872,7 +872,7 @@ export const ptDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'Meu prazo',
   'questionWait.ownTimeValueButton': 'Meu prazo: {time}',
   'questionWait.inputPrompt': '⏳ Envie depois de quanto tempo retirar uma pergunta sem resposta.\n\nPor exemplo: 6h · 2d · 1d 12h\nUm número sozinho são horas. De 1 hora a 30 dias.',
-  'questionWait.inputCancelButton': '✖️ Cancelar',
+  'typedStep.cancelButton': '✖️ Cancelar',
   'questionWait.inputUnclear': 'Não consigo ler isso como um tempo, e o agente não recebeu a mensagem. Escreva um tempo assim: 6h, 2d ou 1d 12h.',
   'questionWait.inputTooShort': 'O mínimo é 1 hora, e só horas inteiras; o agente não recebeu a mensagem. Envie outro tempo.',
   'questionWait.inputTooLong': 'O máximo são 30 dias; o agente não recebeu a mensagem. Para mais, toque em «Cancelar» e depois em «Nunca retirar».',

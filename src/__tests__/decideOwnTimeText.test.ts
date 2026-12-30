@@ -1,6 +1,6 @@
 /**
- * @description What becomes of a text while `/question_wait` waits for a typed «own time»: every row of the input table. A text is taken
- * for a time only when it is meant for the bot; whatever is meant for the agent goes to it, and nothing is lost.
+ * @description What becomes of a text while `/question_wait` waits for a typed «own time»: every row of the input table that is about
+ * its words. Whom a text is for in the first place: `typedStep.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -10,16 +10,14 @@ import assert from 'node:assert/strict';
 import { decideOwnTimeText, type OwnTimeTextInput } from '../utils/decideOwnTimeText';
 import { localeCodes, runWithLocale, t, type Locale } from '../i18n';
 
-const promptMessageId = 50;
-
 function decide(text: string, overrides: Partial<OwnTimeTextInput> = {}) {
-  return decideOwnTimeText({ text, locale: 'en', isFromAsker: true, isForwarded: false, isOtherStepArmed: false, replyToMessageId: null, promptMessageId, ...overrides });
+  return decideOwnTimeText({ text, locale: 'en', isReplyToPrompt: false, ...overrides });
 }
 
 describe('a text while the bot waits for a time', () => {
   it('a time within the limits from the person who tapped is taken', () => {
     assert.deepEqual(decide('1d 12h'), { kind: 'apply', hours: 36 });
-    assert.deepEqual(decide('6', { replyToMessageId: promptMessageId }), { kind: 'apply', hours: 6 });
+    assert.deepEqual(decide('6', { isReplyToPrompt: true }), { kind: 'apply', hours: 6 });
   });
 
   it('a time out of the limits gets its hint and the step waits on', () => {
@@ -40,7 +38,7 @@ describe('a text while the bot waits for a time', () => {
 
   it('a reply to the prompt with at most one such word is an attempt too', () => {
     for (const text of ['tomorrow', 'в 6', 'about 2 days']) {
-      assert.deepEqual(decide(text, { replyToMessageId: promptMessageId }), { kind: 'hint', problem: 'unreadable' }, text);
+      assert.deepEqual(decide(text, { isReplyToPrompt: true }), { kind: 'hint', problem: 'unreadable' }, text);
     }
   });
 
@@ -49,27 +47,13 @@ describe('a text while the bot waits for a time', () => {
       assert.deepEqual(decide(text), { kind: 'release' }, text);
     }
     assert.deepEqual(decide('2 вопроса по коду', { locale: 'ru' }), { kind: 'release' });
-    assert.deepEqual(decide('until the evening, please', { replyToMessageId: promptMessageId }), { kind: 'release' });
+    assert.deepEqual(decide('until the evening, please', { isReplyToPrompt: true }), { kind: 'release' });
   });
 
   it('counts the words of a language written without spaces', () => {
     assert.deepEqual(decide('3つのバグを直して', { locale: 'ja' }), { kind: 'release' });
     assert.deepEqual(decide('3个错误要修', { locale: 'zh' }), { kind: 'release' });
     assert.deepEqual(decide('5分', { locale: 'ja' }), { kind: 'hint', problem: 'unreadable' });
-  });
-
-  it('a reply to another message is meant for that message, a time or not', () => {
-    for (const text of ['6', '6h', '30 min']) assert.deepEqual(decide(text, { replyToMessageId: promptMessageId - 1 }), { kind: 'release' }, text);
-  });
-
-  it('another person\'s message and a forward go their usual way, the step stays', () => {
-    assert.deepEqual(decide('6h', { isFromAsker: false }), { kind: 'stays' });
-    assert.deepEqual(decide('6h', { isForwarded: true }), { kind: 'stays' });
-    assert.deepEqual(decide('6h', { isFromAsker: false, isOtherStepArmed: true }), { kind: 'release' });
-  });
-
-  it('another typed step armed meanwhile takes the text: this one ends', () => {
-    assert.deepEqual(decide('6h', { isOtherStepArmed: true }), { kind: 'release' });
   });
 });
 

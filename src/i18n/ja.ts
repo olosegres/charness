@@ -872,7 +872,7 @@ export const jaDict: Record<string, string> = {
   'questionWait.ownTimeButton': '時間を指定',
   'questionWait.ownTimeValueButton': '指定: {time}',
   'questionWait.inputPrompt': '⏳ 未回答の質問を取り下げるまでの時間を送ってください。\n\n例: 6時間 · 2日 · 1日12時間\n数字だけなら時間です。1時間から30日まで。',
-  'questionWait.inputCancelButton': '✖️ キャンセル',
+  'typedStep.cancelButton': '✖️ キャンセル',
   'questionWait.inputUnclear': '時間として読めなかったため、エージェントには送っていません。6時間、2日、1日12時間 のように送ってください。',
   'questionWait.inputTooShort': '最短は1時間で、1時間単位です。メッセージはエージェントには送っていません。別の時間を送ってください。',
   'questionWait.inputTooLong': '最長は30日です。メッセージはエージェントには送っていません。それより長くするには、「キャンセル」をタップしてから「取り下げない」をタップしてください。',

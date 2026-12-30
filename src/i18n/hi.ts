@@ -872,7 +872,7 @@ export const hiDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'अपना समय',
   'questionWait.ownTimeValueButton': 'अपना समय: {time}',
   'questionWait.inputPrompt': '⏳ भेजें कि बिना उत्तर वाला प्रश्न कितने समय बाद वापस लिया जाए।\n\nउदाहरण: 6h · 2d · 1d 12h\nसिर्फ़ संख्या का मतलब घंटे है। 1 घंटे से 30 दिन तक।',
-  'questionWait.inputCancelButton': '✖️ रद्द करें',
+  'typedStep.cancelButton': '✖️ रद्द करें',
   'questionWait.inputUnclear': 'इसे समय के रूप में नहीं पढ़ सका, और यह एजेंट को नहीं भेजा गया। ऐसे लिखें: 6h, 2d या 1d 12h।',
   'questionWait.inputTooShort': 'सबसे कम 1 घंटा है, और सिर्फ़ पूरे घंटे; आपका संदेश एजेंट को नहीं भेजा गया। कोई और समय लिखें।',
   'questionWait.inputTooLong': 'सबसे ज़्यादा 30 दिन हैं; आपका संदेश एजेंट को नहीं भेजा गया। इससे लंबे के लिए पहले «रद्द करें», फिर «कभी वापस न लें» दबाएँ।',

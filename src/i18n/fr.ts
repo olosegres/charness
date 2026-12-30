@@ -872,7 +872,7 @@ export const frDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'Mon délai',
   'questionWait.ownTimeValueButton': 'Mon délai : {time}',
   'questionWait.inputPrompt': '⏳ Envoyez au bout de combien de temps retirer une question sans réponse.\n\nPar exemple : 6h · 2j · 1j 12h\nUn nombre seul compte en heures. De 1 heure à 30 jours.',
-  'questionWait.inputCancelButton': '✖️ Annuler',
+  'typedStep.cancelButton': '✖️ Annuler',
   'questionWait.inputUnclear': 'Je n’arrive pas à lire cette durée, et l’agent ne l’a pas reçu. Écrivez une durée ainsi : 6h, 2j ou 1j 12h.',
   'questionWait.inputTooShort': 'Le minimum est 1 heure, en heures entières ; l’agent ne l’a pas reçu. Envoyez une autre durée.',
   'questionWait.inputTooLong': 'Le maximum est 30 jours ; l’agent ne l’a pas reçu. Pour plus long, touchez « Annuler », puis « Ne jamais retirer ».',

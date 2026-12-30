@@ -872,7 +872,7 @@ export const esDict: Record<string, string> = {
   'questionWait.ownTimeButton': 'Mi plazo',
   'questionWait.ownTimeValueButton': 'Mi plazo: {time}',
   'questionWait.inputPrompt': '⏳ Escribe cuánto tiempo sigue una pregunta sin respuesta antes de retirarla.\n\nPor ejemplo: 6h · 2d · 1d 12h\nUn número solo son horas. De 1 hora a 30 días.',
-  'questionWait.inputCancelButton': '✖️ Cancelar',
+  'typedStep.cancelButton': '✖️ Cancelar',
   'questionWait.inputUnclear': 'No entiendo ese tiempo, y el agente no lo ha recibido. Escribe un tiempo así: 6h, 2d o 1d 12h.',
   'questionWait.inputTooShort': 'Lo mínimo es 1 hora, y solo horas enteras; el agente no lo ha recibido. Escribe otro tiempo.',
   'questionWait.inputTooLong': 'Lo máximo son 30 días; el agente no lo ha recibido. Para más, toca «Cancelar» y luego «No retirar nunca».',
