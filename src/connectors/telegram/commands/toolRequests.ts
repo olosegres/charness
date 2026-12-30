@@ -567,10 +567,10 @@ export function createToolRequests(ports: ToolRequestPorts) {
     },
     /**
      * At boot, once the conversations and their questions are back: a request the old bot had saved but not posted is asked, and those
-     * of a conversation that did not come back are ended.
+     * of a conversation that did not come back are ended. `checkIsMeant`: the topics to look at, as some come back later than others.
      */
-    async showWaitingRequests(): Promise<void> {
-      const keys = Object.keys(getState().getToolRequests()).flatMap((keyString) => tryKeyFromString(keyString) ?? []);
+    async showWaitingRequests(checkIsMeant: (key: SessionKey) => boolean = () => true): Promise<void> {
+      const keys = Object.keys(getState().getToolRequests()).flatMap((keyString) => tryKeyFromString(keyString) ?? []).filter(checkIsMeant);
       for (const key of keys) if (!checkIsConversationUp(key)) endRequests(key);
       await Promise.all(keys.map((key) => runInLine(key, async () => {
         await showNext(key);

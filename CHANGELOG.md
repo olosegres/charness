@@ -32,6 +32,8 @@
 
 **A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
 
+**After a restart the bot answers at once, also while OpenCode 2 cannot start.** It waited for the OpenCode servers one by one, for a minute each when one was silent, and for the download of a lost program file. Until then nobody got an answer, not even in the topics on Claude. Now those topics work from the first second. A topic on OpenCode that has something waiting gets one line, its message is kept, and it goes to the agent by itself as soon as the server is there.
+
 ## 4.17.1 — 2026-12-30
 
 **When the agent has answered you in plain text, the bot no longer tells it to send that answer once more.** You write while the agent works, and it often answers in the last text of its turn. The bot then asked it to send the answer all the same, because such a text may as well speak only of the work before your message, and mostly the same text came a second time. Now the bot tells the agent that you already have its text and asks only for what is not answered there. A promise to answer later does not count as an answer, unless you asked to leave it for later: the agent is asked for the answer itself. Whether something is still open is the agent's judgement, so it can still repeat itself now and then. A message nobody answered is asked for as before.

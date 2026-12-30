@@ -44,7 +44,7 @@ function getFunctionBody(declaration: string): string {
   return after.slice(0, nextDeclMatch === -1 ? undefined : nextDeclMatch);
 }
 
-const getCancelFunctionBody = (): string => getFunctionBody('async function cancelPendingQuestionAndForward');
+const getCancelFunctionBody = (): string => getFunctionBody('async function cancelPendingQuestion(');
 
 test('the standalone cancel notice is gated behind the no-bubble case (not unconditional)', () => {
   const body = getCancelFunctionBody();
@@ -91,7 +91,7 @@ test('a question nobody can answer any more is closed in one place, for a lost o
   // The clear unpins what the pin map names, so the saved message id has to be in the map before it.
   assert.match(closeBody, /questionPinnedMessageId\.set\([\s\S]*?clearPendingQuestion\(key\)[\s\S]*?closeCapturedQuestionMessage\(key,/, 'the pin is seeded, the state cleared, the message closed');
 
-  for (const declaration of ['function handleQuestionLost', 'function restorePendingQuestions']) {
+  for (const declaration of ['function handleQuestionLost', 'function restorePendingQuestion(']) {
     const body = getFunctionBody(declaration);
     assert.match(body, /closeUnanswerableQuestion\(key,/, `${declaration} closes through the one helper`);
     assert.doesNotMatch(body, /questionPinnedMessageId|closeCapturedQuestionMessage/, `${declaration} has no copy of its steps`);

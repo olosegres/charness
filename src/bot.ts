@@ -594,6 +594,8 @@ import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './open
 import { createOpenCodeSignInWaits, type OpenCodeSignInStanding } from './openCodeSignInWaits';
 import { createOpenCodeHandovers, type TakenOpenCodeHandover } from './openCodeHandover';
 import { createOpenCodeHold } from './openCodeHold';
+import { createOpenCodeReopening } from './openCodeReopening';
+import { checkIsOpenCodeBinaryDownloading, forgetOpenCodeBinaryFailure, watchOpenCodeBinaryDownload } from './opencodeProvision/mendBinary';
 import { carryOpenCodeKey, listOpenCodeKeysToCarry, type KeyRef } from './opencodeProvision/carryKeys';
 import { getProcessLibc, pickAsset } from './opencodeProvision/releaseAssets';
 import { createOpenCodeSwitchDiskPorts } from './opencodeSwitch/diskPorts';
@@ -1378,6 +1380,17 @@ bot.use(async (ctx, next) => {
     return;
   }
   return next();
+});
+
+// The start did not wait for the servers of OpenCode: what a person does in a topic whose conversation is not open yet waits for that, a
+// few seconds at most. After them a message is kept (`openCodeHold.ts`), and a button of the agent's question says why it cannot be answered.
+bot.use(async (ctx, next) => {
+  const key = openCodeReopening.listLeft().length === 0 ? null : getThreadKey(ctx);
+  if (key === null) return next();
+  await openCodeReopening.waitBriefly(key);
+  const data = ctx.callbackQuery && 'data' in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
+  if (!openCodeReopening.checkIsLeft(key) || !checkIsTalkerCallback(data) || (await authoriseTopicSpeaker(ctx)) === null) return next();
+  await createWholeTextAnswerer(replyToThread)(ctx, key, openCodeHold.getNotOpenText());
 });
 
 // While the bot changes its OpenCode version, a button that starts, moves or ends a conversation is answered with the reason
@@ -2869,6 +2882,36 @@ function checkIsOnOpenCode(key: SessionKey): boolean {
   return getConversationAdapterName(key) === openCodeAdapterName;
 }
 
+/** Whether a start's quiet flag holds back what only a person who waited needs ({@link reattachExistingSessions}); set by each start. */
+let isColdReattach = false;
+
+/** The conversations of OpenCode 2 that the start leaves for the time after it (`openCodeReopening.ts`). */
+const openCodeReopening = createOpenCodeReopening({
+  getAccountOf: getOpenCodeAccountOf,
+  checkIsStillDue: (key, sessionId) => {
+    const agent = state.getAgent(key);
+    return agent?.name === openCodeAdapterName && agent.opencodeSessionId === sessionId && !getAdapter(openCodeAdapterName, key).checkIsActive(key);
+  },
+  bringServerUp: (account) => openCodeSwitch.bringServerUp(account),
+  setAwaitedSessions: (account, sessionIds) => getOpenCodeAdapterOfAccount(account).setAwaitedSessions?.(sessionIds),
+  runInLine: (key, run) => sessionTransitions.run(keyToString(key), run),
+  reopen: async (key, sessionId) => {
+    await openCodeAccountRemovals.waitForEnd(key);
+    await reopenOpenCodeConversation(key, sessionId);
+  },
+  onSettled: (key, sessionId) => {
+    const saved = state.getPendingQuestions()[keyToString(key)];
+    if (saved !== undefined) restorePendingQuestion(key, saved, getThreadAdapter(key).checkIsActive(key) && state.getAgent(key)?.opencodeSessionId === sessionId);
+    toolRequests.showWaitingRequests((other) => keyToString(other) === keyToString(key))
+      .catch((error) => console.error('[toolRequest] showing the saved requests failed:', error));
+    void backfillSessionStart(key, formatIsoLocalOffset(Date.now()));
+    if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
+  },
+  onAccountDone: (account) => {
+    void healOpenCodeAdapter(getOpenCodeAdapterOfAccount(account));
+  },
+});
+
 /** What is kept for the topics while the bot changes its OpenCode version and OpenCode is not ready (`openCodeHold.ts`). */
 const openCodeHold = createOpenCodeHold({
   queue: limitHeldPrompts,
@@ -2883,18 +2926,28 @@ const openCodeHold = createOpenCodeHold({
   }),
   checkIsHandoverPending: (key) => openCodeHandovers.checkIsPending(key, openCodeAdapterName),
   checkHasServerAnswered: (key) => openCodeSwitch.checkHasServerAnswered(getOpenCodeAccountOf(key)),
-  bringServerUp: (key) => openCodeSwitch.bringServerUp(getOpenCodeAccountOf(key)),
+  bringServerUp: (key) => openCodeReopening.reopenAccount(getOpenCodeAccountOf(key)),
+  listKeysLeftUnopened: () => openCodeReopening.listLeft(),
+  checkIsProgramMissing: (key) => getOpenCodeAdapterOfAccount(getOpenCodeAccountOf(key)).checkIsProgramMissing?.() === true,
+  checkIsProgramDownloading: checkIsOpenCodeBinaryDownloading,
+  forgetDownloadFailure: forgetOpenCodeBinaryFailure,
+  retryDelayMs: ENV.testTimings.openCodeServerRetryDelayMs,
   waitForConversationChange: (key) => conversationEndings.waitForMessagesAccepted(keyToString(key)),
   checkIsDeliveryBlocked: (key) => !checkIsTopicServed(key) || limitHeldPrompts.checkIsGateClosed(key) || apiRetryKicksInFlight.has(keyToString(key)),
   deliver: createKeptPromptDelivery({
     checkHasConversation: checkHasConversationForMessage,
     startSession: startSessionForKeptPrompt,
-    deliverPersonPrompt: (key, prompt, keptPrompt) => waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
-      isPersonInput: true,
-      isMidTurnAnswerWatched: prompt.isMidTurnAnswerWatched,
-      isAccountsNoteCarrier: prompt.isAccountsNoteCarrier,
-      keptPrompt,
-    })),
+    deliverPersonPrompt: async (key, prompt, keptPrompt) => {
+      // Written with the question on the screen, before its conversation was open again: the person moves on, as with any message.
+      const askedAt = pendingQuestions.get(keyToString(key))?.askedAt;
+      if (askedAt !== undefined && prompt.sentAtMs !== undefined && prompt.sentAtMs > askedAt) await cancelPendingQuestion(key, getThreadAdapter(key));
+      return waitForPromptInSession((onBufferedSettled) => deliverPromptOrBuffer(key, prompt.text, onBufferedSettled, {
+        isPersonInput: true,
+        isMidTurnAnswerWatched: prompt.isMidTurnAnswerWatched,
+        isAccountsNoteCarrier: prompt.isAccountsNoteCarrier,
+        keptPrompt,
+      }));
+    },
     settleRequest: (key, requestId, outcome) => settleTopicRequestAfterDelivery(key, { requestId }, outcome),
     tellNoSession: async (key) => { await replyToThread(key, t('agent.no_session')); },
     postRun: (_key, run, keptPrompt) => postKeptScheduledRun(createScheduleDeliveryDeps(keptPrompt), run),
@@ -2925,6 +2978,8 @@ const openCodeHold = createOpenCodeHold({
   // Only OpenCode 2 has the file that cannot be read.
   getVersion: () => (getRunningOpenCodeVersion() ?? 2).toString(),
 });
+
+watchOpenCodeBinaryDownload(() => openCodeHold.noteDownloadBegun());
 
 /** @description The OpenCode version this process runs; `null`: `opencode2/ACTIVE.json` could not be read at its start, and neither does. */
 function getRunningOpenCodeVersion(): 1 | 2 | null {
@@ -7282,6 +7337,7 @@ async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Prom
   await persistAdapterSessionIds(key, adapter, state);
   noteConversationChanged(key);
   openCodeTopicsToReopen.delete(keyToString(key));
+  openCodeReopening.noteOpenedOtherwise(key);
   if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
@@ -8969,7 +9025,7 @@ const toolRequests = createToolRequests({
   checkIsConversationUp: (key) => checkIsRequestBackend(key) && getThreadAdapter(key).checkIsActive(key),
   checkHasPendingQuestion: (key) => {
     const kStr = keyToString(key);
-    return pendingQuestions.has(kStr) || (!arePendingQuestionsRestored && state.getPendingQuestions()[kStr] !== undefined);
+    return pendingQuestions.has(kStr) || ((!arePendingQuestionsRestored || openCodeReopening.checkIsLeft(key)) && state.getPendingQuestions()[kStr] !== undefined);
   },
   postQuestion: postAgentQuestion,
   closeReAskedQuestion: (key) => closeReAskedQuestion(key),
@@ -14112,6 +14168,8 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
 const pendingOpenCodeMoves = createPendingOpenCodeMoves({
   readTurnState: (key) => {
     if (getTopicBackendFamily(key) !== 'opencode') return 'left';
+    // What the agent does is not known yet.
+    if (openCodeReopening.checkIsLeft(key)) return 'working';
     // A turn that ended on an API error is not over until its handling (the limit plan, which claims the pick) has landed.
     if (apiErrorsInHandling.has(keyToString(key))) return 'working';
     const adapter = getThreadAdapter(key);
@@ -18641,6 +18699,13 @@ async function cancelPendingQuestionAndForward(
   isAccountsNoteCarrier = false,
   arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
+  await cancelPendingQuestion(key, adapter);
+  // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
+  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
+}
+
+/** The part of {@link cancelPendingQuestionAndForward} ahead of the prompt. */
+async function cancelPendingQuestion(key: SessionKey, adapter: AgentAdapter): Promise<void> {
   // When the question bubble itself was closed with its «not answered» note, that IS the
   // cancellation notice — a second standalone "previous question cancelled" line is
   // pure noise (the reported triple message). The standalone notice is kept only
@@ -18660,8 +18725,6 @@ async function cancelPendingQuestionAndForward(
   if (!didLabelQuestionMessage) {
     await replyToThread(key, t('agent.question_cancelled_for_prompt'));
   }
-  // Routed at the write: the SIGINT ended the turn, and a per-turn topic's stop may have begun (or ended) during the notice.
-  return deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier, arrival });
 }
 
 /**
@@ -20225,7 +20288,8 @@ function scheduleRestartWakesAtBoot(requestLedger: RequestLedger): void {
   for (const { key, request } of requestLedger.listOpenRequests()) {
     if (checkIsTelegramKey(key) || keys.has(keyToString(key))) continue;
     if (checkIsWakingStopped(request) || request.nextPostRetryAt !== undefined || request.nextWakeAt !== undefined) continue;
-    if (getThreadAdapter(key).checkIsActive(key) || getArmedApiRetry(key)?.kind === 'usageLimit') continue;
+    // One whose conversation is opened after the start is looked at then (`openCodeHold.ts`).
+    if (getThreadAdapter(key).checkIsActive(key) || openCodeReopening.checkIsLeft(key) || getArmedApiRetry(key)?.kind === 'usageLimit') continue;
     keys.set(keyToString(key), key);
   }
   for (const key of keys.values()) scheduleTrackerRestartWake(key, 'its session did not come back with the boot while a request was open');
@@ -20678,6 +20742,7 @@ function getServedBindings(): ReturnType<StateStore['listBindings']> {
 async function reattachExistingSessions(
   opts: { quietReattach: boolean } = { quietReattach: false },
 ): Promise<void> {
+  isColdReattach = !opts.quietReattach;
   // 0. Rehydrate per-thread adapter choice from state.agents into the
   //    in-memory `threadAdapterNames` map. Without this, every thread
   //    reverts to the default adapter after a restart, so `getThreadAdapter(key)`
@@ -20834,49 +20899,31 @@ async function reattachExistingSessions(
     return [{ key, sessionId: agent.opencodeSessionId, opencodeAdapter: getAdapter(openCodeAdapterName, key) }];
   });
   // The first one opens the event stream of all: what it brings for those behind it waits for them.
-  const openCodeAdapters = new Set(openCodeConversations.map(({ opencodeAdapter }) => opencodeAdapter));
+  const isOpenedInBackground = getRunningOpenCodeVersion() === 2;
+  const openCodeAdapters = new Set(isOpenedInBackground ? [] : openCodeConversations.map(({ opencodeAdapter }) => opencodeAdapter));
   for (const adapter of openCodeAdapters) {
     adapter.setAwaitedSessions?.(openCodeConversations.filter(({ opencodeAdapter }) => opencodeAdapter === adapter).map(({ sessionId }) => sessionId));
   }
   for (const { key, sessionId, opencodeAdapter } of openCodeConversations) {
     if (opencodeAdapter.checkIsActive(key)) continue;
+    const hold = openCodeHold.checkIsHeld(key);
     openCodeTopicsToReopen.add(keyToString(key));
+    // The start waits for no server of OpenCode 2 (`openCodeReopening.ts`), so one that is silent holds up no topic here.
+    if (isOpenedInBackground && (hold === null || hold.kind === 'serverSilent') && !openCodeHandovers.checkIsPending(key, openCodeAdapterName)) {
+      openCodeReopening.leave(key, sessionId);
+      continue;
+    }
     // OpenCode is not ready: what is kept for the topic, or its next message, opens the conversation.
-    if (openCodeHold.checkIsHeld(key) !== null) continue;
+    if (hold !== null) continue;
     try {
-      const workDirDecision = getWorkDirStartDecision(key);
-      if (!workDirDecision.ok) {
-        console.warn(`[reattach] opencode ${keyToString(key)} refused: ${workDirDecision.message}`);
-        if (!opts.quietReattach) {
-          replyToThread(key, workDirDecision.message).catch(() => {});
-        }
-        continue;
-      }
-      const workDir = workDirDecision.workDir;
-      // Snapshot the persisted watermark BEFORE resume: the live-advance (OpenCode's
-      // `session.idle`) starts moving it once the reconnected session settles, so a
-      // post-resume read could miss a genuine recap (S1-wiring).
-      const preAdoptWatermark = state.getAgent(key)?.seenWatermark ?? null;
-      await opencodeAdapter.resumeSession(key, workDir, sessionId, { isBotRestart: true, isAtBotStart: true });
-      openCodeTopicsToReopen.delete(keyToString(key));
+      await reopenOpenCodeConversation(key, sessionId);
       reopened += 1;
-      // Fire-and-forget: the body (an OpenCode HTTP GET) must not serialize the
-      // reattach scan. postReattachRecap swallows its own errors; the `.catch`
-      // is defensive.
-      void postReattachRecap(
-        key,
-        opencodeAdapter,
-        workDir,
-        sessionId,
-        preAdoptWatermark,
-        !opts.quietReattach,
-      ).catch(() => {});
     } catch (e) {
       console.warn(`[reattach] opencode ${keyToString(key)} failed:`, e instanceof Error ? e.message : e);
     }
   }
   for (const adapter of openCodeAdapters) adapter.setAwaitedSessions?.([]);
-  console.log(`[reattach] opencode: reopened ${reopened} sessions (quiet=${opts.quietReattach})`);
+  console.log(`[reattach] opencode: reopened ${reopened} sessions, ${openCodeReopening.listLeft().length} follow after the start (quiet=${opts.quietReattach})`);
 
   // 2b. Claude JSON-stream — EXTERNAL tmux-hosted processes (plan
   //     2026-07-05-jsonstream-restart-isolation): like the scrape backend, the
@@ -21050,17 +21097,51 @@ async function reattachExistingSessions(
   // active (reattached) threads get one; a dead/idle row is left untouched
   // (its startedAt, if any, still round-trips for a later `/sessions` resume).
   const backfillIso = formatIsoLocalOffset(Date.now());
-  for (const { key } of getServedBindings()) {
-    const agent = state.getAgent(key);
-    if (!agent || agent.startedAt !== undefined) continue;
-    let isActive = false;
-    try {
-      isActive = getThreadAdapter(key).checkIsActive(key);
-    } catch {
-      // Unknown adapter from a stale binding — nothing reattached, skip.
-    }
-    if (isActive) await state.setAgentStartedAt(key, backfillIso);
+  for (const { key } of getServedBindings()) await backfillSessionStart(key, backfillIso);
+}
+
+async function backfillSessionStart(key: SessionKey, startedAt: string): Promise<void> {
+  const agent = state.getAgent(key);
+  if (!agent || agent.startedAt !== undefined) return;
+  let isActive = false;
+  try {
+    isActive = getThreadAdapter(key).checkIsActive(key);
+  } catch {
+    // Unknown adapter from a stale binding — nothing reattached, skip.
   }
+  if (isActive) await state.setAgentStartedAt(key, startedAt);
+}
+
+/**
+ * @description Open the conversation a topic had on OpenCode before the bot restarted, and post what was missed. Throws when it cannot be
+ * opened; a topic whose folder is gone is told so instead.
+ */
+async function reopenOpenCodeConversation(key: SessionKey, sessionId: string): Promise<void> {
+  const workDirDecision = getWorkDirStartDecision(key);
+  if (!workDirDecision.ok) {
+    console.warn(`[reattach] opencode ${keyToString(key)} refused: ${workDirDecision.message}`);
+    if (isColdReattach) replyToThread(key, workDirDecision.message).catch(() => {});
+    return;
+  }
+  const { workDir } = workDirDecision;
+  const adapter = getAdapter(openCodeAdapterName, key);
+  // Snapshot the persisted watermark BEFORE resume: the live-advance (OpenCode's
+  // `session.idle`) starts moving it once the reconnected session settles, so a
+  // post-resume read could miss a genuine recap (S1-wiring).
+  const preAdoptWatermark = state.getAgent(key)?.seenWatermark ?? null;
+  await adapter.resumeSession(key, workDir, sessionId, { isBotRestart: true, isAtBotStart: true });
+  openCodeTopicsToReopen.delete(keyToString(key));
+  // Fire-and-forget: the body (an OpenCode HTTP GET) must not serialize the
+  // reattach scan. postReattachRecap swallows its own errors; the `.catch`
+  // is defensive.
+  void postReattachRecap(key, adapter, workDir, sessionId, preAdoptWatermark, isColdReattach).catch(() => {});
+}
+
+/** The repairs of an account's server after a start of the bot, one at a time; each never rejects. */
+async function healOpenCodeAdapter(adapter: AgentAdapter): Promise<void> {
+  await adapter.replaceMislaunchedServer?.();
+  await adapter.activateCompactionPluginForActiveSessions?.();
+  await adapter.reconcileSchedulerMcpForActiveSessions?.();
 }
 
 /**
@@ -21095,25 +21176,29 @@ function restorePendingQuestions(): void {
       // keep booting. Tolerated-and-skipped, like state.ts's own key parsers.
       continue;
     }
-    if (!checkIsServedConversation(key, ENV.servedPlatforms)) continue;
-    const adapter = getThreadAdapter(key);
-    if (adapter.checkIsActive(key)) {
-      // Restore-compat (S2): an OLD persisted entry has only `{ data, messageId }`
-      // — `answers`/`currentIndex` are undefined and would crash the answer
-      // handlers. Migrate to the new shape and re-persist so disk catches up.
-      const migrated = migratePendingQuestionState(value);
-      setPendingQuestion(key, migrated);
-      // The rest of its wait, counted from when it was asked — not a new one.
-      armQuestionSetAsideTimer(key);
-      restored += 1;
-    } else {
-      // The agent that asked it is gone, so nobody can answer it.
-      closeUnanswerableQuestion(key, value);
-      dropped += 1;
-    }
+    // Its conversation is opened after the start, and the question follows it.
+    if (!checkIsServedConversation(key, ENV.servedPlatforms) || openCodeReopening.checkIsLeft(key)) continue;
+    const isAgentThere = getThreadAdapter(key).checkIsActive(key);
+    restorePendingQuestion(key, value, isAgentThere);
+    if (isAgentThere) restored += 1;
+    else dropped += 1;
   }
   arePendingQuestionsRestored = true;
   console.log(`[reattach] pending questions: restored ${restored}, dropped ${dropped}`);
+}
+
+/** One saved question: its buttons work again, or it is closed when the agent that asked it is gone and nobody can answer it. */
+function restorePendingQuestion(key: SessionKey, saved: PendingQuestionState, isAgentThere: boolean): void {
+  if (!isAgentThere) {
+    closeUnanswerableQuestion(key, saved);
+    return;
+  }
+  // Restore-compat (S2): an OLD persisted entry has only `{ data, messageId }`
+  // — `answers`/`currentIndex` are undefined and would crash the answer
+  // handlers. Migrate to the new shape and re-persist so disk catches up.
+  setPendingQuestion(key, migratePendingQuestionState(saved));
+  // The rest of its wait, counted from when it was asked — not a new one.
+  armQuestionSetAsideTimer(key);
 }
 
 /**
@@ -21160,7 +21245,8 @@ function restoreReAskedQuestions(): void {
     // A question waits already (restored a moment ago, or asked anew by the agent that reattached): the copy's buttons would
     // deliver their label into IT, and a question asked again now would sit beside it. Nor is there anything to deliver a label
     // to once the conversation is gone.
-    const isConversationResumable = !pendingQuestions.has(keyStr) && (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key));
+    const isQuestionWaiting = pendingQuestions.has(keyStr) || state.getPendingQuestions()[keyStr] !== undefined;
+    const isConversationResumable = !isQuestionWaiting && (getThreadAdapter(key).checkIsActive(key) || checkHasConversationToGoOnWith(key));
     if (isConversationResumable) {
       if (saved.isPosted === false) {
         // The bot stopped between the start of an idle compaction and its re-ask: the question was rejected on the agent's side
@@ -22313,6 +22399,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     },
     sendMessagesToThread,
     compactConversation: (threadKeyStr) => armDeferredCompaction(keyFromString(threadKeyStr)),
+    waitForConversation: (threadKeyStr) => openCodeReopening.waitBriefly(keyFromString(threadKeyStr)),
     listClaudeProfiles: listClaudeProfilesForAgent,
     claudeProfilesAnswers,
     // The accounts note (`limitNotes/`): the send tools' results carry it, and the two calls that mark a conversation as launching workers record it.
@@ -23392,7 +23479,7 @@ export async function startBot(): Promise<void> {
       // thread whose session came back; otherwise it is unreachable, dropped.
       restorePendingQuestions();
       // A tool server's request the old bot had saved and not posted yet is asked now, behind a question that came back.
-      toolRequests.showWaitingRequests().catch((error) => console.error('[toolRequest] showing the saved requests failed:', error));
+      toolRequests.showWaitingRequests((key) => !openCodeReopening.checkIsLeft(key)).catch((error) => console.error('[toolRequest] showing the saved requests failed:', error));
       // The questions the idle compaction re-asked: their buttons come back while the conversation can be resumed,
       // else the message is closed.
       restoreReAskedQuestions();
@@ -23465,12 +23552,10 @@ export async function startBot(): Promise<void> {
       // registration, which this same reconcile then restores.
       // The same three steps for every named login's own server a topic runs on: each is a server of its own (an older OpenCode, another
       // skills setting, a stale registration); one at a time, each never rejects.
+      // OpenCode 2 has them once an account's conversations are open (`openCodeReopening`).
       void (async () => {
-        for (const openCodeAdapter of listOpenCodeAdaptersWithTopics()) {
-          await openCodeAdapter.replaceMislaunchedServer?.();
-          await openCodeAdapter.activateCompactionPluginForActiveSessions?.();
-          await openCodeAdapter.reconcileSchedulerMcpForActiveSessions?.();
-        }
+        if (getRunningOpenCodeVersion() === 2) return;
+        for (const openCodeAdapter of listOpenCodeAdaptersWithTopics()) await healOpenCodeAdapter(openCodeAdapter);
       })().catch((e) =>
         console.warn('[scheduler] MCP reconcile failed:', e instanceof Error ? e.message : e),
       );
@@ -23495,7 +23580,7 @@ export async function startBot(): Promise<void> {
   if (ENV.isTelegramServed) {
     setImmediate(() => {
       Promise.all(
-        state.listBindings().map(({ key }) => updatePinnedStatus(key).catch(() => {})),
+        state.listBindings().flatMap(({ key }) => (openCodeReopening.checkIsLeft(key) ? [] : [updatePinnedStatus(key).catch(() => {})])),
       ).catch(() => {});
     });
   }

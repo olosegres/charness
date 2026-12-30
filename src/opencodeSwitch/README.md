@@ -13,8 +13,7 @@ no menu, help or user doc names the command yet. A bot where nobody does works o
 - **A conversation cannot be read** (its server does not start, or does not give it on a second, longer try either). Nothing has changed yet: the screen
   names the accounts and the topics that would begin without a summary, and only «Switch anyway» goes on, for those it named.
 - **Something fails after the restart.** No OpenCode topic runs on a wrong account: messages are kept, the topic says why, and «Try again» does the rest.
-  An account whose server does not start holds only its own topics. A binary of OpenCode 2 that is lost or damaged is downloaded again before a server
-  starts.
+  An account whose server does not start holds only its own topics. A binary of OpenCode 2 that is lost is downloaded again in the background.
 - **An API key** is stored on OpenCode 2 before the first message of its topics goes on. A browser sign-in is made anew by the person.
 - **A lost or damaged file** (`ACTIVE.json`, `switch.json`) never brings a bot whose topics were taken over back to OpenCode 1.
 

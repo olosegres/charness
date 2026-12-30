@@ -329,6 +329,8 @@ export const kaDict: Record<string, string> = {
     'ფაილის ACTIVE.json წაკითხვა ვერ ხერხდება',
   'openCodeSwitch.restartNeededReason':
     'გადატვირთეთ ბოტი ხელით',
+  'openCodeSwitch.binaryDownloadingReason':
+    'პროგრამის ფაილი ხელახლა იტვირთება',
   'openCodeSwitch.binaryLostNotice':
     'OpenCode 2-ის პროგრამის ფაილი აღარ არის ან დაზიანებულია, და მისი ხელახლა ჩამოტვირთვა ვერ მოხერხდა: {reason}.',
   'openCodeSwitch.setupFailedReason':

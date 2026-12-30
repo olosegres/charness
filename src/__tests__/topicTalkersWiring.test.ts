@@ -43,8 +43,10 @@ test('the speaker gate is asked by the text, voice, file, edited-message and que
 
 test('nothing else asks the speaker gate except the two commands that show a talker their own role (and the gate\'s own helpers) — every other route stays admin-only', () => {
   const callers = [...botSource.matchAll(/authoriseTopicSpeaker\(ctx\)/g)].length;
-  // 6 routes above + /whoami, /help and /esc (they read the role to word their answer) + the botCore port is a reference, not a call.
-  assert.equal(callers, speakerGateCallSiteMarkers.length + 3, 'a new caller of authoriseTopicSpeaker widens what a talker can reach');
+  // 6 routes above + /whoami, /help and /esc (they read the role to word their answer) + the answer «not ready yet» on a question's button
+  // after a start; the botCore port is a reference, not a call.
+  assert.equal(callers, speakerGateCallSiteMarkers.length + 4, 'a new caller of authoriseTopicSpeaker widens what a talker can reach');
+  assert.match(botSource, /!checkIsTalkerCallback\(data\) \|\| \(await authoriseTopicSpeaker\(ctx\)\) === null\) return next\(\);\n\s*await createWholeTextAnswerer\(replyToThread\)\(ctx, key, openCodeHold\.getNotOpenText\(\)\);\n\}\);/, 'that one only says so');
   assert.match(botSource, /authoriseSpeaker:\s*authoriseTopicSpeaker,/, 'the compaction module\'s re-asked question tap is the one more route, through its port');
   assert.match(botSource, /async function authoriseContext\(ctx: Context\)[^]*?if \(!userId \|\| !\(await checkIsAllowedUser\(ctx\)\)\)/, 'the admin gate itself is unchanged');
 });

@@ -590,6 +590,8 @@ export interface SchedulerMcpDeps {
    * `ok:false` when there is no active agent session to compact.
    */
   compactConversation: (threadKey: string) => { ok: boolean; message: string };
+  /** Resolves once the conversation is open again after a start of the bot, where that follows the start; a few seconds at most. */
+  waitForConversation?: (threadKey: string) => Promise<void>;
   /**
    * `jira_get_attachment`: download one attachment of the Jira issue the conversation `threadKey` names (Jira
    * prompt context C10). Supplied by the Jira connector, which stays lazily loaded; absent on an instance
@@ -1574,6 +1576,7 @@ function registerCompactConversationTool(server: ToolRegistrar, deps: SchedulerM
       const resolved = resolveTargetThreadKey(scope, undefined, deps.getThreadsForDirectory);
       if (!resolved.ok) return errorResult(resolved.error);
       if (args.reason) console.log(`[compact_conversation] ${resolved.threadKey}: ${args.reason}`);
+      await deps.waitForConversation?.(resolved.threadKey);
       const outcome = deps.compactConversation(resolved.threadKey);
       return outcome.ok ? textResult(outcome.message) : errorResult(outcome.message);
     },

@@ -56,9 +56,9 @@ export interface OpenCodeSwitchSetup {
   getStatus: () => { setup: Omit<OpenCodeSwitchStatus['setup'], 'failure' | 'isRestartNeeded'>; leftover: OpenCodeSwitchStatus['leftover'] };
   /** This start found a switch that had begun, and took it back. */
   checkIsInterrupted: () => boolean;
-  /** Where the file this start found says the switch is shown. */
   /** Only a restart by hand helps. */
   checkIsRestartNeeded: () => boolean;
+  /** Where the file this start found says the switch is shown. */
   getFoundScreen: () => Pick<OpenCodeSwitchFile, 'message' | 'isEndShown'>;
   stop: () => void;
 }
@@ -370,6 +370,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       return true;
     }
     if (runs !== 2) return false;
+    ports.forgetInstallFailure();
     if (failure !== null) {
       isCarrying = true;
       void onChange();

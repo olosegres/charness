@@ -15,9 +15,12 @@ calls these, but for `mendOpenCodeBinary`.
 - A failure is an `OpenCodeInstallError` with a `kind`: `download`, `checksum`, `unpack`, `version`, `disk`, `cancelled`.
   Nothing is left at the binary's place; the next run clears what a killed one left.
 - `--version` runs with folders of its own, so it never opens the data of the OpenCode 1 in use.
-- `mendOpenCodeBinary` runs ahead of every start of an OpenCode 2 server of the bot (`createAdapter.ts`): one that is lost or damaged is downloaded
-  again, once for all the servers that start together. The message that needs it waits meanwhile; a failure is told in the topic with its reason, and
-  the next message, or «Try again», begins anew.
+- `mendOpenCodeBinary` runs ahead of every start of an OpenCode 2 server of the bot (`createAdapter.ts`). A binary that is missing, or answers with
+  another version, is downloaded again: once, in the background, for all accounts. No start of a server waits for that: it is refused at once with
+  `OpenCodeBinaryDownloadingError`, whose `ended` settles as the download does. A failure is remembered for 4 minutes, and until then the starts are
+  refused with it and begin no other download; «Try again» and the bot's own next try (`../openCodeHold.ts`) forget it first.
+- A binary that is there and says nothing within 5 s (a busy computer) is not judged: the server is tried. So one damaged in a way that leaves it silent
+  is not replaced by itself; delete it and the bot downloads it again. The switch, which nobody waits for, downloads such a one again.
 
 ## The activation file (`activationFile.ts`; read by `../openCodeV2/selectOpenCodeVersion.ts`)
 

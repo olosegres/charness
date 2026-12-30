@@ -174,13 +174,16 @@ function buildPreload(directory: string): string {
   `;
 }
 
-/** How the archive's host answers. */
-export type ArchiveHost = 'good' | 'brokenOff' | 'otherContent' | 'otherVersion';
+/** How the archive's host answers; `silent`: it takes the request, and answers once it is set to another way. */
+export type ArchiveHost = 'good' | 'brokenOff' | 'otherContent' | 'otherVersion' | 'silent';
 
 export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
   /** What stands behind every OpenCode 1 server of the bot. */
   readonly former = new FakeOpenCodeServer({ version: formerVersion, models: formerModels, defaultModel: formerModels[0], isUserMessageAnnounced: true });
   private archiveServer: http.Server | null = null;
+  private unansweredArchiveRequests: http.ServerResponse[] = [];
+  /** How often the archive was asked for. */
+  archiveRequestCount = 0;
   /** The bot talks to one server that is not its own, whatever the account's name. */
   private isServerForeign = false;
   private archiveHost: ArchiveHost = 'good';
@@ -303,17 +306,26 @@ export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
     this.archives.set('good', pack(this.buildServerBinary()));
     this.archives.set('otherVersion', pack(this.buildServerBinary('2.0.0')));
     this.archiveServer = http.createServer((_request, response) => {
-      const archive = this.archives.get(this.archiveHost === 'otherVersion' ? 'otherVersion' : 'good');
-      assert.ok(archive);
-      response.writeHead(200, { 'content-length': archive.length });
-      if (this.archiveHost === 'brokenOff') {
-        response.write(archive.subarray(0, archive.length / 2), () => response.destroy());
-        return;
-      }
-      response.end(archive);
+      this.archiveRequestCount += 1;
+      this.answerArchiveRequest(response);
     });
     const server = this.archiveServer;
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  }
+
+  private answerArchiveRequest(response: http.ServerResponse): void {
+    if (this.archiveHost === 'silent') {
+      this.unansweredArchiveRequests.push(response);
+      return;
+    }
+    const archive = this.archives.get(this.archiveHost === 'otherVersion' ? 'otherVersion' : 'good');
+    assert.ok(archive);
+    response.writeHead(200, { 'content-length': archive.length });
+    if (this.archiveHost === 'brokenOff') {
+      response.write(archive.subarray(0, archive.length / 2), () => response.destroy());
+      return;
+    }
+    response.end(archive);
   }
 
   setArchiveHost(host: ArchiveHost): void {
@@ -324,6 +336,13 @@ export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
     assert.ok(archive);
     const sha256 = host === 'otherContent' ? '0'.repeat(64) : createHash('sha256').update(archive).digest('hex');
     this.writeControl('asset.json', { fileName: 'opencode.tar.gz', url: `http://127.0.0.1:${address.port}/opencode.tar.gz`, sha256 });
+    if (host !== 'silent') for (const response of this.unansweredArchiveRequests.splice(0)) this.answerArchiveRequest(response);
+  }
+
+  /** The program file of OpenCode 2 is gone, and every server that ran from it. */
+  loseBinary(): void {
+    this.stopServersSync();
+    fs.rmSync(path.join(this.getLayout().dataDir, 'tools'), { recursive: true });
   }
 
   // — The switch —

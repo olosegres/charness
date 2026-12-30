@@ -28,6 +28,7 @@ import { appendDiagLog } from '../diagLog';
 import { clampEffortToAvailable, getInstanceDefaultEffort } from '../effortLevels';
 import { defaultLocale, runWithLocale, t } from '../i18n';
 import { getOpenCodeChildEnv } from '../installManager';
+import { checkIsOpenCodeBinaryUnusable, OpenCodeBinaryDownloadingError } from '../opencodeProvision/mendBinary';
 import type { OutboundHints } from '../platform/outbound';
 import { keyToString, tryKeyFromString, type SessionKey } from '../sessionKey';
 import { resolveDataDir } from '../state';
@@ -559,7 +560,17 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
   }
 
   async bringServerUp(): Promise<void> {
-    await this.connect();
+    try {
+      await this.connect();
+    } catch (error) {
+      if (!(error instanceof OpenCodeBinaryDownloadingError)) throw error;
+      await error.ended;
+      await this.connect();
+    }
+  }
+
+  checkIsProgramMissing(): boolean {
+    return this.externalUrl === undefined && !this.server.checkIsRunning() && checkIsOpenCodeBinaryUnusable(resolveDataDir());
   }
 
   // — Accounts: signing in and out (`signIn.ts`) —
@@ -3539,9 +3550,9 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     }
   }
 
-  /** The server the bot started died and is being started again; one that stays down ends every conversation. */
+  /** The server the bot started died and is being started again, also behind a download of its binary; one that stays down ends every conversation. */
   private handleServerCrash(): void {
-    this.server.ensure().catch(() => {
+    this.bringServerUp().catch(() => {
       this.formRequests.closeAll();
       for (const [conversation, session] of this.sessions) {
         this.emitNotice(session.key, this.translate(session.key, () => t('agent.serverUnavailableNotice', { label: this.label })));

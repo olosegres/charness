@@ -150,8 +150,9 @@ function sliceBody(startMarker: string): string {
 
 const rejectCallRe = /\.rejectQuestion\?\.\(\s*(?:key|bKey)\s*\)/;
 
-test('S2: cancelPendingQuestionAndForward rejects the question before the SIGINT', () => {
-  const body = sliceBody('async function cancelPendingQuestionAndForward');
+test('S2: a message instead of an answer rejects the question before the SIGINT, and both before it is written', () => {
+  assert.match(sliceBody('async function cancelPendingQuestionAndForward'), /await cancelPendingQuestion\(key, adapter\);[^]*return deliverPersonPromptAtWrite\(/);
+  const body = sliceBody('async function cancelPendingQuestion(');
   assert.match(body, rejectCallRe, 'abandon-by-prompt must reject the question server-side');
   // Order matters: reject while the session is still live, before the SIGINT
   // kills the turn.

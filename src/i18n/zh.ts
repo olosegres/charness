@@ -329,6 +329,8 @@ export const zhDict: Record<string, string> = {
     '无法读取 ACTIVE.json 文件',
   'openCodeSwitch.restartNeededReason':
     '请手动重启机器人',
+  'openCodeSwitch.binaryDownloadingReason':
+    '正在重新下载程序文件',
   'openCodeSwitch.binaryLostNotice':
     'OpenCode 2 的程序文件丢失或损坏，重新下载也失败了：{reason}。',
   'openCodeSwitch.setupFailedReason':

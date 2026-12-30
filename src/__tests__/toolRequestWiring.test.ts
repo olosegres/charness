@@ -48,9 +48,10 @@ test('a stop also ends a question that stands in line, unseen', () => {
   assert.doesNotMatch(botSource, /if \(pendingQuestions\.has\([^)]*\)+ await retirePendingQuestion/);
 });
 
-test('the saved requests are shown only after the saved questions are back', () => {
+test('the saved requests are shown only after the saved questions are back, also those of a conversation opened after the start', () => {
+  assert.match(botSource, /restorePendingQuestion\(key, saved, [^\n]*\n\s*toolRequests\.showWaitingRequests\(\(other\) => keyToString\(other\) === keyToString\(key\)\)/);
   const restore = botSource.indexOf('      restorePendingQuestions();');
-  assert.ok(restore !== -1 && botSource.indexOf('toolRequests.showWaitingRequests()') > restore);
+  assert.ok(restore !== -1 && botSource.indexOf('toolRequests.showWaitingRequests((key) => !openCodeReopening.checkIsLeft(key))') > restore);
 });
 
 /** What a command does, up to the end of its registration. */

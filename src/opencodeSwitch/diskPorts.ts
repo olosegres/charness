@@ -6,6 +6,7 @@ import { deleteOpenCodeV2Activation, writeOpenCodeV2Activation } from '../openco
 import { carryOpenCodeAccounts } from '../opencodeProvision/carryAccounts';
 import { listOpenCodeKeysToCarry, listOpenCodeSignInFirstProviders } from '../opencodeProvision/carryKeys';
 import { installOpenCodeBinary } from '../opencodeProvision/installBinary';
+import { forgetOpenCodeBinaryFailure } from '../opencodeProvision/mendBinary';
 import { listOwnServers, stopLeftoverServers } from '../opencodeProvision/ownServers';
 import { startTrialServer } from '../opencodeProvision/trialServer';
 import { deleteOpenCodeSwitchFile, readOpenCodeSwitchFile, writeOpenCodeSwitchFile } from './switchFile';
@@ -13,7 +14,7 @@ import type { OpenCodeSwitchPorts } from './switchTypes';
 
 export type OpenCodeSwitchDiskPorts = Pick<
   OpenCodeSwitchPorts,
-  | 'readFile' | 'writeFile' | 'deleteFile' | 'installBinary' | 'listSignInFirst' | 'startTrialServer' | 'listKeysToCarry' | 'listFormerServers'
+  | 'readFile' | 'writeFile' | 'deleteFile' | 'installBinary' | 'forgetInstallFailure' | 'listSignInFirst' | 'startTrialServer' | 'listKeysToCarry' | 'listFormerServers'
   | 'activate' | 'undoActivation' | 'mendActivation' | 'carryAccounts' | 'stopLeftoverServers'
 >;
 
@@ -29,6 +30,7 @@ export function createOpenCodeSwitchDiskPorts(getDataDirectory: () => string, pi
       if (asset === null) throw new Error('there is no build of OpenCode 2 for this system');
       await installOpenCodeBinary({ dataDirectory: getDataDirectory(), asset, signal, onDownload });
     },
+    forgetInstallFailure: forgetOpenCodeBinaryFailure,
     listSignInFirst: listOpenCodeSignInFirstProviders,
     startTrialServer: (signInFirst) => startTrialServer({ dataDirectory: getDataDirectory(), signInFirst }),
     listKeysToCarry: () => listOpenCodeKeysToCarry(getDataDirectory()),

@@ -329,6 +329,8 @@ export const jaDict: Record<string, string> = {
     'ファイル ACTIVE.json を読み取れません',
   'openCodeSwitch.restartNeededReason':
     'ボットを手動で再起動してください',
+  'openCodeSwitch.binaryDownloadingReason':
+    'プログラムファイルを再ダウンロードしています',
   'openCodeSwitch.binaryLostNotice':
     'OpenCode 2 のプログラムファイルがないか壊れていて、再ダウンロードもできませんでした：{reason}。',
   'openCodeSwitch.setupFailedReason':

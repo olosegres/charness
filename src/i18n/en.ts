@@ -333,6 +333,8 @@ export const enDict: Record<string, string> = {
     'the file ACTIVE.json cannot be read',
   'openCodeSwitch.restartNeededReason':
     'restart the bot by hand',
+  'openCodeSwitch.binaryDownloadingReason':
+    'its program file is being downloaded again',
   'openCodeSwitch.binaryLostNotice':
     'The program file of OpenCode 2 is missing or damaged, and it could not be downloaded again: {reason}.',
   'openCodeSwitch.setupFailedReason':

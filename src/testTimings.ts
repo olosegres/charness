@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { openCodeServerRestartRetryBudgetMs } from './adapters/openCodeAdapter';
+import { openCodeServerRetryDelayMs } from './openCodeHold';
 import { openCodeSwitchHotRestartLimitMs, openCodeSwitchIdleLimitMs, openCodeSwitchIdlePollMs } from './opencodeSwitch/switchTiming';
 import { unconfirmedLimitProbeDelayMs } from './apiErrorRetry';
 import { tscWatchCheckIntervalMs, tscWatchStaleGraceMs } from './cli/tscWatchGuard';
@@ -89,6 +90,8 @@ const testTimingsSchema = z.strictObject({
   stateSaveDebounceMs: createShorterWindowSchema(DEFAULT_SAVE_DEBOUNCE_MS).optional(),
   /** The bound on the retries that bring a downed OpenCode server up (production: `openCodeServerRestartRetryBudgetMs`, 60 s). */
   openCodeServerUpBudgetMs: createShorterWindowSchema(openCodeServerRestartRetryBudgetMs).optional(),
+  /** Between two tries of the bot to start an OpenCode server something waits for (production: `openCodeServerRetryDelayMs`, 5 min). */
+  openCodeServerRetryDelayMs: createShorterWindowSchema(openCodeServerRetryDelayMs).optional(),
   /** How often a change of the OpenCode version looks whether the agents are done (production: `openCodeSwitchIdlePollMs`, 5 s). */
   openCodeSwitchIdlePollMs: createShorterWindowSchema(openCodeSwitchIdlePollMs).optional(),
   /** How long it waits for them (production: `openCodeSwitchIdleLimitMs`, 2 h). */

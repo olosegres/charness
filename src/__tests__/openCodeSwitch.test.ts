@@ -477,6 +477,7 @@ describe('the start', () => {
       assert.ok(!world.calls.includes('storeKey') && !world.calls.includes('stopLeftoverServers'));
       world.mend();
       assert.equal(await bot.retry(), true);
+      assert.equal(world.forgottenFailures.count, 1, 'a program file that could not be downloaded is asked for again');
       await world.settle();
       assertSwitched(world);
       assert.equal(bot.getStatus().setup.failure, null);

@@ -332,6 +332,8 @@ export const ruDict: Record<string, string> = {
     'не удалось прочитать файл ACTIVE.json',
   'openCodeSwitch.restartNeededReason':
     'перезапусти бота вручную',
+  'openCodeSwitch.binaryDownloadingReason':
+    'файл программы скачивается заново',
   'openCodeSwitch.binaryLostNotice':
     'Файл программы OpenCode 2 пропал или повреждён, и скачать его заново не удалось: {reason}.',
   'openCodeSwitch.setupFailedReason':

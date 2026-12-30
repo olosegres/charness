@@ -1590,6 +1590,8 @@ export interface AgentAdapter extends EventEmitter {
 
   /** @description Bring the backend's server up when it is down, within its own retries; rejects when it stays down. */
   bringServerUp?(): Promise<void>;
+  /** The backend's own server does not run, and the program file to start it from is not there or is being downloaded. */
+  checkIsProgramMissing?(): boolean;
 
   /**
    * @description Assemble the post-restart recap for `sessionId`: how many
