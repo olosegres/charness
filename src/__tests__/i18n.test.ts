@@ -1756,3 +1756,17 @@ test('the hint for a too long own time names the two buttons to tap, «Cancel» 
     assert.ok(cancel !== '' && never !== '' && cancelAt >= 0 && hint.indexOf(never) > cancelAt, `${locale}: ${hint}`);
   }
 });
+
+test('a late sign-in link is answered in plain words and sends the person to /accounts, which every topic has — in every locale', () => {
+  for (const locale of localeCodes) {
+    const text = getKeyInLang(locale, 'connect.oauth_callback_no_flow') ?? '';
+    assert.match(text, /\/accounts/, `${locale}: ${text}`);
+    assert.doesNotMatch(text, /OAuth|callback|\/connect/i, `${locale}: ${text}`);
+  }
+});
+
+test('the bot answers in the language of the chat: no reply of its own is a text written in the code', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'bot.ts'), 'utf8');
+  assert.match(source, /replyToThread\(key, t\('/, 'the replies are read');
+  assert.deepEqual(source.match(/replyToThread\(\w+, ['"`](?!\$)[^\n]*/g) ?? [], []);
+});

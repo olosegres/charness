@@ -395,8 +395,8 @@ describe('An account billed to API credits end to end: built charness, fake Bot 
 
     const status = await topic.sendAndAwaitReply('/status', 'Account:');
     // The spend hangs under the account line in the /accounts wording (checked against /accounts just below), no line of its own;
-    // ahead of it, that this account goes around the machine's gateway.
-    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*\\n {4}ℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\\.\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25$`, 'm'), status.text);
+    // below it, that this account goes around the machine's gateway.
+    assert.match(status.text, new RegExp(`^👤 Account: ${keyAccount} — [^\\n]*\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25\\nℹ️ This account goes straight to Anthropic, not through the address in ANTHROPIC_BASE_URL\\.$`, 'm'), status.text);
     assert.doesNotMatch(status.text, /API spend on|Switch: \/limits/, status.text);
     const screen = await topic.openAccounts((message) => message.text.includes('This topic runs on'));
     assert.match(screen.text, new RegExp(`${keyAccount} — [^\\n]*\\n {4}💳 \\$0\\.50 spent since \\d{2}\\.\\d{2} · last turn \\$0\\.25`));

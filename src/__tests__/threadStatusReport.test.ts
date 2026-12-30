@@ -210,7 +210,7 @@ test('no agent: its own line and no account block; an unbound topic says to pick
     '🌍 Timezone: Asia/Dubai — now 20:27 (+04:00)',
   ].join('\n'));
   const ru = renderReport('ru', { agentLabel: null, isActive: false, account: null, workers: undefined, folder: null });
-  assert.match(ru, /^⚪ Агента нет — запустите \/claude или \/opencode$/m);
+  assert.match(ru, /^⚪ Агента нет — запусти \/claude или \/opencode$/m);
   assert.match(ru, /^📁 Папка: не выбрана — выберите через \/bind$/m);
 });
 
@@ -429,8 +429,9 @@ test('a General /status or /list row says its state in ONE language: the state w
   assert.equal(runWithLocale('ru', () => formatBindingRowState({ isClosed: true, isActive: true, workerCount: 2 })), '🔒 закрыт');
 });
 
-test('a Claude account a setting of the machine signs in instead of: /status says which one, right under the account', () => {
+test('a Claude account a setting of the machine signs in instead of: /status says which one, under its figures and with no indent: a long line would lose it where it wraps', () => {
   const lines = renderAccount('en', { kind: 'claude', view: buildView(), machineSignIn: { variable: 'ANTHROPIC_AUTH_TOKEN', filePath: null }, pendingName: null });
-  assert.equal(lines[1], "    ⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in.");
-  assert.deepEqual([lines[0], ...lines.slice(2)], renderAccount('en', { kind: 'claude', view: buildView(), pendingName: null }), 'the rest is unchanged');
+  const plainLines = renderAccount('en', { kind: 'claude', view: buildView(), pendingName: null });
+  assert.equal(lines.at(-1), "⚠️ This machine sets ANTHROPIC_AUTH_TOKEN: Claude runs on it, not on this account's sign-in.");
+  assert.deepEqual(lines.slice(0, -1), plainLines, 'the rest is unchanged');
 });

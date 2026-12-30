@@ -189,7 +189,7 @@ function listAddressBypassNotes(accounts: readonly ClaudeScreenAccount[]): strin
 }
 
 /** {@link formatClaudeMachineSignIn} as a line under the account, indented as its usage is; none when its own sign-in is used. */
-export function formatClaudeMachineSignInLines(machineSignIn: ClaudeMachineSignIn | null | undefined): string[] {
+function formatClaudeMachineSignInLines(machineSignIn: ClaudeMachineSignIn | null | undefined): string[] {
   return machineSignIn == null ? [] : [`${underAccountIndent}${formatClaudeMachineSignIn(machineSignIn)}`];
 }
 

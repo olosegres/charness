@@ -5,6 +5,8 @@
 import { Markup, type Context } from 'telegraf';
 import { getAdapter, getOpenCodeProfileAdapter, getThreadAdapter } from '../../../adapters/createAdapter';
 import { checkIsClaudeBackend, claudeTmuxAdapterName, openCodeAdapterName } from '../../../adapters/adapterNames';
+import { getChangeFailureReason } from '../../../adapters/claudeStartError';
+import { getErrorText } from '../../../utils/errorText';
 import { checkIsBedrockModelArn, checkIsClaudeModelName, checkIsRunningClaudeModel, findClaudeModelAlias } from '../../../utils/claudeModelPlan';
 import { fallbackClaudeModelAliases } from '../../../utils/fallbackChain';
 import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
@@ -549,8 +551,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    * a line more says how the agent runs again when the change left it stopped (a Claude process is started again for a model or an effort).
    */
   async function reportBrokenOffChange(key: SessionKey, error: unknown, buildHeadline: (reason: string) => string): Promise<string> {
-    const headline = buildHeadline(error instanceof Error ? error.message : 'unknown error');
-    console.error(`[modelProviders] ${keyToString(key)}: ${headline}`);
+    const headline = buildHeadline(getChangeFailureReason(error));
+    console.error(`[modelProviders] ${keyToString(key)}: ${headline} (${getErrorText(error)})`);
     await updatePinnedStatus(key).catch(() => {});
     return getThreadAdapter(key).checkIsActive(key) ? headline : `${headline}\n${t('agent.stoppedByChangeNote')}`;
   }
@@ -739,10 +741,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
         return null;
       }
     } catch (e) {
-      const reason = e instanceof Error ? e.message : 'unknown error';
-      console.error(`[model] ${keyToString(key)}: General's agent did not start again on ${model}: ${reason}`);
+      console.error(`[model] ${keyToString(key)}: General's agent did not start again on ${model}: ${getErrorText(e)}`);
       await updatePinnedStatus(key).catch(() => {});
-      return t('model.general.notRestartedNotice', { error: reason });
+      return t('model.general.notRestartedNotice', { error: getChangeFailureReason(e) });
     }
     await updatePinnedStatus(key).catch(() => {});
     // Whether a model runs under a name the bot does not know shows only with the agent's next answer.

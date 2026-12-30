@@ -5144,9 +5144,11 @@ function computePinnedStatusText(key: SessionKey): string | null {
     }
   }
 
-  // The pinned line is English in every language.
-  const folderLabel = runWithLocale(defaultLocale, () => getFolderLabel(binding.subdir));
-  return formatPinnedStatus({ binding, folderLabel, agentLabel, model, effort: effortView?.level ?? null, effortNextStart: effortView?.nextStartLevel ?? null, isActive, workerCount: getTopicWorkers(key).count });
+  // The topic's language, not the caller's: a watch run or the idle stop refreshes the line too, and it must not change its words with them.
+  return withThreadLocale(key, () => formatPinnedStatus({
+    binding, folderLabel: getFolderLabel(binding.subdir), agentLabel, model, effort: effortView?.level ?? null,
+    effortNextStart: effortView?.nextStartLevel ?? null, isActive, workerCount: getTopicWorkers(key).count,
+  }));
 }
 
 /**
@@ -15753,7 +15755,7 @@ command('c', async (_ctx, key) => {
     return;
   }
   toolRequests.endRequests(key);
-  await replyToThread(key, 'Ctrl+C sent');
+  await replyToThread(key, t('agent.ctrlCSentText'));
 });
 
 command('y', async (_ctx, key) => {
@@ -15781,7 +15783,7 @@ command('enter', async (_ctx, key) => {
     noteInputReachesAgent(key);
     adapter.sendEnter(key);
   } else {
-    await replyToThread(key, `Not supported for ${adapter.label}`);
+    await replyToThread(key, t('cb.not_supported', { label: adapter.label }));
   }
 });
 
@@ -15791,7 +15793,7 @@ command('up', async (_ctx, key) => {
     noteInputReachesAgent(key);
     adapter.sendArrow(key, 'Up');
   } else {
-    await replyToThread(key, `Not supported for ${adapter.label}`);
+    await replyToThread(key, t('cb.not_supported', { label: adapter.label }));
   }
 });
 
@@ -15801,7 +15803,7 @@ command('down', async (_ctx, key) => {
     noteInputReachesAgent(key);
     adapter.sendArrow(key, 'Down');
   } else {
-    await replyToThread(key, `Not supported for ${adapter.label}`);
+    await replyToThread(key, t('cb.not_supported', { label: adapter.label }));
   }
 });
 
@@ -15811,7 +15813,7 @@ command('tab', async (_ctx, key) => {
     noteInputReachesAgent(key);
     adapter.sendTab(key);
   } else {
-    await replyToThread(key, `Not supported for ${adapter.label}`);
+    await replyToThread(key, t('cb.not_supported', { label: adapter.label }));
   }
 });
 
@@ -15880,19 +15882,19 @@ command(escapeCommandNames, async (ctx, key) => {
     // What a tool server asked ends too, also when no session is up to be interrupted.
     toolRequests.endRequests(key);
   } else {
-    await replyToThread(key, `Not supported for ${adapter.label}`);
+    await replyToThread(key, t('cb.not_supported', { label: adapter.label }));
   }
 }, { isTalkerAllowed: true });
 
 command('output', async (_ctx, key) => {
   const adapter = getThreadAdapter(key);
   if (!adapter.getFullOutput) {
-    await replyToThread(key, `Not supported for ${adapter.label}`);
+    await replyToThread(key, t('cb.not_supported', { label: adapter.label }));
     return;
   }
   const output = adapter.getFullOutput(key, 500);
   if (!output) {
-    await replyToThread(key, 'Agent not running or no output');
+    await replyToThread(key, t('agent.noOutputText'));
     return;
   }
   const chunks: string[] = [];
@@ -16942,7 +16944,7 @@ async function processVoiceJob(
     if (!isRecognitionSettled) recordVoiceOutcome({ isRecognised: false, error: err instanceof Error ? err.message : String(err) });
     await progressNote.finish();
     if (!arrival.claimHandOver()) return;
-    await replyToThread(key, 'Error processing voice message');
+    await replyToThread(key, t('voice.processingFailedText'));
   }
 }
 
@@ -20007,7 +20009,7 @@ function handleAgentError(key: SessionKey, error: Error): void {
   clearThinkingMessage(key);
   clearSubagentStatus(key);
   void unpinThreadQuestion(key);
-  replyToThread(key, `Error: ${error.message}`).catch(() => {});
+  replyToThread(key, t('agent.errorText', { error: error.message })).catch(() => {});
 }
 
 /**

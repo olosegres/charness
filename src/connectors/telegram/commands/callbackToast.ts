@@ -42,15 +42,26 @@ export async function answerCallbackQuerySafely(ctx: Pick<Context, 'answerCbQuer
   }
 }
 
-/** The toast for `text`: the text whole when it fits {@link callbackToastMaxLength}, else its start with an ellipsis. */
+/** The most of a cut toast given up to end it on a whole word: a longer last word (a link, a path) is cut inside instead. */
+const cutWordMaxLength = 40;
+
+/** `cut` without the word the cut fell into. `rest`: what of the text stands behind it. */
+function dropCutWord(cut: string, rest: string): string {
+  if (/^\s/.test(rest)) return cut.trimEnd();
+  const lastWord = /\s+\S*$/.exec(cut);
+  return lastWord === null || lastWord.index === 0 || cut.length - lastWord.index > cutWordMaxLength ? cut : cut.slice(0, lastWord.index);
+}
+
+/** The toast for `text`: the text whole when it fits {@link callbackToastMaxLength}, else its first whole words with an ellipsis. */
 function fitToastText(text: string): { toast: string; isCut: boolean } {
   if (text.length <= callbackToastMaxLength) return { toast: text, isCut: false };
-  return { toast: `${cutToGraphemes(text, callbackToastMaxLength - 1)}…`, isCut: true };
+  const cut = cutToGraphemes(text, callbackToastMaxLength - 1);
+  return { toast: `${dropCutWord(cut, text.slice(cut.length))}…`, isCut: true };
 }
 
 /**
  * @description Answer a button tap with `text` as the toast: whole when it fits {@link callbackToastMaxLength}, else
- * cut (with an ellipsis, on a grapheme boundary, within the limit counted in UTF-16 units). Resolves to whether it
+ * cut (with an ellipsis, behind a whole word, within the limit counted in UTF-16 units). Resolves to whether it
  * was cut. For a text the thread already carries in full (an answer the question message was just edited to show):
  * the toast only confirms the tap, and a longer one must still be answered — Telegram refuses a toast over the
  * limit and the tap would get no feedback at all. An expired query ({@link answerCallbackQuerySafely}) is no failure

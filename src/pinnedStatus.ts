@@ -1,10 +1,11 @@
+import { t } from './i18n';
 import type { BindingData } from './state';
 
 /**
  * @description Inputs for {@link formatPinnedStatus}.
  *
  * Kept as a plain data record (no `SessionKey`, no adapter references) so the
- * formatter is a pure function and can be unit-tested without booting any
+ * formatter is a pure function (its words in the caller's locale) and can be unit-tested without booting any
  * Telegraf / tmux machinery. The bot's `updatePinnedStatus` helper does the
  * impure plumbing (probing the adapter, reading state, calling Telegram).
  *
@@ -14,7 +15,7 @@ import type { BindingData } from './state';
 export interface PinnedStatusInputs {
   /** The persistent binding row for this thread. */
   binding: BindingData;
-  /** The bound folder as a person reads it (`formatFolderLabel`), in English like the rest of the banner. */
+  /** The bound folder as a person reads it (`formatFolderLabel`), in the language of the topic like the rest of the banner. */
   folderLabel: string;
   /**
    * Adapter display label (e.g. `"Claude Code"`). `null` means no adapter
@@ -67,17 +68,16 @@ export function formatPinnedStatus(inputs: PinnedStatusInputs): string {
   const parts: string[] = [];
 
   parts.push(`📁 ${inputs.folderLabel}`);
-  parts.push(inputs.agentLabel ?? 'no agent');
+  parts.push(inputs.agentLabel ?? t('fallback.noAgent'));
   if (inputs.model) parts.push(inputs.model);
-  if (inputs.effort) parts.push(`⚙️ ${inputs.effort}${inputs.effortNextStart ? ` (${inputs.effortNextStart} from the next start)` : ''}`);
+  if (inputs.effort) parts.push(`⚙️ ${inputs.effortNextStart ? t('status.effortNextStart', { effort: inputs.effort, next: inputs.effortNextStart }) : inputs.effort}`);
 
   if (inputs.binding.closed) {
-    parts.push('🔒 closed');
+    parts.push(t('status.row_closed'));
   } else {
-    parts.push(inputs.isActive ? '🟢 running' : '⚪ idle');
+    parts.push(inputs.isActive ? t('status.row_running') : t('pinnedStatus.idleState'));
     const workerCount = inputs.workerCount ?? 0;
-    // English like every other part of the banner: it is refreshed from places with no sender's locale (a watch run, the idle stop).
-    if (workerCount > 0) parts.push(`⏳ workers: ${workerCount}`);
+    if (workerCount > 0) parts.push(t('status.workersBadge', { count: workerCount }));
   }
 
   return parts.join(' · ');

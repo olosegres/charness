@@ -148,6 +148,7 @@ import {
 } from '../utils/jsonStreamHost';
 import { checkIsSameClaudeConfigDir } from '../utils/claudeProfiles';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName } from './adapterNames';
+import { ClaudeStartError } from './claudeStartError';
 import { checkIsClaudeAutoStopSupported } from '../utils/claudeCodeVersion';
 import { getSessionLaunchOptions, type ClaudeModelReader, type SessionLaunchDefaultsReader } from './sessionLaunchDefaults';
 import { checkIsNotificationTurnPending, getPendingWorkHoldRemainingMs, getPendingWorkSignals, pendingWorkHoldDefaultMs, type PendingWorkInput } from '../utils/jsonStreamPendingWork';
@@ -911,16 +912,16 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
       await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(tmuxName));
       await startAgentTmuxSession('new-session', '-d', '-s', tmuxName, paths.wrapperFile);
       const pidRead = await waitForPidFile(paths.pidFile);
-      if (pidRead === null) throw new Error(`claude never wrote its pid file${describeSpawnFailure(paths)}`);
+      if (pidRead === null) throw createSpawnError('claude never wrote its pid file', paths);
       pid = pidRead;
       const fdRead = await openFifoWriterNonBlocking(paths.stdinFifo);
-      if (fdRead === null) throw new Error(`claude is not holding its stdin FIFO${describeSpawnFailure(paths)}`);
+      if (fdRead === null) throw createSpawnError('claude is not holding its stdin FIFO', paths);
       fifoFd = fdRead;
     } catch (e) {
       cleanupMcpTempFiles({ key, dataDir: resolveDataDir() });
       await tmuxAsync('kill-session', '-t', getTmuxSessionTarget(tmuxName));
       try { dataDirFs.rmSync(sessionDir, { recursive: true, force: true }); } catch { /* best-effort */ }
-      throw new Error(`Failed to start Claude stream session: ${e instanceof Error ? e.message : String(e)}`);
+      throw new ClaudeStartError(`Failed to start Claude stream session: ${e instanceof Error ? e.message : String(e)}`, e instanceof ClaudeStartError ? e.cliWords : null);
     }
 
     const session: StreamSession = {
@@ -981,7 +982,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // A CLI that exited before its handshake never started: the start fails with the CLI's own words — reported as a
     // "ready" session that then "ended", the topic was told both, and a wake waited out a handshake nobody would send.
     if (!session.isActive && !session.isStopping) {
-      throw new Error(`Failed to start Claude stream session: the CLI exited at start${session.startExitDetail ? `: ${session.startExitDetail}` : ''}`);
+      throw new ClaudeStartError(`Failed to start Claude stream session: the CLI exited at start${session.startExitDetail ? `: ${session.startExitDetail}` : ''}`, session.startExitDetail);
     }
     this.emit('started', session.key);
     if (isConversationLost) this.emit('conversationLost', session.key);
@@ -3458,11 +3459,11 @@ function checkIsBackgroundSubagent(session: StreamSession, subagent: RunningSuba
 /** Spawn-fail diagnostics: the wrapper's exit code + a stderr excerpt (the
  *  passive `stderr.log` is read ONLY here and at unexpected exit — locked
  *  decision, no live stderr consumer). */
-function describeSpawnFailure(paths: JsonStreamSessionPaths): string {
+function createSpawnError(failedStep: string, paths: JsonStreamSessionPaths): ClaudeStartError {
   const exitCode = readExitCodeFile(paths.exitCodeFile);
   const stderrTail = readStderrTail(paths.stderrFile);
   const parts: string[] = [];
   if (exitCode !== null) parts.push(`exit=${exitCode}`);
   if (stderrTail) parts.push(`stderr: ${stderrTail}`);
-  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+  return new ClaudeStartError(`${failedStep}${parts.length > 0 ? ` (${parts.join(', ')})` : ''}`, stderrTail || null);
 }

@@ -215,8 +215,8 @@ describe('the bot\'s list of what is on its way', () => {
     assert.match(single, /await checkFileIntakeGatePassed\(\s*key,\s*arrival,/);
     assert.match(single, /await downloadIncomingFile\(ctx, key, meta, async \(text\) => \{\n\s*if \(arrival\.claimHandOver\(\)\) await replyToThread\(key, text\);\n\s*\}\);/);
     const voiceJob = getFunctionBody('processVoiceJob');
-    assert.equal(voiceJob.match(/if \(!arrival\.claimHandOver\(\)\) return;\n(?:\s*\/\/[^\n]*\n|\s*const localFileReason[^\n]*\n)*\s*await replyToThread\(key, (?:[^\n]*t\('voice\.failed'\)|'Error processing voice message')/g)?.length, 3, 'not downloaded, not recognised, an error');
-    assert.equal(voiceJob.match(/t\('voice\.failed'\)|'Error processing voice message'/g)?.length, 4, 'and there is no other such line: the download has two wordings');
+    assert.equal(voiceJob.match(/if \(!arrival\.claimHandOver\(\)\) return;\n(?:\s*\/\/[^\n]*\n|\s*const localFileReason[^\n]*\n)*\s*await replyToThread\(key, (?:[^\n]*t\('voice\.failed'\)|t\('voice\.processingFailedText'\))/g)?.length, 3, 'not downloaded, not recognised, an error');
+    assert.equal(voiceJob.match(/t\('voice\.failed'\)|t\('voice\.processingFailedText'\)/g)?.length, 4, 'and there is no other such line: the download has two wordings');
     assert.match(voiceJob, /const wake = await resumeSleepingSessionForPrompt\(key, arrival\);\n\s*if \(!wake\.isAwake\) \{\n\s*if \(!wake\.isFailureTold && arrival\.claimHandOver\(\)\) await sendNoAgentGuidance\(/);
   });
 

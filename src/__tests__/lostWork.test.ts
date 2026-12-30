@@ -203,6 +203,12 @@ describe('lostWork', () => {
       'a told part with nothing to start again says nothing');
   });
 
+  it('one lost task is «background task», in the singular', () => {
+    const one = { ...nothing, backgroundTasks: record.backgroundTasks.slice(0, 1), reason: 'exited' as const, lostAt: 1 };
+    assert.ok(formatLostWorkTopicLine(one, { isAutoResume: true, isResumedByNextMessage: false, isRequestWake: false }, 6, translateEn)
+      .includes('was pending — background task «Watch the test run». I resumed it'));
+  });
+
   it('the topic line: resumed now, resumed by the next message, or told with the next prompt — the tasks by description, the hold in hours', () => {
     assert.equal(
       formatLostWorkTopicLine(record, { isAutoResume: true, isResumedByNextMessage: false, isRequestWake: false }, 6, translateEn),

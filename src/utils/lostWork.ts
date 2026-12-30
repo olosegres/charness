@@ -266,7 +266,9 @@ function getTopicLineKey(plan: LostWorkPlan): string {
  */
 export function formatLostWorkTopicLine(record: LostWorkRecord, plan: LostWorkPlan, holdHours: number, translate: Translate): string {
   const parts: string[] = [];
-  if (record.backgroundTasks.length > 0) parts.push(translate('lostWork.work.tasks', { list: record.backgroundTasks.map(getTopicTaskName).join(', ') }));
+  const taskNames = record.backgroundTasks.map(getTopicTaskName);
+  if (taskNames.length === 1) parts.push(translate('lostWork.work.task', { name: taskNames[0] }));
+  if (taskNames.length > 1) parts.push(translate('lostWork.work.tasks', { list: taskNames.join(', ') }));
   if (record.scheduledJobCount > 0) parts.push(translate('lostWork.work.jobs', { count: record.scheduledJobCount }));
   if (record.hasUnreadTaskResult) parts.push(translate('lostWork.work.unreadResult'));
   if (record.wasTurnInFlight) parts.push(translate('lostWork.work.turn'));
