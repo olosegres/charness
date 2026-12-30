@@ -1573,6 +1573,7 @@ export const jaDict: Record<string, string> = {
   'account.askNameApi': '➕ 新しい API アカウントの名前 (Claude Console 組織の API クレジットから課金) — {max} 文字までなら何でも可 (例: Console)。次のメッセージで送るか、/accounts add <名前> api を実行してください。',
   'account.createdApi': '✅ API アカウント {name} を作成しました（Claude Console 組織の API クレジットに課金）。ログインを開始します…',
   'account.login_url_api': '🔐 API アカウント {name} のために Claude Console にログインしてください。このリンクを開き、API クレジットを使う Console 組織にログインし（Claude Code がそこで API キーを作成し、このアカウント専用に保管します）、コードをここに貼り付けてください。代わりに既存の API キー（sk-ant-api…）を貼り付けることもできます — メッセージはすぐに削除されます:\n{url}',
+  'account.login_url_apiMain': '🔐 API アカウント {name} のために Claude Console にログインしてください。このリンクを開き、API クレジットを使う Console 組織にログインし（Claude Code がそこで API キーを作成し、このアカウント専用に保管します）、コードをここに貼り付けてください:\n{url}',
   'account.login_success_api': '✅ API アカウント {name} にログインしました: {email} — Claude Console 組織 {org}。リクエストごとにその組織の API クレジットに課金されます。',
   'account.apiKeyNotApiAccount': '🔐 Anthropic のキーのように見えたため、メッセージを削除しました。このログインは Claude サブスクリプション用です — API キーを使うには API アカウントを追加してください: /accounts add <name> api',
   'account.apiKeyInvalidShape': '🔐 削除しました: Claude の API キーではありません（API キーは sk-ant-api… で始まります）。ログインページのコードか API キーを貼り付けてください。',

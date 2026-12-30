@@ -315,6 +315,35 @@ describe('agentLogin: the sign-in drivers', () => {
     assert.equal(recorded.profileReports[0]?.status?.billing, 'api');
   });
 
+  it('/login in a topic signs «Main» in to the Claude Console when Main is billed to API credits, and does not offer pasting a key it could not store', async () => {
+    const recorded = createRecordedPorts(JSON.stringify({
+      loggedIn: true, authMethod: 'api_key', apiKeySource: '/login managed key', email: 'ops@example.com', orgName: 'Example Org',
+    }));
+    const login = createAgentLogin({ ...recorded.ports, checkIsMainAccountApiBilled: () => true });
+
+    await login.startClaudeAuthLogin(key);
+    await waitUntil('the sign-in link', () => recorded.replies.some((reply) => reply.includes(claudeLoginUrl)));
+    assert.deepEqual(JSON.parse(readFakeFile('claude.argv')), ['auth', 'login', '--console'], 'the Console login, never the subscription');
+    assert.equal(readFakeFile('claude.configdir'), '', 'Main is the login in ~/.claude');
+    assert.match(recorded.replies[0], /Claude Console for API account Main/);
+    assert.doesNotMatch(recorded.replies[0], /sk-ant-api/, 'Main keeps no pasted key');
+
+    await login.submitClaudeAuthLoginCode(key, pastedCode, secretMessageId);
+    await waitUntil('the sign-in outcome', () => recorded.replies.some((reply) => reply.includes('ops@example.com')));
+    assert.match(recorded.replies.at(-1) ?? '', /API account Main signed in: ops@example\.com — Claude Console organization Example Org/);
+    assert.deepEqual(recorded.profileReports.map(({ profile }) => profile.name), ['default'], 'the account is recorded');
+    assert.equal(recorded.clearedAuthNoticeKeys.length, 1, 'the logged-out notice goes');
+  });
+
+  it('/login keeps the subscription sign-in while Main is not billed to API credits', async () => {
+    const recorded = createRecordedPorts('{"loggedIn":true}');
+    const login = createAgentLogin({ ...recorded.ports, checkIsMainAccountApiBilled: () => false });
+    await login.startClaudeAuthLogin(key);
+    await waitUntil('the sign-in link', () => recorded.replies.some((reply) => reply.includes(claudeLoginUrl)));
+    assert.deepEqual(JSON.parse(readFakeFile('claude.argv')), ['auth', 'login', '--claudeai']);
+    login.cancelClaudeAuthLogin(key);
+  });
+
   it('a key pasted into an API account\'s sign-in is deleted, never typed into the CLI, stops the Console login and goes to the bot', async () => {
     const profileDir = path.join(workDir, 'claude-profiles', 'keyed');
     fs.mkdirSync(profileDir, { recursive: true });

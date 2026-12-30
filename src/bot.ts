@@ -4355,6 +4355,7 @@ const {
   onClaudeProfileAuthStatus: (key, profile, status) => claudeProfileAuthStatusSink?.(key, profile, status) ?? Promise.resolve(),
   onClaudeProfileApiKey: (key, profile, apiKey) => claudeProfileApiKeySink?.(key, profile, apiKey) ?? Promise.resolve(t('account.apiKeyNoDirectory', { name: getClaudeProfileLabel(profile.name) })),
   checkIsProfileMissingFromLimitsList: (name) => checkIsClaudeProfileMissingFromChain(state.getFallbackChain(), name),
+  checkIsMainAccountApiBilled: () => state.getClaudeProfileInfo(defaultClaudeProfileName)?.billing === 'api',
   getOpenCodeAccountTitle,
   // A named login's sign-in that ended without one frees the login a ➕ Add just created at once (its name can be given again).
   onOpenCodeSignInEnded: () => { void newOpenCodeLogins.releaseAbandoned(); },

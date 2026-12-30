@@ -1578,6 +1578,7 @@ export const hiDict: Record<string, string> = {
   'account.askNameApi': '➕ नए API खाते का नाम (Claude Console संगठन के API क्रेडिट से बिल) — {max} वर्ण तक कुछ भी (जैसे Console)। इसे अगले संदेश में भेजें, या /accounts add <नाम> api चलाएँ।',
   'account.createdApi': '✅ API खाता {name} बनाया गया (Claude Console संगठन के API क्रेडिट से बिल होता है)। साइन इन शुरू हो रहा है…',
   'account.login_url_api': '🔐 API खाते {name} के लिए Claude Console में साइन इन करें। यह लिंक खोलें, उस Console संगठन में साइन इन करें जिसके API क्रेडिट इस्तेमाल होने चाहिए (Claude Code वहाँ एक API कुंजी बनाता है और उसे सिर्फ़ इस खाते के लिए रखता है), और कोड यहाँ पेस्ट करें। या इसकी जगह मौजूदा API कुंजी (sk-ant-api…) पेस्ट करें — संदेश तुरंत हटा दिया जाता है:\n{url}',
+  'account.login_url_apiMain': '🔐 API खाते {name} के लिए Claude Console में साइन इन करें। यह लिंक खोलें, उस Console संगठन में साइन इन करें जिसके API क्रेडिट इस्तेमाल होने चाहिए (Claude Code वहाँ एक API कुंजी बनाता है और उसे सिर्फ़ इस खाते के लिए रखता है), और कोड यहाँ पेस्ट करें:\n{url}',
   'account.login_success_api': '✅ API खाता {name} साइन इन हुआ: {email} — Claude Console संगठन {org}। हर अनुरोध उस संगठन के API क्रेडिट से बिल होता है।',
   'account.apiKeyNotApiAccount': '🔐 यह Anthropic कुंजी जैसा दिखा, इसलिए संदेश हटा दिया गया। यह साइन इन Claude सदस्यता के लिए है — API कुंजी के लिए API खाता जोड़ें: /accounts add <name> api।',
   'account.apiKeyInvalidShape': '🔐 हटा दिया गया: यह Claude API कुंजी नहीं है (वह sk-ant-api… से शुरू होती है)। साइन इन पेज का कोड या API कुंजी पेस्ट करें।',
