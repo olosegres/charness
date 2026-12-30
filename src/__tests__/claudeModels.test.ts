@@ -238,6 +238,18 @@ describe('claudeModels', () => {
     assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
   });
 
+  it('a pick that has answered on one account is not lost to a refusal on another a person moves the topic to: it runs again back there', async () => {
+    const models = createModels();
+    await store.setClaudeModelChoice(topic, 'sonnet');
+    await store.setClaudeModelChoice(topic, 'claude-opus-9-9');
+    models.noteAnswer(topic, buildAnswer({ launchedModel: 'claude-opus-9-9', reportedModel: 'claude-opus-9-9' }));
+    await store.setClaudeProfileOverride(topic, 'work', 'operator');
+    await models.handleRejection(topic, refusalOnWork);
+    assert.deepEqual(calls, ['topic restarts on sonnet', `topic: ${refusedLine}\nBack to Sonnet. ${goesOn}`, 'topic goes on']);
+    await store.setClaudeProfileOverride(topic, 'default', 'operator');
+    assert.equal(store.getClaudeModel(topic), 'claude-opus-9-9');
+  });
+
   for (const isProven of [true, false]) {
     it(`the ${isProven ? 'proven' : 'new'} pick answers the message behind the refused one: no restart, no notice, no «continue», the pick stays`, async () => {
       const models = createModels();

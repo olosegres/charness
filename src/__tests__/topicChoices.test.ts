@@ -313,7 +313,7 @@ describe('StateStore: what a topic takes from General', () => {
     assert.equal(store.getClaudeModelForAllPickedIn(), null);
   });
 
-  it('a refused model that never answered on the account is taken from the topic alone: what a limit move brought, then the topic\'s own pick', async () => {
+  it('a refused model that never answered on any account is taken from the topic alone: what a limit move brought, then the topic\'s own pick', async () => {
     const store = await openStore();
     await store.setClaudeModelForAllTopics(generalTopic, 'haiku');
     await store.setClaudeModelChoice(topicA, 'sonnet');
@@ -331,9 +331,9 @@ describe('StateStore: what a topic takes from General', () => {
     assert.equal(store.getTopicDefaults().claudeModel, 'haiku', 'General\'s is no topic\'s to take back');
 
     await store.setClaudeModelChoice(topicA, refused);
-    noteAnswered(store, 'default', [refused]);
+    noteAnswered(store, 'work', [refused]);
     await store.takeBackClaudeModel(topicA, refused, 'default');
-    assert.equal(store.getClaudeModel(topicA), refused, 'it did answer there');
+    assert.equal(store.getTopicChoices(topicA).claudeModel, refused, 'it did answer on another account');
   });
 
   it('a removed Claude account takes what was known of its models along: one added under its name starts anew', async () => {

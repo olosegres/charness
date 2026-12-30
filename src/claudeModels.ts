@@ -3,7 +3,7 @@
  * (`utils/claudeModelVersions.ts` keeps them for the model screens). Claude Code takes any `--model`, so whether an account has it shows
  * only at the first turn; one refused there, or replaced by another version without a word, takes the topic one step back, by one rule:
  *
- *   a model an account was refused is passed over there for a day, for the one picked before it, and only a pick that never answered on that
+ *   a model an account was refused is passed over there for a day, for the one picked before it, and only a pick that never answered on any
  *   account is taken back for good.
  *
  * The topic is told, its agent starts again and goes on with the interrupted work. No loop can come of it: every refusal takes one name
