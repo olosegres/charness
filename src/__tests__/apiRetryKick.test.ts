@@ -1324,6 +1324,38 @@ describe("a person's pick while the bot resumes the work after a wait", () => {
     assert.deepEqual(world.nudges, []);
   });
 
+  it('left while the session comes up: a `/quit` or `/new` meanwhile keeps the agent from being told to continue, and nothing says that the work resumed (TGC-178)', async () => {
+    arm();
+    let endStart = (): void => {};
+    const deps = createKickDeps();
+    const kick = runApiRetryKick<TopicMove<object>>({
+      ...deps,
+      beginMove: (key) => moves.begin(keyToString(key), { isPick: false }),
+      ensureSession: async () => {
+        await new Promise<void>((resolve) => { endStart = resolve; });
+        return { ok: true };
+      },
+    }, topicKey);
+    await letPendingWorkRun();
+    moves.endConversation(topic, 'quit');
+    endStart();
+    await kick;
+    assert.deepEqual([world.nudges, world.notices], [[], []]);
+  });
+
+  it('left while the work moves to the rung the wait was aimed at: nothing says that it resumed (TGC-178)', async () => {
+    arm({ resumeOn: { backend: 'claude', profile: 'work', model: null } });
+    await runApiRetryKick<TopicMove<object>>({
+      ...createKickDeps(),
+      beginMove: (key) => moves.begin(keyToString(key), { isPick: false }),
+      resumeOnRung: async () => {
+        moves.endConversation(topic, 'replaced');
+        return 'moved';
+      },
+    }, topicKey);
+    assert.deepEqual([world.nudges, world.notices], [[], []]);
+  });
+
   it('the move onto the rung the wait was aimed at is the resume the picks know of', async () => {
     arm({ resumeOn: { backend: 'claude', profile: 'work', model: null } });
     await startKick();

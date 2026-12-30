@@ -5187,6 +5187,7 @@ function clearInMemoryThreadState(key: SessionKey): void {
   outputQueues.delete(k);
   toolRequests.endRequests(key);
   clearPendingQuestion(key);
+  topicMoves.endConversation(k, 'quit');
   // The thread is going away (/unbind, topic deleted) → cancel any pending
   // API-error retry silently; there's nothing left to resume into.
   openCodeAccountRemovals.forgetCutWork(key);
@@ -9920,6 +9921,7 @@ async function unbindThread(key: SessionKey, ending: ConversationEnding): Promis
   // the message we're about to delete.
   const kStr = keyToString(key);
   unbindingKeys.add(kStr);
+  topicMoves.endConversation(kStr, 'quit');
   // Leaving the folder ends the conversation's work: its open requests close, a person whose words the agent never read told (review 26
   // #2) — read now, ahead of the stop.
   cancelEndingConversationRequests(key);
@@ -10120,6 +10122,7 @@ command('new', async (_ctx, key) => {
  * person's start: with a per-account cap set, the fresh conversation's account is chosen with places (`applyPersonStartAccountChoice`).
  */
 function startFreshSessionForNew(key: SessionKey): Promise<string> {
+  topicMoves.endConversation(keyToString(key), 'replaced');
   return conversationEndings.hold(key).run(async () => {
     await releaseThreadSession(key);
     await applyPersonStartAccountChoice(key);
@@ -13714,7 +13717,8 @@ function buildLimitResumeMessage(key: SessionKey): LimitResumeMessage {
  * @description The second half, after a move (across backends or between accounts): start or resume the topic's
  * session, pin the model the move asks for (`getModelToPin`), and send it the first prompt: the bridge a move left for this backend, else
  * `getFirstPrompt` (`null` sends nothing — a topic with nothing to hand over just starts). Both are read once the session is up.
- * A session that cannot start posts why and sends nothing. A newer move of the topic that carries the work on (`move`) sends the prompt itself.
+ * A session that cannot start posts why and sends nothing. A conversation a command ended meanwhile (`TopicMove.conversationEnd`) gets no
+ * prompt, and after a `/quit` no agent either. A newer move of the topic that carries the work on (`move`) sends the prompt itself.
  * `isMessageCarried`: the first prompt is all that is left of a message the agent before had not read (`requests/conversationEnd.ts`), or
  * of the text typed with the command that made the move, so when it reaches no session the topic is told that too.
  * Resolves whether the agent came up; on `false` (its reason is posted here) the caller must not say that the topic switched (TGC-118).
@@ -13729,11 +13733,20 @@ async function resumeTopicOnNewSession(
   const tellCarriedMessageLost = (): void => {
     if (isMessageCarried) tellMessageNotRead(key);
   };
-  const checkIsGivingWay = async (): Promise<boolean> => {
-    if (move === undefined || await move.checkIsLeading()) return false;
-    console.log(`[fallback] ${k}: a newer move carries the work on`);
+  // A `/quit`, `/new` or the like since the move began: nothing of the conversation goes on, and a message only the prompt carried is lost.
+  const checkIsConversationEnded = (): boolean => {
+    if ((move?.conversationEnd ?? null) === null) return false;
+    console.log(`[fallback] ${k}: a command ended the conversation during the move; nothing goes on`);
+    tellCarriedMessageLost();
     return true;
   };
+  const checkIsGivingWay = async (): Promise<boolean> => {
+    const isLeading = move === undefined || await move.checkIsLeading();
+    if (checkIsConversationEnded()) return true;
+    if (!isLeading) console.log(`[fallback] ${k}: a newer move carries the work on`);
+    return !isLeading;
+  };
+  if (move?.conversationEnd === 'quit' && checkIsConversationEnded()) return true;
   // The move's continuation is tracked — every open request's counters reset, a limit stop lifted — only once its first prompt reached a
   // session: at once when forwarded, at its replay when it waited in a startup window. One that reached none (no session left, or a
   // window that dropped it) starts no turn, and a watch tracked for it would wait for good (review 20 #1).
@@ -15269,6 +15282,7 @@ async function resumeSessionByIndex(
     await onExpired();
     return null;
   }
+  topicMoves.endConversation(keyToString(key), 'replaced');
   // As the conversation's one transition: no ensure resumes the old conversation beside the pick, and no idle stop runs under it
   // (review 20 nit 3). A prompt that comes meanwhile routes to a wake, whose ensure waits for the pick in the same queue.
   return (ending ?? conversationEndings.hold(key)).run(() => resumePickedSession(key, sessionId));
@@ -15370,6 +15384,8 @@ command('quitall', async (_ctx, key) => {
   // Each topic as its one transition, after a re-spawn and marked as ended, as `/quit` (review 22 own pass, review 23 #1); the topics side
   // by side, so one waiting behind a long resume holds no other back, and each waits for its own processes' exits (review 23 nit 4).
   await Promise.all(conversations.map(async ({ key: bKey }) => {
+    topicMoves.endConversation(keyToString(bKey), 'quit');
+    cancelApiRetry(bKey);
     cancelEndingConversationRequests(bKey);
     const result = await conversationEndings.hold(bKey).run(async () => {
       const swept = await stopAndWaitAllAdaptersFor(bKey);
@@ -15419,6 +15435,7 @@ command(['quit', 'q'], async (_ctx, key) => {
   // User took over (/quit) → cancel any pending API-error retry silently. /quit
   // does NOT go through releaseThreadSession (it stops adapters + clears ids
   // inline), so the cancel is wired here explicitly.
+  topicMoves.endConversation(keyToString(key), 'quit');
   openCodeAccountRemovals.forgetCutWork(key);
   cancelApiRetry(key);
   pendingOpenCodeMoves.forget(key);
@@ -15701,6 +15718,7 @@ async function putTopicToSleep(key: SessionKey, options: { isTurnAccepted: boole
 async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Promise<SleepOutcome> {
   const kStr = keyToString(key);
   const adapter = getThreadAdapter(key);
+  topicMoves.endConversation(kStr, 'quit');
   const isLimitWaitCancelled = getArmedApiRetry(key)?.kind === 'usageLimit';
   // Read before the cancel drops it with the saved wait.
   const limitWaitNotice = isLimitWaitCancelled ? state.getLimitWaitNotice(key) : undefined;

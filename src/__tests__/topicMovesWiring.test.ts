@@ -9,6 +9,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { keyToString, type SessionKey } from '../sessionKey';
+import { TopicMoves, type ConversationEnd } from '../utils/topicMoves';
 import { botSource, createBotFunctions, getFunctionBody, getSourceSlice } from './botSource';
 
 /** `source` without its comments: a word in one is no code. */
@@ -132,5 +134,65 @@ describe('the moves of one topic in bot.ts (TGC-143)', () => {
     assert.match(getFunctionBody('applyOpenCodeAccountMove'), /return runCommandSessionTransition\(key, /, 'the bot\'s move and a person\'s');
     assert.match(getSourceSlice('const openCodeForAllTopics = createOpenCodeForAllTopics({', '\n});'), /runInTransition: \(key, move\) => runCommandSessionTransition\(key, /, "General's change");
     assert.match(botSource, /new ConversationEndings<SessionKey>\(\{[^\n]*runTransition: runCommandSessionTransition \}\)/, 'a move to the other program');
+  });
+});
+
+describe('a command that ends the conversation in bot.ts (TGC-178)', () => {
+  const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '7' };
+
+  /** The second half of a move, with a command that ends the conversation while the agent starts, or before it. */
+  async function resume({ isPick, end, when }: { isPick: boolean; end: ConversationEnd; when: 'beforeTheStart' | 'duringTheStart' }): Promise<string[]> {
+    const steps: string[] = [];
+    const moves = new TopicMoves<{ handOver?: { text: string; isMessageCarried: boolean } }>(() => ({}), { updateWaitLimitMs: 60_000 });
+    const move = moves.begin(keyToString(key), { isPick });
+    move.shared.handOver = { text: 'bridge', isMessageCarried: true };
+    if (when === 'beforeTheStart') moves.endConversation(keyToString(key), end);
+    const bot = createBotFunctions<'resumeTopicOnNewSession', [object, object]>(['resumeTopicOnNewSession'], {
+      keyToString,
+      ensureAgentSession: async () => {
+        steps.push('start');
+        if (when === 'duringTheStart') moves.endConversation(keyToString(key), end);
+        return { ok: true, message: '' };
+      },
+      deliverPromptOrBuffer: async (_key: object, text: string) => { steps.push(`prompt ${text}`); return 'forwarded'; },
+      tellMessageNotRead: () => { steps.push('message lost'); },
+    });
+    await bot.resumeTopicOnNewSession(key, { move, getFirstPrompt: () => ({ text: 'continue', carriedRequestIds: [] }) });
+    return steps;
+  }
+
+  it('nothing is sent once it ended, by the bot or by a pick, and a message that only the first prompt carried is told as not read', async () => {
+    for (const isPick of [false, true]) {
+      for (const end of ['quit', 'replaced'] as const) {
+        assert.deepEqual(await resume({ isPick, end, when: 'duringTheStart' }), ['start', 'message lost'], `${isPick ? 'a pick' : 'the bot'}, ${end}`);
+      }
+    }
+  });
+
+  it('no agent is started in a topic that was quit; after `/new` a pick still brings one up where it took the topic', async () => {
+    assert.deepEqual(await resume({ isPick: false, end: 'quit', when: 'beforeTheStart' }), ['message lost']);
+    assert.deepEqual(await resume({ isPick: true, end: 'quit', when: 'beforeTheStart' }), ['message lost']);
+    assert.deepEqual(await resume({ isPick: true, end: 'replaced', when: 'beforeTheStart' }), ['start', 'message lost']);
+  });
+
+  it('every such command says so, ahead of anything it waits for', () => {
+    const quit = getSourceSlice("command(['quit', 'q'], async (_ctx, key) => {", '\n});');
+    const quitAll = getSourceSlice("command('quitall', async (_ctx, key) => {", '\n});');
+    for (const [name, code, marker] of [
+      ['/quit', quit, "topicMoves.endConversation(keyToString(key), 'quit');"],
+      ['/quitall', quitAll, "topicMoves.endConversation(keyToString(bKey), 'quit');"],
+      ['/sleep', getFunctionBody('runTopicSleep'), "topicMoves.endConversation(kStr, 'quit');"],
+      ['/unbind', getFunctionBody('unbindThread'), "topicMoves.endConversation(kStr, 'quit');"],
+      ['a deleted topic', getFunctionBody('clearInMemoryThreadState'), "topicMoves.endConversation(k, 'quit');"],
+      ['/new', getFunctionBody('startFreshSessionForNew'), "topicMoves.endConversation(keyToString(key), 'replaced');"],
+      ['a pick from /sessions', getFunctionBody('resumeSessionByIndex'), "topicMoves.endConversation(keyToString(key), 'replaced');"],
+    ] as const) {
+      const at = dropComments(code).indexOf(marker);
+      assert.ok(at > 0, name);
+      // `/quitall` asks first whether it is General, and answers there.
+      const before = dropComments(code).slice(0, at).replace(/if \(!checkIsGeneral\(key\)\) \{[^}]*\}/, '');
+      assert.doesNotMatch(before.replace(/await onExpired\(\);/, '').replace(/await Promise\.all\(conversations\.map\(/, ''), /\bawait\b/, name);
+    }
+    assert.doesNotMatch(getFunctionBody('releaseThreadSession'), /endConversation/, 'the bot also releases a stuck conversation, whose work goes on');
   });
 });

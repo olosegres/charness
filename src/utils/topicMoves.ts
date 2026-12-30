@@ -17,8 +17,14 @@
  * backends refuses the topic's messages until it ends. So a move lets go of that as soon as it is overtaken
  * ({@link TopicMove.onOvertaken}), and a step that may hang gets a time limit of its own.
  *
+ * A command can end the conversation meanwhile ({@link TopicMoves.endConversation}): nothing of it goes on then, whoever makes the move.
+ * The bot's own moves are off for good; a person's pick still brings the topic to its new place, with no prompt.
+ *
  * Pure bookkeeping, in memory: a restart ends every move, so an update of the bot waits for them ({@link TopicMoves.checkIsAnyExpected}).
  */
+
+/** How a command ended the topic's conversation: `quit` leaves no agent in the topic, `replaced` puts another conversation in its place. */
+export type ConversationEnd = 'quit' | 'replaced';
 
 interface MoveRecord {
   isPick: boolean;
@@ -28,6 +34,7 @@ interface MoveRecord {
   isOvertaken: boolean;
   isModelPicked: boolean;
   isPlacePicked: boolean;
+  conversationEnd: ConversationEnd | null;
   handleOvertaken: Array<() => void>;
   /** The switch the move is making now, settled when it is over. */
   switchUnderWay: Promise<void> | null;
@@ -48,6 +55,8 @@ export interface TopicMove<TShared extends object> {
   readonly isModelPicked: boolean;
   /** Whether a pick that outranks this one brought the topic to another place of the same backend ({@link notePlacePicked}). */
   readonly isPlacePicked: boolean;
+  /** How a command ended the conversation since this move began ({@link TopicMoves.endConversation}): the move sends no prompt then. */
+  readonly conversationEnd: ConversationEnd | null;
   /** Whether nothing that outranks this move is under way and none took the work over; read again after every await. */
   checkIsAlone(): boolean;
   /** Resolves once every move that outranks this one ended — at once with none —: whether the work is still this move's to carry on. */
@@ -78,6 +87,11 @@ export interface TopicMovesOptions {
   getNowMs?: () => number;
 }
 
+function overtake(record: MoveRecord): void {
+  record.isOvertaken = true;
+  for (const callback of record.handleOvertaken.splice(0)) callback();
+}
+
 export class TopicMoves<TShared extends object> {
   /** Each topic's moves under way, in the order they began. */
   private readonly movesByTopic = new Map<string, { records: MoveRecord[]; shared: TShared }>();
@@ -97,7 +111,7 @@ export class TopicMoves<TShared extends object> {
     let handleEnd = (): void => {};
     const ended = new Promise<void>((resolve) => { handleEnd = resolve; });
     const record: MoveRecord = {
-      isPick, sinceMs: this.getNowMs(), isEnded: false, isOvertaken: false, isModelPicked: false, isPlacePicked: false, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
+      isPick, sinceMs: this.getNowMs(), isEnded: false, isOvertaken: false, isModelPicked: false, isPlacePicked: false, conversationEnd: null, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
     };
     topic.records.push(record);
 
@@ -110,16 +124,14 @@ export class TopicMoves<TShared extends object> {
       shared: topic.shared,
       get isModelPicked() { return record.isModelPicked; },
       get isPlacePicked() { return record.isPlacePicked; },
+      get conversationEnd() { return record.conversationEnd; },
       checkIsAlone: () => !record.isOvertaken && findOutranking() === undefined,
       checkIsLeading: async () => {
         for (let outranking = findOutranking(); outranking !== undefined; outranking = findOutranking()) await outranking.ended;
         return !record.isOvertaken;
       },
       takeOver: () => {
-        for (const other of listOutranked()) {
-          other.isOvertaken = true;
-          for (const callback of other.handleOvertaken.splice(0)) callback();
-        }
+        for (const other of listOutranked()) overtake(other);
       },
       onOvertaken: (callback) => {
         if (record.isOvertaken) callback();
@@ -153,6 +165,20 @@ export class TopicMoves<TShared extends object> {
         record.end();
       },
     };
+  }
+
+  /**
+   * A command ends the topic's conversation; call it ahead of the command's first await. The bot's own moves under way are off, and every
+   * pick under way knows it ({@link TopicMove.conversationEnd}). One that begins later finds nothing of what they told each other.
+   */
+  endConversation(topicKey: string, end: ConversationEnd): void {
+    const topic = this.movesByTopic.get(topicKey);
+    if (topic === undefined) return;
+    topic.shared = this.createShared();
+    for (const record of topic.records) {
+      record.conversationEnd = end;
+      if (!record.isPick) overtake(record);
+    }
   }
 
   /**
