@@ -91,8 +91,8 @@ async function waitForQuestion(topic: TopicDriver, words: string, after = 0): Pr
     message.message_id > after && message.text.includes(words) && topic.getKeyboardData(message).flat().some((data) => data.startsWith('qs_')));
 }
 
-async function waitForFormEnd(formId: string) {
-  await flow.waitFor(`the end of the form ${formId}`, () => flow.fake.formEnds.has(formId));
+async function waitForFormEnd(formId: string, timeoutMs?: number) {
+  await flow.waitFor(`the end of the form ${formId}`, () => flow.fake.formEnds.has(formId), timeoutMs);
   return flow.fake.formEnds.get(formId);
 }
 
@@ -372,7 +372,8 @@ describe('The agent\'s question on OpenCode 2 end to end: built charness, fake B
     const after = aside.listMessages().at(-1)?.message_id;
     const formId = askToolServer(asideFolder, ticketFields);
     const question = await waitForRequest(aside, 'File a ticket?', after);
-    assert.deepEqual(await waitForFormEnd(formId), { cancelMessage: null });
+    // The limit runs from the moment the request is shown: the end is due that much later, plus the time any step takes.
+    assert.deepEqual(await waitForFormEnd(formId, toolRequestLimitMs + flow.replyTimeoutMs), { cancelMessage: null });
     const line = enDict['toolRequest.timedOut'].replace('{wait}', '30 min');
     await aside.waitForMessageText('how the request ended', question, (text) => text.endsWith(line));
     await finishTurn(asideSessionId, 'Left the ticket.');

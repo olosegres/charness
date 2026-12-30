@@ -289,8 +289,8 @@ export class OpenCodeV2Flow {
     return this.getCharness().output.split('\n').filter((line) => line.includes(fragment)).length;
   }
 
-  async waitFor(description: string, check: () => boolean): Promise<void> {
-    await this.getCharness().waitFor(description, this.replyTimeoutMs, check);
+  async waitFor(description: string, check: () => boolean, timeoutMs: number = this.replyTimeoutMs): Promise<void> {
+    await this.getCharness().waitFor(description, timeoutMs, check);
   }
 
   /** The operator types `typed`; resolves with the conversation whose prompt carries `text` (the typed words by default). */
