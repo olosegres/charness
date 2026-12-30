@@ -17,29 +17,39 @@ import { keyToString } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { PinnedNoticeSlots } from '../connectors/telegram/pinnedNoticeSlot';
 import type { ThreadSendOutcome } from '../connectors/telegram/sendOutcome';
-import { createOpenCodeSignInWaits, type OpenCodeSignInNeed } from '../openCodeSignInWaits';
+import { createOpenCodeSignInWaits, type OpenCodeSignInNeed, type OpenCodeSignInStanding, type OpenCodeSignInWaitPorts } from '../openCodeSignInWaits';
 
 const chatId = -1001111111111;
+const maxLooks = 20;
 const first = makeTelegramKey(chatId, 11);
 const second = makeTelegramKey(chatId, 12);
-const working = makeTelegramKey(chatId, 13);
 const otherAccount = makeTelegramKey(chatId, 14);
 
 const promise = 'After that this topic goes on by itself.';
 const firstLine = '⚠️ «Work» (OpenAI) needs signing in again.';
+const idle = 'Then run /compact again.';
 
 /** What the stand-in bot knows of the topics, and what was done in them. */
 interface World {
   posts: Array<{ topic: string; text: string; messageId: number }>;
   pinned: number[];
   unpinned: number[];
+  /** A notice given another text, its button kept. */
+  rewritten: Array<{ messageId: number; text: string }>;
   /** A retired notice: the text it reads from now on, `null` when only its button is taken away. */
   retired: Array<{ messageId: number; text: string | null }>;
   silenced: string[];
   /** The topics that went on, and how: the agent told to continue, or the held messages sent alone. */
   goneOn: Array<{ topic: string; how: 'continue' | 'held' }>;
-  /** Topics that cannot go on now: the agent works, or they are on another account. */
-  cannotGoOn: Set<string>;
+  /** Where a topic stands, when it is not free to go on. */
+  standings: Map<string, OpenCodeSignInStanding>;
+  /** What happens while the session of a topic that goes on comes up. */
+  duringStart: ((topic: string) => Promise<void> | void) | null;
+  /** The topics whose session does not start: they are told why. */
+  notStarting: Set<string>;
+  /** What happens between two looks at a topic that cannot go on yet. */
+  betweenLooks: ((look: number) => Promise<void> | void) | null;
+  looks: number;
   holdingMessages: Set<string>;
   /** Replaces the outcome of the next post. */
   nextSendOutcome: ThreadSendOutcome | null;
@@ -63,7 +73,7 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
   }
 
   /** The module over the current store, slots and world. */
-  function createModule() {
+  function createModule(overrides: Partial<OpenCodeSignInWaitPorts> = {}) {
     return createOpenCodeSignInWaits({
       state: store,
       slots,
@@ -76,19 +86,33 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
       },
       pin: async (_key, messageId) => { world.pinned.push(messageId); },
       unpin: async (_key, messageId) => { world.unpinned.push(messageId); },
+      rewriteNotice: async (_key, messageId, text) => { world.rewritten.push({ messageId, text }); },
       retireNotice: async (_key, messageId, text) => { world.retired.push({ messageId, text }); },
       stopReminders: (key) => { world.silenced.push(keyToString(key)); },
       refreshIndicator: () => {},
-      checkCanGoOn: (key) => !world.cannotGoOn.has(keyToString(key)),
+      readStanding: (key) => world.standings.get(keyToString(key)) ?? 'free',
       checkHasHeldMessage: (key) => world.holdingMessages.has(keyToString(key)),
-      resumeRefusedTurn: async (key) => { world.goneOn.push({ topic: keyToString(key), how: 'continue' }); },
-      sendHeldMessages: async (key) => { world.goneOn.push({ topic: keyToString(key), how: 'held' }); },
+      carryOn: async (key, claim) => {
+        const topic = keyToString(key);
+        await world.duringStart?.(topic);
+        if (world.notStarting.has(topic)) return false;
+        const wait = claim();
+        if (wait !== null) world.goneOn.push({ topic, how: wait.isTurnRefused ? 'continue' : 'held' });
+        return true;
+      },
+      sleep: async () => {
+        world.looks += 1;
+        // A topic that is looked at for ever must fail its test, not hang it.
+        if (world.looks > maxLooks) throw new Error('the topic is still looked at');
+        await world.betweenLooks?.(world.looks);
+      },
+      ...overrides,
     });
   }
 
   /** What the bot says of a refused turn on «Work», the store login's provider `openai`. */
   function need(overrides: Partial<OpenCodeSignInNeed> = {}): OpenCodeSignInNeed {
-    return { provider: 'openai', account: 'work', isTurnRefused: true, getNoticeLine: async () => firstLine, promiseLine: promise, ...overrides };
+    return { provider: 'openai', account: 'work', isTurnRefused: true, getNoticeLine: async () => firstLine, promiseLine: promise, idleLine: null, ...overrides };
   }
 
   /** The bot after a restart: the store reread, no notice slot held. */
@@ -109,8 +133,8 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
     slots = new Map();
     lastMessageId = 0;
     world = {
-      posts: [], pinned: [], unpinned: [], retired: [], silenced: [], goneOn: [], cannotGoOn: new Set(), holdingMessages: new Set(),
-      nextSendOutcome: null, duringSend: null,
+      posts: [], pinned: [], unpinned: [], rewritten: [], retired: [], silenced: [], goneOn: [], standings: new Map(), duringStart: null, notStarting: new Set(),
+      betweenLooks: null, looks: 0, holdingMessages: new Set(), nextSendOutcome: null, duringSend: null,
     };
   });
 
@@ -161,19 +185,92 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
     const waits = createModule();
     await waits.surface(first, need());
     await waits.surface(second, need());
-    await waits.surface(working, need());
     await waits.surface(otherAccount, need({ account: 'home' }));
-    world.cannotGoOn.add(keyToString(working));
 
     await waits.goOnAfterSignIn('openai', 'work');
     await waits.goOnAfterSignIn('openai', 'work');
 
     assert.deepEqual(world.goneOn, [{ topic: keyToString(first), how: 'continue' }, { topic: keyToString(second), how: 'continue' }]);
-    assert.deepEqual(world.unpinned, [1, 2, 3]);
+    assert.deepEqual(world.unpinned, [1, 2]);
     // The button goes, the text stays: the topic did what it promised.
-    assert.deepEqual(world.retired.map(({ text }) => text), [null, null, null]);
-    assert.equal(waits.checkIsWaiting(working), false);
+    assert.deepEqual(world.retired.map(({ text }) => text), [null, null]);
     assert.equal(waits.checkIsWaiting(otherAccount), true);
+  });
+
+  it('what ends the wait while the session comes up also keeps the bot from sending anything, and the promise goes', async () => {
+    const waits = createModule();
+    await waits.surface(first, need());
+    await waits.surface(second, need());
+    world.duringStart = (topic) => { if (topic === keyToString(first)) waits.end(first); };
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual(world.goneOn, [{ topic: keyToString(second), how: 'continue' }]);
+    assert.deepEqual(world.retired.find(({ messageId }) => messageId === 1), { messageId: 1, text: firstLine });
+  });
+
+  it('a topic taken elsewhere while the session comes up is not told to continue there', async () => {
+    const waits = createModule();
+    await waits.surface(first, need());
+    world.duringStart = (topic) => { world.standings.set(topic, 'left'); };
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual([world.goneOn, waits.checkIsWaiting(first)], [[], false]);
+    assert.deepEqual(world.retired, [{ messageId: 1, text: firstLine }]);
+  });
+
+  it('a topic held for a moment keeps its wait and goes on once it is free', async () => {
+    const waits = createModule();
+    await waits.surface(first, need());
+    world.standings.set(keyToString(first), 'held');
+    world.betweenLooks = (look) => {
+      assert.deepEqual([world.goneOn, waits.checkIsWaiting(first)], [[], true]);
+      if (look === 3) world.standings.delete(keyToString(first));
+    };
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual(world.goneOn, [{ topic: keyToString(first), how: 'continue' }]);
+    assert.equal(world.looks, 3);
+  });
+
+  it('a turn that ran after the sign-in and was not refused is the topic at work: nothing is added to it', async () => {
+    const waits = createModule();
+    await waits.surface(first, need());
+    world.standings.set(keyToString(first), 'turnRuns');
+    world.betweenLooks = () => { world.standings.delete(keyToString(first)); };
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual([world.goneOn, waits.checkIsWaiting(first)], [[], false]);
+    assert.deepEqual(world.retired, [{ messageId: 1, text: null }]);
+  });
+
+  it('a turn that was still being refused as the sign-in came is continued', async () => {
+    const waits = createModule();
+    await waits.surface(first, need());
+    world.standings.set(keyToString(first), 'turnRuns');
+    world.betweenLooks = async () => {
+      await waits.surface(first, need());
+      world.standings.delete(keyToString(first));
+    };
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual(world.goneOn, [{ topic: keyToString(first), how: 'continue' }]);
+  });
+
+  it('a session that does not start ends the wait, and the notice promises no more', async () => {
+    const waits = createModule();
+    await waits.surface(first, need());
+    world.notStarting.add(keyToString(first));
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual([world.goneOn, waits.checkIsWaiting(first), world.looks], [[], false, 0]);
+    assert.deepEqual(world.retired, [{ messageId: 1, text: firstLine }]);
+  });
+
+  it('a second sign-in while the topic still goes on after the first makes it go on once', async () => {
+    const waits = createModule();
+    await waits.surface(first, need());
+    let isFirstStart = true;
+    world.duringStart = async () => {
+      if (!isFirstStart) return;
+      isFirstStart = false;
+      await waits.goOnAfterSignIn('openai', 'work');
+    };
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual(world.goneOn, [{ topic: keyToString(first), how: 'continue' }]);
   });
 
   it('a sign-in of another provider on the same account changes nothing', async () => {
@@ -195,6 +292,71 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
     assert.deepEqual(world.goneOn, [{ topic: keyToString(first), how: 'continue' }]);
     assert.deepEqual(world.unpinned, [1]);
     assert.equal((await restart()).checkIsWaiting(first), false);
+  });
+
+  it('a restart between the sign-in and the going on does not forget it', async () => {
+    const before = createModule({ carryOn: () => new Promise(() => {}) });
+    await before.surface(first, need());
+    await before.surface(otherAccount, need({ account: 'home' }));
+    void before.goOnAfterSignIn('openai', 'work');
+    const waits = await restart();
+    await waits.goOnAfterRestart();
+    assert.deepEqual(world.goneOn, [{ topic: keyToString(first), how: 'continue' }]);
+    assert.equal(waits.checkIsWaiting(otherAccount), true);
+  });
+
+  it('a refused compaction alone: the notice promises nothing, and after the sign-in nothing is sent', async () => {
+    const waits = createModule();
+    await waits.surface(first, need({ isTurnRefused: false, idleLine: idle }));
+    assert.deepEqual(world.posts.map(({ text }) => text), [`${firstLine}\n${idle}`]);
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual([world.goneOn, waits.checkIsWaiting(first)], [[], false]);
+  });
+
+  it('a message held back, or a turn refused, after that notice gives it the promise, once', async () => {
+    const waits = createModule();
+    await waits.surface(first, need({ isTurnRefused: false, idleLine: idle }));
+    await waits.surface(second, need({ isTurnRefused: false, idleLine: idle }));
+    world.holdingMessages.add(keyToString(first));
+    await waits.surface(first, need({ isTurnRefused: false }));
+    await waits.surface(first, need());
+    await waits.surface(second, need());
+    assert.deepEqual(world.rewritten, [{ messageId: 1, text: `${firstLine}\n${promise}` }, { messageId: 2, text: `${firstLine}\n${promise}` }]);
+    assert.equal(world.posts.length, 2);
+  });
+
+  it('a message held back while that notice is on its way gives it the promise too', async () => {
+    const waits = createModule();
+    world.duringSend = () => { world.holdingMessages.add(keyToString(first)); };
+    await waits.surface(first, need({ isTurnRefused: false, idleLine: idle }));
+    assert.deepEqual(world.rewritten, [{ messageId: 1, text: `${firstLine}\n${promise}` }]);
+    assert.equal(store.getOpenCodeSignInWait(first)?.isGoingOnPromised, true);
+  });
+
+  it('General\'s choice ends the wait of a topic it takes away, and is where a topic about to go on goes on', async () => {
+    const waits = createModule();
+    const chosen = { provider: 'openai', account: 'home' };
+    await waits.surface(first, need());
+    waits.followGeneral(first, chosen);
+    assert.equal(waits.checkIsWaiting(first), false);
+
+    await waits.surface(second, need());
+    world.duringStart = () => { waits.followGeneral(second, chosen); };
+    await waits.goOnAfterSignIn('openai', 'work');
+    assert.deepEqual(world.goneOn, [{ topic: keyToString(second), how: 'continue' }]);
+  });
+
+  it('a wait taken along by a move of the bot ends in the tick its prompt goes, unless something ended it before', async () => {
+    const waits = createModule();
+    assert.equal(waits.moveAlong(first, { provider: 'openai', account: 'home' }), null);
+    await waits.surface(first, need());
+    await waits.surface(second, need());
+    const taken = waits.moveAlong(first, { provider: 'openai', account: 'home' });
+    const ended = waits.moveAlong(second, { provider: 'openai', account: 'home' });
+    assert.ok(taken !== null && ended !== null);
+    waits.end(second);
+    assert.deepEqual([waits.checkIsSame(first, taken), waits.checkIsSame(second, ended)], [true, false]);
+    assert.deepEqual([waits.endSame(first, taken, 'goingOn'), waits.endSame(first, taken, 'goingOn'), waits.endSame(second, ended, 'goingOn')], [true, false, false]);
   });
 
   // V10
@@ -296,25 +458,10 @@ describe('openCodeSignInWaits: a topic stopped by a lost sign-in', () => {
     const waits = createModule();
     await waits.surface(first, need());
     await waits.surface(second, need());
-    const failing = createOpenCodeSignInWaits({
-      state: store,
-      slots,
-      send: async () => ({ kind: 'sent', messageId: ++lastMessageId }),
-      pin: async () => {},
-      unpin: async () => {},
-      retireNotice: async () => {},
-      stopReminders: () => {},
-      refreshIndicator: () => {},
-      checkCanGoOn: () => true,
-      checkHasHeldMessage: () => false,
-      resumeRefusedTurn: async (key) => {
-        if (keyToString(key) === keyToString(first)) throw new Error('the session did not start');
-        world.goneOn.push({ topic: keyToString(key), how: 'continue' });
-      },
-      sendHeldMessages: async () => {},
-    });
-    await failing.goOnAfterSignIn('openai', 'work');
+    world.duringStart = (topic) => { if (topic === keyToString(first)) throw new Error('the session did not start'); };
+    await waits.goOnAfterSignIn('openai', 'work');
     assert.deepEqual(world.goneOn, [{ topic: keyToString(second), how: 'continue' }]);
+    assert.equal(waits.checkIsWaiting(first), false);
   });
 
   it('a button is found by its notice, and by the topic alone while the notice has no known message', async () => {

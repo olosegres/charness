@@ -1235,6 +1235,7 @@ export const esDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ Hay que volver a iniciar sesión en {account}.',
   'apiRetry.goesOnAfterSignIn': 'Después, este tema continúa solo.',
+  'apiRetry.compactAgainAfterSignIn': 'Después, envía /compact otra vez.',
   'apiRetry.signInButtonOutdated': 'Este botón está desactualizado — envía /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Tu modelo {model} ya no está disponible — elige un modelo de nuevo: /model',

@@ -727,7 +727,10 @@ describe('the bot wires the kick and the restore, and keeps the saved record mea
     assert.ok(resumeMessage.includes("return getLimitResumeMessage({ continueNudge: t('apiRetry.continueNudge'), untakenRequestPrompts: getRequestPromptsToPostAgain(key) });"));
     assert.ok(getFunction('async function releaseAccountWait(').includes('getFirstPrompt: () => buildLimitResumeMessage(key)'), 'so does the end of an account wait');
     // The move to another account hands over the same, unless it ends a wait for a sign-in that refused no turn: the held messages alone.
-    assert.ok(getFunction('async function switchTopicToFallbackEntryNow(').includes('getFirstPrompt: () => (isHeldOnly ? null : buildLimitResumeMessage(key)),'), 'so does the move to another account');
+    const move = getFunction('async function switchTopicToFallbackEntryNow(');
+    assert.ok(move.includes('if (signInWait === null) return buildLimitResumeMessage(key);'), 'so does the move to another account');
+    assert.ok(move.includes("return openCodeSignInWaits.endSame(key, signInWait, 'goingOn') ? getPromptAfterSignIn(key, signInWait) : null;"));
+    assert.ok(getFunction('function getPromptAfterSignIn(').includes('if (wait.isTurnRefused) return buildLimitResumeMessage(key);'));
     assert.ok(kickPorts.includes('await requestWakeUpEngine?.trackContinuationTurn(key, options);'));
   });
 

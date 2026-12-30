@@ -1236,6 +1236,7 @@ export const ptDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ É preciso voltar a iniciar sessão em {account}.',
   'apiRetry.goesOnAfterSignIn': 'Depois disso, este tópico continua sozinho.',
+  'apiRetry.compactAgainAfterSignIn': 'Depois disso, envia /compact outra vez.',
   'apiRetry.signInButtonOutdated': 'Este botão está desatualizado — envia /login',
   'apiRetry.modelLeftBehind':
     '⚠️ O teu modelo {model} já não está disponível — escolhe um modelo de novo: /model',

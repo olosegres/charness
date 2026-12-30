@@ -154,7 +154,7 @@ import {
   getNativeWindowsDoctorLine,
   getNativeWindowsGeneralNotice,
 } from './utils/nativeWindows';
-import { getStateStore, KeyLock, resolveDataDir, type BindingData, type ParkedSession, type StateStore } from './state';
+import { getStateStore, KeyLock, resolveDataDir, type BindingData, type OpenCodeSignInWaitRecord, type ParkedSession, type StateStore } from './state';
 import { appendDiagLog } from './diagLog';
 import { releaseLock } from './instanceLock';
 import { gracefulShutdown, lastSendsWaitMaxMs, waitAndSaveLastSends } from './shutdown';
@@ -2186,18 +2186,22 @@ const questionPinnedMessageId = new Map<string, number>();
 const authNoticePinnedMessageId: PinnedNoticeSlots = new Map();
 /** The button of a sign-in notice. It names no account (64 bytes): its handler finds the wait by the topic and the message. */
 const openCodeSignInAction = 'oc_signin';
+
+function getOpenCodeSignInKeyboard(): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } {
+  return { inline_keyboard: [[{ text: t('accounts.signInAgainButton'), callback_data: openCodeSignInAction }]] };
+}
+
 /** The topics a lost OpenCode 2 sign-in stopped, their notices, and their going on after it (`openCodeSignInWaits.ts`). */
 const openCodeSignInWaits = createOpenCodeSignInWaits({
   // Read at the call: the store is created at start.
   state: {
     getOpenCodeSignInWait: (key) => state.getOpenCodeSignInWait(key),
-    listOpenCodeSignInWaits: () => state.listOpenCodeSignInWaits(),
+    listOpenCodeSignInWaits: () => state.listOpenCodeSignInWaits().filter(({ key }) => checkIsTopicServed(key)),
     setOpenCodeSignInWait: (key, wait) => state.setOpenCodeSignInWait(key, wait),
   },
   slots: authNoticePinnedMessageId,
-  send: (key, text) => replyToThreadDetailed(key, text, {
-    reply_markup: { inline_keyboard: [[{ text: t('accounts.signInAgainButton'), callback_data: openCodeSignInAction }]] },
-  }),
+  send: (key, text) => replyToThreadDetailed(key, text, { reply_markup: getOpenCodeSignInKeyboard() }),
+  rewriteNotice: async (key, messageId, text) => { await editThreadMessage(key, messageId, text, { reply_markup: getOpenCodeSignInKeyboard() }); },
   // The pin of the episode's one notice notifies.
   pin: async (key, messageId) => { await pinMessageQuiet(key, messageId, { disableNotification: false }); },
   unpin: (key, messageId) => unpinMessageQuiet(key, messageId),
@@ -2209,32 +2213,40 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
   // Each of the bot's own reminders would only meet the same refusal.
   stopReminders: (key) => { void requestWakeUpEngine?.stopWakingForLimitWait(key); },
   refreshIndicator: (key) => topicIndicator.requestRefresh(key),
-  checkCanGoOn: (key, wait) => checkIsTopicServed(key)
-    && getTopicBackendFamily(key) === 'opencode'
-    && state.getAgent(key)?.openCodeProfileId === wait.account
-    && !startupPromptBuffer.checkIsStarting(keyToString(key))
-    && !checkIsTurnOrWorkRunning(getThreadAdapter(key), key),
+  readStanding: (key, wait) => {
+    if (getTopicBackendFamily(key) !== 'opencode' || state.getAgent(key)?.openCodeProfileId !== wait.account) return 'left';
+    const k = keyToString(key);
+    // Until the boot has restored the sessions, none can be told from one that is gone.
+    if (!isOperatorAlertOpen || startupPromptBuffer.checkIsStarting(k) || startupPromptBuffer.checkIsReplaying(k)) return 'held';
+    if (conversationEndings.checkIsRefusingMessages(k) || apiErrorsInHandling.has(k) || checkIsThreadCompacting(key)) return 'held';
+    // Work the agent left running in the background is no turn: it runs on beside the one that goes on.
+    return getThreadAdapter(key).checkIsBusy?.(key) === true ? 'turnRuns' : 'free';
+  },
   checkHasHeldMessage: (key) => getThreadAdapter(key).checkHasHeldPrompt?.(key) === true,
-  resumeRefusedTurn: (key) => withThreadLocale(key, async () => {
+  carryOn: (key, claim) => withThreadLocale(key, async () => {
     const move = topicMoves.begin(keyToString(key), { isPick: false });
     try {
-      await replyToThread(key, t('apiRetry.resuming'));
-      await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });
+      return await resumeTopicOnNewSession(key, {
+        move,
+        getFirstPrompt: () => {
+          const wait = claim();
+          if (wait === null) return null;
+          // Not waited for: a send takes seconds in the queue, and what a person does meanwhile would come between the claim and the prompt.
+          replyToThread(key, t('apiRetry.resuming')).catch((e) => console.warn(`[OpenCode sign-in] ${keyToString(key)}: the topic was not told that it goes on:`, e instanceof Error ? e.message : e));
+          move.takeOver();
+          return getPromptAfterSignIn(key, wait);
+        },
+      });
+    } catch (e) {
+      console.error(`[OpenCode sign-in] ${keyToString(key)}: going on after the sign-in broke off:`, e);
+      const { label } = getThreadAdapter(key);
+      await replyToThread(key, getAgentStartFailureText(label, e, (error) => t('agent.start_failed', { label, error })));
+      return false;
     } finally {
       move.end();
     }
   }),
-  sendHeldMessages: (key) => withThreadLocale(key, async () => {
-    const move = topicMoves.begin(keyToString(key), { isPick: false });
-    try {
-      await replyToThread(key, t('apiRetry.resuming'));
-      // Brings the session up; the messages are the adapter's to send.
-      const isUp = await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => null });
-      if (isUp && await move.checkIsLeading()) await sendHeldOpenCodeMessages(key);
-    } finally {
-      move.end();
-    }
-  }),
+  sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); }),
 });
 /**
  * @description Per-thread id of the PINNED "the limit reset, work resumed" notice
@@ -3790,13 +3802,14 @@ function getAwaitedOpenCodeSignIn(key: SessionKey): { provider: string; account?
 /**
  * @description An OpenCode 2 account cannot answer in this topic: its notice names the account and waits for the sign-in, with a
  * button; or names the model to pick another for. `isTurnRefused`: a turn ran and was refused, so the topic is told to continue
- * after the sign-in; `firstLine`: why, when it is not that the account needs signing in again. The text is also given back for a
- * caller who has a person waiting for an answer.
+ * after the sign-in; `firstLine`: why, when it is not that the account needs signing in again; `idleLine`: what the person does after
+ * the sign-in, when there is nothing the topic would go on with. The text is also given back for a caller who has a person waiting for
+ * an answer.
  */
 async function surfaceOpenCodeSignInNeeded(
   key: SessionKey,
   provider: string,
-  { isTurnRefused, firstLine }: { isTurnRefused: boolean; firstLine?: string },
+  { isTurnRefused, firstLine, idleLine }: { isTurnRefused: boolean; firstLine?: string; idleLine?: string },
 ): Promise<SignInNoticeOutcome> {
   const k = keyToString(key);
   const accountId = state.getAgent(key)?.openCodeProfileId;
@@ -3821,8 +3834,19 @@ async function surfaceOpenCodeSignInNeeded(
     getNoticeLine: async () => firstLine
       ?? t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(provider, profile)) }),
     promiseLine,
+    idleLine: idleLine ?? null,
   });
-  return { isPosted, text: `${noticeLine}\n${promiseLine}` };
+  return { isPosted, text: `${noticeLine}\n${idleLine ?? promiseLine}` };
+}
+
+/**
+ * @description What a topic goes on with after a sign-in, its session up and its `wait` just ended: the prompt that continues a refused
+ * turn (held messages go with it); `null` when only messages were held back, which are then on their way.
+ */
+function getPromptAfterSignIn(key: SessionKey, wait: OpenCodeSignInWaitRecord): LimitResumeMessage | null {
+  if (wait.isTurnRefused) return buildLimitResumeMessage(key);
+  sendHeldOpenCodeMessages(key).catch((e) => console.error(`[OpenCode sign-in] ${keyToString(key)}: following the messages held back failed:`, e instanceof Error ? e.message : e));
+  return null;
 }
 
 /** @description Send the messages kept for a sign-in, with nothing of the bot's own, and follow the turn they start. */
@@ -3846,7 +3870,7 @@ async function sendHeldOpenCodeMessages(key: SessionKey): Promise<void> {
  * down, as before.
  */
 async function onOpenCodeAccountSignedIn({ provider, account }: { provider: string; account?: string }): Promise<void> {
-  // Not awaited: the waits end at once, and each topic's session then starts in its own time.
+  // Not awaited: each topic goes on in its own time.
   void openCodeSignInWaits.goOnAfterSignIn(provider, account);
   await openCodeForAllTopics.retryAfterSignIn(provider, account);
 }
@@ -8423,8 +8447,8 @@ const {
   checkIsLimitWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
   checkIsTopicServed,
   suspendThreadSession,
-  // A compaction that met a signed-out account: no turn was refused.
-  surfaceOpenCodeSignInNeeded: (key, provider) => surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused: false }),
+  // A compaction that met a signed-out account: no turn was refused, and the compaction is not made up for after the sign-in.
+  surfaceOpenCodeSignInNeeded: (key, provider) => surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused: false, idleLine: t('apiRetry.compactAgainAfterSignIn') }),
   // L-D7: a sleeping per-turn session is woken for its idle compaction — a resume only, never a fresh start.
   resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),
   checkIsPutToSleep: (key) => state.getSleepNote(key) !== undefined,
@@ -10911,6 +10935,10 @@ let isOperatorAlertOpen = false;
 function openOperatorAlerts(): void {
   isOperatorAlertOpen = true;
   noteClaudeProfileUsability();
+  void openCodeSignInWaits.goOnAfterRestart();
+  // One signed in while the bot was down shows no change when the first look already finds it usable. A refused one is marked so until
+  // then, so a topic that still waits is not tried on every start.
+  noteClaudeAccountsBack([...loggedClaudeProfileUsability].flatMap(([name, usability]) => (usability === 'usable' ? [name] : [])));
 }
 
 /**
@@ -12810,6 +12838,8 @@ async function switchTopicToFallbackEntryNow(
 ): Promise<FallbackMoveOutcome | { pickedMeanwhile: PickedPlace }> {
   const { move, picked } = options;
   const isAutomatic = options.isAutomatic === true;
+  // Whatever ends this wait before the prompt goes out, a person has taken the topic elsewhere, put it away or written to it.
+  const isMoveOfSignInWait = to.backend === 'opencode' && openCodeSignInWaits.checkIsWaiting(key);
   const { from: limited, reason } = move.shared.interruption ?? { from, reason: options.reason ?? 'limit' };
   // Who the move's account is recorded as set by: the bot's automatic move (a limit, a refused account), else the person who picked it.
   const automaticSource: ClaudeProfileOverrideSource = options.reason === 'signIn' ? 'signIn' : 'limit';
@@ -12988,6 +13018,8 @@ async function switchTopicToFallbackEntryNow(
   // then would remind the agent on top of the prompt this move is about to send. A kick that moved the topic holds it already.
   const isHoldingTurnEnd = !apiRetryKicksInFlight.has(k);
   if (isHoldingTurnEnd) apiRetryKicksInFlight.add(k);
+  let signInWait: OpenCodeSignInWaitRecord | null = null;
+  let isWaitLeftToAnother = false;
   try {
     // By the account the process runs on, not the one the topic resolves to: the notice and the prompt are about that process.
     // Nobody is signed in to an account picked meanwhile, and it names no model yet: the sign-in notice is what the topic hears.
@@ -12996,14 +13028,20 @@ async function switchTopicToFallbackEntryNow(
     // An account picked during this move stands, its model too. The pick sends no prompt: the work is carried on from here, on that account.
     if (end.isOvertaken) console.log(`[fallback] ${k}: another account was picked during the move to ${formatFallbackEntryById(to)}`);
     cancelApiRetry(key); // retires the offer too: the switch consumed it
-    // A wait for a sign-in is over too. With no turn refused there, the held messages go on alone.
-    const signInWait = openCodeSignInWaits.end(key, 'goingOn');
-    const isHeldOnly = signInWait?.isTurnRefused === false && to.backend === 'opencode' && move.shared.handOver === undefined;
+    // A wait for a sign-in comes along, and ends as its prompt goes out: a command meanwhile finds it, and nothing is sent after that.
+    if (end.to.backend === 'opencode') signInWait = openCodeSignInWaits.moveAlong(key, { provider: end.to.providerId, account: state.getAgent(key)?.openCodeProfileId });
+    else openCodeSignInWaits.end(key, 'goingOn');
+    const checkIsWaitGone = (): boolean => isMoveOfSignInWait && (signInWait === null || !openCodeSignInWaits.checkIsSame(key, signInWait));
     const isBackgroundStopped = move.shared.isBackgroundStopUntold;
     move.shared.isBackgroundStopUntold = false;
     const endOfNotice: FallbackChainEntry = end.to.backend === 'claude' && move.isModelPicked ? { ...end.to, model: null } : end.to;
     const notice = `${getFallbackSwitchedNotice(getFallbackNoticeSource(limited, endOfNotice), endOfNotice, runningModel, reason)}${isBackgroundStopped ? `\n${t('fallback.backgroundStopped')}` : ''}`;
     console.log(`[fallback] ${k}: switched from ${limited ? formatFallbackEntryById(limited) : '?'} to ${formatFallbackEntryById(end.to)} after ${reason === 'signIn' ? 'its account was refused' : 'a usage limit'}${move.shared.handOver ? ' (cross-backend, bridged)' : ''}; resuming`);
+    const giveUp = (): FallbackMoveOutcome => {
+      console.log(`[fallback] ${k}: the wait for a sign-in was ended during the move; nothing goes on`);
+      return { isSwitched: true, notice };
+    };
+    if (checkIsWaitGone()) return giveUp();
     // A pick made in the topic was answered there, but not that background work was stopped; one made in General was not told here.
     if (!isSignInAwaited && (!end.isOvertaken || end.to.backend !== 'claude' || state.getClaudeAccountSource(key) !== 'operator')) {
       await say(notice);
@@ -13015,15 +13053,24 @@ async function switchTopicToFallbackEntryNow(
       && [resolveLiveClaudeProfileName(key), state.resolveClaudeProfileName(key)].every((profile) => profile === profileOfMove);
     // Ahead of the resume: the session starts on it.
     if (await move.checkIsLeading() && checkIsRungModelDue()) await keepClaudeModelOfMove(key, to, isModelPick);
+    // Asked in the tick that takes the start's place in the queue: after a `/quit` it would start a new conversation.
+    if (checkIsWaitGone()) return giveUp();
+    let isPromptAsked = false;
     const isAgentUp = await resumeTopicOnNewSession(key, {
       move,
       getModelToPin: () => (checkIsRungModelDue() ? getFallbackModelToPin(to, runningModel) : null),
       // Read after the session is up: the open requests may have changed while it started.
-      getFirstPrompt: () => (isHeldOnly ? null : buildLimitResumeMessage(key)),
+      getFirstPrompt: () => {
+        isPromptAsked = true;
+        if (signInWait === null) return buildLimitResumeMessage(key);
+        return openCodeSignInWaits.endSame(key, signInWait, 'goingOn') ? getPromptAfterSignIn(key, signInWait) : null;
+      },
     });
-    if (isHeldOnly && isAgentUp && await move.checkIsLeading()) await sendHeldOpenCodeMessages(key);
+    isWaitLeftToAnother = isAgentUp && !isPromptAsked && move.shared.handOver === undefined;
     return { isSwitched: true, notice, isAgentDown: !isAgentUp, ...(end.isOvertaken ? { runsOn: end.to } : {}) };
   } finally {
+    // The topic was told why it does not go on. A newer move that carries the work on takes the wait along itself.
+    if (signInWait !== null && !isWaitLeftToAnother) openCodeSignInWaits.endSame(key, signInWait, 'ended');
     if (isHoldingTurnEnd) apiRetryKicksInFlight.delete(k);
   }
 }
@@ -13488,7 +13535,7 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
     try {
       const to = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null);
       if (to === null) return { status: 'refused', reason: t('accounts.openCodeProfileUnavailable') };
-      const moved = await startupPromptBuffer.runStart(keyToString(key), () => moveOpenCodeAccountInTransition(key, to, {}));
+      const moved = await startupPromptBuffer.runStart(keyToString(key), () => moveOpenCodeAccountInTransition(key, to, { isGeneralFollowed: true }));
       return moved.status === 'refused' ? { status: 'refused', reason: moved.notMovedReason ?? moved.text } : { status: moved.status };
     } catch (e) {
       console.warn(`[accounts] ${keyToString(key)}: the move to the OpenCode account of all topics broke off:`, e);
@@ -13872,13 +13919,14 @@ async function resolveOpenCodeMoveTarget(
  * part of to its caller); `isBusyIgnored` — a move that cannot wait for the turn's end (the login it leaves is being removed): it ignores
  * a working turn and keeps an armed retry, which then fires under the new login; `isWorkIgnored` — the
  * person asked to switch now: only a turn holds the move up, work the agent left running is stopped; `isSignInRequired` — an account nobody is signed in to
- * is refused.
+ * is refused; `isGeneralFollowed` — the topic follows General's choice on the way to a prompt, which nobody picked in the topic.
  */
 interface OpenCodeAccountMoveOptions {
   isAfterLimit?: boolean;
   isBusyIgnored?: boolean;
   isWorkIgnored?: boolean;
   isSignInRequired?: boolean;
+  isGeneralFollowed?: boolean;
 }
 
 /**
@@ -13969,7 +14017,8 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
       if (failure === null) {
         if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
         // A move after a limit goes on by itself and ends the wait there (`switchTopicToFallbackEntry`).
-        if (options.isAfterLimit !== true) openCodeSignInWaits.endIfMovedAway(key, { provider: to.providerId, account: profile?.id });
+        if (options.isGeneralFollowed === true) openCodeSignInWaits.followGeneral(key, { provider: to.providerId, account: profile?.id });
+        else if (options.isAfterLimit !== true) openCodeSignInWaits.endIfMovedAway(key, { provider: to.providerId, account: profile?.id });
         await updatePinnedStatus(key).catch(() => {});
         const name = formatOpenCodeMoveTargetName(to);
         return { status: 'moved', text: stoppedWork === null ? t('accounts.openCodeProfilePicked', { name }) : t('accounts.openCodeProfilePickedWorkStopped', { name, work: stoppedWork }) };

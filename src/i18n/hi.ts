@@ -1234,6 +1234,7 @@ export const hiDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} में फिर से साइन इन करना होगा।',
   'apiRetry.goesOnAfterSignIn': 'उसके बाद यह टॉपिक अपने आप आगे बढ़ेगा।',
+  'apiRetry.compactAgainAfterSignIn': 'उसके बाद /compact फिर से भेजें।',
   'apiRetry.signInButtonOutdated': 'यह बटन पुराना हो गया है — /login भेजें',
   'apiRetry.modelLeftBehind':
     '⚠️ आपका मॉडल {model} अब उपलब्ध नहीं है — फिर से मॉडल चुनें: /model',

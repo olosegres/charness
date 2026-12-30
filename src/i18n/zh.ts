@@ -1229,6 +1229,7 @@ export const zhDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ 需要重新登录 {account}。',
   'apiRetry.goesOnAfterSignIn': '登录后，本话题会自动继续。',
+  'apiRetry.compactAgainAfterSignIn': '之后请再次发送 /compact。',
   'apiRetry.signInButtonOutdated': '此按钮已过期，请发送 /login',
   'apiRetry.modelLeftBehind':
     '⚠️ 你的模型 {model} 已不可用，请重新选择模型：/model',

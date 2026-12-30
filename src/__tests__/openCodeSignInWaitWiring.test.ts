@@ -1,8 +1,9 @@
 /**
  * @description What else of the bot a sign-in wait holds back: its notice stays up when the topic's session ends under it (a server
  * that stops, then comes back), the bot's own reminders write nothing into the topic, both end with the wait, and a release of the
- * conversation ends the wait. The functions of
- * `bot.ts` run as they stand there. The wait itself: `openCodeSignInWaits.test.ts`; the wake-ups it stops:
+ * conversation ends the wait. The functions of `bot.ts` run as they stand there. The wait itself: `openCodeSignInWaits.test.ts`; what a
+ * person does with a waiting topic (`/new`, `/sleep`, `/quit`, another folder, conversation, model or account, Claude Code), in a real
+ * bot: `openCodeV2GoOnAfterSignInE2e.test.ts`, `openCodeV2MoveFollowE2e.test.ts`; the wake-ups the wait stops:
  * `wakeUpEngine.test.ts` › «a usage limit nothing resumes».
  */
 
@@ -10,9 +11,7 @@
 
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import { botSource, createBotFunctions, getFunctionBody, getSourceSlice } from './botSource';
+import { botSource, createBotFunctions, getSourceSlice } from './botSource';
 import { decideStandaloneTodoReminder, type TodoStandaloneGate } from '../todos/nag';
 import type { SessionKey } from '../sessionKey';
 
@@ -77,8 +76,7 @@ it('a waiting topic cannot be answered: neither reminder of the bot\'s own goes 
   assert.match(botSource, /\.\.\.getConversationAccountState\(key\),\n\s*\}\),\n\s*getIntervalMs: getTodoReminderIntervalMsNow,/, 'the to-do reminder asks the account state');
 });
 
-it('a waiting topic taken somewhere else by hand ends the wait, so that a sign-in continues nothing there', () => {
-  // The other backend or a shell, `/terminal` too; not the starts and wakes on OpenCode, which pass the same function.
+it('a waiting topic taken to another backend or a shell ends the wait; a start or a wake on OpenCode, which passes the same function, does not', () => {
   const ended: SessionKey[] = [];
   const { switchThreadAdapter } = createBotFunctions(['switchThreadAdapter'], {
     openCodeAdapterName: 'opencode',
@@ -89,14 +87,4 @@ it('a waiting topic taken somewhere else by hand ends the wait, so that a sign-i
   assert.deepEqual(ended, []);
   switchThreadAdapter(key, 'claude');
   assert.deepEqual(ended, [key]);
-
-  const modelProviders = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'commands', 'modelProviders.ts'), 'utf8');
-  assert.match(modelProviders, /noteOpenCodeModelPicked\(key, displayLabel\);/, '`/model`, once the model took');
-  assert.match(botSource, /noteOpenCodeModelPicked: \(key, modelLabel\) => openCodeSignInWaits\.endIfMovedAway\(key, \{ provider: modelLabel\.split\('\/'\)\[0\], account: /);
-  assert.match(getFunctionBody('moveOpenCodeAccountInTransition'), /if \(options\.isAfterLimit !== true\) openCodeSignInWaits\.endIfMovedAway\(key, \{ provider: to\.providerId, account: profile\?\.id \}\);/, '`/accounts`, `/limits`');
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const signInWait = openCodeSignInWaits\.end\(key, 'goingOn'\);/, 'a move that carries the work on itself');
-  assert.match(getFunctionBody('resumePickedSession'), /if \(!isSameConversation\) openCodeSignInWaits\.end\(key\);/, '`/sessions`, another conversation');
-  assert.match(getFunctionBody('runTopicSleep'), /cancelApiRetry\(key\);\n\s*openCodeSignInWaits\.end\(key\);/, '`/sleep`');
-  assert.match(getFunctionBody('releaseThreadSession'), /endAuthNotices\(key\);/, '`/new`, another folder');
-  assert.equal(getSourceSlice("command(['quit', 'q']", "command('c'").includes('endAuthNotices(key);'), true, '`/quit`');
 });

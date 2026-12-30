@@ -304,6 +304,10 @@ export interface OpenCodeSignInWaitRecord {
   noticeLine: string;
   /** A turn that ran was refused, so the agent is told to continue; `false`: the message is still with the bot and goes alone. */
   isTurnRefused: boolean;
+  /** Whether the notice says that the topic goes on by itself. */
+  isGoingOnPromised: boolean;
+  /** The account is signed in, and the topic has not gone on yet. */
+  isSignedIn?: boolean;
 }
 
 /** One conversation waiting for a Claude account that can work (`StateV1.claudeAccountWaits`): its key and when the wait began. */

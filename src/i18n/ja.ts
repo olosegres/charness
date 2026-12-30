@@ -1229,6 +1229,7 @@ export const jaDict: Record<string, string> = {
   'apiRetry.signInNeededOpenCode':
     '⚠️ {account} にもう一度サインインしてください。',
   'apiRetry.goesOnAfterSignIn': 'サインインすると、このトピックは自動で再開します。',
+  'apiRetry.compactAgainAfterSignIn': 'その後、もう一度 /compact を送ってください。',
   'apiRetry.signInButtonOutdated': 'このボタンは古くなっています。/login を送ってください',
   'apiRetry.modelLeftBehind':
     '⚠️ モデル {model} は使えなくなりました。モデルを選び直してください: /model',

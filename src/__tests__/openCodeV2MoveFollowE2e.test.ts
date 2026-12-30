@@ -15,6 +15,8 @@
  *   → two topics on one conversation: both on General's account; one with its own choice, each wake brings it there; both written to
  *     at the same moment, every turn is in the one live copy; one works while the other names another account and the bot
  *     restarts: the turn ends where it is
+ *   → General changes while topics wait for a sign-in: those that follow it go on there; `/new` while the bot tells such a topic of the
+ *     move: nothing it was stopped at is sent any more
  *
  * Nothing leaves the machine.
  */
@@ -43,9 +45,12 @@ const secondTopic: MoveTopic = { threadId: 329, folder: 'ocv2-follow-shared' };
 const refusedTopic: MoveTopic = { threadId: 330, folder: 'ocv2-follow-refused' };
 const heldTopic: MoveTopic = { threadId: 331, folder: 'ocv2-follow-held' };
 const choosingTopic: MoveTopic = { threadId: 332, folder: 'ocv2-follow-choosing' };
+const renewedRefusedTopic: MoveTopic = { threadId: 333, folder: 'ocv2-follow-renewed-refused' };
+const renewedHeldTopic: MoveTopic = { threadId: 334, folder: 'ocv2-follow-renewed-held' };
 const continueNudge = enDict['apiRetry.continueNudge'];
+const commandTakenMs = 1500;
 const goneModel = { providerID: 'openai', id: 'gpt-4-old', name: 'GPT-4 old' };
-const flow = new OpenCodeV2MoveFlow('charness-ocv2follow-', [asleepTopic, idleTopic, busyTopic, waitTopic, ownTopic, awayTopic, oldModelTopic, firstTopic, refusedTopic, heldTopic, choosingTopic]);
+const flow = new OpenCodeV2MoveFlow('charness-ocv2follow-', [asleepTopic, idleTopic, busyTopic, waitTopic, ownTopic, awayTopic, oldModelTopic, firstTopic, refusedTopic, heldTopic, choosingTopic, renewedRefusedTopic, renewedHeldTopic]);
 let general: TopicDriver;
 const sessionIds = new Map<MoveTopic, string>();
 
@@ -311,6 +316,41 @@ describe('OpenCode 2 conversations follow General, wait for a sign-in and are sh
     assert.deepEqual(flow.listArrivals('HELD-2'), []);
     await flow.answer(refusedTopic, refusedId, [continueNudge]);
     await flow.answer(heldTopic, heldId, ['HELD-1']);
+  });
+
+  it('/new while the bot tells a waiting topic that General moved it: the bot sends neither «continue» nor the message it held back', async () => {
+    flow.fake.signIns.addLogin(flow.getDataHome('idle'), 'openai');
+    await pickForAllTopics('OpenCode · Idle', 'idle');
+    for (const topic of [renewedRefusedTopic, renewedHeldTopic]) await flow.openTopic(topic);
+    const refusedId = await flow.ask(renewedRefusedTopic, 'RENEW-1 hello', 'idle');
+    const heldId = await flow.ask(renewedHeldTopic, 'RENEW-2 hello', 'idle');
+    await flow.beginTurn(renewedRefusedTopic.threadId, 'REFUSED-2 go on');
+    flow.fake.signIns.removeLogins(flow.getDataHome('idle'), 'openai');
+    await flow.awaitSignInNotice(renewedRefusedTopic, () => flow.endTurn(refusedId, 'failed', { type: 'provider.auth', message: 'Request failed: 401' }));
+    await writeUnsent(renewedHeldTopic, 'HELD-3 and this', '«Idle»');
+
+    const renewed = [{ topic: renewedRefusedTopic, sessionId: refusedId }, { topic: renewedHeldTopic, sessionId: heldId }];
+    const countMoveNotices = (topic: MoveTopic) => flow.createDriver(topic.threadId).listMessages().filter((message) => message.text.startsWith('🔁')).length;
+    const nudgesBefore = flow.listArrivals(continueNudge).length;
+    const checkIsRenewed = ({ topic, sessionId }: { topic: MoveTopic; sessionId: string }) => flow.readState().agents?.[getTopicKey(topic)]?.opencodeSessionId !== sessionId;
+    const renewWhileTold = async (waiting: { topic: MoveTopic; sessionId: string }): Promise<void> => {
+      const { threadId } = waiting.topic;
+      let release = (): void => undefined;
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      flow.fakeTelegram.holdNextResponse('sendMessage', released, (payload) => payload.message_thread_id === threadId && String(payload.text).startsWith('🔁'));
+      await flow.waitFor('the topic to be told of the move', () => countMoveNotices(waiting.topic) === 1);
+      flow.fakeTelegram.pushOperatorMessage(threadId, '/new');
+      // The command may wait for the line being sent; it is with the bot by then.
+      await new Promise((resolve) => setTimeout(resolve, commandTakenMs));
+      release();
+      await flow.waitFor('another conversation', () => checkIsRenewed(waiting));
+    };
+    // The pick is answered once the topics have moved, one after another.
+    await Promise.all([pickForAllTopics('OpenCode · Work', 'work'), ...renewed.map(renewWhileTold)]);
+    for (const { topic } of renewed) await flow.createDriver(topic.threadId).sendAndAwaitReply('/version', 'Charness');
+    assert.deepEqual([flow.listArrivals(continueNudge).slice(nudgesBefore), flow.listArrivals('HELD-3')], [[], []]);
+    const waitingKeys = (flow.readState().openCodeSignInWaits ?? []).map((wait) => wait.key);
+    assert.deepEqual(renewed.filter(({ topic }) => waitingKeys.includes(getTopicKey(topic))), []);
   });
 });
 
