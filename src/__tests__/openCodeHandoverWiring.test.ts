@@ -17,7 +17,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { getPersistedSessionIdForAdapter } from '../utils/ensureSessionPlan';
 import { checkIsSlashCommandPrompt, getPromptWithMessageContext } from '../utils/messageContext';
 import { checkIsReplayablePrompt } from '../utils/wedgeRecovery';
-import { createBotFunctions } from './botSource';
+import { createBotFunctions, getFunctionBody } from './botSource';
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '42' };
 const block = '[Earlier conversation]\nUser: Fix the login page\n[End]';
@@ -148,6 +148,13 @@ describe('the first prompt of a conversation that goes on in a new session', () 
     await topic.bot.restoreWakeNote(key, note);
     assert.deepEqual(topic.restored, [topic.record]);
   });
+});
+
+it('a start removes the files of conversations that were told, ahead of any agent and any prompt', () => {
+  const start = getFunctionBody('startBot');
+  const removedAt = start.indexOf('\n  openCodeHandovers.removeToldFiles();');
+  assert.ok(removedAt > start.indexOf('state = await getStateStore('), 'what is still to be told is read from the state');
+  assert.ok(removedAt < start.indexOf('restoreTopicIsolation('), 'nothing is sent before the topics the bot may touch are known');
 });
 
 describe('a topic whose conversation goes on in a new session', () => {
