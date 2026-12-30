@@ -5,7 +5,11 @@
  * message, the fake takes it into the RUNNING turn (an echo of it, as the real CLI does at a tool boundary) and answers it:
  *
  *   → in a text block only: the topic shows it, yet the bot writes ONE reminder line (only a delivered send or answer_request counts:
- *     plain text cannot be told from the narration of the work); the reminder's own turn brings no second
+ *     plain text cannot be told from the narration of the work); the agent finds nothing left to answer, and the topic shows nothing more
+ *   → in a text block that Telegram refuses, once the agent was told that the person has it: it is asked for the answer after all
+ *   → two messages with the same short answer, the first answered in a text block and the second only after the reminder: the topic
+ *     shows both answers
+ *   → in a text block that speaks only of the task the turn began with: the reminder brings the answer nobody had given
  *   → through `send_messages_to_user` (no text): the topic shows it, no reminder
  *   → a short line written in one burst with the `send_messages_to_user` call (still in the adapter's batch window when the tool's status
  *     arrives), the send, then the turn goes on and closes with `Answered via MCP.` in two streamed parts (TGC-69): the topic shows the
@@ -43,7 +47,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeAnsweredPhraseParts, fakeAskQuestion, fakeClaudeBackgroundReleaseFileName, fakeClaudeLogFileNames, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeBackgroundTaskFinishedText, getFakeMidTurnAnswerToken, getFakeTurnStepsToken, type FakeMidTurnAnswer, type FakeTurnStep } from './jiraE2e/fakeClaudeContract';
+import { fakeAnsweredPhraseParts, fakeAskQuestion, fakeClaudeBackgroundReleaseFileName, fakeClaudeLogFileNames, fakeEarlierTaskText, fakeTextBeforeSend, fakeMidTurnAnswerText, fakeMidTurnHoldToken, getFakeBackgroundTaskFinishedText, getFakeMidTurnAnswerToken, getFakeTurnStepsToken, type FakeMidTurnAnswer, type FakeTurnStep } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -64,7 +68,8 @@ import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { claudeJsonStreamUsageLogPrefix } from '../adapters/claudeJsonStreamAdapter';
 import { answeredViaMcpFinalText } from '../scheduler/sentReplyRule';
 import { enDict } from '../i18n/en';
-import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
+import { midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
+import { checkIsMidTurnReminder } from './midTurnReminder';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -109,9 +114,13 @@ function removeInstanceSync(): void {
 
 interface PromptRecord { text: string }
 
-/** How many times the agent was written the reminder line. */
+/** The reminder lines the agent was written, in either wording. */
+function listReminderPrompts(): string[] {
+  return readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text).filter(checkIsMidTurnReminder);
+}
+
 function countReminderPrompts(): number {
-  return readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt)).length;
+  return listReminderPrompts().length;
 }
 
 /** How many of the topic's turns ended: the json-stream adapter logs one usage line per `result` it read. */
@@ -212,15 +221,59 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     await topic.sendAndAwaitReply('/claude', 'ready in');
   });
 
-  it('a message taken in mid-turn and answered in text only: the topic shows the answer, yet the agent gets ONE reminder (plain text does not count); its own turn brings no second', async () => {
+  it('a message taken in mid-turn and answered in text only: the agent gets ONE reminder (plain text does not count); it finds nothing left to answer, and the topic shows the answer once', async () => {
     const remindersBefore = countReminderPrompts();
     const endedTurnsBefore = await runMidTurnExchange('MID-1', 'MID-2', 'text');
     await topic.waitForMessage('the answer in text', (message) => message.text.includes(fakeMidTurnAnswerText));
     await getCharness().waitFor('the reminder to reach the agent', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
-    // The reminder's turn answers in text again and ends; a next message then proves nothing more was written in between.
+    // The reminder's turn ends; a next message then proves nothing more was written in between.
     await getCharness().waitFor('the reminder turn to end', replyTimeoutMs, () => countEndedTurns() >= endedTurnsBefore + 2);
     await sendPlainMessageAfterTurn('PLAIN-1');
     assert.equal(countReminderPrompts(), remindersBefore + 1, 'one reminder: the reminder\'s own turn is watched by nobody');
+    assert.ok(listReminderPrompts().at(-1)?.includes(midTurnAnswerCheckPrompt), 'it says that the user has the text');
+    assert.equal(countAnswerMessages(), 1);
+  });
+
+  it('an answer in text that Telegram refuses, after the agent was told that the user has it: the agent is asked for the answer after all, and the topic shows it once', async () => {
+    const remindersBefore = countReminderPrompts();
+    const answersBefore = countAnswerMessages();
+    // Both tries of the bot: formatted, then plain.
+    for (const _try of ['formatted', 'plain']) {
+      fakeTelegram.failNextCall('sendMessage', 'Bad Request: the fake refuses this text', (payload) => String(payload.text).includes(fakeMidTurnAnswerText));
+    }
+    await runMidTurnExchange('MID-13', 'MID-14', 'text');
+    await getCharness().waitFor('the answer to reach the topic', replyTimeoutMs, () => countAnswerMessages() > answersBefore);
+    await sendPlainMessageAfterTurn('PLAIN-7');
+    assert.deepEqual(listReminderPrompts().slice(remindersBefore).map((text) => (text.includes(midTurnAnswerCheckPrompt) ? 'check' : 'answer')), ['check', 'answer']);
+    assert.equal(countAnswerMessages(), answersBefore + 1);
+  });
+
+  it('two messages taken in by one turn with the same short answer, the first answered in text and the second after the reminder: the topic shows both answers', async () => {
+    const remindersBefore = countReminderPrompts();
+    const answersBefore = countAnswerMessages();
+    const endedTurnsBefore = countEndedTurns();
+    fakeTelegram.pushOperatorMessage(threadId, `MID-9 ${fakeMidTurnHoldToken} a long task`);
+    await topic.waitForMessage('the MID-9 turn to work', (message) => message.text.includes('Working on MID-9.'));
+    fakeTelegram.pushOperatorMessage(threadId, `MID-10 ${getFakeMidTurnAnswerToken('text-two-questions')} may I merge?`);
+    await getCharness().waitFor('the first answer to reach the topic', replyTimeoutMs, () => countAnswerMessages() === answersBefore + 1);
+    fakeTelegram.pushOperatorMessage(threadId, 'MID-10b and deploy?');
+    await getCharness().waitFor('the second answer to reach the topic', replyTimeoutMs, () => countAnswerMessages() === answersBefore + 2);
+    await getCharness().waitFor('the reminder turn to end', replyTimeoutMs, () => countEndedTurns() >= endedTurnsBefore + 2);
+    await sendPlainMessageAfterTurn('PLAIN-5');
+    assert.equal(countReminderPrompts(), remindersBefore + 1, 'one reminder for both messages');
+    assert.ok(listReminderPrompts().at(-1)?.includes(midTurnAnswerCheckPrompt), 'it says that the user has the first answer');
+    assert.equal(countAnswerMessages(), answersBefore + 2);
+  });
+
+  it('a message taken in mid-turn while the closing text speaks only of the earlier task: the reminder brings the answer', async () => {
+    const remindersBefore = countReminderPrompts();
+    const answersBefore = countAnswerMessages();
+    await runMidTurnExchange('MID-11', 'MID-12', 'text-earlier');
+    await topic.waitForMessage('the text on the earlier task', (message) => message.text.includes(fakeEarlierTaskText));
+    await getCharness().waitFor('the answer to reach the topic', replyTimeoutMs, () => countAnswerMessages() > answersBefore);
+    await sendPlainMessageAfterTurn('PLAIN-6');
+    assert.equal(countReminderPrompts(), remindersBefore + 1);
+    assert.equal(countAnswerMessages(), answersBefore + 1);
   });
 
   it('a message taken in mid-turn and answered through send_messages_to_user: the topic shows it, the agent gets no reminder', async () => {
@@ -246,7 +299,7 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     const phraseMessages = topic.listMessages().filter((message) => /answered via/i.test(message.text) || /^\W*MCP\W*$/i.test(message.text));
     assert.deepEqual(phraseMessages.map((message) => message.text), [], 'neither the phrase nor a part of it reached the topic');
     // The bot read both parts and hid them as one text.
-    const hiddenLogLine = `[Bot] hid the agent's «Answered via MCP.» final text ${topicKey} (${fakeAnsweredPhraseParts.join('').length} chars)`;
+    const hiddenLogLine = `[Bot] hid the agent's «Answered via MCP.» final text ${topicKey} (${fakeAnsweredPhraseParts.join('').length} chars)\n`;
     assert.ok(getCharness().output.includes(hiddenLogLine), 'the bot logs that it hid the phrase, both parts as one text');
     assert.equal(countReminderPrompts(), remindersBefore, 'the answer delivered through the tool counts: no reminder');
   });
@@ -256,9 +309,9 @@ describe('An answer to a message sent mid-turn is never lost, end to end: built 
     const answersBefore = countAnswerMessages();
     const endedTurnsBefore = await runMidTurnExchange('MID-5', 'MID-6', 'hidden');
     await getCharness().waitFor('the reminder to reach the agent', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
-    const reminder = readJsonLines<PromptRecord>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).filter((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt)).at(-1);
-    assert.ok(reminder, 'the reminder is a prompt of its own');
-    assert.doesNotMatch(reminder.text, /MID-6/, 'the reminder is the bot\'s line, never a copy of the person\'s message');
+    const reminder = listReminderPrompts().at(-1) ?? '';
+    assert.ok(reminder.includes(midTurnAnswerReminderPrompt), 'the topic shows no text of the turn, so the answer is asked for');
+    assert.doesNotMatch(reminder, /MID-6/, 'the reminder is the bot\'s line, never a copy of the person\'s message');
     // The reminder's turn answers hidden again and ends; a next message then proves nothing more was written in between.
     await getCharness().waitFor('the reminder turn to end', replyTimeoutMs, () => countEndedTurns() >= endedTurnsBefore + 2);
     await sendPlainMessageAfterTurn('PLAIN-3');

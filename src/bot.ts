@@ -47,7 +47,8 @@ import { ClaudeJsonStreamAdapter } from './adapters/claudeJsonStreamAdapter';
 import { claudeJsonStreamAdapterName, claudePerTurnAdapterName, claudeTmuxAdapterName, checkIsJsonStreamBackend, openCodeAdapterName, terminalAdapterName } from './adapters/adapterNames';
 import { checkShouldPostReattachRecap, formatReattachRecap } from './resumeContext';
 import type { AgentAdapter, AgentSession, DisplayVerbosityMode, JsonStreamTailOffset, OutputTransport, PendingQuestionState, AgentApiErrorClass, AgentAuthErrorReason, LimitEpisodeMarker, OpenCodeQuestion, RecentTurn, ResumeSessionOptions, SeenWatermark, SendInputOptions, SubagentStatusEvent, ThinkingEvent, ToolResultEvent, TurnEndedEvent, TurnModelAnswer } from './types';
-import { checkIsMidTurnAnswerWatched, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
+import { checkIsMidTurnAnswerWatched, midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from './utils/midTurnAnswerWatch';
+import { createMidTurnPlainText } from './utils/midTurnPlainText';
 import type { PlatformId, SessionKey } from './sessionKey';
 import { createOutputTransport } from './connectors/telegram/output/createOutputTransport';
 import { withShownAnswers } from './connectors/telegram/output/withShownAnswers';
@@ -2216,8 +2217,8 @@ const identicalOutputGuard = createIdenticalOutputGuard();
 
 /**
  * @description Keeps the agent's `Answered via MCP.` final text (TGC-69: its answer already went out through
- * `send_messages_to_user`) out of the topic, in every view and transport: {@link handleAgentOutput} hands it each agent text, and a
- * text that may still become the phrase waits for its next part or a boundary — a status ({@link handleAdapterStatus}), the landing
+ * `send_messages_to_user`, or it had nothing left to send) out of the topic, in every view and transport:
+ * {@link handleAgentOutput} hands it each agent text, and a text that may still become the phrase waits for its next part or a boundary — a status ({@link handleAdapterStatus}), the landing
  * before a send's, an answer's or a question's own messages ({@link landStreamedOutputOfThread}), a question, json-stream's turn end
  * ({@link handleAgentTurnEnded}), a teardown ({@link clearThreadQueues}) or a graceful shutdown
  * ({@link finalizePendingOutputOnShutdown}). See `utils/answeredPhraseFilter.ts`.
@@ -2227,10 +2228,13 @@ const answeredPhraseFilter = createAnsweredPhraseFilter<SessionKey>({
   // The hold's timer posts outside the handler's locale scope.
   deliver: (key, text, meta) => withThreadLocale(key, () => deliverAgentOutput(key, text, meta)),
   onHidden: (key, text, meta) => {
-    console.log(`[Bot] hid the agent's «${answeredViaMcpFinalText}» final text ${keyToString(key)} (${text.length} chars): its answer went through send_messages_to_user`);
+    console.log(`[Bot] hid the agent's «${answeredViaMcpFinalText}» final text ${keyToString(key)} (${text.length} chars)`);
     noteAgentTextPassedOver(key, meta);
   },
 });
+
+/** Whether each topic shows plain text its agent wrote since a message went into a running turn: the wording of that message's reminder (`utils/midTurnPlainText.ts`). */
+const midTurnPlainText = createMidTurnPlainText<SessionKey>(keyToString);
 
 /** What ran before this bot is read at the boot, before this one is noted as run. */
 const shownAnswerVersions: BotVersions = { running: readVersionOrNull(path.resolve(__dirname, '..')), lastRun: undefined };
@@ -4116,6 +4120,7 @@ function clearThreadQueues(key: SessionKey, { isAsleep = false }: { isAsleep?: b
   const k = keyToString(key);
   // A text held by the `Answered via MCP.` filter joins what is sent below (or is hidden).
   answeredPhraseFilter.settle(key);
+  if (!isAsleep) midTurnPlainText.forget(key);
   // A teardown never discards the agent's last words (S2). This is the convergence point for `/quit` release, session
   // `closed`/`stopped`, `/unbind`, and topic-delete — all route through here. The DM transport first queues its live draft;
   // then the topic's backlog gives everything queued so far ONE final attempt, in order after the send under way; a
@@ -5715,7 +5720,7 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       msgState.lastMessageText = null;
       return true;
     },
-    onDropped: (segment, unsentRemainder, reason) => {
+    onDropped: (segment, unsentRemainder, reason, seq) => {
       // What the bot could not send any more before it goes away is told by the next one; what Telegram refuses it would refuse again.
       shownAnswers.noteDropped(key, unsentRemainder, reason === 'refused');
       const isLeftToNextBot = shownAnswers.checkIsCutOff(key);
@@ -5725,6 +5730,10 @@ function getGroupOutputDrainDeps(key: SessionKey, q: OutputQueueState): GroupOut
       else if (!isLeftToNextBot) console.warn(`[send] ${keyToString(key)} output remainder (${remainderSize}) could not be sent before a stop and was dropped`);
       // Text that took the new-message mark and is dropped leaves the mark with the thread again.
       if (segment.startsNewMessage && !isLeftToNextBot) markNeedsNewMessage(key);
+      if (reason === 'refused' && midTurnPlainText.noteRefused(key, seq)) {
+        console.log(`[mid-turn] ${keyToString(key)}: Telegram refused text the reminder told the agent the person has — asking for the answer`);
+        writeMidTurnReminder(key, midTurnAnswerReminderPrompt);
+      }
     },
     // A private chat's draft holds text that is told to `shownAnswers` and not queued yet.
     onAllSettled: () => { if (!getOutputTransport().checkIsStreaming(key)) shownAnswers.noteAllSettled(key); },
@@ -7325,6 +7334,7 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   if (turnEnd.modelAnswer) settleClaudeAuthRefusalOfAnswer(turnEnd.modelAnswer);
   // The turn's closing text is whole now: a held `Answered via MCP.` is hidden, any other held text posted.
   answeredPhraseFilter.settle(key);
+  midTurnPlainText.noteTurnEnded(key);
   // No tool call of this turn is left to take a mid-turn accounts note: withdrawn unseen, it stays due.
   withdrawAccountsInbox(key);
   // A paused conversation's turn is over: its stop step follows (S4b).
@@ -7355,12 +7365,23 @@ function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
 /**
  * @description A turn took a person's message in mid-turn and ended with no delivered answer after it — no successful call of the
  * send tools or `answer_request` (an answer in plain text may have gone into a hidden reasoning block, or read like narration): the
- * conversation is continued at once with one line asking for the answer through the send tool. The line is the
- * bot's own prompt, never a person's, so its turn arms no watch: one reminder per such turn, never a loop.
+ * conversation is continued at once with one line about it, worded by what the topic shows of the agent's plain text
+ * (`utils/midTurnPlainText.ts`). The line is the bot's own prompt, never a person's, so its turn arms no watch: one reminder per such
+ * turn, never a loop. A second one follows only when Telegram refuses the text the first one counted on ({@link getGroupOutputDrainDeps}).
  */
 function remindMidTurnAnswerMissing(key: SessionKey): void {
-  console.log(`[mid-turn] ${keyToString(key)}: a message taken in mid-turn got no answer through the send tools — reminding the agent`);
-  void deliverPromptOrBuffer(key, midTurnAnswerReminderPrompt).catch((e) =>
+  // A held last text is shown, or hidden, before it is asked whether the topic shows text.
+  answeredPhraseFilter.settle(key);
+  // All of the turn's text joins the backlog now, a private chat's draft too: its last number tells it from the text of later turns.
+  void getOutboundFor(key).finalize(key);
+  const reminderPrompt = midTurnPlainText.takeReminderPrompt(key, getNewestPendingSeq(getOutputQueueState(key)));
+  const shownNote = reminderPrompt === midTurnAnswerCheckPrompt ? '; the topic shows plain text it wrote since' : '';
+  console.log(`[mid-turn] ${keyToString(key)}: a message taken in mid-turn got no answer through the send tools${shownNote} — reminding the agent`);
+  writeMidTurnReminder(key, reminderPrompt);
+}
+
+function writeMidTurnReminder(key: SessionKey, reminderPrompt: string): void {
+  void deliverPromptOrBuffer(key, reminderPrompt).catch((e) =>
     console.warn(`[mid-turn] ${keyToString(key)}: the reminder was not delivered:`, e instanceof Error ? e.message : e));
 }
 
@@ -7722,6 +7743,10 @@ async function forwardPromptToLiveAgent(
   const isTechnicalPrompt = options.isTechnicalPrompt ?? false;
   markNeedsNewMessage(key);
   noteInputReachesAgent(key);
+  midTurnPlainText.noteInput(key, {
+    isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true,
+    isAgentBusy: adapter.checkIsBusy?.(key) === true,
+  });
   // A new prompt is a new turn: lift the S2 idle-suppress latch and re-base the
   // working-status elapsed so the next busy period shows a fresh 0:00 counter
   // (the single prompt-forward choke point — covers user text, scheduled runs,
@@ -17551,6 +17576,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // chunk, not a spinner burst).
   if (!checkIsAgentEventShownInTopic(key, meta?.isQuestion ? 'question' : 'output')) {
     if (!meta?.isSubagent && !meta?.isBackendNotice && !checkIsProgressChunk(output) && classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
+    if (checkIsAgentProseOutput(output, meta)) midTurnPlainText.noteHidden(key);
     noteAgentTextPassedOver(key, meta);
     return;
   }
@@ -17681,6 +17707,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // → draft; what is finished joins the same backlog; an agent without a draft →
   // queueOutput).
   const text = meta?.textShownBefore ? resumeShownText(key, output, meta.textShownBefore) : output;
+  if (checkIsAgentProseOutput(output, meta)) midTurnPlainText.noteShown(key);
   void getOutboundFor(key).deliver(key, { text }, meta);
 
   // Bug #11: the agent may KEEP working after this chunk (which just deleted the

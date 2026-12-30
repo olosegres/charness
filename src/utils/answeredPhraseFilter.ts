@@ -2,8 +2,9 @@
  * @description Keeps the agent's `Answered via MCP.` final text out of the topic (TGC-69). A turn whose answer already went out
  * through `send_messages_to_user` and that goes on after its last send ends with exactly that phrase
  * ({@link answeredViaMcpFinalText}, `scheduler/sentReplyRule.ts`): Claude Code allows no turn end without visible text, so the agent
- * must write something — but the owner already got the answer and does not want to see the phrase. The bot hides a text that is only
- * the phrase (around it: white space, backticks or quotes; any case; the final dot may be missing) on every backend and in every view
+ * must write something — but the owner already got the answer and does not want to see the phrase. A turn that had nothing left to send,
+ * after the reminder of a mid-turn message answered in plain text (`utils/midTurnAnswerWatch.ts`), ends the same way. The bot hides a
+ * text that is only the phrase (around it: white space, backticks or quotes; any case; the final dot may be missing) on every backend and in every view
  * and transport: `bot.ts` `handleAgentOutput`, the one place every agent text passes before it is posted, runs each output through
  * {@link createAnsweredPhraseFilter}. A text that carries anything more is posted as it is.
  *

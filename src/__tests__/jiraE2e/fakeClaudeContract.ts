@@ -730,21 +730,26 @@ export interface FakeClaudeHookContext {
 /**
  * A `[midturn-hold]` token: the turn (one without a request) streams its usual activity, then waits for the NEXT user message and
  * takes it into the running turn — echoes it at once, as the real CLI does at a tool boundary — instead of queueing it behind the
- * turn; it answers that message the way its {@link getFakeMidTurnAnswerToken} says and ends. The bot's reminder that follows a
- * `hidden` answer is answered `hidden` again: an agent that keeps writing its answer into its reasoning.
+ * turn; it answers that message the way its {@link getFakeMidTurnAnswerToken} says and ends. The turn of the bot's reminder that follows
+ * goes the same way ({@link FakeMidTurnAnswer}).
  */
 export const fakeMidTurnHoldToken = '[midturn-hold]';
 
 /**
  * How the fake answers a message taken in mid-turn: `hidden` — a thinking block and a tool call, no text (the live incident: the answer
- * went into a hidden reasoning block); `text` — a text block; `send` — a call of `send_messages_to_user` with
+ * went into a hidden reasoning block), and the reminder's turn is as hidden again; `text` — a text block with {@link fakeMidTurnAnswerText},
+ * and once a reminder says that the person has that text, its turn finds nothing left to answer: its whole text is the
+ * `Answered via MCP.` phrase (a reminder that says nothing of the kind gets the answer sent); `text-two-questions` — the
+ * same text block, then the turn takes in ONE more message and ends without a word on it; the reminder's turn sends the very same text
+ * through `send_messages_to_user` with `end_turn`: two questions with one short answer; `text-earlier` — a text block that speaks only of the task the turn began with
+ * ({@link fakeEarlierTaskText}), and the reminder's turn sends {@link fakeMidTurnAnswerText} the same way; `send` — a call of `send_messages_to_user` with
  * {@link fakeMidTurnAnswerText}, no text; `send-phrase` — a short line ({@link fakeTextBeforeSend}) written in ONE burst with the
  * send's `tool_use` line (the bot's poll reads both at once, so the line is still in the adapter's batch window when the tool's status
  * arrives), the same call, its `tool_result` line, then the turn goes on and its closing text is the `Answered via MCP.` phrase the bot
  * told it to write, streamed in two parts ({@link fakeAnsweredPhraseParts}) further apart than the json-stream adapter's batch window,
  * so the bot gets them as two outputs.
  */
-export type FakeMidTurnAnswer = 'hidden' | 'text' | 'send' | 'send-phrase';
+export type FakeMidTurnAnswer = 'hidden' | 'text' | 'text-two-questions' | 'text-earlier' | 'send' | 'send-phrase';
 
 /**
  * The two parts a `send-phrase` turn streams as its closing text, wrapped in backticks as the bot's instructions print it. Written out on
@@ -789,5 +794,8 @@ export function getFakeTurnStepsToken(steps: readonly FakeTurnStep[]): string {
   return `[fake-steps:${encodeURIComponent(JSON.stringify(steps))}]`;
 }
 
-/** What a `text` or `send` answer to a message taken in mid-turn says. */
+/** The closing text of a `text-earlier` turn: nothing in it answers the message taken in mid-turn. */
+export const fakeEarlierTaskText = 'The task you gave me first is finished.';
+
+/** What an answer to a message taken in mid-turn says, in text or through the send tool. */
 export const fakeMidTurnAnswerText = 'Answer to the message sent mid-turn.';
