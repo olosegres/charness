@@ -1,0 +1,209 @@
+/**
+ * The versions the Changelog shows, read from `CHANGELOG.md` and `docs/changelog/releases.json`: which versions there are, the entries of
+ * each with their addresses, and how a version page groups them. Pure.
+ *
+ * A released section of the CHANGELOG is never edited for the site (a bot run from a git checkout announces every line a pull added), so
+ * the «New» group and the summaries live in `releases.json` and the link between an entry and its guide lives in the guide.
+ */
+import { z } from 'zod';
+import { getChangelogEntries, type ChangelogEntry } from '../changelogEntries';
+import { getEntryHeadline } from '../selfUpdate/releaseNotes';
+import { compareVersionTexts } from '../selfUpdate/semver';
+import { SiteError } from './siteFacts';
+
+export interface ReleaseEntry {
+  /** The anchor on the version page: the first eight words of the headline, `-2`, `-3` for a repeat, in CHANGELOG order. */
+  address: string;
+  /** The first sentence in plain text: the line a folded entry and a list show. */
+  headline: string;
+  subsection: string | null;
+  /** The bold first sentence as written, without its marks; `null` for an old entry that opens with none, or with a bold phrase that is no sentence. */
+  lead: string | null;
+  /** The markdown after the lead, or the whole entry when it has none. */
+  body: string;
+}
+
+export interface Release {
+  /** `4.17.0`, or `2.0.x` for the section of the changes shipped in the 2.0.x packages. */
+  version: string;
+  /** `YYYY-MM-DD`; `null` for `2.0.x`. */
+  date: string | null;
+  /** `false` for a version on npm the CHANGELOG has no section for (its date comes from `releases.json`). */
+  isInChangelog: boolean;
+  entries: ReleaseEntry[];
+}
+
+export interface EntryGroup {
+  /** The heading of the group; `null` for the entries under no heading while nothing is marked «New». */
+  title: string | null;
+  entries: ReleaseEntry[];
+  isFoldable: boolean;
+}
+
+export const unreleasedTitle = 'Unreleased';
+export const upgradingTitle = 'Upgrading';
+export const newGroupTitle = 'New';
+export const otherChangesGroupTitle = 'Improved and fixed';
+/** The versions from here on were published to npm under the current package name and have a git tag. */
+export const firstTaggedVersion = '3.0.0';
+
+const addressWordCount = 8;
+const versionPattern = /^\d+\.\d+\.\d+$/;
+const versionSectionPattern = /^## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})\s*$/;
+const earlierSectionPattern = /^## Earlier changes, shipped in the (\d+\.\d+\.x) packages\s*$/;
+const sectionPrefix = '## ';
+const headingPattern = /^#{1,6}\s/;
+const fencePattern = /^(?:```|~~~)/;
+const listMarkerPattern = /^(?:[-*+]|\d+[.)])\s+/;
+const boldLeadPattern = /^\*\*(?=\S)([\s\S]*?\S)\*\*\s*/;
+const sentenceClosePattern = /[.!?…]["»)`]*$/;
+
+const releaseRecordSchema = z.strictObject({
+  summary: z.string().min(1).optional(),
+  new: z.array(z.string()).optional(),
+  released: z.iso.date().optional(),
+});
+
+export type ReleaseRecord = z.infer<typeof releaseRecordSchema>;
+
+export type ReleaseRecords = Record<string, ReleaseRecord>;
+
+/** @description The records of `releases.json`, checked: a malformed file stops with the field it got wrong. */
+export function parseReleaseRecords(text: string, fileName: string): ReleaseRecords {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch (error) {
+    throw new SiteError(`${fileName}: not JSON (${error instanceof Error ? error.message : 'unreadable'})`);
+  }
+  const parsed = z.record(z.string(), releaseRecordSchema).safeParse(json);
+  if (!parsed.success) throw new SiteError(`${fileName}: ${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
+
+/** The index of every line that is a heading outside a fenced block. */
+function getHeadingLineIndexes(lines: readonly string[]): number[] {
+  const indexes: number[] = [];
+  let isInFence = false;
+  lines.forEach((line, index) => {
+    if (fencePattern.test(line)) isInFence = !isInFence;
+    else if (!isInFence && headingPattern.test(line)) indexes.push(index);
+  });
+  return indexes;
+}
+
+/** The lines of one entry as written, its list marker and the indent under it removed. */
+function getEntrySource(lines: readonly string[]): string {
+  const [first = '', ...rest] = lines;
+  const markerWidth = listMarkerPattern.exec(first)?.[0].length ?? 0;
+  const indent = new RegExp(`^ {0,${markerWidth}}`);
+  return [first.slice(markerWidth), ...rest.map((line) => line.replace(indent, ''))].join('\n').trimEnd();
+}
+
+/** @description `general-is-now-a-chat-with-an-agent` for a headline: the address guides link to. */
+export function getEntryAddress(headline: string): string {
+  const words = headline.toLowerCase().replace(/['’]/g, '').split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
+  const address = words.slice(0, addressWordCount).join('-').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+  return address === '' ? 'entry' : address;
+}
+
+function getFreeAddress(address: string, taken: ReadonlySet<string>): string {
+  let candidate = address;
+  for (let number = 2; taken.has(candidate); number += 1) candidate = `${address}-${number}`;
+  return candidate;
+}
+
+/** @description The entries of a section's body (the lines below its `##` heading), with their addresses. */
+export function getReleaseEntries(sectionBody: string): ReleaseEntry[] {
+  const lines = sectionBody.split('\n');
+  const found: ChangelogEntry[] = getChangelogEntries(sectionBody);
+  const boundaries = [...found.map((entry) => entry.leadLineIndex), ...getHeadingLineIndexes(lines), lines.length].sort((left, right) => left - right);
+  const taken = new Set<string>();
+  return found.map((entry) => {
+    const end = boundaries.find((boundary) => boundary > entry.leadLineIndex) ?? lines.length;
+    const source = getEntrySource(lines.slice(entry.leadLineIndex, end));
+    const bold = boldLeadPattern.exec(source);
+    // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.
+    const lead = bold && (bold[0].length === source.length || sentenceClosePattern.test(bold[1])) ? bold : null;
+    const address = getFreeAddress(getEntryAddress(getEntryHeadline(entry.text)), taken);
+    taken.add(address);
+    return {
+      address,
+      headline: getEntryHeadline(lead ? entry.text : entry.text.replaceAll('**', '')),
+      subsection: entry.subsection,
+      lead: lead?.[1] ?? null,
+      body: lead ? source.slice(lead[0].length) : source,
+    };
+  });
+}
+
+/** @description The released sections of the CHANGELOG, in its order; `Unreleased` is never one of them. */
+export function parseChangelog(changelogText: string, fileName: string): Release[] {
+  const lines = changelogText.split('\n');
+  const starts: number[] = [];
+  let isInFence = false;
+  lines.forEach((line, index) => {
+    if (fencePattern.test(line)) isInFence = !isInFence;
+    else if (!isInFence && line.startsWith(sectionPrefix)) starts.push(index);
+  });
+  return starts.flatMap((start, position): Release[] => {
+    const heading = lines[start];
+    if (heading.trimEnd() === `${sectionPrefix}${unreleasedTitle}`) return [];
+    const released = versionSectionPattern.exec(heading);
+    const earlier = earlierSectionPattern.exec(heading);
+    if (!released && !earlier) throw new SiteError(`${fileName}:${start + 1}: a section heading is neither «## X.Y.Z — YYYY-MM-DD» nor «## Unreleased»`);
+    const entries = getReleaseEntries(lines.slice(start + 1, starts[position + 1] ?? lines.length).join('\n'));
+    return [{ version: released?.[1] ?? earlier?.[1] ?? '', date: released?.[2] ?? null, isInChangelog: true, entries }];
+  });
+}
+
+/**
+ * @description Every version with a page, newest first: the CHANGELOG's sections plus the versions only `releases.json` names (a
+ * `released` date, for a version on npm the CHANGELOG lacks), each put before the first older one.
+ */
+export function createReleases(changelogReleases: readonly Release[], records: ReleaseRecords, recordsFileName: string): Release[] {
+  const releases: Release[] = [...changelogReleases];
+  for (const [version, record] of Object.entries(records)) {
+    const known = releases.find((release) => release.version === version);
+    if (record.released !== undefined) {
+      if (known) throw new SiteError(`${recordsFileName}: ${version} has a section in the CHANGELOG, so it takes no «released» date`);
+      if (!versionPattern.test(version)) throw new SiteError(`${recordsFileName}: «released» belongs to a version X.Y.Z, not ${version}`);
+      const olderIndex = releases.findIndex((release) => versionPattern.test(release.version) && (compareVersionTexts(release.version, version) ?? 0) < 0);
+      releases.splice(olderIndex < 0 ? releases.length : olderIndex, 0, { version, date: record.released, isInChangelog: false, entries: [] });
+    } else if (!known) {
+      throw new SiteError(`${recordsFileName}: ${version} is in no section of the CHANGELOG`);
+    }
+  }
+  for (const [version, record] of Object.entries(records)) {
+    const addresses = new Set(releases.find((release) => release.version === version)?.entries.map((entry) => entry.address));
+    for (const address of record.new ?? []) {
+      if (!addresses.has(address)) throw new SiteError(`${recordsFileName}: ${version} has no entry «${address}»`);
+    }
+  }
+  return releases;
+}
+
+/** @description Whether the version is one with a git tag and an npm page of the current package. */
+export function checkIsTaggedVersion(version: string): boolean {
+  return versionPattern.test(version) && (compareVersionTexts(version, firstTaggedVersion) ?? -1) >= 0;
+}
+
+/**
+ * @description The groups of a version page: «Upgrading» first (never folded), «New» (the entries the record marks, out of any other
+ * group), the entries under no heading, then the CHANGELOG's own other headings in its order. An empty group is left out.
+ */
+export function createEntryGroups(entries: readonly ReleaseEntry[], newAddresses: readonly string[], longestOpenGroup: number): EntryGroup[] {
+  const checkIsUpgrading = (entry: ReleaseEntry): boolean => entry.subsection?.toLowerCase() === upgradingTitle.toLowerCase();
+  const fresh = newAddresses.flatMap((address) => entries.filter((entry) => entry.address === address && !checkIsUpgrading(entry)));
+  const rest = entries.filter((entry) => !checkIsUpgrading(entry) && !fresh.includes(entry));
+  const headings = [...new Set(rest.flatMap((entry) => (entry.subsection === null ? [] : [entry.subsection])))];
+  const groups: { title: string | null; entries: ReleaseEntry[] }[] = [
+    { title: upgradingTitle, entries: entries.filter(checkIsUpgrading) },
+    { title: newGroupTitle, entries: fresh },
+    { title: fresh.length > 0 ? otherChangesGroupTitle : null, entries: rest.filter((entry) => entry.subsection === null) },
+    ...headings.map((heading) => ({ title: heading, entries: rest.filter((entry) => entry.subsection === heading) })),
+  ];
+  return groups
+    .filter((group) => group.entries.length > 0)
+    .map((group) => ({ ...group, isFoldable: group.title !== upgradingTitle && group.entries.length > longestOpenGroup }));
+}

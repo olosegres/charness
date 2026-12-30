@@ -82,6 +82,8 @@ describe('what ships', () => {
     assert.equal(checkIsShippedPath('LICENSE'), true, 'a change of the license is a release change');
     assert.equal(checkIsShippedPath('licensing.json'), true, 'the licence figures agents read ship with the license');
     assert.equal(checkIsShippedPath('docs/commercial/index.html'), false, 'the commercial pages are the site, not the package');
+    assert.equal(checkIsShippedPath('src/site/planSite.ts'), false, 'the site generator is not the package');
+    assert.equal(checkIsShippedPath('src/walkthrough/cli.ts'), false, 'the walkthrough tool is not the package');
     assert.equal(checkIsShippedPath('docs/license/1.0.0/index.html'), false);
     assert.equal(checkIsShippedPath('src/__tests__/bot.test.ts'), false);
     assert.equal(checkIsShippedPath('src/release/releasePlan.ts'), false);

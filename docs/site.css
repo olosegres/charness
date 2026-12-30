@@ -1,0 +1,48 @@
+/* What the Changelog and Guides pages add to commercial/commercial.css. */
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; line-height: 1; }
+main { overflow-wrap: break-word; }
+code.unbroken { white-space: nowrap; }
+pre { margin: 0.75rem 0; padding: 0.75rem 1rem; border-radius: 6px; background: #f2f4f7; overflow-x: auto; }
+pre code { padding: 0; background: none; white-space: pre-wrap; }
+.site-nav a[aria-current="true"] { font-weight: 700; }
+.lead { font-size: 1.05rem; }
+.meta { font-size: 0.9rem; font-weight: 400; color: #54575b; }
+p.meta { margin: 0.25rem 0 1.25rem; }
+
+.item { padding: 1rem 0; border-top: 1px solid #d0d7de; }
+.item h2, .item h3 { margin: 0; font-size: 1.15rem; line-height: 1.4; }
+.item p, .item ul { margin: 0.35rem 0 0; }
+.item h2 .meta { margin-left: 0.25rem; }
+.item li:last-child { margin-bottom: 0; }
+.item ul + .meta { margin-left: 1.2rem; }
+.group { margin-bottom: 0.75rem; }
+.group-end { margin: 2.25rem 0 0; border: 0; border-top: 1px solid #d0d7de; }
+.jump { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; margin: 1.25rem 0 0; padding: 0; }
+.jump li { margin: 0; }
+
+.entry { margin: 1.5rem 0 0; font-size: 1.05rem; line-height: 1.4; }
+.group + .entry { margin-top: 0.75rem; }
+.entry + p, .entry + p + p { margin: 0.25rem 0 0; }
+.fold { border-top: 1px solid #d0d7de; }
+p.fold { margin: 0; padding: 0.6rem 0 0.6rem 1.2rem; line-height: 1.4; }
+.fold summary { position: relative; padding: 0.6rem 0 0.6rem 1.2rem; line-height: 1.4; cursor: pointer; list-style: none; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::before { content: ""; position: absolute; left: 0.2rem; top: 1.1rem; width: 0.35rem; height: 0.35rem; border: solid currentColor; border-width: 2px 2px 0 0; transform: translateX(-25%) rotate(45deg); opacity: 0.75; }
+.fold[open] summary { font-weight: 700; }
+.fold[open] summary::before { transform: translateY(-25%) rotate(135deg); }
+/* the entry a link points at, when it is folded */
+.fold:target summary { font-weight: 700; }
+details.fold > :not(summary) { margin-left: 1.2rem; }
+details.fold > :last-child { margin-bottom: 1rem; }
+details.fold > summary + p { margin-top: 0; }
+
+.shot { display: block; box-sizing: border-box; width: 100%; max-width: 390px; height: auto; margin: 0.75rem 0; border: 1px solid #d0d7de; border-radius: 10px; }
+.note code { padding: 0; background: none; }
+main > .note:last-child { margin: 2.25rem 0 0; }
+.prevnext { display: flex; justify-content: space-between; margin: 2.25rem 0 0; }
+@media (prefers-color-scheme: dark) {
+  .meta { color: #b0b6bc; }
+  pre { background: #161b22; }
+  .item, .fold, .shot, .group-end { border-color: #30363d; }
+}
+@media (max-width: 480px) { .lead { font-size: 1rem; } }

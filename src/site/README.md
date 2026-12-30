@@ -1,0 +1,80 @@
+# The site generator
+
+Dev tooling, not built into `dist/` and not shipped: the site's **Changelog** (a page per released version) and **Guides**, built
+from what the repository holds into a folder GitHub Pages serves. The generated HTML is never committed.
+
+## Scenarios
+
+- **A visitor** reads what changed in a version, or follows a guide from a problem of their own to the steps that solve it; a change
+  with a guide links to it, and the guide links back to the version it needs.
+- **A release** gets its version page from `CHANGELOG.md` alone, with no one's action. A summary and the «New» group can be added
+  later.
+- **A writer of guides** adds a folder under `docs/guides/`; the build refuses what would break the site and names the file and line.
+
+## Commands
+
+```bash
+yarn site build [--out <dir>]   # write the site (default _site); asks neither npm nor the web
+yarn site check [<slug> …]      # what a release can break: commands and links of guides; without a slug also versions with no page
+yarn site pending               # versions on npm with no live page, and versions with no summary
+```
+
+`check` reads the commands from `docs/commands.md` at the newest `v*` tag, not from `main`. A build never does either: one stale
+guide must not hold back a new version's page.
+
+## What it reads
+
+| Source | What it gives |
+|---|---|
+| `CHANGELOG.md` | every released section (`Unreleased` is never shown) |
+| `docs/changelog/releases.json` | per version `summary`, `new` (entry addresses), and `released` (a date) only for a version the CHANGELOG lacks |
+| `docs/guides/<slug>/index.md`, `*.png` | a guide and its pictures |
+| `docs/` | copied as it is, without the guides' `.md` and `releases.json`; `docs/site.css` adds to `commercial/commercial.css` |
+
+**Never edit a released section of `CHANGELOG.md` for the site:** a bot run from a git checkout announces every line a pull added.
+So a guide names its entries (`features`), and the «New» group lives in `releases.json`.
+
+An entry's address is the first eight words of its headline (`#general-is-now-a-chat-with-an-agent`), `-2` for a repeat.
+
+## A guide
+
+```markdown
+---
+title: What the reader will be able to do
+description: The problem in one line (the list's line).
+group: Many projects at once          # one of guideGroups in siteFacts.ts
+published: 2026-01-31
+updated: 2026-01-31
+since: 4.2.0                          # optional: the lowest version the steps work in
+features:                             # optional: the changes it is about
+  - 4.2.0#entry-address
+next:                                 # 1 or 2: another guide's slug, or [text](https://…)
+  - another-guide
+---
+The problem, 2–4 sentences.
+
+The way out, 1–3 sentences.
+
+![What the picture shows](picture.png)
+
+## The action
+1. Steps.
+
+## Watch for
+- 1 to 3 limits.
+```
+
+«Read next» and the install line are written by the generator. A picture is a PNG of the guide's folder, shot at two pixels to a point.
+
+## Publishing
+
+`.github/workflows/site.yml` builds on a push to `main` that touches `docs/**`, `CHANGELOG.md` or `src/site/**`, after every run of
+«Release to npm», and on a dispatch. It deploys only while the repository's Pages source is «GitHub Actions»; with the source on
+`main` `/docs` it only builds, and `docs/` as it stands in git has no dead link (a unit test).
+
+## Files
+
+`cli.ts` (I/O and commands), `siteSources.ts` (reads the repository), `planSite.ts` (the whole site from those sources),
+`releases.ts` and `changelogPages.ts`, `guides.ts` and `guidePages.ts`, `renderPage.ts`, `markdown.ts`, `patchPages.ts` (the menu
+put into the copies of the home and commercial pages), `siteLinks.ts`, `checkSite.ts`, `siteFacts.ts` (name, address, menu, groups,
+layout limits).

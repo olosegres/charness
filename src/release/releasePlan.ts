@@ -36,7 +36,7 @@ const droppedManifestMarkers = ['was invalid and removed', 'auto-corrected some 
 
 const shippedSourceRoot = 'src/';
 const shippedSourceExtension = '.ts';
-const unshippedSourcePrefixes = ['src/__tests__/', 'src/release/'];
+const unshippedSourcePrefixes = ['src/__tests__/', 'src/release/', 'src/site/', 'src/walkthrough/'];
 /**
  * Files that ship besides the compiled source: the speech sidecar, the shrinkwrap — a change to it changes what an install gets — and the
  * license text with its machine-readable twin: a change to the terms a copy is under is a change to what an install gets, and without it a license-only commit would
