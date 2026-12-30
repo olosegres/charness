@@ -2240,6 +2240,11 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
   refreshIndicator: (key) => topicIndicator.requestRefresh(key),
   readStanding: readOpenCodeSignInStanding,
   checkHasHeldMessage: (key) => getThreadAdapter(key).checkHasHeldPrompt?.(key) === true,
+  checkHasPersonWritten: (key, sinceMs) => {
+    const { lastPersonActivityAt } = state.getCompactIdleTracking(key);
+    // Not known (0): taken for theirs, so that nothing is added to it.
+    return lastPersonActivityAt === 0 || lastPersonActivityAt >= sinceMs;
+  },
   carryOn: (key, claim) => withThreadLocale(key, async () => {
     const move = topicMoves.begin(keyToString(key), { isPick: false });
     try {
@@ -11124,6 +11129,8 @@ function buildClaudeAuthRefusal(name: string, reason: AgentAuthErrorReason, cliT
 
 /** The last state of each account the log said ({@link noteClaudeProfileUsability}); in memory — a restart says the unusable ones again. */
 const loggedClaudeProfileUsability = new Map<string, ClaudeProfileUsability>();
+/** The accounts that paid per use at that round: usable, but not for an OpenCode account, so one back on a subscription is back for those. */
+const paidPerUseClaudeProfiles = new Set<string>();
 
 /**
  * @description Say in the log, once per change, that an account stopped or started being usable for a conversation
@@ -11133,8 +11140,10 @@ const loggedClaudeProfileUsability = new Map<string, ClaudeProfileUsability>();
 function noteClaudeProfileUsability(): void {
   const current = new Map<string, ClaudeProfileUsability>();
   const backByStatusCheck = new Set<string>();
+  const paidPerUse = new Set<string>();
   const nowMs = Date.now();
   for (const view of getClaudeProfileUsageViews()) {
+    if (view.billing === 'api') paidPerUse.add(view.name);
     const record = state.getClaudeProfileInfo(view.name);
     current.set(view.name, getClaudeProfileUsability(record));
     if (checkIsClaudeProfileBackByStatusCheck(record, nowMs)) backByStatusCheck.add(view.name);
@@ -11147,6 +11156,11 @@ function noteClaudeProfileUsability(): void {
   });
   for (const line of lines) console.log(line);
   const back = listClaudeAccountsBack(loggedClaudeProfileUsability, current);
+  for (const name of paidPerUseClaudeProfiles) {
+    if (current.get(name) === 'usable' && !paidPerUse.has(name)) back.push(name);
+  }
+  paidPerUseClaudeProfiles.clear();
+  for (const name of paidPerUse) paidPerUseClaudeProfiles.add(name);
   loggedClaudeProfileUsability.clear();
   for (const [name, usability] of current) loggedClaudeProfileUsability.set(name, usability);
   if (back.length > 0) noteClaudeAccountsBack(back);
@@ -11157,11 +11171,14 @@ function noteClaudeProfileUsability(): void {
   wakeQueue.requestPass();
 }
 
-/** The OpenCode accounts that run on these Claude accounts are signed in again with them. */
+/**
+ * The OpenCode accounts that run on these Claude accounts are signed in again with them. One whose messages are still held back, as on a
+ * Claude account that pays per use, is passed over: its topics would only be told to resume and be stopped again.
+ */
 function noteClaudeAccountsBack(names: readonly string[]): void {
   for (const profile of listOpenCodeProfiles(resolveDataDir())) {
     const claudeAccount = profile.provider === claudeAgentProviderId ? readLinkedClaudeAccount(profile.dataHome) : null;
-    if (claudeAccount === null || !names.includes(claudeAccount)) continue;
+    if (claudeAccount === null || !names.includes(claudeAccount) || !checkIsOpenCodeProfileSignedIn(profile)) continue;
     void onOpenCodeAccountSignedIn({ provider: profile.provider, account: profile.id })
       .catch((e) => console.warn(`[accounts] the topics of ${profile.id} could not be told of its sign-in:`, e instanceof Error ? e.message : e));
   }
@@ -11181,8 +11198,8 @@ function openOperatorAlerts(): void {
   isOperatorAlertOpen = true;
   noteClaudeProfileUsability();
   void openCodeSignInWaits.goOnAfterRestart();
-  // One signed in while the bot was down shows no change when the first look already finds it usable. A refused one is marked so until
-  // then, so a topic that still waits is not tried on every start.
+  // One signed in while the bot was down shows no change when the first look already finds it usable, so every usable one is taken for
+  // back. A topic is not tried on every start for that: a refused account is not usable, and one that may not pay is passed over.
   noteClaudeAccountsBack([...loggedClaudeProfileUsability].flatMap(([name, usability]) => (usability === 'usable' ? [name] : [])));
 }
 
