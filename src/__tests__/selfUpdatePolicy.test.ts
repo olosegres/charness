@@ -185,11 +185,11 @@ describe('the idle verdict', () => {
   test('the bot counts every album, file and voice note still coming in: they are only in memory', () => {
     // That an update really waits for a file and a voice note: selfUpdateCheckoutE2e.test.ts › "«Update now» while a voice note, then a document…".
     // What a stop in that moment tells the person: openCodeV2LimitHeldMessageE2e.test.ts (an album), messageContextE2e.test.ts (the other two).
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
+    assert.match(getFunctionBody('getBotIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
   });
 
   test('the bot counts a topic it is moving to another account, model or backend: the wait it ended is gone, and what carries the work on is not sent yet', () => {
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isTopicMoving: topicMoves\.checkIsAnyExpected\(\) \|\| openCodeAccountRemovals\.checkIsAnyExpected\(updateWaitLimitMs\),/);
+    assert.match(getFunctionBody('getBotIdleVerdict'), /isTopicMoving: topicMoves\.checkIsAnyExpected\(\) \|\| openCodeAccountRemovals\.checkIsAnyExpected\(updateWaitLimitMs\),/);
     // What the limit does: topicMoves.test.ts › "a move that hangs holds an update for a limited time…".
     assert.match(botSource, /const updateWaitLimitMs = 15 \* 60 \* 1000;/);
     assert.match(botSource, /new TopicMoves<SharedMoveState>\([^\n]*, \{ updateWaitLimitMs \}\);/);

@@ -2949,7 +2949,7 @@ function readOpenCodeSwitchBusy(): OpenCodeSwitchBusy | null {
     const isWorking = adapter.checkIsWorking ? adapter.checkIsWorking(key) : adapter.checkIsBusy?.(key) === true;
     return isWorking || adapter.checkHasUnconsumedInput?.(key) === true || pendingQuestions.has(keyToString(key)) || toolRequests.checkHasHeldQuestion(key) || toolRequests.checkHasToolRequest(key);
   });
-  return topics.length === 0 && getUpdateIdleVerdict(true).isIdle ? null : { topics };
+  return topics.length === 0 && getBotIdleVerdict(true).isIdle ? null : { topics };
 }
 
 /** What only {@link startBot} has: until then no switch can begin. */
@@ -22363,7 +22363,7 @@ async function postUpdateMessageToGeneral(message: UpdateMessage): Promise<void>
  * `checkIsBusy`), no input an adapter has not taken in, nothing held in the startup buffer, no text, voice note, file or album still coming in, no topic being moved, no sign-in, no in-memory
  * wizard or pasted key, and no human message within the quiet period. A sleeping or idle-but-alive session does not count: it survives the restart.
  */
-function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
+function getBotIdleVerdict(isUserRequested: boolean): IdleVerdict {
   const keys = getServedBindings().map(({ key }) => key);
   const isAnyAgentWorking = keys.some((key) => {
     const adapter = getThreadAdapter(key);
@@ -22388,6 +22388,11 @@ function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
     quietMs: quietPeriodMs,
     isUserRequested,
   });
+}
+
+/** Whether the bot may be updated now: the switch to OpenCode 2 restarts it by itself, and another restart in the middle would take it back. */
+function getUpdateIdleVerdict(isUserRequested: boolean): IdleVerdict {
+  return openCodeSwitch.checkIsUnderWay() ? { isIdle: false, reason: 'openCodeSwitch' } : getBotIdleVerdict(isUserRequested);
 }
 
 /**
@@ -23642,8 +23647,7 @@ export async function startBot(): Promise<void> {
       getLastRun: () => state.getLastRunVersion(),
       setLastRun: (lastRun) => state.setLastRunVersion(lastRun),
     },
-    // The switch to OpenCode 2 restarts the bot itself, and a restart in the middle would take it back.
-    getIdleVerdict: (isUserRequested) => (openCodeSwitch.checkIsUnderWay() ? { isIdle: false, reason: 'openCodeSwitch' } : getUpdateIdleVerdict(isUserRequested)),
+    getIdleVerdict: getUpdateIdleVerdict,
     postToGeneral: postUpdateMessageToGeneral,
     restartInPlace: () => restartInPlace('update'),
   });

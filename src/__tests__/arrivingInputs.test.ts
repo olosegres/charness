@@ -133,7 +133,7 @@ describe('createArrivingInputs', () => {
 
 describe('the bot\'s list of what is on its way', () => {
   it('an update waits for it as for an album', () => {
-    assert.match(getFunctionBody('getUpdateIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
+    assert.match(getFunctionBody('getBotIdleVerdict'), /isInputArriving: albumCollector\.size > 0 \|\| arrivingInputs\.checkIsAnyExpected\(\),/);
   });
 
   it('a prompt is asked at the top whether it is lost, and claimed only in the tick of its write, after everything that is waited for', () => {

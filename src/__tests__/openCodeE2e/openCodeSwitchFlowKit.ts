@@ -1,6 +1,6 @@
 /**
  * @description The switch from OpenCode 1 to OpenCode 2 run for real, for the process-level flows (`openCodeSwitchE2e.test.ts`,
- * `openCodeSwitchStartE2e.test.ts`, `openCodeSwitchHotE2e.test.ts`): the built charness on OpenCode 1 with its own servers (the relays of
+ * `openCodeSwitchStartE2e.test.ts`, `openCodeSwitchTroubleE2e.test.ts`, `openCodeSwitchHotE2e.test.ts`): the built charness on OpenCode 1 with its own servers (the relays of
  * `fakeOpenCodeLogins.ts`), a loopback host with the archive of OpenCode 2, and the stand-in servers of OpenCode 2.
  *
  * Accounts on OpenCode 1: the login that is no account has an API key of Fake AI and a browser sign-in of OpenAI, «Work» a browser sign-in
@@ -13,7 +13,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
@@ -22,8 +22,9 @@ import type { OpenCodeSwitchPorts, OpenCodeSwitchStart, OpenCodeSwitchStatus } f
 import { getOpenCodeV2StoreDataHome } from '../../openCodeV2/storePaths';
 import { getOpenCodeV1ProfilesRoot } from '../../utils/openCodeProfiles';
 import type { AgentData } from '../../state';
+import { enDict } from '../../i18n/en';
 import { startCharnessOnInstance, type InstanceLaunch, type PersistedState } from '../e2e/fallbackFlowKit';
-import { builtCliPath, getFreeFixedPort, getFreePort, readJsonLines } from '../e2e/isolatedCharness';
+import { builtCliPath, getFreeFixedPort, getFreePort, getTmuxEnv, getTmuxSocketDir, listTmuxServerSocketNames, readJsonLines } from '../e2e/isolatedCharness';
 import { fakeClaudeLogFileNames, type FakeClaudePrompt } from '../jiraE2e/fakeClaudeContract';
 import { buildFakeChatGptCredential, fakeStoreAccountName, writeFakeOpenCodeLoginsCli } from './fakeOpenCodeLogins';
 import { FakeOpenCodeServer, type FakeOpenCodePrompt } from './fakeOpenCodeServer';
@@ -36,6 +37,10 @@ export interface SwitchTopic extends MoveTopic {
   store: StoreName;
   /** What its conversation on OpenCode 1 runs; unless named, a model its account has an API key or the only sign-in for. */
   model?: { providerID: string; id: string };
+}
+
+export function createSwitchTopic(threadId: number, label: string, store: StoreName): SwitchTopic {
+  return { threadId, folder: `ocswitch-${label.toLowerCase()}`, label, store };
 }
 
 /** An effect of the switch at which the instance stops behaving, until {@link OpenCodeSwitchFlow.clearFaults}. */
@@ -69,6 +74,8 @@ export const keyOfSecond = 'sk-former-openai-0123456789';
 export const keyOfEnvironment = 'sk-environment-openai-0123456789';
 const pollMs = 20;
 const claudeTimeoutMs = 60 * 1000;
+/** The supervisor compiles the checkout first. */
+const hotBootTimeoutMs = 3 * 60 * 1000;
 const newServerScript = 'fakeOpenCodeV2Serve';
 const formerServerScript = 'opencode-logins.cjs';
 
@@ -230,19 +237,19 @@ export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
     fs.writeFileSync(path.join(dataHome, 'opencode', 'auth.json'), JSON.stringify(signIns), { mode: 0o600 });
   }
 
-  /** How the instance is started: the preload stays with it through its own restarts. */
-  getLaunch(cliArgs: readonly string[] = [], cliPath = builtCliPath): InstanceLaunch {
+  /** How the instance is started: the preload stays with it through its own restarts, and with every worker of a hot one. */
+  private getLaunch(cliPath: string, cliArgs: readonly string[]): InstanceLaunch {
     const preload = path.join(this.getLayout().testRoot, 'switch.cjs');
     return { options: { launch: { file: '/usr/bin/env', args: [`NODE_OPTIONS=--require ${preload}`, process.execPath, cliPath, ...cliArgs] } } };
   }
 
-  /** From now on the instance is started so. */
-  setLaunch(launch: InstanceLaunch): void {
-    this.launch = launch;
+  /** From now on it is `charness hot` of a checkout whose built CLI is `cliPath`. */
+  setHot(cliPath: string): void {
+    this.launch = { ...this.getLaunch(cliPath, ['hot']), bootTimeoutMs: hotBootTimeoutMs };
   }
 
   override async boot(): Promise<void> {
-    this.setCharness(await startCharnessOnInstance(this.getLayout(), this.fakeTelegram, this.launch ?? this.getLaunch()));
+    this.setCharness(await startCharnessOnInstance(this.getLayout(), this.fakeTelegram, this.launch ?? this.getLaunch(builtCliPath, [])));
   }
 
   /** Stop the bot, change its state, start it again. */
@@ -387,23 +394,35 @@ export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
     return this.waitForStatus('the switch to be given up', ({ runs, job, lastFailure }) => runs === 1 && job === null && lastFailure !== null);
   }
 
-  /** The fault that kills has struck; the bot is started again without it. */
-  async bootAfterKill(): Promise<void> {
+  /** The fault that kills has struck; the bot is started again without it. @param whileAway done in between. */
+  async bootAfterKill(whileAway: () => void = () => undefined): Promise<void> {
     const { pid } = this.getCharness();
     await this.waitFor('the bot to be killed', () => !fs.existsSync(`/proc/${pid}`));
     assert.ok(this.getCharness().output.includes('[flow] kill '), 'by the flow');
     this.clearFaults();
     this.forgetStatus();
+    whileAway();
     await this.boot();
   }
 
   /** Begin the switch and let it come as far as `port`, where it waits until {@link clearFaults}. */
   async startSwitchUpTo(port: keyof OpenCodeSwitchPorts): Promise<void> {
+    await this.goOnUpTo(port, () => this.startSwitch());
+  }
+
+  /** The switch, begun and held somewhere, goes on as far as `port`, and waits there. */
+  async goOnUpTo(port: keyof OpenCodeSwitchPorts, begin: () => Promise<void> = async () => undefined): Promise<void> {
     const line = `[flow] hold before ${port}`;
     const count = this.countLogLines(line);
     this.setFaults({ port, when: 'before', act: 'hold' });
-    await this.startSwitch();
+    await begin();
     await this.waitFor(`the switch to stand ahead of ${port}`, () => this.countLogLines(line) > count);
+  }
+
+  /** Begin the switch; each of `messages` is written while the topics are held, and kept. The switch waits then ahead of its commit. */
+  async startSwitchWithKept(messages: ReadonlyArray<[MoveTopic, string]>): Promise<void> {
+    await this.startSwitchUpTo('collectConversations');
+    for (const [topic, text] of messages) await this.sendKept(topic, text);
   }
 
   /** What an instance that is gone has said must not pass for the next one's words. */
@@ -451,15 +470,36 @@ export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
     await this.waitFor(`${texts.join(', ')} to be kept`, () => this.countKept(topic) === count);
   }
 
+  /** Whether the topic has a message with `words`. */
+  checkIsTold(topic: MoveTopic, words: string): boolean {
+    return this.createDriver(topic.threadId).listMessages().some(({ text }) => text.includes(words));
+  }
+
+  /** The topic waits for OpenCode: it keeps `text` too, and says why. */
+  async assertKept(topic: MoveTopic, text: string, reason: string): Promise<void> {
+    await this.sendKept(topic, text);
+    await this.createDriver(topic.threadId).waitForMessage('why it waits', (message) => message.text.includes(`${reason}. ${enDict['openCodeSwitch.messageKept']}`));
+  }
+
+  /** {@link assertKept} while no topic can run: a command that would end the conversation is refused with the reason. */
+  async assertHeld(topic: MoveTopic, text: string, reason: string): Promise<void> {
+    await this.assertKept(topic, text, reason);
+    await this.createDriver(topic.threadId).sendAndAwaitReply('/new', `is not ready: ${reason}.`);
+  }
+
   /** What Claude was given that has `text`. */
   listClaudePrompts(text: string): string[] {
     return readJsonLines<FakeClaudePrompt>(path.join(this.getLayout().fakeLogDir, fakeClaudeLogFileNames.prompts)).map((prompt) => prompt.text).filter((said) => said.includes(text));
   }
 
+  async waitForClaude(text: string): Promise<void> {
+    await this.getCharness().waitFor(`${text} to reach Claude`, claudeTimeoutMs, () => this.listClaudePrompts(text).length > 0);
+  }
+
   /** Claude gets `text` once. @param isMoving the topic goes to Claude with it; else it is there already. */
   async assertClaudeAnswers(topic: MoveTopic, text: string, { isMoving = false } = {}): Promise<void> {
     this.fakeTelegram.pushOperatorMessage(topic.threadId, isMoving ? `/claude ${text}` : text);
-    await this.getCharness().waitFor(`${text} to reach Claude`, claudeTimeoutMs, () => this.listClaudePrompts(text).length > 0);
+    await this.waitForClaude(text);
     assert.equal(this.listClaudePrompts(text).length, 1);
   }
 
@@ -525,6 +565,14 @@ export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
 
   // — From the start again —
 
+  /** The Claude agents outlive the bot in the instance's own tmux server. */
+  private stopAgentsSync(): void {
+    const { tmuxTmpDir } = this.getLayout();
+    const socketDir = getTmuxSocketDir(tmuxTmpDir);
+    if (!fs.existsSync(socketDir)) return;
+    for (const name of listTmuxServerSocketNames(tmuxTmpDir)) spawnSync('tmux', ['-S', path.join(socketDir, name), 'kill-server'], { env: getTmuxEnv(null) });
+  }
+
   /** The instance as it is now, on OpenCode 1, is what {@link reset} brings back. */
   async keepAsFormer(): Promise<void> {
     await this.getCharness().stop();
@@ -539,8 +587,9 @@ export class OpenCodeSwitchFlow extends OpenCodeV2MoveFlow {
 
   /** On OpenCode 1 again, as at {@link keepAsFormer}: no server, no login on OpenCode 2. */
   async reset(): Promise<void> {
-    await this.getCharness().kill();
+    await this.getCharness().stop();
     this.stopServersSync();
+    this.stopAgentsSync();
     this.clearFaults();
     for (const name of ['default', 'work', 'second'] as const) {
       const store = getOpenCodeV2StoreDataHome(this.getLayout().dataDir, name === 'default' ? undefined : name);
