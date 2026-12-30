@@ -61,6 +61,8 @@ export interface OpenCodeSignInWaitPorts {
   readStanding: (key: SessionKey, wait: OpenCodeSignInWaitRecord) => OpenCodeSignInStanding;
   /** Whether a person's message is held back for the sign-in. */
   checkHasHeldMessage: (key: SessionKey) => boolean;
+  /** Whether a person has written in the topic since then: what tells a turn of theirs from one of the bot's own, as a scheduled run. */
+  checkHasPersonWritten: (key: SessionKey, sinceMs: number) => boolean;
   /**
    * Bring the topic's session up and carry its work on: the agent told to continue a refused turn, or the held messages alone. `claim` is
    * called in the tick the prompt goes out, and ends the wait; `null`: the topic may not go on any more, or not yet, and nothing is sent.
@@ -69,6 +71,9 @@ export interface OpenCodeSignInWaitPorts {
   carryOn: (key: SessionKey, claim: () => OpenCodeSignInWaitRecord | null) => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
 }
+
+/** A wait whose account is signed in. */
+type SignedInWait = OpenCodeSignInWaitRecord & { signedInAtMs: number };
 
 /** How often a topic that cannot go on yet is looked at again. */
 const goOnPollMs = 500;
@@ -202,10 +207,15 @@ export function createOpenCodeSignInWaits(ports: OpenCodeSignInWaitPorts) {
     }
   }
 
+  /** `wait` once its account is signed in; a second sign-in does not make what was written since the first any older. */
+  function getSignedIn(wait: OpenCodeSignInWaitRecord): SignedInWait {
+    return { ...wait, signedInAtMs: wait.signedInAtMs ?? Date.now() };
+  }
+
   /** The topic's wait once its account is signed in; `null`: it waits for no sign-in, or still for one. */
-  function getSignedInWait(key: SessionKey): OpenCodeSignInWaitRecord | null {
+  function getSignedInWait(key: SessionKey): SignedInWait | null {
     const wait = state.getOpenCodeSignInWait(key);
-    return wait?.isSignedIn === true ? wait : null;
+    return wait?.signedInAtMs === undefined ? null : getSignedIn(wait);
   }
 
   /** The last look, in the tick the prompt goes out. */
@@ -216,8 +226,9 @@ export function createOpenCodeSignInWaits(ports: OpenCodeSignInWaitPorts) {
   }
 
   /**
-   * Take the topic on from a wait whose account is signed in, as soon as it can go on; what ends the wait first ends this too. A turn that
-   * ran meanwhile and was not refused is the topic at work already, so nothing is added to it.
+   * Take the topic on from a wait whose account is signed in, as soon as it can go on; what ends the wait first ends this too. A person's
+   * turn that ran meanwhile and was not refused is the topic at work already, so nothing is added to it; behind a turn of the bot's own,
+   * as a scheduled run, the topic goes on.
    */
   async function goOn(key: SessionKey): Promise<void> {
     const k = keyToString(key);
@@ -232,7 +243,7 @@ export function createOpenCodeSignInWaits(ports: OpenCodeSignInWaitPorts) {
         if (standing === 'left') end(key);
         else if (standing === 'turnRuns') needCountAtTurn ??= needCounts.get(k) ?? 0;
         else if (standing === 'free') {
-          const isAtWork = needCountAtTurn !== null && needCountAtTurn === (needCounts.get(k) ?? 0);
+          const isAtWork = needCountAtTurn !== null && needCountAtTurn === (needCounts.get(k) ?? 0) && ports.checkHasPersonWritten(key, wait.signedInAtMs);
           needCountAtTurn = null;
           if (isAtWork || !checkHasWork(key, wait)) end(key, 'goingOn');
           else {
@@ -261,13 +272,13 @@ export function createOpenCodeSignInWaits(ports: OpenCodeSignInWaitPorts) {
   async function goOnAfterSignIn(provider: string, account: string | undefined): Promise<void> {
     const signedIn = state.listOpenCodeSignInWaits().filter(({ wait }) => wait.provider === provider && wait.account === account);
     // Saved, so that a restart of the bot before a topic has gone on does not forget the sign-in.
-    for (const { key, wait } of signedIn) save(key, { ...wait, isSignedIn: true });
+    for (const { key, wait } of signedIn) save(key, getSignedIn(wait));
     await goOnInEach(signedIn.map(({ key }) => key));
   }
 
   /** At boot, once the sessions are back: the topics whose account was signed in before the restart, and that had not gone on yet. */
   async function goOnAfterRestart(): Promise<void> {
-    await goOnInEach(state.listOpenCodeSignInWaits().flatMap(({ key, wait }) => (wait.isSignedIn === true ? [key] : [])));
+    await goOnInEach(state.listOpenCodeSignInWaits().flatMap(({ key, wait }) => (wait.signedInAtMs === undefined ? [] : [key])));
   }
 
   /**
@@ -277,7 +288,7 @@ export function createOpenCodeSignInWaits(ports: OpenCodeSignInWaitPorts) {
   function moveAlong(key: SessionKey, now: { provider: string; account: string | undefined }): OpenCodeSignInWaitRecord | null {
     const wait = state.getOpenCodeSignInWait(key);
     if (wait === null) return null;
-    const moved = { ...wait, ...now, isSignedIn: true };
+    const moved = { ...getSignedIn(wait), ...now };
     save(key, moved);
     return moved;
   }

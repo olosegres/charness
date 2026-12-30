@@ -2223,6 +2223,11 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
     return getThreadAdapter(key).checkIsBusy?.(key) === true ? 'turnRuns' : 'free';
   },
   checkHasHeldMessage: (key) => getThreadAdapter(key).checkHasHeldPrompt?.(key) === true,
+  checkHasPersonWritten: (key, sinceMs) => {
+    const { lastPersonActivityAt } = state.getCompactIdleTracking(key);
+    // Not known (0): taken for theirs, so that nothing is added to it.
+    return lastPersonActivityAt === 0 || lastPersonActivityAt >= sinceMs;
+  },
   carryOn: (key, claim) => withThreadLocale(key, async () => {
     const move = topicMoves.begin(keyToString(key), { isPick: false });
     try {
