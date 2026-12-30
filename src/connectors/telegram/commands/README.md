@@ -450,7 +450,7 @@ agent never waits on its question. Admin-only.
 
 **Values.** Whole hours, `0` = never: General's in `settings.json` `questionWithdrawHours`, a topic's own in `state.json`
 `questionWithdrawOverrides`; what applies is topic → General → 24 h (`utils/questionWithdrawHours.ts`), read in `bot.ts` through the one
-`readQuestionWithdrawHours`. A set value is told to `applyWithdrawHoursChange`, but the sweep reads the setting at every look, so a new value holds for the open questions too. The retired `questionWait` /
+`readQuestionWithdrawHours`. The sweep reads the setting at every look, so a new value holds for the open questions too. The retired `questionWait` /
 `questionWaitOverrides` are accepted and dropped.
 
 **Buttons** `qwd_h_<hours>`, `qwd_same`, `qwd_own`, `qwd_cancel`: a REPEATED-USE screen, one message re-rendered in place; the value is the

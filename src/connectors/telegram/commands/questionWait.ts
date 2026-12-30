@@ -70,8 +70,6 @@ export interface QuestionWaitPorts extends Pick<BotCore, 'bot' | 'command' | 'ge
   exitOtherInputSteps: (key: SessionKey) => Promise<void>;
   /** Whether another feature's typed step takes the topic's next text. */
   checkIsOtherInputAwaited: (key: SessionKey) => boolean;
-  /** A value was set: it holds for the open questions too. `null`: General's, for every topic without its own. */
-  applyWithdrawHoursChange: (key: SessionKey | null) => void;
 }
 
 /**
@@ -82,7 +80,6 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
   const {
     bot, command, getState, replyToThread, editThreadMessage, authoriseContext, withThreadLocale, checkIsGeneral,
     readInstanceQuestionWithdrawHours, readQuestionWithdrawHours, getSettingsPath, exitOtherInputSteps, checkIsOtherInputAwaited,
-    applyWithdrawHoursChange,
   } = ports;
 
   const pendingSteps = new Map<string, PendingOwnTime>();
@@ -229,15 +226,8 @@ export function createQuestionWait(ports: QuestionWaitPorts) {
    * Resolves the errno code of a settings file that could not be written, else `null`. «As in General» means nothing in General.
    */
   async function saveHours(key: SessionKey, hours: number | null): Promise<string | null> {
-    const isGeneral = checkIsGeneral(key);
-    if (isGeneral) {
-      if (hours === null) return null;
-      const code = saveInstanceSettingsChange(getSettingsPath(), { questionWithdrawHours: hours });
-      if (code !== null) return code;
-    } else {
-      await getState().setQuestionWithdrawOverride(key, hours);
-    }
-    applyWithdrawHoursChange(isGeneral ? null : key);
+    if (checkIsGeneral(key)) return hours === null ? null : saveInstanceSettingsChange(getSettingsPath(), { questionWithdrawHours: hours });
+    await getState().setQuestionWithdrawOverride(key, hours);
     return null;
   }
 

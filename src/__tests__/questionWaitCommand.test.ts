@@ -30,8 +30,6 @@ let harness: CommandHarness;
 let settingsDir = '';
 let settingsPath = '';
 let questionWait: ReturnType<typeof createQuestionWait>;
-/** What the module told the bot about changed values, in order (`null`: General's). */
-let changes: Array<SessionKey | null> = [];
 let exitedSteps: SessionKey[] = [];
 let isOtherStepAwaited = false;
 
@@ -47,7 +45,6 @@ function createModule(): ReturnType<typeof createQuestionWait> {
       await questionWait.endOwnTimeStep(key);
     },
     checkIsOtherInputAwaited: () => isOtherStepAwaited,
-    applyWithdrawHoursChange: (key) => { changes.push(key); },
   });
 }
 
@@ -99,7 +96,6 @@ describe('/question_wait, through the module', () => {
     harness.replies.length = 0;
     harness.edits.length = 0;
     harness.fakeTelegram.callbackAnswers.length = 0;
-    changes = [];
     exitedSteps = [];
   });
 
@@ -147,14 +143,13 @@ describe('/question_wait, through the module', () => {
   });
 
   describe('a tap on a value', () => {
-    it('in a topic: its own value is stored, the toast names it, the screen follows, and the change is told', async () => {
+    it('in a topic: its own value is stored, the toast names it, and the screen follows', async () => {
       await tap('qwd_h_3');
 
       assert.equal(getOwnHours(), 3);
       assert.equal(getLastToast(), '✅ after 3 hr');
       assert.equal(harness.edits.at(-1)?.messageId, screenMessageId, 're-rendered in place');
       assert.deepEqual(getEditedScreen().labels[0], ['1 hr', '3 hr ✓', '6 hr']);
-      assert.deepEqual(changes, [harness.key]);
     });
 
     it('«Never withdraw» is a value like the others, and «as in General» drops the topic\'s own', async () => {
@@ -168,7 +163,7 @@ describe('/question_wait, through the module', () => {
       assert.deepEqual(getEditedScreen().labels.at(-1), ['As in General (after 24 hr) ✓']);
     });
 
-    it('in General: settings.json holds it, a topic without its own follows, and the change is told for all topics', async () => {
+    it('in General: settings.json holds it, and a topic without its own follows', async () => {
       fs.writeFileSync(settingsPath, JSON.stringify({ autoUpdate: 'off', questionWait: 'untilAnswered' }));
       harness.isGeneral = true;
       await tap('qwd_h_12');
@@ -176,7 +171,6 @@ describe('/question_wait, through the module', () => {
       assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { autoUpdate: 'off', questionWithdrawHours: 12 });
       assert.equal(loadInstanceSettings(settingsPath).status, 'ok');
       assert.equal(getOwnHours(), undefined, 'General\'s value is no topic\'s own');
-      assert.deepEqual(changes, [null]);
 
       harness.isGeneral = false;
       await harness.runCommand('question_wait');
@@ -191,7 +185,6 @@ describe('/question_wait, through the module', () => {
       }
       assert.equal(getOwnHours(), undefined);
       assert.equal(fs.existsSync(settingsPath), false);
-      assert.deepEqual(changes, []);
     });
 
     it('General\'s settings file that cannot be written: the toast says so and nothing changes', async () => {
@@ -201,7 +194,6 @@ describe('/question_wait, through the module', () => {
 
       assert.match(getLastToast() ?? '', /could not be saved/);
       assert.deepEqual(harness.edits, []);
-      assert.deepEqual(changes, []);
     });
 
     it('a refused tap (not an admin) changes nothing', async () => {
@@ -237,7 +229,6 @@ describe('/question_wait, through the module', () => {
       assertScreenIsBack();
       assert.deepEqual(getEditedScreen().labels.at(-2), ['My own time: 1 day 12 hr ✓']);
       assert.deepEqual(getReplyTexts(), ['✅ after 1 day 12 hr. The agent did not get your message.']);
-      assert.deepEqual(changes, [harness.key]);
       assert.equal(questionWait.checkIsOwnTimeAwaited(), false);
       assert.equal(await type('6'), false, 'the step is over: the next number is the agent\'s');
     });
@@ -247,7 +238,6 @@ describe('/question_wait, through the module', () => {
       assert.equal(await type('2d'), true);
 
       assert.deepEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { questionWithdrawHours: 48 });
-      assert.deepEqual(changes, [null]);
     });
 
     it('an attempt that is no time, or out of the limits, gets the matching hint and the bot waits on', async () => {
@@ -261,7 +251,6 @@ describe('/question_wait, through the module', () => {
       assert.equal(await type('some day', { replyToMessageId: screenMessageId }), true, 'a reply to the prompt is an attempt');
       assert.deepEqual(getReplyTexts(), [enDict['questionWait.inputUnclear']]);
       assert.equal(getOwnHours(), undefined);
-      assert.deepEqual(changes, []);
     });
 
     it('any other text of that person goes on to the agent; the step ends and the buttons are back', async () => {

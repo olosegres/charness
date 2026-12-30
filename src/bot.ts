@@ -10945,8 +10945,6 @@ const questionWait = createQuestionWait({
     await exitPendingInputModes(key, '');
   },
   checkIsOtherInputAwaited,
-  // Nothing to do: the sweep reads the setting afresh, so a new value holds for the open questions from its next look.
-  applyWithdrawHoursChange: () => {},
 });
 const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = questionWait;
 
