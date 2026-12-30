@@ -604,7 +604,7 @@ import { listOpenCodeSwitchProblems } from './opencodeSwitch/switchChecks';
 import type { OpenCodeSwitchBusy } from './opencodeSwitch/switchTypes';
 import { createKeptPromptDelivery, type KeptPromptStart } from './openCodeKeptPrompts';
 import type { OpenCodeHandoverRecord } from './utils/openCodeCarryOver';
-import { getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
+import { checkIsServerAwaitedByCommand, getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { deleteOpenCodeV2StoresLeftAside } from './openCodeV2/removeStore';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
@@ -2410,6 +2410,7 @@ function logAnswersLeftToNextBot(): void {
 /** @description The topic's agent, or the conversation it is on, is another one now. */
 function noteConversationChanged(key: SessionKey): void {
   if (checkIsTelegramKey(key)) shownAnswers.noteConversationChanged(key);
+  openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -7049,6 +7050,8 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   // of the next agent's questions.
   toolRequests.endRequests(key);
   closeSetAsideQuestionsInBackground(key);
+  // Its opening may never come: its server is silent, or the start of the next conversation fails.
+  openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -7332,7 +7335,6 @@ async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Prom
   await persistAdapterSessionIds(key, adapter, state);
   noteConversationChanged(key);
   openCodeTopicsToReopen.delete(keyToString(key));
-  openCodeReopening.noteOpenedOtherwise(key);
   if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
@@ -8855,6 +8857,8 @@ function command(
       await replyToThread(event.key, refusal);
       return;
     }
+    // The start of the bot has not reached the topic's server yet, and these wait for it, up to a minute: said at once, not after that.
+    if (checkIsServerAwaitedByCommand(parsed.name) && openCodeReopening.checkIsLeft(event.key)) await replyToThread(event.key, openCodeHold.getNotOpenText());
     await handler(event.raw as CommandContext, event.key, parsed);
   }, options);
 }
@@ -15898,6 +15902,11 @@ command(escapeCommandNames, async (ctx, key) => {
       await newOpenCodeLogins.releaseAbandoned();
       return;
     }
+  }
+  // What the agent does cannot be seen or stopped before its conversation is open again after a start of the bot.
+  if (openCodeReopening.checkIsLeft(key)) {
+    await replyToThread(key, openCodeHold.getNotOpenText());
+    return;
   }
   const adapter = getThreadAdapter(key);
   if (adapter.sendEscape) {

@@ -32,6 +32,9 @@ const pickCommands: ReadonlySet<string> = new Set(['model', 'effort']);
 /** They bring a topic onto OpenCode, or touch conversations of other topics. */
 const openCodeCommands: ReadonlySet<string> = new Set(['opencode', 'oc', 'quitall', 'disconnect']);
 
+/** They ask the topic's OpenCode server first, however long it stays silent. */
+const serverAwaitingCommands: ReadonlySet<string> = new Set(['claude', 'model', 'compact']);
+
 const claudeHandOverCallback = 'bsw_ok_claude';
 const cancelHandOverCallback = 'bsw_no';
 const startOpenCodeCallback = 'agent_opencode';
@@ -55,6 +58,11 @@ export function getHeldCommandReach(name: string, { isGeneral }: HeldCommandCont
   if (openCodeCommands.has(name)) return 'openCode';
   if (topicCommands.has(name)) return 'topic';
   return pickCommands.has(name) && !isGeneral ? 'topic' : null;
+}
+
+/** @description Does the command `name` stand still while the topic's OpenCode server is silent? */
+export function checkIsServerAwaitedByCommand(name: string): boolean {
+  return serverAwaitingCommands.has(name);
 }
 
 /** @description {@link getHeldCommandReach} of a button, by its callback data. */

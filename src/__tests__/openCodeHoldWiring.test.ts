@@ -13,10 +13,10 @@ import { t } from '../i18n';
 import { createOpenCodeHold, openCodeNotSwitching, type OpenCodeHoldPorts } from '../openCodeHold';
 import { keyToString, type SessionKey } from '../sessionKey';
 import type { TaskPausePorts } from '../trackers/taskPause';
-import { getHeldCommandReach } from '../utils/openCodeHeldCommands';
+import { checkIsServerAwaitedByCommand, getHeldCommandReach } from '../utils/openCodeHeldCommands';
 import { LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
 import type { LimitHeldPrompt } from '../utils/limitHeldPrompts';
-import { botSource, createBotFunctions, getSourceSlice } from './botSource';
+import { botSource, createBotFunctions, getFunctionBody, getSourceSlice } from './botSource';
 
 const openCodeTopic: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '42' };
 const claudeTopic: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '43' };
@@ -66,14 +66,16 @@ function createWorld() {
   const handled: string[] = [];
   const written: string[] = [];
   const handlers = new Map<string, RegisteredHandler>();
-  const world = { openCodeHold, queue, replies, handled, written, handlers, hasConversation: true, picks: 0, claims: [] as boolean[] };
+  const world = { openCodeHold, queue, replies, handled, written, handlers, hasConversation: true, isLeft: false, picks: 0, claims: [] as boolean[] };
   const adapter = { name: openCodeAdapterName, checkIsActive: () => true, sendInputAndWait: async (_key: SessionKey, text: string) => { written.push(text); } };
   const bot = createBotFunctions<(typeof names)[number], unknown[]>(names, {
     keyToString,
     t,
     openCodeAdapterName,
     openCodeHold,
+    checkIsServerAwaitedByCommand,
     getHeldCommandReach,
+    openCodeReopening: { checkIsLeft: () => world.isLeft },
     checkIsGeneral: () => false,
     checkHasConversationForMessage: () => world.hasConversation,
     getTopicBackendFamily: () => 'opencode',
@@ -124,6 +126,18 @@ describe('while OpenCode is not ready for a topic', () => {
     await topic.run(openCodeTopic, 'new');
     await topic.run(claudeTopic, 'opencode');
     assert.deepEqual([topic.world.handled, topic.world.replies], [['new', 'opencode'], []]);
+  });
+
+  it('one that must wait for a silent server says so at once, and goes on; one that waits for nothing, or in another topic, says nothing', async () => {
+    topic.world.openCodeHold.setView(openCodeNotSwitching);
+    const notOpen = topic.world.openCodeHold.getNotOpenText();
+    topic.world.isLeft = true;
+    for (const name of ['claude', 'model', 'compact']) await topic.run(openCodeTopic, name);
+    assert.deepEqual([topic.world.handled, topic.world.replies], [['claude', 'model', 'compact'], [notOpen, notOpen, notOpen]]);
+    await topic.run(openCodeTopic, 'status');
+    topic.world.isLeft = false;
+    await topic.run(openCodeTopic, 'model');
+    assert.deepEqual([topic.world.handled.length, topic.world.replies.length], [5, 3]);
   });
 
   it('a pick on the limits board or among the accounts is refused with the reason, ahead of any change', async () => {
@@ -200,6 +214,27 @@ describe('where the bot asks', () => {
 
   it('`/schedule` starts no agent for words that are kept', () => {
     assert.match(getSourceSlice("t('schedule.interviewPromptTemplate'", "t('schedule.noAgent')"), /const result = checkIsMessageKeptForOpenCode\(key\)\n\s*\? \{ ok: true as const, message: '' \}\n\s*: await sessionTransitions\.run/);
+  });
+});
+
+describe('a conversation the start left for later', () => {
+  it('released, or replaced by another agent’s: what the start put off for it follows at once, also when no agent starts after that', async () => {
+    const steps: string[] = [];
+    const bot = createBotFunctions<'releaseConversationIds' | 'noteConversationChanged', [SessionKey]>(['releaseConversationIds', 'noteConversationChanged'], {
+      checkIsTelegramKey: () => false,
+      pendingOpenCodeMoves: { drop: async () => {} },
+      openCodeForAllTopics: { releaseOwedTopic: async () => {} },
+      state: { setWaitingForClaudeAccount: async () => {}, clearAgentSessionIds: async () => { steps.push('released'); } },
+      toolRequests: { endRequests: () => { steps.push('requests ended'); } },
+      openCodeReopening: { settleIfGone: () => { steps.push('settled'); } },
+    });
+    await bot.releaseConversationIds(openCodeTopic);
+    assert.deepEqual(steps, ['released', 'requests ended', 'settled']);
+    steps.length = 0;
+    bot.noteConversationChanged(openCodeTopic);
+    assert.deepEqual(steps, ['settled']);
+    assert.match(getFunctionBody('switchThreadAdapter'), /await state\.setAgent\(key, next\);\n\s*noteConversationChanged\(key\);/);
+    assert.match(getFunctionBody('persistSessionStart'), /await persistAdapterSessionIds\(key, adapter, state\);\n\s*noteConversationChanged\(key\);/);
   });
 });
 

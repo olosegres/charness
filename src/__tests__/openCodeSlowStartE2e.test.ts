@@ -8,7 +8,8 @@
  *   → the download breaks off: one line more, none for the bot's own next tries; the host answers: all that was kept arrives by itself
  *   → file and servers go while the bot runs: the conversations are kept through the download
  *   → the servers live and answer nothing: the same start; a question of the agent keeps its buttons, a message is kept, a usage limit of
- *     Claude is announced as ever; question and message go on once the servers answer
+ *     Claude is announced as ever; `/esc` and `/model` say at once why they cannot, `/quit` closes the agent's question; question, message
+ *     and the account picked before the start go on once the servers answer
  *
  * The rules case by case: `openCodeHold.test.ts`, `openCodeReopening.test.ts`, `openCodeProvisionInstall.test.ts`.
  *
@@ -48,6 +49,7 @@ const getLine = (key: 'openCodeSwitch.notReady' | 'openCodeSwitch.notReadyMessag
 const downloading = enDict['openCodeSwitch.binaryDownloadingReason'];
 const brokenOff = enDict['openCodeSwitch.binaryLostNotice'].replace('{reason}', enDict['openCodeSwitch.screen.downloadReason']).replace(/\.$/, '');
 const listTexts = ({ threadId }: MoveTopic): string[] => flow.createDriver(threadId).listMessages().map(({ text }) => text);
+const notAnswering = getLine('openCodeSwitch.notReady', enDict['openCodeSwitch.serverDownReason']);
 const countLines = (topic: MoveTopic, words: string): number => listTexts(topic).filter((text) => text.includes(words)).length;
 
 /** The bot is stopped, `prepare` runs, and it starts again: fast enough, and Claude answers. */
@@ -69,6 +71,21 @@ async function startWith(name: string, prepare: () => void, edit: (state: Persis
 async function converse(topic: SwitchTopic, text: string): Promise<void> {
   flow.fakeTelegram.pushOperatorMessage(topic.threadId, text);
   await flow.answer(topic, await flow.assertArrived(topic, [text], { isToldBefore: false }), [text]);
+}
+
+const checkIsQuestion = (message: FakeTelegramMessage): boolean => message.text.includes('Which color?');
+const checkIsQuestionOf = ({ message_id }: FakeTelegramMessage) => (message: FakeTelegramMessage): boolean => message.message_id === message_id;
+
+/** The agent, at work on `text`, asks a question. */
+async function askQuestion(topic: SwitchTopic, text: string): Promise<{ sessionId: string; formId: string; question: FakeTelegramMessage }> {
+  const sessionId = await flow.beginTurn(topic.threadId, text);
+  const formId = flow.fake.askForm({
+    sessionID: sessionId, title: 'Questions', metadata: { kind: 'question', tool: { messageID: 'msg_q', id: `call_${topic.label}` } },
+    fields: [{ key: 'q0', title: 'Color', description: 'Which color?', type: 'string', custom: true, options: [{ value: 'red', label: 'red', description: 'Warm.' }, { value: 'blue', label: 'blue', description: 'Cold.' }] }],
+  }, path.join(flow.getLayout().workRoot, topic.folder));
+  const question = await flow.createDriver(topic.threadId).waitForMessage('the question', checkIsQuestion);
+  await flow.waitFor('the question to be saved', () => flow.readState().pendingQuestions?.[getTopicKey(topic)]?.messageId === question.message_id);
+  return { sessionId, formId, question };
 }
 
 describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot API, stand-in servers', () => {
@@ -142,18 +159,13 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
     assert.deepEqual(topics.map((topic) => countLines(topic, unavailable)), [0, 0, 0, 0], 'no conversation was given up');
   });
 
-  it('the servers answer nothing: the start and Claude do not wait; an open question and a message go on once they answer', async () => {
-    flow.fakeTelegram.pushOperatorMessage(home.threadId, 'HOME:ASKS.');
-    const sessionId = await flow.assertArrived(home, ['HOME:ASKS.'], { isToldBefore: false });
-    flow.deliver(sessionId, 'HOME:ASKS.');
-    const formId = flow.fake.askForm({
-      sessionID: sessionId, title: 'Questions', metadata: { kind: 'question', tool: { messageID: 'msg_q', id: 'call_q' } },
-      fields: [{ key: 'q0', title: 'Color', description: 'Which color?', type: 'string', custom: true, options: [{ value: 'red', label: 'red', description: 'Warm.' }, { value: 'blue', label: 'blue', description: 'Cold.' }] }],
-    }, path.join(flow.getLayout().workRoot, home.folder));
+  it('the servers answer nothing: the start and Claude do not wait, a command is answered at once; what is open goes on once they answer', async () => {
+    const { sessionId, formId, question } = await askQuestion(home, 'HOME:ASKS.');
+    const released = await askQuestion(scheduled, 'SCHEDULED:ASKS.');
+    const movingSessionId = await flow.beginTurn(idle.threadId, 'IDLE:WORKS.');
+    await flow.createDriver(idle.threadId).sendAndAwaitReply('/accounts use Second', 'when the current turn ends');
+    await flow.createDriver(second.threadId).sendAndAwaitReply('/timestamps on', 'Timestamps enabled');
     const driver = flow.createDriver(home.threadId);
-    const checkIsQuestion = (message: FakeTelegramMessage): boolean => message.text.includes('Which color?');
-    const question = await driver.waitForMessage('the question', checkIsQuestion);
-    await flow.waitFor('the question to be saved', () => flow.readState().pendingQuestions?.[getTopicKey(home)]?.messageId === question.message_id);
 
     const serverPids = flow.listNewServerPids();
     assert.ok(serverPids.length >= 2, 'a server for each account');
@@ -161,9 +173,24 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
       state.fallbackChain = [{ backend: 'claude', profile: 'default', model: null }, getRung('default'), getRung('second')];
     });
     await flow.sendKept(second, 'SECOND:STOPPED.');
-    const answer = await driver.tapAndAwaitAnswer(question, 'qa_0_0');
-    assert.equal(answer, getLine('openCodeSwitch.notReady', enDict['openCodeSwitch.serverDownReason']));
+    const keptSentAt = flow.readState().limitHeldPrompts?.[getTopicKey(second)]?.[0]?.openCode?.sentAtMs;
+    assert.ok(keptSentAt !== undefined);
+    assert.equal(await driver.tapAndAwaitAnswer(question, 'qa_0_0'), notAnswering);
     assert.equal(flow.fake.formEnds.has(formId), false);
+    for (const command of ['/esc', '/model']) {
+      const typedAt = Date.now();
+      await driver.sendAndAwaitReply(command, notAnswering);
+      assert.ok(Date.now() - typedAt < startLimitMs, `${command}: ${Date.now() - typedAt} ms`);
+    }
+
+    // Nobody can answer the question of a conversation that is given up, and its server may stay silent.
+    const releasedDriver = flow.createDriver(scheduled.threadId);
+    await releasedDriver.sendAndAwaitReply('/quit', enDict['agent.sleeping_released']);
+    const getReleasedQuestion = () => releasedDriver.listMessages().find(checkIsQuestionOf(released.question));
+    await flow.waitFor('the question of the conversation that is over to be closed', () => getReleasedQuestion()?.text.includes(enDict['agent.question_unanswered_note']) === true);
+    await flow.waitFor('its pin to go', () => !flow.fakeTelegram.listPinnedMessageIds().includes(released.question.message_id));
+    assert.equal(getReleasedQuestion()?.reply_markup, undefined);
+    assert.equal(flow.readState().pendingQuestions?.[getTopicKey(scheduled)], undefined);
 
     // Both accounts stand in the list of `/limits_autoswitch`, so the bot asks them for their models.
     const limitedAt = Date.now();
@@ -174,11 +201,18 @@ describe('A start of the bot while OpenCode 2 cannot: built charness, fake Bot A
 
     for (const pid of serverPids) process.kill(pid, 'SIGCONT');
     await flow.answer(second, await flow.assertArrived(second, ['SECOND:STOPPED.'], { isToldBefore: false }), ['SECOND:STOPPED.']);
+    const stamp = /\d{4}-\d\d-\d\dT\S+/.exec(flow.listPrompts().find(({ text }) => text.includes('SECOND:STOPPED.'))?.text ?? '')?.[0];
+    assert.equal(Date.parse(stamp ?? ''), keptSentAt, 'the agent reads when it was written, not when it got it');
     await flow.waitFor('the question to take its answer', () => flow.getCharness().output.includes('conversations of the default login are settled'));
     assert.equal(await driver.tapAndAwaitAnswer(question, 'qa_0_0'), 'red');
     await flow.waitFor('the answer to reach the agent', () => flow.fake.formEnds.has(formId));
     assert.deepEqual(flow.fake.formEnds.get(formId), { answer: { q0: 'red' } });
     assert.equal(driver.listMessages().filter(checkIsQuestion).length, 1, 'not asked a second time');
     await flow.finishTurn(home, sessionId, 'The fence is red.');
+
+    assert.deepEqual([flow.listHomes(movingSessionId), flow.countInterrupts(movingSessionId)], [['default'], 0], 'the picked account waits for the turn that outlived the start');
+    await flow.finishTurn(idle, movingSessionId, 'The work is done.');
+    await flow.waitFor('the conversation to be on the picked account', () => flow.listHomes(movingSessionId)[0] === 'second');
+    assert.equal(await flow.ask(idle, 'IDLE:MOVED.', 'second'), movingSessionId);
   });
 });
