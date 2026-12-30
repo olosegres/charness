@@ -5,7 +5,8 @@
  * that turn (it reads it between steps); the flow plays what the "model" does next:
  *
  *   → it answers the message in text only: the topic shows it, yet ONE reminder (only a delivered send or answer_request counts: plain
- *     text cannot be told from the narration of the work); the reminder's own turn brings no second
+ *     text cannot be told from the narration of the work), which says that the person has the text; the same words sent then, the answer to
+ *     another question, are posted; the reminder's own turn brings no second
  *   → it calls `send_messages_to_user` (no text): no reminder
  *   → it only reasons and calls another tool (the live incident): when the turn idles, the bot posts ONE reminder line into the session;
  *     the reminder's own turn, silent too, brings no second; the «•••» line of the reasoning goes at the idle
@@ -65,7 +66,8 @@ import { startCharnessOnInstance } from './e2e/fallbackFlowKit';
 import { makeSolidPng } from './e2e/solidPng';
 import { enDict } from '../i18n/en';
 import { schedulerMcpServerName } from '../scheduler/injection';
-import { midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
+import { midTurnAnswerCheckPrompt } from '../utils/midTurnAnswerWatch';
+import { checkIsMidTurnReminder } from './midTurnReminder';
 import { getTelegramFlowTestTimingsEnv } from './telegramE2e/telegramFlowTimings';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
@@ -136,8 +138,12 @@ function getTopicSessionId(): string {
   return session.id;
 }
 
+function listReminderPrompts(): string[] {
+  return fakeOpenCode.prompts.map((prompt) => prompt.text).filter(checkIsMidTurnReminder);
+}
+
 function countReminderPrompts(): number {
-  return fakeOpenCode.prompts.filter((prompt) => prompt.text.includes(midTurnAnswerReminderPrompt)).length;
+  return listReminderPrompts().length;
 }
 
 function countLogLines(fragment: string): number {
@@ -247,7 +253,7 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await topic.sendAndAwaitReply('/opencode', 'ready in');
   });
 
-  it('a message taken in mid-turn and answered in text only: the topic shows it, yet ONE reminder at the idle (plain text does not count); its own turn brings no second', async () => {
+  it('a message taken in mid-turn and answered in text only: the topic shows it, yet ONE reminder at the idle (plain text does not count); the same words sent after it, the answer to another question, reach the topic, and its own turn brings no second', async () => {
     const remindersBefore = countReminderPrompts();
     const sessionId = await startTurnAndSendMidTurn('OC-1', 'OC-2');
     fakeOpenCode.emitReasoningText(sessionId, 'msg_OC-2_a', 'The person asked something.');
@@ -255,10 +261,13 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await topic.waitForMessage('the answer in text', (message) => message.text.includes('Answer to OC-2.'));
     await idleAndWait(sessionId);
     await getCharness().waitFor('the reminder to reach the session', replyTimeoutMs, () => countReminderPrompts() === remindersBefore + 1);
-    // The reminder's own turn sends the answer the way it was asked to.
+    assert.ok(listReminderPrompts().at(-1)?.includes(midTurnAnswerCheckPrompt), 'it says that the user has the text');
+    // The reminder's own turn answers one more question, in the same words.
     fakeOpenCode.emitSessionBusy(sessionId);
+    assert.match(await fakeOpenCode.callMcpTool(sessionId, schedulerMcpServerName, sendMessagesToolName, { messages: ['Answer to OC-2.'] }), /Delivered 1 message/);
     fakeOpenCode.emitToolPart(sessionId, 'msg_reminder_oc2', sendMessagesAgentToolName, { status: 'completed', title: 'send' });
     await idleAndWait(sessionId);
+    assert.equal(topic.listMessages().filter((message) => message.text.includes('Answer to OC-2.')).length, 2);
     await runPlainTurn('OC-3');
     assert.equal(countReminderPrompts(), remindersBefore + 1);
   });
@@ -401,7 +410,7 @@ describe('An answer to a message sent mid-turn is never lost on OpenCode, end to
     await runPlainTurn('OC-23');
     const phraseMessages = topic.listMessages().filter((message) => /answered via/i.test(message.text));
     assert.deepEqual(phraseMessages.map((message) => message.text), [], 'the closing phrase never reached the topic');
-    assert.ok(getCharness().output.includes(`[Bot] hid the agent's «Answered via MCP.» final text ${group.id}:${threadId} (${closingPhraseText.length} chars)`), 'the bot logs that it hid it');
+    assert.ok(getCharness().output.includes(`[Bot] hid the agent's «Answered via MCP.» final text ${group.id}:${threadId} (${closingPhraseText.length} chars)\n`), 'the bot logs that it hid it, and claims no send');
     const shownTexts = ['sendMessage', 'editMessageText'].flatMap((method) => fakeTelegram.listCalls(method)).map((call) => String(call.payload.text));
     assert.deepEqual(shownTexts.filter((text) => text.includes(sendMessagesAgentToolName)), [], 'no status line of the send ever reached the topic');
   });
