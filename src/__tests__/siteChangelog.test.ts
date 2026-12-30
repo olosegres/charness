@@ -1,22 +1,17 @@
 /**
  * @description The Changelog of the site (`src/site/`): which versions get a page, the entries' addresses and groups, links of old
- * entries, and the repository's own CHANGELOG as it builds. Rows of the site plan's VERIFICATION table.
+ * entries, all on made-up content (`siteBuild.test.ts` says why). Rows of the site plan's VERIFICATION table.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { getChangelogEntries } from '../changelogEntries';
 import { createEntryLinkResolver } from '../site/changelogPages';
 import { findVersionsWithoutPage } from '../site/checkSite';
 import { createChangelogRelease } from '../release/releasePlan';
 import { planSite } from '../site/planSite';
 import { createEntryGroups, createReleases, getReleaseEntries, parseChangelog, parseReleaseRecords } from '../site/releases';
-import { readSiteSources } from '../site/siteSources';
 import { createSources } from './siteKit';
-
-const headingLinePattern = /^#{1,6}\s/m;
-const releasedSectionsPattern = /^## (?!Unreleased)/m;
 
 /** `n` one-line entries under `heading`. */
 function createEntries(count: number, heading = ''): string {
@@ -29,43 +24,65 @@ function getVersionPage(changelog: string, version: string, releaseRecords = '{}
   return page;
 }
 
-describe('the repository\'s own CHANGELOG', () => {
-  const sources = readSiteSources();
-  const plan = planSite(sources);
-  const released = sources.changelog.slice(sources.changelog.search(releasedSectionsPattern));
+describe('a CHANGELOG with every shape of section', () => {
+  const changelog = `# Changelog
+
+## Unreleased
+
+**Not released yet.**
+
+## 3.2.0 — 2026-10-16
+
+**Plain one.** Text.
+
+\`\`\`
+# not a heading
+\`\`\`
+
+### Added
+
+**A new thing.**
+- A list entry.
+  - nested
+
+## 3.0.0 — 2026-10-07
+
+**The first on npm.**
+
+## Earlier changes, shipped in the 2.0.x packages
+
+**An early change.**
+
+## 2.1.0 — 2026-05-13
+
+**Older.**
+`;
+  const plan = planSite(createSources({ changelog, releaseRecords: '{"3.1.0":{"released":"2026-10-15"}}' }));
+  const getPage = (version: string): string => plan.pages.get(`changelog/${version}/index.html`) ?? '';
 
   test('shows every released entry once and nothing of Unreleased', () => {
-    const expected = released.split(/^(?=## )/m).reduce((sum, section) => sum + getChangelogEntries(section.replace(/^## .*\n/, '')).length, 0);
-    const shown = plan.releases.reduce((sum, release) => sum + release.entries.length, 0);
-    assert.equal(shown, expected);
+    assert.deepEqual(plan.releases.map((release) => `${release.version}:${release.entries.length}`), ['3.2.0:3', '3.1.0:0', '3.0.0:1', '2.0.x:1', '2.1.0:1']);
     for (const release of plan.releases) {
-      const page = plan.pages.get(`changelog/${release.version}/index.html`) ?? '';
-      for (const entry of release.entries) {
-        assert.equal(page.split(`id="${entry.address}"`).length, 2, `${release.version} #${entry.address} stands once`);
-        assert.doesNotMatch(entry.body, headingLinePattern);
-      }
+      for (const entry of release.entries) assert.equal(getPage(release.version).split(`id="${entry.address}"`).length, 2, `${release.version} #${entry.address} stands once`);
     }
+    assert.doesNotMatch([...plan.pages.values()].join(''), /Not released yet/);
+    assert.match(getPage('3.2.0'), /<pre><code># not a heading/);
   });
 
-  test('3.1.0, which the CHANGELOG lacks, is in the list, the site map and its neighbours\' previous / next links', () => {
-    const versions = plan.releases.map((release) => release.version);
-    const index = versions.indexOf('3.1.0');
-    assert.deepEqual([versions[index - 1], versions[index + 1]], ['3.2.0', '3.0.0']);
+  test('a version the CHANGELOG lacks, named by the records, is in the list, the site map and its neighbours\' links', () => {
     assert.match(plan.pages.get('changelog/index.html') ?? '', /href="3\.1\.0\/"/);
     assert.match(plan.pages.get('sitemap.xml') ?? '', /changelog\/3\.1\.0\/<\/loc><\/url>/);
-    assert.match(plan.pages.get('changelog/3.2.0/index.html') ?? '', /href="\.\.\/3\.1\.0\/">← 3\.1\.0/);
-    assert.match(plan.pages.get('changelog/3.0.0/index.html') ?? '', /href="\.\.\/3\.1\.0\/">3\.1\.0 →/);
-    const page = plan.pages.get('changelog/3.1.0/index.html') ?? '';
-    assert.match(page, /The CHANGELOG has no section for this version\..*compare\/v3\.0\.0\.\.\.v3\.1\.0/s);
-    assert.match(page, /15 October 2026/);
+    assert.match(getPage('3.2.0'), /href="\.\.\/3\.1\.0\/">← 3\.1\.0/);
+    assert.match(getPage('3.0.0'), /href="\.\.\/3\.1\.0\/">3\.1\.0 →/);
+    assert.match(getPage('3.1.0'), /The CHANGELOG has no section for this version\..*compare\/v3\.0\.0\.\.\.v3\.1\.0/s);
+    assert.match(getPage('3.1.0'), /15 October 2026/);
   });
 
   test('has a page for 2.0.x, with no date and no npm link, and links npm and GitHub from 3.0.0 on', () => {
-    const earlier = plan.pages.get('changelog/2.0.x/index.html') ?? '';
-    assert.match(earlier, /<h1>Earlier changes, shipped in the 2\.0\.x packages<\/h1>/);
-    assert.doesNotMatch(earlier, /npmjs\.com\/package\/charness\/v\//);
-    assert.doesNotMatch(plan.pages.get('changelog/2.1.0/index.html') ?? '', /releases\/tag\//);
-    assert.match(plan.pages.get('changelog/3.0.0/index.html') ?? '', /releases\/tag\/v3\.0\.0/);
+    assert.match(getPage('2.0.x'), /<h1>Earlier changes, shipped in the 2\.0\.x packages<\/h1>/);
+    assert.doesNotMatch(getPage('2.0.x'), /npmjs\.com\/package\/charness\/v\//);
+    assert.doesNotMatch(getPage('2.1.0'), /releases\/tag\//);
+    assert.match(getPage('3.0.0'), /releases\/tag\/v3\.0\.0/);
   });
 });
 
