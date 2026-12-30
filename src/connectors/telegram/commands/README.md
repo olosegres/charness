@@ -323,11 +323,14 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   told once more; a read that fails counts as one more failure, so the chain never ends silently. After `tellRetryLimit` tries the topic is told
   (`agent.set_aside_reply_failed_notice`) and the question gets a note (`agent.question_set_aside_not_taken_note`: the server did not CONFIRM the message —
   never a claim that the agent waits now, which no signal could take back reliably). A later telling that is taken removes the note.
-  `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow. A question that is answered or closed before its agent could be told is
-  remembered by its request (`untoldQuestions`, in memory): raised again, it is not posted anew, the agent reads how it ended (`getQuestionOverText`).
-- **A conversation the start left unopened** (`openCodeReopening.ts`: its OpenCode server is silent): its questions can be answered, but whether its agent
-  still stands on one is not known. What ends there meanwhile is remembered by its words (`questionsEndedUnopened`, in memory) until the conversation is
-  open (`forgetQuestionsEndedUnopened`): raised then, it is no new question, the agent reads how it ended.
+  `questionTellRetryMs` (`CHARNESS_TEST_TIMINGS`) shortens the pause for a flow.
+- **An agent that did not confirm that it goes on** is raised again with the same request, after a restart too (all three backends keep the request's id).
+  `state.json` `untoldQuestions` holds such requests: the entry is saved with the record, gets the question's ending in the save that ends it, and goes once
+  the agent's side took the word or holds no such question. Raised again after its question ended, it is not posted anew: the agent reads how it ended
+  (`getQuestionOverText`). At most `maxUntoldQuestions` per conversation, the newest.
+- **A conversation the start left unopened** (`openCodeReopening.ts`: its OpenCode server is silent): its questions can be answered, but its agent may have
+  asked the same again while no bot ran, with a request nobody has seen. What ends there is kept by its words too (`asked` in the same list) until the
+  conversation is open (`postUnpostedQuestions`): raised by then, it is no new question, the agent reads how it ended.
 - **While a question is in work** (`checkIsQuestionInWork`: from the ask to the outcome of the telling) nothing needs to free the agent's turn.
 - **Buttons**: `qs_<record id>_<option>`, and `_<question index>` behind it for a later question of a call. Record ids come from a per-topic counter that
   only goes up (`setAsideQuestionSequences`), so an old keyboard never answers a newer question, and a button counts on whichever message it is while its
@@ -352,8 +355,10 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   `not_needed`. The message says which, buttons and pin go. An answer that is on its way wins; an unknown id, or none with several open, closes nothing and
   names the open ones. Answers a half-answered call has kept go to the agent in the tool's result, as they do when a sixth question closes the call
   (`formatEarlierAnswers`): nobody else would hand them over.
-- **Giving it** (`giveOpenAnswer`): the questions of one call are answered in order. While another one is open the answer is kept, the next question is
-  posted first and only then the answered one closes; a post that fails takes nothing (the owner is told to try again). The last answer sends ONE message
+- **Giving it** (`giveOpenAnswer`): the questions of one call are answered in order. While another one is open the answer is kept: it is saved
+  first (`answeredStep`, with the record as it was), then the next question is posted, silently, and only then does the answered one close. A start after a
+  stop anywhere in between does the rest (`postUnpostedQuestion`). A post that fails takes nothing: the record is put back (live, the owner is told to try
+  again). The last answer sends ONE message
   (`buildAnswerPrompt`) through `deliverLateAnswerPrompt` (`bot.ts`: written to the live session, buffered behind a start, or waking a sleeping one; it
   cancels an armed usage-limit wait first), and only once a session took it is the record over. With no session it stays open: a tap lost nothing, while
   the words of a reply are lost and the notice says so (`isTapped`). An answer is meant for the question it was given on (`LateAnswerTarget`: record, question
@@ -371,31 +376,42 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it. Esc in the moment before the agent was told to go on denies a
   Claude agent's call with words that say so (`questionInterruptedText`): nobody answered, and nobody declined. The end of a conversation also
   forgets its withdrawn questions.
+- **The message of a question that is over** loses its buttons and its pin, however the question ended (`endMessages`: answered, closed, withdrawn, asked again, a sixth
+  one, the end of the conversation, the answered question of a call). It is saved as still to be closed (`unclosedQuestionMessages`, the newest 20 of a topic) in the
+  save that ends the question, and leaves that list once Telegram took both or gave a final answer (the message is gone). One it refused for now or never answered is
+  tried again at the start and by every sweep of `questionWithdrawal.ts`, also after `/new`.
 
 ## `questionWithdrawal.ts`
 
 **Scenarios.** Nobody answers for 24 hours: the question's buttons and pin go, «⌛ 24 hr without an answer — the question is withdrawn. You can still
 answer: reply to this message» comes under it, and the agent, woken if it sleeps, reads one note and decides: ask again, drop it, or take the answer from
 what the owner wrote. Who replies to the withdrawn question after that still answers it. Whether to ask an owner who is
-away for a week again is the agent's decision: the note tells it that nobody wrote, and a question asked again is withdrawn like any other.
+away for a week again is the agent's decision: the note tells it that nobody was there, and a question asked again is withdrawn like any other. The bot was
+off for hours and the owner replied to the question or tapped it meanwhile: the answer counts; of anything else written then the agent is told that it never arrived.
 
 `utils/questionWithdrawPlan.ts` holds the rules and the note's words, `openQuestions.ts` what happens to a question (in its queue), this module the clock:
 
 - **One sweep** a minute (`questionSweepMs`), wall clock, the setting read afresh (`readQuestionWithdrawHours`), no timer per question. ONE conversation a sweep, the
   longest overdue first; with its first due question go those due within a tenth of the period, an hour at most: one note, one wake.
-- **A sweep that comes more than five periods after the last one withdraws nothing**, nor does any after it until the updates that waited are handled: a boot, a
-  downtime and a suspended server take in what people wrote first.
+- **What people wrote comes first.** A look that comes more than five periods after the last one (a boot, a suspended server), or while Telegram was not heard for three
+  minutes, withdraws nothing, nor does any after it until a `getUpdates` SENT since then was answered and what it brought is handled (`firstUpdateBatchNote.ts`
+  `checkHasHeardSince`, `checkIsHearing`): the poll that was open before a sleep may hang for minutes and says nothing.
+- **A start after more than a minute leaves out what waited**, all but the answers (`waitingUpdates.ts`). The rest is noted, `questionWordsMissedTill` for all and
+  `questionPersonWordsMissedAt` for a topic with questions where somebody the bot listens to wrote or tapped, and the note then says that instead of «nobody». A standstill
+  of over 24 hours counts too: Telegram keeps updates no longer.
 - **The time counts** from `countedFrom` — the notification of the question, a later question of a call from its own; an answer no session took starts it
   anew —, never from before `questionWithdrawSince`, the first start of a version that withdraws. One whose pin is still owed (`pinDue: 'notifying'`) is never due.
 - **The bot has no rule about who is there**: every question goes when its time is up. The agent gets the facts instead: how long the question stood open, and
-  whether a person wrote in the topic since it was asked (`questionPersonWroteAt`, noted by `noteAcceptedUpdate` in `bot.ts` behind both gates, by the time the
-  message was sent, only while the topic has questions; a tap is no word). Of a question older than `questionWithdrawSince` silence is not claimed.
+  whether a person wrote or tapped in the topic since it was asked (`questionPersonWroteAt`, noted by `noteAcceptedUpdate` in `bot.ts` behind both gates, by the time the
+  message was sent, a tap by the time it came, only while the topic has questions). Of a question older than `questionWithdrawSince` silence is not claimed.
 - **The order**: the record moves from `setAsideQuestions` to `withdrawnQuestions` in ONE save (`updateQuestions`) → the message is edited
-  and unpinned (`isMessageDue` until then: the next start does it) → the note. A failed edit changes nothing else. A question whose answer is on its way is left,
+  and unpinned → the note, which waits for neither. The message and the note
+  name the time that passed (`getWithdrawnWaitHours`), not the setting. A question whose answer is on its way is left,
   and so is the whole conversation while its agent is being told to go on after another question. An agent that was never told of a question which is withdrawn by
   then reads that (`QuestionOver` `withdrawn`), and the question is not asked anew.
 - **The note** is a post of the bot like the lost-work note (`createSessionPostDeps('bot')`: the wake queue, no request, no turn cut off). It is worded at the write from
-  what is still untold (`isAgentTold`), so an answer that comes while it waits drops out of it, and nothing left means no note. A usage limit, a pause, `/sleep` or an
+  what is still untold (`isAgentTold`), so an answer that comes while it waits drops out of it, and nothing left means no note. `tellingFromIndex` marks one being handed over: a
+  bot that stopped there leaves it to the next one. A usage limit, a pause, `/sleep` or an
   OpenCode that is not ready holds it WITHOUT a copy; the sweep posts it afterwards. A write that failed leaves the questions untold; the next try waits for a
   running agent.
 - **A withdrawn question** (the newest five are kept) is no open one: the ❓, the cap of five and «asked again» never read it. A reply, a button that was on its way,

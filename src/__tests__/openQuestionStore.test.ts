@@ -130,6 +130,33 @@ describe('StateStore set-aside question collection', () => {
     assert.equal(store.getOpenQuestions()[keyToString(threadB)].length, 1, 'a list the store was given is not kept by reference');
   });
 
+  it('the questions whose agent was not told to go on yet survive a reload beside the open ones, and an empty list leaves no field', async () => {
+    const store = await createStore();
+    await store.updateQuestions(threadA, { open: [createRecord('1', 101)], untold: [{ requestId: 'req_a', recordId: '1' }] });
+    await store.updateQuestions(threadA, { open: [], untold: [{ requestId: 'req_a', recordId: '1', ending: 'answered' }] });
+    await store.flush();
+
+    const reloaded = await createStore();
+    assert.deepEqual(reloaded.getUntoldQuestions(), { [keyToString(threadA)]: [{ requestId: 'req_a', recordId: '1', ending: 'answered' }] });
+    await reloaded.updateQuestions(threadA, { untold: [] });
+    await reloaded.flush();
+    assert.deepEqual(reloaded.getUntoldQuestions(), {});
+    assert.equal('untoldQuestions' in readStateFile(), false);
+  });
+
+  it('the messages still to be closed survive a reload, also of a topic with no question left, and an empty list leaves no field', async () => {
+    const unclosed = [{ messageId: 101, question: createRecord('1', 101).questions[0], ending: { answer: 'Yes' } }];
+    const store = await createStore();
+    await store.updateQuestions(threadA, { open: [], unclosed });
+    await store.flush();
+
+    const reloaded = await createStore();
+    assert.deepEqual(reloaded.getUnclosedQuestionMessages(), { [keyToString(threadA)]: unclosed });
+    await reloaded.updateQuestions(threadA, { unclosed: [] });
+    await reloaded.flush();
+    assert.equal('unclosedQuestionMessages' in readStateFile(), false);
+  });
+
   describe('the withdrawn questions', () => {
     const createWithdrawn = (id: string, messageId: number): WithdrawnQuestionRecord =>
       ({ ...createRecord(id, messageId), withdrawnAt: 1_800_100_000_000, isAgentTold: false });
@@ -154,7 +181,7 @@ describe('StateStore set-aside question collection', () => {
       await store.updateQuestions(threadA, { open: [], withdrawn: [] });
       await store.flush();
       const saved: unknown = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'));
-      for (const field of ['setAsideQuestions', 'withdrawnQuestions', 'questionPersonWroteAt']) assert.ok(typeof saved === 'object' && saved !== null && !(field in saved), field);
+      for (const field of ['setAsideQuestions', 'withdrawnQuestions', 'questionPersonWroteAt', 'questionPersonWordsMissedAt']) assert.ok(typeof saved === 'object' && saved !== null && !(field in saved), field);
     });
 
     it('when a person last wrote is kept over a reload while there is a question, the latest word whatever order they come in; without one nothing is kept', async () => {
@@ -168,6 +195,19 @@ describe('StateStore set-aside question collection', () => {
       await store.flush();
       const reloaded = await createStore();
       assert.equal(reloaded.getPersonWroteBesideQuestionsAt(threadA), 9);
+    });
+
+    it('what the bot missed is kept over a reload: until when, and in a topic with a question that somebody wrote then', async () => {
+      const store = await createStore();
+      await store.setOpenQuestions(threadA, [createRecord('1', 10)]);
+      store.notePersonWordsMissed(threadA, 20);
+      store.notePersonWordsMissed(threadB, 20);
+      store.noteWordsMissedTill(30);
+      await store.flush();
+      const reloaded = await createStore();
+      assert.deepEqual([reloaded.getPersonWordsMissedAt(threadA), reloaded.getPersonWordsMissedAt(threadB), reloaded.getWordsMissedTill()], [20, undefined, 30]);
+      await reloaded.setOpenQuestions(threadA, []);
+      assert.equal(reloaded.getPersonWordsMissedAt(threadA), undefined, 'it goes with the last question');
     });
 
     it('the moment the time counts from is written once and kept over a reload', async () => {

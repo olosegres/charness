@@ -20,10 +20,11 @@ const trustedGapPeriods = 5;
 
 /**
  * @description Whether a tick of the sweep may withdraw anything: not the first one, and not one after a gap — what people wrote while the
- * bot or its server stood still has to be taken in first.
+ * bot or its server stood still has to be taken in first —, nor one before the last: the clock was set back, and the moments noted by the
+ * old one lie ahead.
  */
 export function checkIsSweepTickTrusted(lastTickAtMs: number | null, nowMs: number, periodMs: number): boolean {
-  return lastTickAtMs !== null && nowMs - lastTickAtMs <= trustedGapPeriods * periodMs;
+  return lastTickAtMs !== null && nowMs >= lastTickAtMs && nowMs - lastTickAtMs <= trustedGapPeriods * periodMs;
 }
 
 /** @description The clock the questions of a conversation are measured by. */
@@ -84,10 +85,14 @@ export interface WithdrawnNoteContext {
   hourMs: number;
   /** The name of the language the agent writes to the topic in. */
   language: string;
-  /** When a person last wrote in the topic, as far as the bot noted it. */
+  /** When a person last wrote or tapped in the topic, as far as the bot noted it. */
   personWroteAt: number | undefined;
   /** Since when the bot notes that: of a question asked before it, silence is not claimed. */
   wordsKnownSinceMs: number;
+  /** Until when words may never have come in, as after a long stop of the bot: of a question asked before it, silence is not claimed either. */
+  wordsMissedTillMs: number | undefined;
+  /** When the bot dropped something a person had written or tapped in the topic. */
+  personWordsMissedAt: number | undefined;
 }
 
 /** @description How long a withdrawn question stood in the topic, in whole hours of the setting: its message and the note to the agent say the same. */
@@ -95,11 +100,15 @@ export function getWithdrawnWaitHours(record: WithdrawnQuestionRecord, hourMs: n
   return Math.max(1, Math.round((record.withdrawnAt - (record.countedFrom ?? record.askedAt)) / hourMs));
 }
 
-/** How long the question stood in the topic, and whether anybody wrote there: what the agent needs to judge if it still matters. */
-function formatWithdrawnWait(record: WithdrawnQuestionRecord, { hourMs, personWroteAt, wordsKnownSinceMs }: WithdrawnNoteContext): string {
-  const wait = `${formatHours(getWithdrawnWaitHours(record, hourMs), 'en')} without an answer.`;
-  if (personWroteAt !== undefined && personWroteAt > record.askedAt) return `${wait} A person has written in this topic since it was asked (a message or a command).`;
-  return record.askedAt < wordsKnownSinceMs ? wait : `${wait} Nobody has written in this topic since it was asked.`;
+/** How long the question stood in the topic, and whether anybody was there: what the agent needs to judge if it still matters. */
+function formatWithdrawnWait(record: WithdrawnQuestionRecord, context: WithdrawnNoteContext): string {
+  const checkIsSinceAsked = (atMs: number | undefined): boolean => atMs !== undefined && atMs > record.askedAt;
+  const facts = [`${formatHours(getWithdrawnWaitHours(record, context.hourMs), 'en')} without an answer.`];
+  if (checkIsSinceAsked(context.personWroteAt)) facts.push('A person has written or tapped in this topic since it was asked (a message, a command or a button).');
+  if (checkIsSinceAsked(context.personWordsMissedAt)) facts.push('The bot was off for a while since it was asked, and a person wrote or tapped in this topic then: that reached neither it nor you.');
+  else if (checkIsSinceAsked(context.wordsMissedTillMs)) facts.push('The bot was off for a while since it was asked: what was written in this topic then reached neither it nor you.');
+  if (facts.length === 1 && record.askedAt >= context.wordsKnownSinceMs) facts.push('Nobody has written or tapped in this topic since it was asked.');
+  return facts.join(' ');
 }
 
 /** One numbered line per question of the record nobody answered, then the answers the call had got already. */

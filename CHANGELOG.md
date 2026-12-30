@@ -6,7 +6,11 @@
 
 **You can answer an agent's question in your own words, without replying to it.** Right below the question an option's number or name is enough, typed or said. Anything else you write goes to the agent as a normal message, together with a reminder of which questions are still open, so it can take the answer from there. It then closes the question itself, and the topic shows «✅ Answered in your message». Once the agent wrote something after its question, a number you type is a normal message too, because it may mean what the agent wrote last.
 
-**A question nobody answers is withdrawn after 24 hours, and the agent decides what becomes of it.** Its buttons and its pin go, so old questions no longer pile up at the top of the topic. The agent, woken if it sleeps, is told how long the question stood open and whether anybody wrote in the topic meanwhile. Then it asks again, drops the question, or takes the answer from what you wrote. You can still answer a withdrawn question by replying to it.
+**A question nobody answers is withdrawn after 24 hours, and the agent decides what becomes of it.** Its buttons and its pin go, so old questions no longer pile up at the top of the topic. The agent, woken if it sleeps, is told how long the question stood open and whether anybody was in the topic meanwhile. Then it asks again, drops the question, or takes the answer from what you wrote. You can still answer a withdrawn question by replying to it.
+
+**A question that is over no longer stays pinned with its buttons because Telegram did not answer at that moment.** The bot took the buttons and the pin off once. When Telegram refused that or could not be reached, the message looked open for good, and a tap on it did nothing. Now the bot tries again every minute until it is done, also after a restart and after `/new`.
+
+**An answer you give while the bot is off now counts, also after hours.** After more than a minute the bot starts without the messages that came meanwhile, and your answer to the agent's question was lost with them. Now a reply to the question, or a tap on its button, reaches the agent once the bot is back. So does a message you write while the bot is starting: it was lost too. Telegram keeps what waits for a bot for a day; when the bot was off longer, the agent is told so and never that nobody wrote.
 
 **`/question_wait` now sets when an unanswered question is withdrawn: after 1, 3, 6, 12 or 24 hours, after a time of your own, or never.** Choose it in General for all topics or in one topic for itself; a time of your own is typed, from 1 hour to 30 days («6h», «2d», «1d 12h»). The earlier choices («Don't wait», 10 min, 30 min, 1 h, «Wait for my answer») are gone, because an agent never waits any more. A saved one is dropped, and the 24 hours apply.
 
@@ -72,7 +76,7 @@
 
 **A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
 
-**After a restart the bot answers at once, also while OpenCode 2 cannot start.** It waited for the OpenCode servers one by one, for a minute each when one was silent, and for the download of a lost program file. A damaged program file was not replaced at all. Until then nobody got an answer, not even in the topics on Claude. Now those topics work from the first second. A topic on OpenCode that has something waiting gets one line, its message is kept, and it goes to the agent by itself as soon as the server is there. A stop with `/esc` is answered with the reason, and after `/quit` a question of that agent no longer keeps its buttons.
+**After a restart the bot answers at once, also while OpenCode 2 cannot start.** Until its server answered, nobody got an answer, not even in the topics on Claude. Now those topics work from the first second. A topic on OpenCode 2 that has something waiting gets one line, its message is kept, and it goes to the agent by itself as soon as the server is there. `/esc` says why there is nothing to stop yet.
 
 ## 4.17.1 — 2026-12-30
 

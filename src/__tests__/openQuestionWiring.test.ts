@@ -41,10 +41,12 @@ test('the boot: what an older bot saved is converted ahead of the reattach, whic
   assert.match(botSource, /reattachSessions: async \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*await convertSavedQuestions\(getServedConversationKey\);[^}]*return reattachExistingSessions\(/);
   const restore = getFunctionBody('restoreOpenQuestions');
   const restoreOne = getFunctionBody('restoreOpenQuestionsOf');
+  assert.match(restore, /state\.getOpenQuestions\(\)[^\n]*state\.getWithdrawnQuestions\(\)[^\n]*state\.getUntoldQuestions\(\)/);
+  assert.match(botSource, /checkIsConversationUnopened: openCodeReopening\.checkIsLeft,/);
   assert.match(restore, /if \(key === null\) continue;\s*restoreOpenQuestionsOf\(key\);/);
   assert.match(restoreOne, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)\)\s*\{\s*postUnpostedQuestions\(key\)/, 'one that can be resumed keeps them, and one the bot died on before it was in the topic goes there');
   assert.match(restoreOne, closeCall);
-  assert.match(getSourceSlice('onSettled: (key) => {', 'onAccountDone:'), /forgetQuestionsEndedUnopened\(key\);\s*restoreOpenQuestionsOf\(key\);/, 'one the start left unopened is looked at again once it is settled');
+  assert.match(getSourceSlice('onSettled: (key) => {', 'onAccountDone:'), /restoreOpenQuestionsOf\(key\);/, 'one the start left unopened is looked at again once it is settled');
   assert.match(restore, /showConvertedQuestions\(\)/);
   assert.match(getSourceSlice('restoreAfterReattach: () => {', 'recoverLimitEpisodesFromDisk();'), /restoreOpenQuestions\(\);/, 'the step runs in the restore that follows the reattach');
 });
@@ -153,8 +155,10 @@ test('the withdrawal: started once the wake queue is open, stopped with the bot;
   const started = botSource.indexOf('questionWithdrawal.start();');
   assert.ok(opened !== -1 && started > opened && started < botSource.indexOf('void openCodeHold.openAll();', opened));
   assert.match(botSource, /cleanupTimers: \(\) => \{[^]*?questionWithdrawal\.stop\(\);/);
-  // Every message and command of a person goes through one of the two gates, also a typed time of a settings screen; a tap is no word.
-  assert.match(getFunctionBody('noteAcceptedUpdate'), /if \(ctx\.message\) state\.notePersonWroteBesideQuestions\(key, ctx\.message\.date \* 1000\);/);
+  // Every message, command and tap of a person goes through one of the two gates, also a typed time of a settings screen.
+  const accepted = getFunctionBody('noteAcceptedUpdate');
+  assert.match(accepted, /if \(ctx\.message\) state\.notePersonWroteBesideQuestions\(key, ctx\.message\.date \* 1000\);/);
+  assert.match(accepted, /else if \(ctx\.callbackQuery\) state\.notePersonWroteBesideQuestions\(key, Date\.now\(\)\);/, 'a tap says no time of its own');
   assert.match(getFunctionBody('authoriseContext'), /noteAcceptedUpdate\(ctx, key\);\s*return key;/);
   assert.match(getFunctionBody('authoriseTopicSpeaker'), /noteAcceptedUpdate\(ctx, groupSpeaker\.key\);/);
   assert.match(getFunctionBody('restoreOpenQuestions'), /Object\.keys\(state\.getWithdrawnQuestions\(\)\)/, 'a conversation released while the bot was down drops its withdrawn questions too');
@@ -185,6 +189,24 @@ test('the withdrawal reads the bot as it is: what Telegram brought and the queue
   assert.ok(questions.includes('unpinMessage: tryUnpinMessage,'), 'a pin that did not come off for now is told apart');
   const hours = 'hourMs: ENV.testTimings.questionHourMs ?? questionHourMs,';
   assert.ok(ports.includes(hours) && questions.includes(hours), 'the message and the note count the same hours');
+});
+
+test('a cold start takes the answers that waited like live ones and notes what it does not; the launch drops what waits only when that read did not get to the end', () => {
+  const start = getFunctionBody('handleUpdatesThatWaitedForColdStart');
+  assert.match(start, /checkIsQuestionMessage,/);
+  assert.match(start, /checkIsQuestionButton,/);
+  assert.match(start, /\(request\) => callTelegramAtBoot\('getUpdates', \(\) => bot\.telegram\.callApi\('getUpdates', request\)\)/, 'one dropped connection costs nobody an answer');
+  assert.match(start, /for \(const update of answers\) await bot\.handleUpdate\(update\);/, 'authorisation, roles, voice and the wording are the live path\'s');
+  assert.match(start, /state\.noteWordsMissedTill\(Date\.now\(\)\);/);
+  assert.match(start, /if \(await checkIsSpeakerInTopic\(keyToString\(key\), senderId\)\) state\.notePersonWordsMissed\(key, Date\.now\(\)\);/, 'nobody the bot does not listen to counts');
+  const called = botSource.indexOf('const isBacklogRead = await handleUpdatesThatWaitedForColdStart();');
+  assert.ok(called !== -1 && called < botSource.indexOf('drop_pending_updates: isBacklogDropped'));
+  assert.match(botSource, /let isBacklogDropped = bootMode\.dropPendingUpdates;\s*if \(isBacklogDropped\) \{\s*try \{\s*const isBacklogRead = await handleUpdatesThatWaitedForColdStart\(\);\s*isBacklogDropped = !isBacklogRead;/);
+  assert.match(botSource, /bot\.launch\(\{\s*dropPendingUpdates: isBacklogDropped,/);
+});
+
+test('an edit of a question\'s message Telegram never answered is told apart, so that it is made again', () => {
+  assert.match(getFunctionBody('editQuestionMessageWithNote'), /if \(outcome === 'edited' \|\| outcome === 'unknown'\) return outcome;/);
 });
 
 test('/question_wait is a registered, listed command wired to the one reader of the setting', () => {

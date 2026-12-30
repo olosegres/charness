@@ -75,6 +75,7 @@ describe('the fake Bot API\'s polling', () => {
   });
 
   it('a poll with timeout 0 only PEEKS at what waits: the update stays until an offset confirms it, as in Telegram', async () => {
+    fake.isPendingDroppedByLaunch = true;
     fake.pushOperatorMessage(topicThreadId, 'waiting');
     const firstPeek = await callApi('getUpdates', { timeout: 0, limit: 100 });
     assert.equal(firstPeek.answer.result.length, 1);
@@ -82,6 +83,13 @@ describe('the fake Bot API\'s polling', () => {
     const updateId = firstPeek.answer.result[0].update_id;
     assert.equal((await callApi('getUpdates', { timeout: 0, limit: 100, offset: updateId })).answer.result.length, 1, 'an offset AT the update keeps it');
     assert.deepEqual((await callApi('getUpdates', { timeout: 0, limit: 100, offset: updateId + 1 })).answer.result, [], 'an offset past it confirms it');
+  });
+
+  it('unless the flow asked for the drop, the read of a cold start confirms nothing: what the flow pushed before its first boot comes in live', async () => {
+    fake.pushOperatorMessage(topicThreadId, 'waiting');
+    const updateId = (await callApi('getUpdates', { timeout: 0, limit: 100 })).answer.result[0].update_id;
+    assert.deepEqual((await callApi('getUpdates', { timeout: 0, limit: 100, offset: updateId + 1 })).answer.result, [], 'the read ends');
+    assert.equal((await callApi('getUpdates', { timeout: 50, limit: 100 })).answer.result.length, 1);
   });
 
   it('a long poll takes what it hands over, and what a peek saw reaches the polling that follows', async () => {

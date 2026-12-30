@@ -339,10 +339,12 @@ a todo list change), a 5-minute sweep covers what no event announces, and the bo
 owner's rename made meanwhile is learned first). That wait is the **boot gate** — EVERY look (not only the wave) waits until the waiting updates are handled, capped at 30 s from `start()`: a boot signal such as a dropped question or the
 pinned-status refresh wave would otherwise write the old base before the owner's offline rename was learned. `firstUpdateBatchNote.ts` decides «handled»: the first `getUpdates` was answered and the dispatcher is
 empty — OR that first poll is still open after `firstPollHoldMs` (3 s), because Telegram answers at once when updates wait and holds the long poll (50 s) when none does: without that rule the marks, ❓ included,
-would wait the whole cap after almost every restart. A COLD start (downtime over a minute) drops the waiting updates (`dropPendingUpdates`), so `waitingTopicRenames.ts` reads them first (`getUpdates`, `timeout: 0`,
-`allowed_updates` = the bot's whole list `botAllowedUpdates` — Telegram REMEMBERS the list a call names, so a partial one would unsubscribe the rest until the launch's first poll resets it —, pages of 100, at most 50 pages; the renames are
-picked out in code) and `bot.ts` applies only the `forum_topic_edited` messages of BOUND topics by an authorised sender through `applyOwnerTopicRename` — the path of a live rename — and deletes
-the bot's own «renamed» lines; everything else is dropped as before and a read that fails is the old behaviour. It runs before `start()`, so the gate is no issue there.
+would wait the whole cap after almost every restart. A COLD start (downtime over a minute) hands nobody the updates that waited; `waitingUpdates.ts` reads them once (`getUpdates`, `timeout: 0`, each call tried again while Telegram cannot be reached,
+`allowed_updates` = the bot's whole list `botAllowedUpdates` — Telegram REMEMBERS the list a call names, so a partial one would unsubscribe the rest until the launch's first poll resets it —, pages of 100 until an empty one, whose `offset` confirms all that was read, at most 50 pages; what is
+kept is picked out in code) and `bot.ts` applies only the `forum_topic_edited` messages of BOUND topics by an authorised sender through `applyOwnerTopicRename` — the path of a live rename — and deletes
+the bot's own «renamed» lines. It runs before `start()`, so the gate is no issue there. The same read keeps the answers to the agent's questions — a text or voice reply to an open or withdrawn
+question's message, a tap on one or on a button whose data names it —, which go through `bot.handleUpdate` like live ones; everything else is left out, and noted for the withdrawal (`commands/README.md` § `questionWithdrawal.ts`).
+After a read that got to the end the launch does NOT drop, so what is written while the bot starts comes in live; only after one that failed or hit the 50 pages it does (`dropPendingUpdates`).
 
 - **The base is the owner's own name** (`binding.topicName`); a topic whose base the bot does not know is never written. It is learned from `forum_topic_created` / `forum_topic_edited`
   (`getOwnerRenameOutcome` cuts the bot's own trailing marks), from `/topic`, or by the owner's confirmation of `binding.topicNameCandidate` — the name on the root message a client

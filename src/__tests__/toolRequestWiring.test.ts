@@ -42,6 +42,12 @@ test('the saved requests are shown only after the saved questions are back, also
   assert.ok(restore !== -1 && botSource.indexOf('toolRequests.showWaitingRequests((key) => !openCodeReopening.checkIsLeft(key))') > restore);
 });
 
+test('a tool server\'s request waits for no question of the agent: an open one stops nobody', () => {
+  const startAt = botSource.indexOf('const toolRequests = createToolRequests({');
+  assert.notEqual(startAt, -1);
+  assert.doesNotMatch(botSource.slice(startAt, botSource.indexOf('\n});', startAt)).replaceAll('runQuestionLifecycleOp', ''), /question/i);
+});
+
 /** What a command does, up to the end of its registration. */
 function getCommandBody(registration: string): string {
   const startIdx = botSource.indexOf(registration);

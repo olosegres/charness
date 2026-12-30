@@ -83,7 +83,7 @@ import { createWebSearchConsent } from './connectors/telegram/commands/webSearch
 import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs, resolveTopicStatusPrefs, type TopicStatusInputs } from './utils/topicIndicatorPlan';
 import { createTopicIndicator } from './connectors/telegram/topicIndicator';
 import { installFirstUpdateBatchNote } from './connectors/telegram/firstUpdateBatchNote';
-import { readWaitingTopicRenames } from './connectors/telegram/waitingTopicRenames';
+import { readWaitingUpdates, sortWaitingUpdates, type WaitingTopicRename } from './connectors/telegram/waitingUpdates';
 import { getTopicStatusInputs } from './utils/topicIndicatorSources';
 import { getRunningWorkerWatches, type TopicWorkers } from './scheduler/workerWatch';
 import {
@@ -2557,7 +2557,7 @@ async function editQuestionMessageWithNote(key: SessionKey, messageId: number, q
   const outcome = html !== null
     ? await editThreadMessageWithOutcome(key, messageId, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), plainText)
     : await editThreadMessageWithOutcome(key, messageId, plainText, buildKeyboardExtra(keyboard));
-  if (outcome === 'edited' || outcome === 'unknown') return 'edited';
+  if (outcome === 'edited' || outcome === 'unknown') return outcome;
   const isKeyboardReplaced = keyboard !== undefined && await editThreadKeyboard(key, messageId, keyboard, 'questionNote');
   if (!isKeyboardReplaced) await editThreadKeyboard(key, messageId, null, 'questionNote');
   return outcome;
@@ -2681,7 +2681,6 @@ const openCodeReopening = createOpenCodeReopening({
     await reopenOpenCodeConversation(key, sessionId);
   },
   onSettled: (key) => {
-    forgetQuestionsEndedUnopened(key);
     restoreOpenQuestionsOf(key);
     toolRequests.showWaitingRequests((other) => keyToString(other) === keyToString(key))
       .catch((error) => console.error('[toolRequest] showing the saved requests failed:', error));
@@ -4763,11 +4762,13 @@ async function authorisePairingTap(ctx: Context): Promise<SessionKey | null> {
 
 /**
  * The one place every update the bot accepts from a person goes through: a message, a command, a button of any screen. What a person
- * WROTE is noted beside the topic's questions, by the time it was sent: the note about a withdrawn one says whether anybody did.
+ * WROTE or tapped is noted beside the topic's questions, by the time it was sent (a tap does not say when): the note about a withdrawn
+ * one says whether anybody did.
  */
 function noteAcceptedUpdate(ctx: Context, key: SessionKey): void {
   noteGroupTitle(ctx, key);
   if (ctx.message) state.notePersonWroteBesideQuestions(key, ctx.message.date * 1000);
+  else if (ctx.callbackQuery) state.notePersonWroteBesideQuestions(key, Date.now());
 }
 
 /**
@@ -8769,11 +8770,12 @@ function readQuestionWithdrawHours(key: SessionKey): number {
 
 const {
   handleQuestionAsked,
-  forgetQuestionsEndedUnopened,
   checkIsQuestionInWork,
   registerOpenQuestionCallbacks,
   answerOpenQuestionByReply,
   answerOpenQuestionByPlainWords,
+  checkIsQuestionMessage,
+  checkIsQuestionButton,
   noteAgentSpoke,
   getOpenQuestionsNote,
   closeQuestionByAgent,
@@ -17693,7 +17695,7 @@ bot.on(message('forum_topic_edited'), async (ctx) => {
 
 /**
  * @description An authorised sender renamed a topic: what the bot keeps of its name. Shared by the live `forum_topic_edited` update and
- * the renames read before a cold start drops the waiting updates (`applyRenamesThatWaitedForColdStart`).
+ * the renames read before a cold start drops the waiting updates (`applyTopicRenames`).
  */
 async function applyOwnerTopicRename(key: SessionKey, newName: string): Promise<void> {
   // General keeps Telegram's own name: a rename of it is no folder name, and it carries no status marks.
@@ -17718,18 +17720,38 @@ async function applyOwnerTopicRename(key: SessionKey, newName: string): Promise<
 }
 
 /**
- * @description A COLD start drops the updates that waited while the bot was down, and with them an owner's rename of a topic — the bot
- * would write the old name plus a mark over it. So they are read once first (`waitingTopicRenames.ts`) and only the renames of bound
- * topics, by an authorised sender, are applied through {@link applyOwnerTopicRename}; the bot's own «renamed» lines are deleted as a live
- * one is; everything else is dropped by the launch as before. Never throws: a read that fails is the old behaviour.
+ * @description A COLD start hands nobody the updates that waited while the bot was down. They are read once (`waitingUpdates.ts`): an answer to
+ * a question of the agent takes the way of a live message or tap, an owner's rename of a topic is applied, and that anything else was
+ * written in a topic with questions is noted, for the agent is told whether somebody was there. Resolves whether all that waited was read:
+ * Telegram has none of it left then. Never throws for a read that failed.
  */
-async function applyRenamesThatWaitedForColdStart(): Promise<void> {
-  const renames = await readWaitingTopicRenames(
-    (request) => bot.telegram.callApi('getUpdates', request),
-    (error) => console.warn('[boot] reading the topic renames that waited failed — they are dropped with the other updates:', error instanceof Error ? error.message : error),
+async function handleUpdatesThatWaitedForColdStart(): Promise<boolean> {
+  const { updates, isComplete } = await readWaitingUpdates(
+    (request) => callTelegramAtBoot('getUpdates', () => bot.telegram.callApi('getUpdates', request)),
+    (error) => console.warn('[boot] reading the updates that waited failed — the rest is dropped:', error instanceof Error ? error.message : error),
     botAllowedUpdates,
   );
-  const botUserId = bot.botInfo?.id ?? (await bot.telegram.getMe()).id;
+  const botInfo = bot.botInfo ?? await bot.telegram.getMe();
+  const { renames, answers, missed } = sortWaitingUpdates(updates, {
+    getKey: (update) => (topicIsolationGate.checkIsUpdateActive(update) ? getThreadKey(new Context<Update>(update, bot.telegram, botInfo)) : null),
+    checkIsQuestionMessage,
+    checkIsQuestionButton,
+  });
+  state.noteWordsMissedTill(Date.now());
+  for (const { key, senderId } of missed) {
+    if (await checkIsSpeakerInTopic(keyToString(key), senderId)) state.notePersonWordsMissed(key, Date.now());
+  }
+  for (const update of answers) await bot.handleUpdate(update);
+  const appliedCount = await applyTopicRenames(renames, botInfo.id);
+  console.log(`Cold start: ${renames.length} topic rename(s) waited while the bot was down, ${appliedCount} applied; ${answers.length} answer(s) to the agents' questions taken; the other updates that waited are left out`);
+  return isComplete;
+}
+
+/**
+ * @description Apply the renames of bound topics by an authorised sender through {@link applyOwnerTopicRename}; the bot's own «renamed» lines
+ * are deleted as a live one is. Resolves how many were applied.
+ */
+async function applyTopicRenames(renames: readonly WaitingTopicRename[], botUserId: number): Promise<number> {
   let appliedCount = 0;
   for (const renamed of renames) {
     const chat = renamed.chat;
@@ -17751,7 +17773,7 @@ async function applyRenamesThatWaitedForColdStart(): Promise<void> {
     await applyOwnerTopicRename(key, renamed.forum_topic_edited.name);
     appliedCount += 1;
   }
-  console.log(`Cold start: ${renames.length} topic rename(s) waited while the bot was down, ${appliedCount} applied; the other waiting updates are dropped`);
+  return appliedCount;
 }
 
 // Audit S2 / #5: closed/reopened events can come from a member who isn't an
@@ -20755,7 +20777,7 @@ async function healOpenCodeAdapter(adapter: AgentAdapter): Promise<void> {
  * activity is known. A platform this instance does not serve is left alone.
  */
 function restoreOpenQuestions(): void {
-  for (const keyString of new Set([...Object.keys(state.getOpenQuestions()), ...Object.keys(state.getWithdrawnQuestions())])) {
+  for (const keyString of new Set([...Object.keys(state.getOpenQuestions()), ...Object.keys(state.getWithdrawnQuestions()), ...Object.keys(state.getUntoldQuestions())])) {
     const key = getServedConversationKey(keyString);
     if (key === null) continue;
     restoreOpenQuestionsOf(key);
@@ -23375,11 +23397,12 @@ export async function startBot(): Promise<void> {
     updateEngine?.start();
   };
 
-  // 8. Launch. `dropPendingUpdates` follows the boot classifier: on a hot
+  // 8. Launch. What waited follows the boot classifier: on a hot
   //    reload we KEEP the buffered backlog so a message typed during the
   //    ~1s reload window still routes to its live agent; on a cold start
-  //    we drop stale updates that piled up while the bot was actually
-  //    down (otherwise the user gets a flood of replies to old messages).
+  //    stale updates that piled up while the bot was actually down are left
+  //    out (otherwise the user gets a flood of replies to old messages): read
+  //    and confirmed, or dropped by the launch when that read failed.
   // 9. Readiness status (plan 2026-07-12): tell the owner whether the bot can
   //    work, or what setup is still missing. Sent BEFORE bot.launch() on
   //    purpose: Telegraf v4's long-poll `launch()` awaits the polling loop and
@@ -23410,17 +23433,19 @@ export async function startBot(): Promise<void> {
   // The local speech engine: clean up after an earlier run, re-attach to / start its install. Starts no process.
   void bootSttLocalEngine().catch((e) => console.warn('[STT] boot step failed:', e instanceof Error ? e.message : e));
 
-  console.log(`Launching Telegraf bot (long polling, dropPendingUpdates=${bootMode.dropPendingUpdates})...`);
   // The marks of the topic names are written once the updates that waited are handled — an owner's rename made while the bot was down is
-  // learned first (on a COLD start, which drops the waiting updates, it is read before the drop) — and looked at again every few minutes.
+  // learned first — and looked at again every few minutes.
   // `launch` below returns only when the bot stops.
-  if (bootMode.dropPendingUpdates) {
+  let isBacklogDropped = bootMode.dropPendingUpdates;
+  if (isBacklogDropped) {
     try {
-      await applyRenamesThatWaitedForColdStart();
+      const isBacklogRead = await handleUpdatesThatWaitedForColdStart();
+      isBacklogDropped = !isBacklogRead;
     } catch (error) {
-      console.warn('[boot] applying the topic renames that waited failed:', error instanceof Error ? error.message : error);
+      console.warn('[boot] taking up the answers and topic renames that waited failed:', error instanceof Error ? error.message : error);
     }
   }
+  console.log(`Launching Telegraf bot (long polling, dropPendingUpdates=${isBacklogDropped})...`);
   topicIndicator.start();
   // Not waited for: a server that does not come up is tried for a minute.
   void withOperatorLocale(() => openCodeSwitch.finish());
@@ -23431,12 +23456,12 @@ export async function startBot(): Promise<void> {
     log: (line) => console.log(`[lost-input] ${line}`),
   });
   // `launch` resets the webhook before it polls, and a failure of that one call would end the boot: made here first, under the
-  // retry, it leaves `launch` a call that just went through (the same drop flag, so a cold start still drops what piled up).
+  // retry, it leaves `launch` a call that just went through (the same drop flag).
   // Inside the try: a refused token stops the OpenCode server like any failed launch.
   try {
-    await callTelegramAtBoot('deleteWebhook', () => bot.telegram.deleteWebhook({ drop_pending_updates: bootMode.dropPendingUpdates }));
+    await callTelegramAtBoot('deleteWebhook', () => bot.telegram.deleteWebhook({ drop_pending_updates: isBacklogDropped }));
     await bot.launch({
-      dropPendingUpdates: bootMode.dropPendingUpdates,
+      dropPendingUpdates: isBacklogDropped,
       allowedUpdates: botAllowedUpdates,
     });
     console.log('');

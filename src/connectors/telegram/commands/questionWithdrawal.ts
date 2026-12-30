@@ -18,6 +18,7 @@ import {
   listQuestionsToWithdraw,
   type QuestionWithdrawClock,
 } from '../../../utils/questionWithdrawPlan';
+import { telegramUpdateRetentionMs } from '../waitingUpdates';
 import type { createOpenQuestions } from './openQuestions';
 
 /**
@@ -36,9 +37,9 @@ export interface WithdrawnNotePost {
 export interface QuestionWithdrawalPorts
   extends Pick<
     ReturnType<typeof createOpenQuestions>,
-    'withdrawQuestions' | 'showDueWithdrawals' | 'listUntoldWithdrawnQuestions' | 'takeUntoldWithdrawnQuestions' | 'settleWithdrawnNote'
+    'withdrawQuestions' | 'closeDueMessages' | 'listUntoldWithdrawnQuestions' | 'takeUntoldWithdrawnQuestions' | 'settleWithdrawnNote'
   > {
-  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getPersonWroteBesideQuestionsAt' | 'startQuestionWithdrawal'>;
+  getState: () => Pick<StateStore, 'getOpenQuestions' | 'getWithdrawnQuestions' | 'getUnclosedQuestionMessages' | 'getPersonWroteBesideQuestionsAt' | 'getPersonWordsMissedAt' | 'getWordsMissedTill' | 'noteWordsMissedTill' | 'startQuestionWithdrawal'>;
   /** The conversation of a saved key when this instance serves it. */
   getServedConversationKey: (keyString: string) => SessionKey | null;
   /** The hours after which a topic's unanswered question is withdrawn (`0` = never), read afresh. */
@@ -70,6 +71,8 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
   let lastTickAt: number | null = null;
   /** What people wrote while the bot or its server stood still, or Telegram was not heard, has been taken in; asked again only after the next such time. */
   let isCaughtUp = false;
+  /** The last look at which everything had been taken in. */
+  let caughtUpAt: number | null = null;
   /** The last look at which it stood still or did not hear. */
   let standstillSeenAt = 0;
   let countedSince = 0;
@@ -131,6 +134,8 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
         language: readReplyLanguage(key),
         personWroteAt: getState().getPersonWroteBesideQuestionsAt(key),
         wordsKnownSinceMs: countedSince,
+        wordsMissedTillMs: getState().getWordsMissedTill(),
+        personWordsMissedAt: getState().getPersonWordsMissedAt(key),
       }));
     } catch (error) {
       await ports.settleWithdrawnNote(key, false);
@@ -182,12 +187,11 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
     }
   }
 
-  /** The messages that do not say yet that their question is withdrawn. */
-  async function showDueWithdrawals(): Promise<void> {
-    for (const [keyString, records] of Object.entries(getState().getWithdrawnQuestions())) {
+  /** The messages of ended questions, however they ended, that may still look open. */
+  async function closeDueMessages(): Promise<void> {
+    for (const keyString of Object.keys(getState().getUnclosedQuestionMessages())) {
       const key = getServedConversationKey(keyString);
-      if (key === null || !records.some((record) => record.isMessageDue === true)) continue;
-      await ports.showDueWithdrawals(key).catch(logFailure('showing a withdrawal', key));
+      if (key !== null) await ports.closeDueMessages(key).catch(logFailure('closing the message of a question', key));
     }
   }
 
@@ -202,10 +206,14 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
       return;
     }
     isCaughtUp ||= checkHasHeardSince(standstillSeenAt);
-    if (isSweeping || !isCaughtUp) return;
+    if (!isCaughtUp) return;
+    // Telegram has dropped a part of what people wrote in a longer time.
+    if (caughtUpAt !== null && lastTickAt - caughtUpAt > telegramUpdateRetentionMs) getState().noteWordsMissedTill(lastTickAt);
+    caughtUpAt = lastTickAt;
+    if (isSweeping) return;
     isSweeping = true;
     try {
-      await showDueWithdrawals();
+      await closeDueMessages();
       await withdrawInOneConversation();
       tellAgentsOfWithdrawals();
     } finally {
@@ -220,7 +228,7 @@ export function createQuestionWithdrawal(ports: QuestionWithdrawalPorts) {
       const key = getServedConversationKey(keyString);
       if (key !== null) ports.settleWithdrawnNote(key, false).catch(logFailure('taking up a note that was not written', key));
     }
-    void showDueWithdrawals();
+    void closeDueMessages();
     timer = setInterval(() => { sweep().catch((error) => console.error('[questionWithdrawal] the sweep failed:', error)); }, sweepMs);
     timer.unref();
   }

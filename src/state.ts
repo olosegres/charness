@@ -11,6 +11,8 @@ import {
   type ReAskedQuestionRecord,
   type OpenQuestionRecord,
   type QuestionStoreChanges,
+  type UnclosedQuestionMessage,
+UntoldQuestionRecord,
   type WithdrawnQuestionRecord,
   type ToolRequestRecord,
   type WebSearchConsentRecord,
@@ -903,8 +905,16 @@ export interface StateV1 {
   setAsideQuestionSequences?: Record<string, number>;
   /** The questions of each conversation nobody answered in time, oldest first (at most `maxWithdrawnQuestions`): a late answer still finds its question. */
   withdrawnQuestions?: Record<string, WithdrawnQuestionRecord[]>;
-  /** When a person last wrote in a conversation that has open or withdrawn questions, epoch ms: the note about a withdrawal says whether anybody did. */
+  /** The questions of each conversation whose agent did not confirm yet that it goes on, oldest first (at most `maxUntoldQuestions`). */
+  untoldQuestions?: Record<string, UntoldQuestionRecord[]>;
+  /** The messages of each conversation's ended questions that may still look open, oldest first (at most `maxUnclosedQuestionMessages`). */
+  unclosedQuestionMessages?: Record<string, UnclosedQuestionMessage[]>;
+  /** When a person last wrote or tapped in a conversation that has open or withdrawn questions, epoch ms: the note about a withdrawal says whether anybody did. */
   questionPersonWroteAt?: Record<string, number>;
+  /** When the bot learned that a person had written or tapped beside a conversation's questions and it had to drop that, epoch ms. */
+  questionPersonWordsMissedAt?: Record<string, number>;
+  /** Until when people may have written without the bot taking it in: a start after a long stop drops what waited, epoch ms. */
+  questionWordsMissedTill?: number;
   /** The first start of a version that withdraws questions, epoch ms: no question's time counts from before it. */
   questionWithdrawSince?: number;
   /** The open requests of tool servers (OpenCode 2) per conversation, oldest first: their messages go on after a restart. */
@@ -1135,7 +1145,7 @@ const schedulerMcpSecretByteLength = 32;
  * The optional `state.json` maps keyed by a serialized {@link SessionKey} that
  * are dropped as a whole once empty — see `StateStore.dropOptionalMapEntry`.
  */
-type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'wakeWaitNotices' | 'withdrawnQuestions';
+type OptionalConversationMapField = 'agentMessageIds' | 'answerPins' | 'limitEpisodesRecovered' | 'limitNotes' | 'limitProbesFired' | 'limitWaitNotices' | 'lostWork' | 'lostWorkResumedAt' | 'lostWorkResumesInFlight' | 'mediaGroups' | 'openCodeHandovers' | 'openCodeWaitingMoves' | 'openRequests' | 'questionPersonWordsMissedAt' | 'questionPersonWroteAt' | 'setAsideQuestions' | 'sleepNotes' | 'unclosedQuestionMessages' | 'untoldQuestions' | 'wakeWaitNotices' | 'withdrawnQuestions';
 
 /** A stored time (epoch ms) when it is a finite number; a hand-edited file may hold anything. */
 function getValidStoredStamp(value: number | undefined): number | undefined {
@@ -1721,7 +1731,7 @@ export class StateStore {
       this.dropOptionalMapEntry('answerPins', k);
       this.dropOptionalMapEntry('limitNotes', k);
       this.dropOptionalMapEntry('mediaGroups', k);
-      this.dropOptionalMapEntry('questionPersonWroteAt', k);
+      this.dropPersonBesideQuestions(k);
       this.scheduleSave();
     });
   }
@@ -4421,7 +4431,17 @@ export class StateStore {
     return { ...(this.state.withdrawnQuestions ?? {}) };
   }
 
-  /** @description A person wrote in `key`'s conversation at `wroteAtMs`: kept while it has questions ({@link StateV1.questionPersonWroteAt}). */
+  /** @description Every conversation's {@link StateV1.untoldQuestions}, keyed by {@link SessionKey} string (a copy of the map). */
+  getUntoldQuestions(): Record<string, UntoldQuestionRecord[]> {
+    return { ...(this.state.untoldQuestions ?? {}) };
+  }
+
+  /** @description The messages of ended questions that may still look open, keyed by {@link SessionKey} string (a copy of the map). */
+  getUnclosedQuestionMessages(): Record<string, UnclosedQuestionMessage[]> {
+    return { ...(this.state.unclosedQuestionMessages ?? {}) };
+  }
+
+  /** @description A person wrote or tapped in `key`'s conversation at `wroteAtMs`: kept while it has questions ({@link StateV1.questionPersonWroteAt}). */
   notePersonWroteBesideQuestions(key: SessionKey, wroteAtMs: number): void {
     const k = keyToString(key);
     if (!this.checkHasQuestions(k) || wroteAtMs <= (this.state.questionPersonWroteAt?.[k] ?? 0)) return;
@@ -4429,9 +4449,38 @@ export class StateStore {
     this.scheduleSave();
   }
 
-  /** @description When a person last wrote in `key`'s conversation beside its questions, `undefined`: nobody did since there are any. */
+  /** @description When a person last wrote or tapped in `key`'s conversation beside its questions, `undefined`: nobody did since there are any. */
   getPersonWroteBesideQuestionsAt(key: SessionKey): number | undefined {
     return this.state.questionPersonWroteAt?.[keyToString(key)];
+  }
+
+  /** @description The bot drops something a person wrote or tapped in `key`'s conversation: kept while it has questions. */
+  notePersonWordsMissed(key: SessionKey, atMs: number): void {
+    const k = keyToString(key);
+    if (!this.checkHasQuestions(k)) return;
+    (this.state.questionPersonWordsMissedAt ??= {})[k] = atMs;
+    this.scheduleSave();
+  }
+
+  /** @description {@link StateV1.questionPersonWordsMissedAt} of `key`'s conversation. */
+  getPersonWordsMissedAt(key: SessionKey): number | undefined {
+    return this.state.questionPersonWordsMissedAt?.[keyToString(key)];
+  }
+
+  /** @description What people wrote until `tillMs` may never have come in ({@link StateV1.questionWordsMissedTill}). */
+  noteWordsMissedTill(tillMs: number): void {
+    this.state.questionWordsMissedTill = tillMs;
+    this.scheduleSave();
+  }
+
+  /** @description {@link StateV1.questionWordsMissedTill}. */
+  getWordsMissedTill(): number | undefined {
+    return this.state.questionWordsMissedTill;
+  }
+
+  private dropPersonBesideQuestions(k: string): void {
+    this.dropOptionalMapEntry('questionPersonWroteAt', k);
+    this.dropOptionalMapEntry('questionPersonWordsMissedAt', k);
   }
 
   /** Whether the conversation of a serialized key has an open or a withdrawn question. */
@@ -4467,7 +4516,15 @@ export class StateStore {
         if (changes.withdrawn.length === 0) this.dropOptionalMapEntry('withdrawnQuestions', k);
         else (this.state.withdrawnQuestions ??= {})[k] = [...changes.withdrawn];
       }
-      if (!this.checkHasQuestions(k)) this.dropOptionalMapEntry('questionPersonWroteAt', k);
+      if (changes.untold !== undefined) {
+        if (changes.untold.length === 0) this.dropOptionalMapEntry('untoldQuestions', k);
+        else (this.state.untoldQuestions ??= {})[k] = [...changes.untold];
+      }
+      if (changes.unclosed !== undefined) {
+        if (changes.unclosed.length === 0) this.dropOptionalMapEntry('unclosedQuestionMessages', k);
+        else (this.state.unclosedQuestionMessages ??= {})[k] = [...changes.unclosed];
+      }
+      if (!this.checkHasQuestions(k)) this.dropPersonBesideQuestions(k);
       this.scheduleSave();
     });
     if (changes.open !== undefined) this.statusSourceChangeListener?.(key);
