@@ -48,6 +48,8 @@ let store: StateStore;
 let ledger: RequestLedger;
 let deliveries: RequestAnswerDelivery[];
 let compactCalls: string[];
+/** Every `close_question` that reached the bot: the conversation and what was asked. */
+let closeCalls: Array<{ threadKey: string; messageId?: number; reason: string }>;
 /** `<thread key> <attachment id>` of every `jira_get_attachment` call that reached the connector's port. */
 let attachmentCalls: string[];
 /** Whether the Jira connector's port is supplied (an instance without the connector has none). */
@@ -75,6 +77,7 @@ beforeEach(async () => {
   await ledger.load();
   deliveries = [];
   compactCalls = [];
+  closeCalls = [];
   attachmentCalls = [];
   isJiraAttachmentOffered = true;
   isJiraFileSendOffered = false;
@@ -98,6 +101,10 @@ beforeEach(async () => {
     deleteMessage: async () => {},
     sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
     sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
+    closeQuestion: async (threadKey, request) => {
+      closeCalls.push({ threadKey, ...request });
+      return 'Closed: "Which docs?".';
+    },
     compactConversation: (threadKey) => {
       compactCalls.push(threadKey);
       return { ok: true, message: 'compaction armed' };
@@ -236,10 +243,51 @@ describe('the boot gate', () => {
   });
 });
 
+describe('close_question over the bot MCP server', () => {
+  async function callClose(client: Client, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> {
+    const result = CallToolResultSchema.parse(await client.callTool({ name: 'close_question', arguments: args }));
+    const block = result.content.find((content) => content.type === 'text');
+    return { isError: result.isError === true, text: block?.type === 'text' ? block.text : '' };
+  }
+
+  it('a topic\'s agent closes a question of its own topic, whatever other topic it names — once the sessions are restored', async () => {
+    const client = await connectAgent({ kind: 'thread', threadKey: keyToString(topicKey) });
+    const pending = callClose(client, { message_id: '4312', reason: 'answered' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(closeCalls.length, 0, 'the questions of an older version are not converted before that');
+    openSessionsGate();
+
+    assert.deepEqual(await pending, { isError: false, text: 'Closed: "Which docs?".' });
+    await callClose(client, { reason: 'not_needed', threadKey: keyToString(otherTopicKey) });
+    assert.ok(closeCalls.every((call) => call.threadKey === keyToString(topicKey)), JSON.stringify(closeCalls));
+    assert.deepEqual(closeCalls[0], { threadKey: keyToString(topicKey), messageId: 4312, reason: 'answered' });
+  });
+
+  it('an agent of a folder names the topic it means, and only one of that folder', async () => {
+    openSessionsGate();
+    const client = await connectAgent({ kind: 'dir', directory: sharedFolder });
+    assert.equal((await callClose(client, { reason: 'answered' })).isError, true, 'two topics share the folder');
+    assert.equal((await callClose(client, { reason: 'answered', threadKey: keyToString(otherTopicKey) })).isError, true);
+    assert.equal(closeCalls.length, 0);
+
+    assert.equal((await callClose(client, { reason: 'answered', threadKey: keyToString(sharedFolderTopicKey) })).isError, false);
+    assert.deepEqual(closeCalls.map((call) => call.threadKey), [keyToString(sharedFolderTopicKey)]);
+  });
+
+  it('a wrong reason, or a message id that is no number, closes nothing', async () => {
+    openSessionsGate();
+    const client = await connectAgent({ kind: 'thread', threadKey: keyToString(topicKey) });
+    for (const args of [{ reason: 'whatever' }, {}, { reason: 'answered', message_id: 'last' }, { reason: 'answered', message_id: 0 }]) {
+      assert.equal((await callClose(client, args)).isError, true, JSON.stringify(args));
+    }
+    assert.equal(closeCalls.length, 0);
+  });
+});
+
 describe('the tool set per platform (Jira connector plan J2, D18 — superseded for schedule_* by the Jira scheduling plan)', () => {
   const neutralToolNames = ['answer_request', 'compact_conversation'];
   const schedulingToolNames = ['schedule_create', 'schedule_list', 'schedule_cancel'];
-  const telegramOnlyToolNames = ['send_file_to_user', 'send_messages_to_user'];
+  const telegramOnlyToolNames = ['send_file_to_user', 'send_messages_to_user', 'close_question'];
 
   it('a Jira session sees answer_request, compact_conversation, the schedule tools and jira_get_attachment, with instructions naming no Telegram-only tool', async () => {
     const client = await connectAgent({ kind: 'thread', threadKey: keyToString(makeJiraKey('PROJ-12')) });

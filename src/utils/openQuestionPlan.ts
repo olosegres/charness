@@ -1,7 +1,7 @@
 /**
  * @description Pure plan for the open questions of a conversation (`connectors/telegram/commands/openQuestions.ts`): what the agent is
- * told at once as the result of its question, what it is told when the answer comes, which question a reply answers, and how many stay
- * open at once.
+ * told at once as the result of its question, what it is told when the answer comes, which question a reply or a plain message answers,
+ * which one the agent closes itself, and how many stay open at once.
  *
  * The bot owns every side effect; this module only decides and words, so the rules are unit-testable without a live agent. The texts
  * here are agent-facing English, never i18n, and never phrased as the user's words.
@@ -11,6 +11,9 @@ import { getOptionLabelByNumber, migratePendingQuestionState } from '../openCode
 import type { OpenCodeQuestion, PendingQuestionState, ReAskedQuestionRecord, OpenQuestionRecord } from '../types';
 import { neutraliseHeaderLookalikes } from './authorMark';
 import { formatLocalClockWithDateIfNotToday } from './localClock';
+
+/** The tool of the bot's MCP server an agent closes its own question with. */
+export const closeQuestionToolName = 'close_question';
 
 /** The most questions open in one conversation; a further one closes the oldest. */
 export const maxOpenQuestions = 5;
@@ -44,6 +47,28 @@ function formatGivenAnswers(questions: OpenCodeQuestion[], answers: (string[] | 
   return given.length > 0 ? `Answers already given in this call: ${given.join('; ')}.` : null;
 }
 
+/** The questions of a record nobody answered yet: the words of a person may answer any of them. */
+export function listUnansweredQuestions(record: OpenQuestionRecord): OpenCodeQuestion[] {
+  return record.questions.filter((_, index) => record.answers[index] === null);
+}
+
+/** The unanswered questions of a record, each quoted. */
+function formatUnansweredQuestions(record: OpenQuestionRecord): string {
+  return listUnansweredQuestions(record).map((question) => quoteWords(getQuestionText(question))).join('; ');
+}
+
+/**
+ * @description The answers a call has got and its agent has not: they are kept until its last question is answered, so whatever else ends
+ * the call hands them over. `null` when there are none.
+ */
+export function formatEarlierAnswers(record: OpenQuestionRecord): string | null {
+  const pairs = record.questions.flatMap((question, index) => {
+    const answer = index < record.lateFromIndex ? null : record.answers[index];
+    return answer ? [`${quoteWords(getQuestionText(question))} → ${quoteWords(formatAnswer(answer))}`] : [];
+  });
+  return pairs.length === 0 ? null : `Answered before that: ${pairs.join('; ')}`;
+}
+
 /** @description What {@link buildQuestionAskedText} words. */
 export interface QuestionAskedTextInput {
   /** The questions of the call the agent asked. */
@@ -54,7 +79,7 @@ export interface QuestionAskedTextInput {
   messageId: number | null;
   isSubagent?: boolean;
   /** The questions this one closed, as one too many: the agent must not count on an answer to them. */
-  closedQuestions?: OpenCodeQuestion[];
+  closedRecords?: readonly OpenQuestionRecord[];
 }
 
 /**
@@ -65,14 +90,17 @@ export interface QuestionAskedTextInput {
  */
 export function buildQuestionAskedText(input: QuestionAskedTextInput): string {
   const givenAnswers = formatGivenAnswers(input.questions, input.answers);
-  const closed = (input.closedQuestions ?? []).map((question) => `Your oldest open question (${quoteWords(getQuestionText(question))}) was closed unanswered: at most five stay open.`);
+  const closed = (input.closedRecords ?? []).map((record) => {
+    const earlierAnswers = formatEarlierAnswers(record);
+    return `Your oldest open question (${formatUnansweredQuestions(record)}) was closed unanswered: at most five stay open.${earlierAnswers === null ? '' : ` ${earlierAnswers}.`}`;
+  });
   return [
     '[Charness] Your question is in the topic; nobody has answered it yet. This is NOT an answer.',
     'Go on now with everything that does not depend on it; if nothing is left, end your turn. Do not wait for it and do not ask it again.',
     ...(input.messageId === null ? [] : [`Its message id is ${input.messageId}: use it as reply_to if you mention the question later.`]),
     input.isSubagent === true
       ? 'You are a sub-agent: the answer goes to the main agent. Finish without it and name this open question in your report.'
-      : 'An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it.',
+      : `An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it and call ${closeQuestionToolName}${input.messageId === null ? '' : ' with this id'}. Call it too when the question no longer matters.`,
     ...(givenAnswers === null ? [] : [givenAnswers]),
     ...closed,
   ].join('\n');
@@ -89,7 +117,7 @@ export type QuestionOver = 'answered' | 'closed';
 
 const questionOverTexts: Record<QuestionOver, string> = {
   answered: '[Charness] The user has answered this question. The answer is on its way to you as a new message headed "[Answer to your question …]". Go on now; do not ask it again.',
-  closed: '[Charness] This question was closed: nobody answered it. This is NOT an answer. Go on without it.',
+  closed: '[Charness] This question is closed. This is NOT an answer. Go on without it.',
 };
 
 /** @description What the agent reads as the result of a question that ended before it could be told to go on (its server did not take the word). */
@@ -277,10 +305,20 @@ function normaliseReplyText(text: string): string {
 }
 
 /**
+ * The label of the option a text names — by its number, or by the option's own words —, `undefined` for any other text. Read the way it
+ * was probably meant: a transcript carries a full stop after the «1» or the label it says.
+ */
+function getNamedOptionLabel(text: string, question: OpenCodeQuestion): string | undefined {
+  const meant = normaliseReplyText(text);
+  return getOptionLabelByNumber(meant, question)
+    ?? (meant === '' ? undefined : question.options.find((option) => normaliseReplyText(option.label) === meant)?.label);
+}
+
+/**
  * @description The answer a typed REPLY to an open question's message (either of its messages) gives, `null` when it gives none and
  * goes on as an ordinary message. A bare option number in range picks that label, so does an option's own label (both read without the
  * quotes and the closing punctuation around them, which a transcript adds); any other text is the answer itself, as it was typed —
- * but only where `canAnswerWithFreeText`. Only a reply names a question: anything else typed in the topic closes none.
+ * but only where `canAnswerWithFreeText`. A message that replies to nothing is {@link getPlainWordsAnswer}'s.
  */
 export function getOpenQuestionReply(input: OpenQuestionReplyInput): OpenQuestionReply | null {
   const text = input.text.trim();
@@ -288,13 +326,105 @@ export function getOpenQuestionReply(input: OpenQuestionReplyInput): OpenQuestio
   const record = input.records.find((candidate) => checkIsOpenQuestionMessage(candidate, input.replyToMessageId));
   const target = record ? getOpenAnswerTarget(record) : null;
   if (!record || !target) return null;
-  // A reply is read the way it was probably meant: a voice reply's transcript carries a full stop after the «1» or the label it says.
-  const meant = normaliseReplyText(text);
-  const pickedLabel = getOptionLabelByNumber(meant, target.question)
-    ?? (meant === '' ? undefined : target.question.options.find((option) => normaliseReplyText(option.label) === meant)?.label);
+  const pickedLabel = getNamedOptionLabel(text, target.question);
   if (pickedLabel === undefined && !input.canAnswerWithFreeText) return null;
   return { recordId: record.id, questionIndex: target.index, answer: [pickedLabel ?? text] };
 }
+
+/** @description What {@link getPlainWordsAnswer} decides on. */
+export interface PlainWordsAnswerInput {
+  text: string;
+  /** The message the text came in. */
+  messageId: number;
+  replyToMessageId: number | null;
+  isForwarded: boolean;
+  records: readonly OpenQuestionRecord[];
+  /** The record whose question is the last thing the agent said in the topic, `null` when it said something since, or nobody knows. */
+  lastSaidRecordId: string | null;
+}
+
+/** @description What {@link getPlainWordsAnswer} found: the question, the message it stands in, and the option. */
+export interface PlainWordsAnswer extends OpenQuestionReply {
+  messageId: number;
+}
+
+/**
+ * @description The answer a message that replies to NOTHING gives: only an option number or an option's own words, and only while the
+ * question is the last thing the agent said — a number typed below a list the agent wrote afterwards picks from that list. `null`: it is an
+ * ordinary message. One sent before the question was in the topic (its id is lower) was not about it.
+ */
+export function getPlainWordsAnswer(input: PlainWordsAnswerInput): PlainWordsAnswer | null {
+  if (input.isForwarded || input.replyToMessageId !== null || input.lastSaidRecordId === null) return null;
+  const record = input.records.find((candidate) => candidate.id === input.lastSaidRecordId);
+  const target = record ? getOpenAnswerTarget(record) : null;
+  if (!record || record.messageId === null || !target || input.messageId < record.messageId) return null;
+  const label = getNamedOptionLabel(input.text, target.question);
+  return label === undefined ? null : { recordId: record.id, questionIndex: target.index, messageId: record.messageId, answer: [label] };
+}
+
+/** How much of a question, and of one option, the note about the open questions repeats. */
+const noteQuestionMaxLength = 200;
+const noteLabelMaxLength = 60;
+
+/** `words` on one line, cut at `maxLength` characters with an ellipsis (whole characters: a pair of UTF-16 units is never split). */
+function cutToLine(words: string, maxLength: number): string {
+  const characters = [...words.replace(/\s+/g, ' ').trim()];
+  return characters.length <= maxLength ? characters.join('') : `${characters.slice(0, maxLength - 1).join('')}…`;
+}
+
+/** A question the way the agent recognises it as its own: its words, then its options with their numbers. */
+export function formatQuestionWithOptions(question: OpenCodeQuestion): string {
+  const options = question.options.map((option, index) => `${index + 1}. ${cutToLine(option.label, noteLabelMaxLength)}`).join(' ');
+  return `${quoteWords(cutToLine(getQuestionText(question), noteQuestionMaxLength))}${options === '' ? '' : ` (${options})`}`;
+}
+
+/** How a text for the agent names the message a question stands in. */
+export function formatQuestionMessageId(record: Pick<OpenQuestionRecord, 'messageId'>): string {
+  return record.messageId === null ? 'message id unknown' : `message id ${record.messageId}`;
+}
+
+/**
+ * @description The note a plain message of the operator carries while questions are open: the agent did not wait, so it is told which
+ * questions these words may answer, and to close the one they do. `null` with nothing open.
+ */
+export function buildOpenQuestionsNote(records: readonly OpenQuestionRecord[], nowMs: number): string | null {
+  const lines = records.flatMap((record) => listUnansweredQuestions(record).map((question) =>
+    `- ${formatQuestionMessageId(record)}, asked ${formatLocalClockWithDateIfNotToday(record.askedAt, nowMs)}: ${formatQuestionWithOptions(question)}`));
+  if (lines.length === 0) return null;
+  return [
+    '[Your open questions in this topic; this message may answer one of them:',
+    ...lines,
+    `If it does, act on the answer and call ${closeQuestionToolName} with that id.]`,
+  ].join('\n');
+}
+
+/**
+ * @description The open question the agent closes: the one that stands in message `messageId`; without an id the only one there is. `null`:
+ * none, or it cannot be told which.
+ */
+export function getCloseQuestionTarget(records: readonly OpenQuestionRecord[], messageId: number | undefined): OpenQuestionRecord | null {
+  if (messageId === undefined) return records.length === 1 ? records[0] : null;
+  return records.find((record) => checkIsOpenQuestionMessage(record, messageId)) ?? null;
+}
+
+/** @description What `close_question` answers when it closed `record`, with the answers that were kept for the rest of the call. */
+export function buildQuestionClosedText(record: OpenQuestionRecord): string {
+  const earlierAnswers = formatEarlierAnswers(record);
+  return `Closed: ${formatUnansweredQuestions(record)}.${earlierAnswers === null ? '' : ` ${earlierAnswers}.`}`;
+}
+
+/** @description What `close_question` answers when nothing was closed: why, and which questions are open. */
+export function buildNothingToCloseText(records: readonly OpenQuestionRecord[], messageId: number | undefined): string {
+  if (records.length === 0) return 'Nothing to close: you have no open question in this topic.';
+  const reason = messageId === undefined
+    ? `Nothing closed: ${records.length} questions are open, name one with message_id.`
+    : `Nothing to close: no open question has the message id ${messageId}.`;
+  const open = records.map((record) => `${formatQuestionMessageId(record)} (${formatUnansweredQuestions(record)})`);
+  return `${reason} Open now: ${open.join(', ')}.`;
+}
+
+/** What `close_question` answers when the user answered the question a moment ago: the answer is the end of it. */
+export const answerOnItsWayText = 'Nothing to close: the user has just answered this question, the answer reaches you as a message.';
 
 /**
  * @description Add a newly asked question to the conversation's list (oldest first), keeping at most

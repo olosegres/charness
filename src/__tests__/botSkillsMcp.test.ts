@@ -65,6 +65,7 @@ function buildDeps(): SchedulerMcpDeps {
     deleteMessage: async () => {},
     sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
     sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
+    closeQuestion: async () => 'unused',
     compactConversation: () => ({ ok: true, message: 'unused' }),
     answerRequest: async () => ({ ok: false, error: 'unused' }),
     whenSessionsRestored: async () => {},

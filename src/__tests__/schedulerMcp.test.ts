@@ -201,6 +201,7 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
       deleteMessage: async () => {},
       sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
       sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
+      closeQuestion: async () => 'unused',
       compactConversation: () => ({ ok: true, message: 'unused' }),
       answerRequest: async () => ({ ok: false, error: 'unused' }),
       whenSessionsRestored: async () => {},
@@ -286,7 +287,7 @@ describe('the bot-MCP tool digest (lifecycle plan L4)', () => {
     };
     const offered = new Set((['telegram', 'jira'] as const).flatMap((platform) => getBotMcpToolDefinitions(deps, platform).map((definition) => definition.name)));
     const skillsDir = path.join(__dirname, '..', '..', 'agent-plugin', 'skills');
-    const botToolPattern = /\b(?:schedule_[a-z]+|claude_profiles|answer_request|send_[a-z_]+_to_user|compact_conversation|jira_[a-z_]+)\b/g;
+    const botToolPattern = /\b(?:schedule_[a-z]+|claude_profiles|answer_request|send_[a-z_]+_to_user|compact_conversation|close_question|jira_[a-z_]+)\b/g;
     for (const folder of fs.readdirSync(skillsDir)) {
       const text = fs.readFileSync(path.join(skillsDir, folder, 'SKILL.md'), 'utf8');
       for (const named of new Set(text.match(botToolPattern) ?? [])) {
@@ -420,6 +421,7 @@ describe('createSchedulerMcpServer port binding', () => {
       deleteMessage: async () => {},
       sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
       sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
+      closeQuestion: async () => 'unused',
       compactConversation: () => ({ ok: true, message: 'unused' }),
       answerRequest: async () => ({ ok: false, error: 'unused' }),
       whenSessionsRestored: async () => {},
@@ -1205,6 +1207,7 @@ describe('scheduler MCP server end-to-end (real HTTP)', () => {
       },
       sendFilesToThread,
       sendMessagesToThread,
+      closeQuestion: async () => 'unused',
       compactConversation: () => ({ ok: true, message: 'unused' }),
       answerRequest: async (args) => { answerWaits.push(args.clientTimeoutMs); return { ok: false, error: 'unused' }; },
       whenSessionsRestored: async () => {},

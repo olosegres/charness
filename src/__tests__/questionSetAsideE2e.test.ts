@@ -16,8 +16,10 @@
  *
  *   → an ANSWER: a tap on the question's button, or a reply to its message, closes the message with «✅ Answer: …», releases its pin
  *     and sends the agent ONE message (the question, the answer, «you did not wait for it»); a second tap answers nothing. Plain
- *     text typed instead, and a reply to another message, are ordinary prompts: they cancel nothing, send no interrupt, and the
- *     question stays open and pinned. A call with two questions is answered one at a time: the first answer is kept and the second
+ *     text typed instead, and a reply to another message, are ordinary prompts: they cancel nothing, send no interrupt, name the open
+ *     question to the agent, and the question stays open and pinned. An option's number typed right below the question answers it; once
+ *     the agent wrote more, or the bot restarted, it is a message; an answer in the operator's own words is closed by the agent itself
+ *     (`close_question`). A call with two questions is answered one at a time: the first answer is kept and the second
  *     question is posted, and the agent hears of both at once. An answer to one of two open questions leaves the other. A tap on a
  *     question whose conversation sleeps wakes it and the answer reaches the resumed process
  *   → `/new` with an open question ends it as «not answered», pin released; a later tap answers nothing
@@ -49,10 +51,13 @@ import {
   fakeClaudeLogFileNames,
   fakeQuestionVariantToken,
   getFakeAskQuestionText,
+  getFakeTurnStepsToken,
   fakeScheduleOnceToken,
   type FakeClaudeControlRequest,
   type FakeClaudeControlResponse,
   type FakeClaudePrompt,
+  type FakeClaudeToolCall,
+  type FakeTurnStep,
 } from './jiraE2e/fakeClaudeContract';
 import { enDict } from '../i18n/en';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -477,6 +482,12 @@ describe('The agent never waits on its question, end to end: built charness, fak
       assert.ok(!prompt.text.includes(talkerMark), 'the member\'s mark line is not used for it');
     }
 
+    /** The operator's words lead with the note on the open question, which they may answer. */
+    function assertNamesOpenQuestion(prompt: FakeClaudePrompt, question: FakeTelegramMessage): void {
+      assert.ok(prompt.text.includes('[Your open questions in this topic; this message may answer one of them:\n'), prompt.text);
+      assert.ok(prompt.text.includes(`- message id ${question.message_id}, asked `), prompt.text);
+    }
+
     async function waitForNewAnswerPrompt(promptsBefore: number): Promise<FakeClaudePrompt> {
       await getCharness().waitFor('the answer to reach the agent', agentTurnTimeoutMs, () => getAnswerPrompts().length > promptsBefore);
       return getAnswerPrompts()[promptsBefore];
@@ -515,6 +526,7 @@ describe('The agent never waits on its question, end to end: built charness, fak
       fakeTelegram.pushOperatorMessage(topicThreadId, 'PLAIN-2 [fake:answer] a thought of mine, not an answer');
       await agentTopic.waitForMessage('the agent answering the plain prompt', (message) => message.message_id > question.message_id && message.text.includes('Working on PLAIN-2'));
       assert.equal(getAgentPrompts('PLAIN-2 [fake:answer]').length, 1, 'it reached the agent as the prompt it is');
+      assertNamesOpenQuestion(getAgentPrompts('PLAIN-2 [fake:answer]')[0], question);
       assert.equal(countInterrupts(), interruptsBefore, 'no interrupt was sent');
       assert.equal(getAnswerPrompts().length, promptsBefore, 'and it is no answer');
       assertShownAsOpen(question, record, firstAskedQuestion);
@@ -536,6 +548,74 @@ describe('The agent never waits on its question, end to end: built charness, fak
       assert.equal(readKeptMessage(question).reply_markup, undefined, 'the buttons are gone');
       await getCharness().waitFor('the pin to be released', replyTimeoutMs, () => !fakeTelegram.listPinnedMessageIds().includes(question.message_id));
       await getCharness().waitFor('the record to be gone', replyTimeoutMs, () => !isRecordOpen(record));
+    });
+
+    /** The question of a scripted turn, which has the fake's bare words, so one of them is open at a time: its message once the agent's turn went on. */
+    async function askInScriptedTurn(label: string, stepsAfter: FakeTurnStep[] = []): Promise<{ question: FakeTelegramMessage; record: OpenQuestionRecord }> {
+      const responsesBefore = getControlResponses().length;
+      const sentMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, `${label} ${getFakeTurnStepsToken([{ ask: true }, ...stepsAfter])}`);
+      const question = await topic.waitForMessage(`the question of ${label}`, (message) =>
+        message.message_id > sentMessageId && message.text.includes(fakeAskQuestion.question) && message.reply_markup !== undefined);
+      await waitForVerdict('the agent to be told to go on', responsesBefore);
+      await getCharness().waitFor('the question to be saved', replyTimeoutMs, () => getOpenQuestions().at(-1)?.messageId === question.message_id);
+      const record = getOpenQuestions().at(-1);
+      assert.ok(record);
+      return { question, record };
+    }
+
+    async function waitForClosedWith(question: FakeTelegramMessage, record: OpenQuestionRecord, note: string): Promise<void> {
+      await topic.waitForMessageText('the note under the question', question, (text) => text.endsWith(`\n\n${note}`));
+      assert.equal(readKeptMessage(question).reply_markup, undefined, 'the buttons are gone');
+      await getCharness().waitFor('the pin to be released', replyTimeoutMs, () => !fakeTelegram.listPinnedMessageIds().includes(question.message_id));
+      await getCharness().waitFor('the record to be gone', replyTimeoutMs, () => !isRecordOpen(record));
+    }
+
+    it('an option\'s number typed right below the question answers it, the operator\'s and a member\'s alike', async () => {
+      const promptsBefore = getAnswerPrompts().length;
+      const first = await askInScriptedTurn('NUMBER-1');
+      fakeTelegram.pushOperatorMessage(topicThreadId, '2');
+      const prompt = await waitForNewAnswerPrompt(promptsBefore);
+      assert.ok(prompt.text.includes(`Answer: ${fakeAskQuestion.longOptionLabel}\n`), prompt.text);
+      await waitForClosedWith(first.question, first.record, buildAnsweredNote(fakeAskQuestion.longOptionLabel));
+
+      const second = await askInScriptedTurn('NUMBER-2');
+      fakeTelegram.pushUserMessage(topicThreadId, '1', topicTalker);
+      assertMemberAnswer(await waitForNewAnswerPrompt(promptsBefore + 1), fakeAskQuestion.shortOptionLabel);
+      await waitForClosedWith(second.question, second.record, buildAnsweredNote(fakeAskQuestion.shortOptionLabel));
+      assert.equal(getAnswerPrompts().length, promptsBefore + 2, 'one answer each');
+    });
+
+    it('a number typed after the agent wrote more, or after a restart, is a message that names the open question; an answer in the operator\'s own words is closed by the agent', async () => {
+      const promptsBefore = getAnswerPrompts().length;
+      const list = 'LIST-1 I can do one of these meanwhile:\n1. the tests\n2. the docs';
+      const { question, record } = await askInScriptedTurn('NUMBER-3', [{ text: list }]);
+      await agentTopic.waitForMessage('the list the agent wrote', (message) => message.message_id > question.message_id && message.text.includes('LIST-1'));
+      const getNumbers = (): FakeClaudePrompt[] => getAgentPrompts('message id').filter((prompt) => prompt.text.endsWith('\n1'));
+      const sendNumber = async (description: string): Promise<void> => {
+        const numbersBefore = getNumbers().length;
+        fakeTelegram.pushOperatorMessage(topicThreadId, '1');
+        await getCharness().waitFor(description, agentTurnTimeoutMs, () => getNumbers().length > numbersBefore);
+        assertNamesOpenQuestion(getNumbers()[numbersBefore], question);
+        assert.ok(isRecordOpen(record), 'the question stays open');
+      };
+      await sendNumber('the number to reach the agent as a message');
+
+      charness = await restartCharnessWithState(getLayout(), fakeTelegram, getCharness(), () => {});
+      await sendNumber('the number typed after the restart to reach the agent as a message');
+      assert.equal(getAnswerPrompts().length, promptsBefore, 'none of them was an answer');
+
+      const interruptsBefore = countInterrupts();
+      const words = 'WORDS-1 take the quick one, and write it down';
+      fakeTelegram.pushOperatorMessage(topicThreadId, `${words} ${getFakeTurnStepsToken([{ closeQuestion: 'answered', messageId: question.message_id }, { text: 'WORDS-1 done.' }])}`);
+      await agentTopic.waitForMessage('the agent acting on the words', (message) => message.text.includes('WORDS-1 done.'));
+      const [prompt, ...others] = getAgentPrompts(words);
+      assert.deepEqual(others, [], 'the words reached the agent once');
+      assertNamesOpenQuestion(prompt, question);
+      assert.equal(countInterrupts(), interruptsBefore, 'and cut nothing off');
+      await waitForClosedWith(question, record, enDict['agent.question_answered_in_words_note']);
+      const closing = readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).filter((call) => call.tool === 'close_question');
+      assert.deepEqual(closing.map((call) => call.outcome), [`Closed: "${fakeAskQuestion.question}".`]);
+      assert.equal(getAnswerPrompts().length, promptsBefore, 'the agent gets no second message about it');
     });
 
     it('a call with two questions is answered one at a time: the first answer is kept, the second question is posted, and the agent hears of both at once', async () => {

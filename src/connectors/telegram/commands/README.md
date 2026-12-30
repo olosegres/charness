@@ -291,7 +291,9 @@ like any other and says nothing of the question: it stays in the topic as it is,
 
 **Scenarios.** The agent asks something: the question stands in the topic with its option buttons and its pin (one notification), and the agent
 goes on at once with whatever does not depend on the answer. Seconds or hours later the owner taps an option, or replies to the question with text or
-voice: «✅ Answer: …» comes under it, the pin goes, and the agent gets the answer as a new message; a sleeping conversation is woken by it. An open
+voice: «✅ Answer: …» comes under it, the pin goes, and the agent gets the answer as a new message; a sleeping conversation is woken by it. Right below
+the question a bare «1», or an option's own words, is enough. Any other message goes to the agent with a note that names the open questions; when it was
+the answer, the agent closes the question itself («✅ Answered in your message»). An open
 question looks the same from its first second to its end, and it survives a restart of the bot, a compaction and the idle stop.
 
 There is ONE state: a question is an `OpenQuestionRecord` of `state.json` `setAsideQuestions` from before it is posted until it is answered or
@@ -327,8 +329,21 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
 - **The pin belongs to the record** and is set directly, not through the pin of a scraped question (`pinThreadQuestion`), which would release the one before.
 - **An answer** is a tap (a topic member may tap, `utils/talkerAccess.ts`) or a REPLY to the question's message, typed or spoken: an option number in range, an
   option's own label, or — for the operator only (`canAnswerWithFreeText`) — any words. A topic member's other words, a forward and a slash command are no
-  answer; plain text that replies to nothing goes to the agent as an ordinary message and leaves the question open. The reply target is always
-  `getTelegramReplyTargetId`: a client attaches the topic's root message to a plain message typed in a topic, and that is no reply.
+  answer. The reply target is always `getTelegramReplyTargetId`: a client attaches the topic's root message to a plain message typed in a topic, and
+  that is no reply.
+- **An option typed or said right below the question** (`answerOpenQuestionByPlainWords`, the operator's and a topic member's alike): a message that replies
+  to nothing and is ONLY an option number or an option's words answers the question that is the last thing the agent said. `lastSaidQuestions` holds that
+  question, in memory: set when it is posted, dropped by `noteAgentSpoke` — any text of the agent the topic shows, a message or a file it sends, a compaction
+  summary —, unknown after a restart. So a «1» below a list the agent wrote afterwards never answers the question above it. A message sent before the question
+  was in the topic (a lower message id) does not count, and whatever else waits for a number goes first (`answerQuestionAboveByPlainWords` in `bot.ts`: a list
+  the operator opened, a tool server's request, the web search question).
+- **Any other plain message of the operator** (typed or spoken) goes to the agent as it is and leaves the question open; its context block names the open
+  questions (`getOpenQuestionsNote`, added in `deliverPromptByState`), because only the agent can tell whether the words answer one. Not on a topic member's
+  or a forwarded message, a command of the agent, or in a terminal topic.
+- **The agent closes its question** (`closeQuestionByAgent`, the MCP tool `close_question`): `answered` — the person answered in ordinary words —, or
+  `not_needed`. The message says which, buttons and pin go. An answer that is on its way wins; an unknown id, or none with several open, closes nothing and
+  names the open ones. Answers a half-answered call has kept go to the agent in the tool's result, as they do when a sixth question closes the call
+  (`formatEarlierAnswers`): nobody else would hand them over.
 - **Giving it** (`giveOpenAnswer`): the questions of one call are answered in order. While another one is open the answer is kept, the next question is
   posted first and only then the answered one closes; a post that fails takes nothing (the owner is told to try again). The last answer sends ONE message
   (`buildAnswerPrompt`) through `deliverLateAnswerPrompt` (`bot.ts`: written to the live session, buffered behind a start, or waking a sleeping one; it

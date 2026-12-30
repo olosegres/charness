@@ -48,10 +48,10 @@ test('the boot: what an older bot saved is converted ahead of the reattach, whic
 
 test('a reply to an open question\'s message is taken before the talker branch of the text handler', () => {
   const handler = getSourceSlice("bot.on(message('text'), async (ctx) => {", "//  Voice message handler");
-  const replyAt = handler.indexOf('answerOpenQuestionByReply(ctx.from, key,');
+  const replyAt = handler.indexOf('answerOpenQuestionByReply(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), speaker.role, arrival)');
   assert.notEqual(replyAt, -1);
   assert.ok(replyAt < handler.indexOf("speaker.role === 'talker'"), 'before an admin or a topic member is routed on');
-  assert.match(handler, /answerOpenQuestionByReply\(ctx\.from,\s*key,\s*\{[^}]*isForwarded:\s*checkIsTelegramForward\(ctx\.message\)[^}]*\},\s*speaker\.role,\s*arrival\s*\)/, 'a forward is told apart, and the role rides along');
+  assert.match(getFunctionBody('getOpenQuestionReplyCandidate'), /replyToMessageId: getTelegramReplyTargetId\(message\), isForwarded: checkIsTelegramForward\(message\)/, 'the genuine reply target, and a forward is told apart');
 });
 
 test('the buttons of an open question are registered once', () => {
@@ -82,11 +82,38 @@ test('a VOICE reply to an open question is a late answer: its transcript goes th
   assert.match(handler, /reply:\s*VoiceReply\s*=\s*\{[^}]*role:\s*speaker\.role[^}]*replyToMessageId:\s*getTelegramReplyTargetId\(ctx\.message\)[^}]*\}/, 'the genuine reply target and the role ride to the job');
   assert.match(handler, /processVoiceJob\([^;]*progressNote,\s*arrival,\s*reply,/);
   const job = getFunctionBody('processVoiceJob');
-  const routeAt = job.indexOf('answerOpenQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId');
+  assert.match(job, /const replyCandidate: OpenQuestionReplyCandidate = \{ message_id: reply\.messageId, text: transcript, replyToMessageId: reply\.replyToMessageId, isForwarded: messageContext\?\.isForwarded === true \};/, 'a forward is told apart');
+  const routeAt = job.indexOf('if (await answerOpenQuestionByReply(reply.from, key, replyCandidate, reply.role, arrival)) return;');
   assert.notEqual(routeAt, -1);
-  assert.match(job, /isForwarded:\s*messageContext\?\.isForwarded\s*===\s*true\s*\},\s*reply\.role,\s*arrival\)\)\s*return;/, 'a forward is told apart, the role rides along, and a taken reply ends the job');
   assert.ok(routeAt > job.indexOf("t('voice.transcribed'") && routeAt < job.indexOf('claimReminderTextCapture'), 'after the echo, before the reminder step and the startup buffer');
   assert.ok(routeAt < job.indexOf('deliverActivePrompt('), 'and before the transcript is delivered as a prompt');
+});
+
+test('an option typed or said right below the question is its answer: asked once what waits for a number had its turn, before anything reaches the agent', () => {
+  const operator = getFunctionBody('deliverOperatorText');
+  const operatorAt = operator.indexOf("answerQuestionAboveByPlainWords(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), 'admin', arrival)");
+  assert.ok(operatorAt !== -1 && operatorAt < operator.indexOf('checkIsArrivalRoutedAtWrite(key)'), 'also while a session starts: the answer waits for it itself');
+  const talker = getFunctionBody('deliverTalkerText');
+  const talkerAt = talker.indexOf("answerQuestionAboveByPlainWords(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), 'talker', arrival)");
+  assert.ok(talkerAt !== -1 && talkerAt < talker.indexOf('cancelApiRetry(key)'));
+  const job = getFunctionBody('processVoiceJob');
+  const voiceAt = job.indexOf('answerQuestionAboveByPlainWords(reply.from, key, replyCandidate, reply.role, arrival)');
+  assert.ok(voiceAt > job.indexOf('claimReminderTextCapture') && voiceAt < job.indexOf('checkIsArrivalRoutedAtWrite(key)'), 'a reminder\'s text step takes the words first');
+  const gate = getFunctionBody('answerQuestionAboveByPlainWords');
+  for (const waiting of ['awaitingModelSelection.has(kStr)', 'awaitingSessionSelection.has(kStr)', 'awaitingFolderName.has(kStr)', 'toolRequests.checkHasToolRequest(key)', 'state.getWebSearchConsent()?.threadKey === kStr']) assert.ok(gate.includes(waiting), waiting);
+});
+
+test('what the agent says takes the number away from the question above it: its shown text, its messages and files, a summary', () => {
+  assert.match(getFunctionBody('deliverAgentOutput'), /if \(!checkIsProgressChunk\(output\)\) noteAgentSpoke\(key\);/);
+  assert.match(botSource, /const postInToolSendTurn: PostInToolSendTurn<SessionKey> = \(key, signal, post\) =>\s*toolSendLine\(key, signal, \(turn\) => \{\s*noteAgentSpoke\(key\);/);
+  assert.match(botSource, /noteAgentSpoke: \(key\) => noteAgentSpoke\(key\),/, 'the compaction\'s posts');
+});
+
+test('the operator\'s own words carry the open questions, nobody else\'s; the agent closes one with close_question', () => {
+  assert.match(getFunctionBody('deliverPromptByState'), /const messageContext = addOpenQuestionsNote\(key, text, intake, sentContext\);/);
+  const note = getFunctionBody('addOpenQuestionsNote');
+  assert.match(note, /if \(!isWritten \|\| checkIsForeignWords\(messageContext\) \|\| checkIsSlashCommandPrompt\(text, messageContext\) \|\| checkIsTerminalTopic\(key\)\) return messageContext;/);
+  assert.match(botSource, /closeQuestion: \(threadKeyStr, request\) => closeQuestionByAgent\(keyFromString\(threadKeyStr\), request\),/);
 });
 
 test('a backend switch closes the open questions only when the operator chose it: an AUTOMATIC usage-limit fallback keeps the conversation, parked and bridged', () => {

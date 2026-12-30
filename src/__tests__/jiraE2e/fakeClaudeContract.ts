@@ -754,7 +754,8 @@ export function getFakeMidTurnAnswerToken(answer: FakeMidTurnAnswer): string {
  * between its two lines, as the real CLI writes them; `endingMessages` — the same send with `end_turn: true`: the turn's last step, whose
  * `result` is empty as the real one's after the end-turn hook; `backgroundTask` — a task that outlives the turn: once the test writes
  * {@link fakeClaudeBackgroundReleaseFileName} the CLI starts a turn by itself ({@link getFakeBackgroundTaskFinishedText}); `ask` — the
- * question {@link fakeAskQuestion}, on which the turn waits for its answer; `pauseMs` — silence.
+ * question {@link fakeAskQuestion}, on which the turn waits until the bot tells it to go on; `closeQuestion` — a real call of `close_question`
+ * for the question in message `messageId`; `pauseMs` — silence.
  */
 export type FakeTurnStep =
   | { text: string }
@@ -765,6 +766,7 @@ export type FakeTurnStep =
   | { files: string[] }
   | { backgroundTask: true }
   | { ask: true }
+  | { closeQuestion: 'answered' | 'not_needed'; messageId: number }
   | { pauseMs: number };
 
 /**

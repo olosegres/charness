@@ -87,6 +87,7 @@ beforeEach(async () => {
     sendFilesToThread: async () => fileResult,
     sendMessagesToThread: async () => sendResult,
     sendJiraFiles: async () => fileResult,
+    closeQuestion: async () => 'unused',
     compactConversation: () => ({ ok: true, message: 'unused' }),
     answerRequest: (args) => answerRequest({ ledger, answerSinks }, args),
     listClaudeProfiles: async () => emptyReport,

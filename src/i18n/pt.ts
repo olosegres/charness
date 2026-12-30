@@ -498,6 +498,8 @@ export const ptDict: Record<string, string> = {
   'agent.question_answered_note': '✅ Resposta: {answer}',
   'agent.question_unanswered_note': '❌ Sem resposta',
   'agent.question_asked_again_note': '↓ Perguntada de novo abaixo',
+  'agent.question_answered_in_words_note': '✅ Respondida na sua mensagem',
+  'agent.question_not_needed_note': '✖️ O agente não precisa mais de uma resposta',
   'agent.question_set_aside_not_taken_note': '⚠️ O servidor não confirmou que o agente foi avisado para seguir sem a sua resposta. Se ele travar, envie qualquer mensagem. Você ainda pode responder',
   'agent.set_aside_question_gone_notice': 'Essa pergunta já foi respondida ou encerrada — isto não mudou nada.',
   'agent.set_aside_reply_failed_notice': '⚠️ Não foi possível dizer ao agente para seguir sem a pergunta — o servidor não aceitou a mensagem e o agente ainda pode estar esperando por ela. Envie qualquer mensagem para ele continuar.',

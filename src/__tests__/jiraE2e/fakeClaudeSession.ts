@@ -116,6 +116,7 @@ import { sendEndTurnArgumentName } from '../../scheduler/sentReplyRule';
 import { midTurnAnswerCheckPrompt } from '../../utils/midTurnAnswerWatch';
 import { checkIsMidTurnReminder } from '../midTurnReminder';
 import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
+import { closeQuestionToolName } from '../../utils/openQuestionPlan';
 
 /**
  * @description A stand-in for the `claude` CLI in the process-level tests (Jira
@@ -1274,6 +1275,10 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
     } else if ('ask' in step) {
       const asked = await askUserQuestion('one', { isAskedAgain: false, questionVariant: undefined });
       appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: fakeAskToolName, args: { question: fakeAskQuestion.question }, outcome: asked.outcome });
+    } else if ('closeQuestion' in step) {
+      const args = { message_id: step.messageId, reason: step.closeQuestion };
+      const outcome = await callBotToolAsAgent(server, sessionId, closeQuestionToolName, args);
+      appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: closeQuestionToolName, args, outcome });
     } else {
       await new Promise<void>((resolve) => setTimeout(resolve, step.pauseMs));
     }

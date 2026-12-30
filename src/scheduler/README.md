@@ -170,7 +170,7 @@ the scheduler's would owe an answer nobody asked for.
   message in the reply field of every plain post.
 - Bearer tokens are HMAC-signed and scoped `thread:` (Claude, one conversation) or `dir:` (OpenCode, every
   thread bound to the folder). `getSchedulerScopePlatform` reads the scope's platform: a Telegram AND a Jira session get
-  `schedule_*` (`checkIsSchedulingPlatform`), only a Telegram one `send_file_to_user` and `send_messages_to_user` (a Jira one has its
+  `schedule_*` (`checkIsSchedulingPlatform`), only a Telegram one `send_file_to_user`, `send_messages_to_user` and `close_question` (a Jira one has its
   own `send_file_to_user`); any other platform (the `test` one, a key no codec reads) sees just
   `answer_request` + `compact_conversation`, and `buildMcpServerInstructions` names no Telegram tool. The wording and shape of
   the three `schedule_*` tools are per platform (`scheduleToolWording.ts`): Telegram's is the original and byte-identical to what

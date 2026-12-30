@@ -61,6 +61,7 @@ function buildDeps(store: StateStore, answerSinks: AnswerSinks): SchedulerMcpDep
     getThreadAdapterName: () => 'claude',
     sendFilesToThread: async () => ({ ok: true, summary: 'unused', sentKinds: [] }),
     sendMessagesToThread: async () => ({ ok: true, summary: 'unused', undeliveredCount: 0, sentMessageIds: [], sentItems: [] }),
+    closeQuestion: async () => 'unused',
     compactConversation: () => ({ ok: true, message: 'unused' }),
     unpinMessages: async () => [],
     deleteMessage: async () => {},

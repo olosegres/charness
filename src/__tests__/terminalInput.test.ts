@@ -17,7 +17,7 @@ import { keyToString, type SessionKey } from '../sessionKey';
 import { StartupPromptBuffer } from '../startupPromptBuffer';
 import { getEnsureSessionPlan } from '../utils/ensureSessionPlan';
 import { getHeldPromptsText, getTextWithHeldPrompts } from '../utils/limitHeldPrompts';
-import { checkIsForeignWords, checkIsSlashCommandPrompt, getPromptWithMessageContext, type MessageContext } from '../utils/messageContext';
+import { checkIsForeignWords, checkIsSlashCommandPrompt, getPromptWithMessageContext, joinMessageContextBlocks, type MessageContext } from '../utils/messageContext';
 import * as promptDelivery from '../utils/promptDelivery';
 import * as topicRequest from '../utils/topicRequest';
 import * as shellInput from '../utils/shellInput';
@@ -28,6 +28,7 @@ const key = makeTelegramKey(-1001111111111, 167);
 const operator = { id: 424242 };
 /** What the bot puts ahead of a prompt: the name of the topic is whatever a person called it. */
 const contextLines = '[Telegram thread context]\ntopic: "$(touch /tmp/named)" | group: "ExampleGroup"\nthread: 167 | folder: shell-proj\n\n';
+const openQuestionsNote = '[Your open questions in this topic]';
 const savedPath = '/home/user/.charness/files/167/photo.jpg';
 /** What the bot reads off a message somebody else wrote and the operator passed on. */
 const forwarded: MessageContext = { block: '[Forwarded message · from: user "Bob Stone"]', isForwarded: true };
@@ -36,7 +37,7 @@ const agentName = 'claude-json-stream' as typeof terminalAdapterName;
 const albumPaths = ['/home/user/.charness/files/167/a.jpg', '/home/user/.charness/files/167/b.jpg'];
 
 const botFunctionNames = [
-  'albumCollector', 'checkIsArrivalRoutedAtWrite', 'checkIsPersonPromptRefused', 'checkIsStuckOnQuestion', 'createPersonBufferedSettle', 'deliverActivePrompt',
+  'addOpenQuestionsNote', 'albumCollector', 'checkIsArrivalRoutedAtWrite', 'checkIsPersonPromptRefused', 'checkIsStuckOnQuestion', 'createPersonBufferedSettle', 'deliverActivePrompt',
   'deliverPersonPromptAtWrite', 'deliverPersonPromptInRequest', 'deliverPromptByState', 'deliverPromptDuringStartup', 'deliverPromptOrBuffer', 'forwardPromptToAgent',
   'forwardPromptToLiveAgent', 'handleSingleFile', 'noTopicRequest', 'openTopicRequest', 'personPromptsEndedInDelivery', 'personPromptsInDelivery',
   'processVoiceJob', 'promptDeliveryDeps', 'replayBufferedPrompts', 'reportDroppedPersonPrompt', 'personDropsBeingTold', 'typeIntoShell',
@@ -116,6 +117,9 @@ function createWorld() {
     requestWakeUpEngine: null,
     checkIsQuestionInWork: () => false,
     answerOpenQuestionByReply: async () => false,
+    answerQuestionAboveByPlainWords: async () => false,
+    getOpenQuestionsNote: () => openQuestionsNote,
+    joinMessageContextBlocks,
     claimReminderTextCapture: () => null,
     toolRequests: { handleRequestText: async () => 'none' },
     // The topic is not on its way to General's OpenCode account.
@@ -282,6 +286,7 @@ describe('a terminal is typed what the person said, and nothing of the bot\'s ow
     assert.equal(world.typed.length, 2);
     for (const prompt of world.typed) assert.ok(prompt.includes(contextLines) && prompt.includes('[Request r-1'), prompt);
     assert.ok(world.typed[0].includes('hunter2') && world.typed[1].includes(savedPath) && world.typed[1].includes('what is this?'), world.typed.join('\n---\n'));
+    assert.ok(world.typed[0].includes(openQuestionsNote) && !world.typed[1].includes(openQuestionsNote), 'what was said may answer an open question, a file does not');
     assert.ok(!world.told.some((text) => text.includes(savedPath)), 'the agent is told where a file is, not the topic');
   });
 });

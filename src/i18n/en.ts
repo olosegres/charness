@@ -502,6 +502,8 @@ export const enDict: Record<string, string> = {
   'agent.question_answered_note': '✅ Answer: {answer}',
   'agent.question_unanswered_note': '❌ Not answered',
   'agent.question_asked_again_note': '↓ Asked again below',
+  'agent.question_answered_in_words_note': '✅ Answered in your message',
+  'agent.question_not_needed_note': '✖️ The agent no longer needs an answer',
   'agent.question_set_aside_not_taken_note': '⚠️ The server did not confirm that the agent was told to go on without your answer. If it hangs, send it any message. You can still answer',
   'agent.set_aside_question_gone_notice': 'That question is already answered or closed — this changed nothing.',
   'agent.set_aside_reply_failed_notice': '⚠️ The agent could not be told to go on without its question — the server did not take the message, and the agent may still be waiting for it. Send it any message to move it on.',

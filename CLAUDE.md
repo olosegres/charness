@@ -59,7 +59,7 @@ per-backend controls are optional methods the bot checks before calling.
   `unpinThreadQuestion`, unpinned on resolve) — exactly one notification per question, re-pins are silent.
   Design any "the user must notice this" signal the same way.
 - **An agent never waits on its question.** Asking makes an OPEN question at once (`state.json` `setAsideQuestions`, `commands/openQuestions.ts`): one message with
-  buttons and a pin, and the agent's call returns «go on». The answer comes later as a message of its own (`deliverLateAnswerPrompt`). Nothing may treat an open question as a
+  buttons and a pin, and the agent's call returns «go on». The answer comes later as a message of its own (`deliverLateAnswerPrompt`), or in the operator's ordinary words: then the agent ends the question with `close_question`. Nothing may treat an open question as a
   blocked or busy agent. Only a tool server's request (OpenCode 2) and the tmux Claude's own question block.
 - **One topic ↔ one project folder ↔ one agent session; the bind is mandatory.** The folder is a subfolder
   of `WORK_ROOT` (unset → the launch `$PWD`) or that root itself (stored `.`); an unbound topic refuses every
@@ -71,8 +71,8 @@ per-backend controls are optional methods the bot checks before calling.
   `isTalkerAllowed` flag opens `/esc` (+ aliases), `/status`, `/whoami`, `/help` (pinned by a test). A talker's text takes ONE early branch
   (`handleTalkerText`: no armed input step, no folder picker, no raw shell); their words reach the agent under an author mark,
   with line-leading `[` escaped so they can never pass for the bot's own headers (`utils/authorMark.ts`). Foreign words — forwarded or a
-  talker's — are content, never control (`checkIsForeignWords`), except answering the agent's question (a button, or a reply to its message that is an
-  option number or an option's own label; a talker's other reply words are an ordinary prompt, never the answer), and that answer says who chose it
+  talker's — are content, never control (`checkIsForeignWords`), except answering the agent's question (a button, or an
+  option number or an option's own label in a reply to its message or right below it; a talker's other words are an ordinary prompt, never the answer), and that answer says who chose it
   (`getAnswerWithAttribution`). A talker can make
   the agent run anything in that topic's folder: adding one is trusting them with the bot's OS account.
 - **Per-thread isolation.** Routing, sessions, prefs and history key on `SessionKey` `{platform, space,
@@ -101,8 +101,8 @@ per-backend controls are optional methods the bot checks before calling.
 - **Bot-injected MCP server `charness`** (HTTP, loopback, per-session HMAC tokens scoped `thread:` /
   `dir:`; the one constant `schedulerMcpServerName`, so the tools read `mcp__charness__<tool>` in Claude Code and `charness_<tool>` in OpenCode;
   the name is the bot's: `mcpConfig.ts` drops an operator's entry of it from the copies it hands Claude, the OpenCode adapter registers its own over a config-defined one) goes into EVERY bot-started session: `schedule_*`, `compact_conversation`, `answer_request`,
-  `send_file_to_user`, `send_messages_to_user` (a Jira session gets `schedule_*` too, with its own wording and no `threadKey`, `jira_get_attachment` and its own
-  `send_file_to_user`, but not `send_messages_to_user`; any other non-Telegram session sees only `answer_request` + `compact_conversation`). It is bot plumbing, separate from the user-editable MCP hierarchy (mostly dormant,
+  `send_file_to_user`, `send_messages_to_user`, `close_question` (a Jira session gets `schedule_*` too, with its own wording and no `threadKey`, `jira_get_attachment` and its own
+  `send_file_to_user`, but not `send_messages_to_user` or `close_question`; any other non-Telegram session sees only `answer_request` + `compact_conversation`). It is bot plumbing, separate from the user-editable MCP hierarchy (mostly dormant,
   undocumented). Clients cache `instructions` and tool descriptions at connect: a running agent sees an edit
   only after reconnecting; tool RESULTS reflect live code.
 - **Bot-shipped skills** (`agent-plugin/`, a Claude Code plugin `charness`; `utils/agentPlugin.ts`): every bot-started

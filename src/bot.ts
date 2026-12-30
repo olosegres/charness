@@ -76,7 +76,7 @@ import {
   type QuestionClosing,
   type QuestionEnd,
 } from './openCodeQuestionFlow';
-import { createOpenQuestions, type QuestionPostOutcome } from './connectors/telegram/commands/openQuestions';
+import { createOpenQuestions, type OpenQuestionReplyCandidate, type QuestionPostOutcome } from './connectors/telegram/commands/openQuestions';
 import { createToolRequests, type ToolRequestTextOutcome } from './connectors/telegram/commands/toolRequests';
 import { createWebSearchConsent } from './connectors/telegram/commands/webSearchConsent';
 import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs, resolveTopicStatusPrefs, type TopicStatusInputs } from './utils/topicIndicatorPlan';
@@ -370,7 +370,7 @@ import { getCompactSelfReviewFlagDirs } from './utils/compactSelfReviewFlags';
 import { resolveOpenCodeGlobalPluginDir } from './utils/openCodeCompactPlugin';
 import { createSendFilesToThread } from './utils/fileSendService';
 import { createSendMessagesToThread } from './utils/messageSendService';
-import { createToolSendLine } from './utils/toolSendLine';
+import { createToolSendLine, type PostInToolSendTurn } from './utils/toolSendLine';
 import { createTelegramFileSendGateway } from './connectors/telegram/fileSendGateway';
 import { getStatusFlushAction } from './utils/statusFlushDecision';
 import { formatOpenCodeAccountDetail } from './utils/accountsScreenPlan';
@@ -454,7 +454,7 @@ import {
   checkShouldSkipPreambleForText,
 } from './threadContextPreamble';
 import { getPinnedBannerSkipDecision } from './utils/pinnedBannerSkipDecision';
-import { checkIsForeignWords, checkIsSlashCommandPrompt, getPromptWithMessageContext, type MessageContext } from './utils/messageContext';
+import { checkIsForeignWords, checkIsSlashCommandPrompt, getPromptWithMessageContext, joinMessageContextBlocks, type MessageContext } from './utils/messageContext';
 import {
   getTelegramFileMeta,
   getMediaGroupId,
@@ -2502,6 +2502,8 @@ function runQuestionLifecycleOp<T>(key: SessionKey, op: () => Promise<T>): Promi
 const questionClosingNoteKeys: Record<QuestionClosing, string> = {
   unanswered: 'agent.question_unanswered_note',
   askedAgain: 'agent.question_asked_again_note',
+  answeredInWords: 'agent.question_answered_in_words_note',
+  notNeeded: 'agent.question_not_needed_note',
 };
 
 /**
@@ -8619,6 +8621,7 @@ const {
   userIdleWindowOverrideMs: ENV.testTimings.userIdleCompactionMs ?? null,
   userIdleSettleMs: ENV.testTimings.userIdleSettleMs ?? userIdleSettleMs,
   openCodeCompactHoldMs: ENV.testTimings.openCodeCompactHoldMs,
+  noteAgentSpoke: (key) => noteAgentSpoke(key),
 });
 
 /** The instance's question wait, re-read from `settings.json` when the file changes (`null`: not set, the default applies). */
@@ -8629,6 +8632,10 @@ const {
   checkIsQuestionInWork,
   registerOpenQuestionCallbacks,
   answerOpenQuestionByReply,
+  answerOpenQuestionByPlainWords,
+  noteAgentSpoke,
+  getOpenQuestionsNote,
+  closeQuestionByAgent,
   showOpenQuestionsAgainWhenGone,
   convertSavedQuestions,
   showConvertedQuestions,
@@ -15906,6 +15913,7 @@ async function deliverTalkerText(
     await replyToThread(key, t('access.loginPendingForTalkerNotice'));
     return;
   }
+  if (await answerQuestionAboveByPlainWords(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), 'talker', arrival) || arrival.checkIsLost()) return;
   // The talker took over before a pending API-error retry fired, as any sender does — only now: a message that was refused above
   // changed nothing, so a usage-limit wait armed for the topic is still armed (it would otherwise end without its resume).
   cancelApiRetry(key);
@@ -15959,7 +15967,7 @@ async function handleSpeakerText(
 ): Promise<void> {
   const { key } = speaker;
   // A REPLY to an open question is its answer — from the operator and from a topic member alike. It is not a prompt.
-  const isLateAnswer = await answerOpenQuestionByReply(ctx.from, key, { message_id: ctx.message.message_id, text: ctx.message.text, replyToMessageId: getTelegramReplyTargetId(ctx.message), isForwarded: checkIsTelegramForward(ctx.message) }, speaker.role, arrival);
+  const isLateAnswer = await answerOpenQuestionByReply(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), speaker.role, arrival);
   if (isLateAnswer || arrival.checkIsLost()) return;
   if (speaker.role === 'talker') {
     await handleTalkerText(ctx, key, arrival);
@@ -16142,6 +16150,30 @@ async function handleSpeakerText(
 }
 
 /**
+ * @description Take a message that replies to nothing and is only an option's number or words as the answer to the question right above it
+ * (`answerOpenQuestionByPlainWords`) — unless something else in the topic waits for a number: a list the operator opened, or a request
+ * of a tool server or of the web search, which stop the agent until they are answered. Resolves whether it was taken.
+ */
+async function answerQuestionAboveByPlainWords(
+  from: User | undefined,
+  key: SessionKey,
+  message: OpenQuestionReplyCandidate,
+  role: 'admin' | 'talker',
+  arrival: ArrivingInputTicket,
+): Promise<boolean> {
+  const kStr = keyToString(key);
+  const isListOpen = awaitingModelSelection.has(kStr) || awaitingSessionSelection.has(kStr) || awaitingFolderName.has(kStr);
+  if (role === 'admin' && isListOpen) return false;
+  if (toolRequests.checkHasToolRequest(key) || state.getWebSearchConsent()?.threadKey === kStr) return false;
+  return answerOpenQuestionByPlainWords(from, key, message, role, arrival);
+}
+
+/** What a message says about itself to the routes that may read it as the answer to an open question. */
+function getOpenQuestionReplyCandidate(message: Message.TextMessage): OpenQuestionReplyCandidate {
+  return { message_id: message.message_id, text: message.text, replyToMessageId: getTelegramReplyTargetId(message), isForwarded: checkIsTelegramForward(message) };
+}
+
+/**
  * @description An operator's text that is no command of the bot and no answer to an input step that takes any words: it answers the pick or
  * the prompt that waits for it, or goes to the agent, by the state of its session. `arrival` ({@link arrivingInputs}) is claimed by the
  * route that takes the words.
@@ -16154,6 +16186,8 @@ async function deliverOperatorText(
 ): Promise<void> {
   const kStr = keyToString(key);
   const isForwarded = checkIsTelegramForward(ctx.message);
+  // Only an option of the question right above it → its answer, whatever the session does now: the answer wakes or waits for it itself.
+  if (await answerQuestionAboveByPlainWords(ctx.from, key, getOpenQuestionReplyCandidate(ctx.message), 'admin', arrival) || arrival.checkIsLost()) return;
   // Session is mid-startup → buffer the prompt and replay it once the agent is
   // ready, instead of dropping it into the "no agent running" guidance below. A
   // command ending or replacing the conversation → refused at the write, never the
@@ -16525,7 +16559,8 @@ async function processVoiceJob(
     // A voice REPLY to an open question is its answer, as a typed reply is: the transcript is the answer (a topic member's
     // only when it names an option; a forwarded voice note never answers). Taken before any other route, like the typed one — answering the
     // agent's question is the one thing foreign words may do here.
-    if (await answerOpenQuestionByReply(reply.from, key, { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId, isForwarded: messageContext?.isForwarded === true }, reply.role, arrival)) return;
+    const replyCandidate: OpenQuestionReplyCandidate = { message_id: reply.messageId, text: transcript, replyToMessageId: reply.replyToMessageId, isForwarded: messageContext?.isForwarded === true };
+    if (await answerOpenQuestionByReply(reply.from, key, replyCandidate, reply.role, arrival)) return;
 
     // `/reminders` step 4 accepts a voice note as well as typed text, so the
     // transcript is routed here — right after the 🎤 echo and BEFORE the
@@ -16539,6 +16574,9 @@ async function processVoiceJob(
       return;
     }
     if (reminderVoiceRoute === 'expired') await expireReminderWizard(key);
+
+    // Said right below the question, only an option of it: its answer, as the same words typed there are.
+    if (await answerQuestionAboveByPlainWords(reply.from, key, replyCandidate, reply.role, arrival) || arrival.checkIsLost()) return;
 
     // Session is mid-startup → buffer the transcript and replay it once ready; a command ends or replaces the conversation → refused at
     // the write (review 25 #1: a transcript is ready seconds after its voice note, often while a move or a release runs).
@@ -16556,10 +16594,7 @@ async function processVoiceJob(
       }
     }
 
-    // Same choke point as text: a voice transcript while a question is pending
-    // CANCELS it (a transcript is free-form prose, never a bare digit) and is
-    // delivered as a fresh prompt — closing the gap where voice queued behind a
-    // blocked question-turn and the user got no reply.
+    // Same choke point as text: the open questions of the agent stay open, and the transcript names them to it.
     // Read AFTER the wake: the resume may have switched the thread's adapter.
     await deliverActivePrompt(key, getThreadAdapter(key), transcript, { source: 'voice', requesterId }, sentAtMs, messageContext, {
       message: { messageId: reply.messageId, replyToMessageId: reply.replyToMessageId, senderName: getSenderName(reply.from) },
@@ -17965,16 +18000,28 @@ async function deliverPromptByState(
   text: string,
   intake: TopicRequestIntake | null,
   sentAtMs?: number,
-  messageContext?: MessageContext,
+  sentContext?: MessageContext,
   isTapped = false,
   arrival?: ArrivingInputTicket,
 ): Promise<LatePromptOutcome> {
+  const messageContext = addOpenQuestionsNote(key, text, intake, sentContext);
   // The request (S7) is opened AFTER the user takeover cancelled an armed limit
   // wait (the handlers' `cancelApiRetry`) and before the forward, so its id is
   // durable by the time the agent reads it.
   // A person's prompt that opens a request starts a turn that may carry the accounts note; the answer to the agent's own question
   // (`intake` null) is bookkeeping and never does.
   return deliverPersonPromptInRequest(key, text, intake, messageContext, (opening) => deliverPersonPromptAtWrite(key, text, { opening, sentAtMs, messageContext, isAccountsNoteCarrier: intake !== null, isAnswerToQuestion: intake === null, shellInput: getShellInput(text, intake, messageContext), isTapped, arrival }), arrival);
+}
+
+/**
+ * @description The context of a message the operator typed or said, led by what the agent asked and nobody answered yet: these words may be
+ * the answer, and only the agent can tell. Nobody else's words are offered as one, nor a command of the agent or what is typed into a shell.
+ */
+function addOpenQuestionsNote(key: SessionKey, text: string, intake: TopicRequestIntake | null, messageContext: MessageContext | undefined): MessageContext | undefined {
+  const isWritten = intake?.source === 'text' || intake?.source === 'voice';
+  if (!isWritten || checkIsForeignWords(messageContext) || checkIsSlashCommandPrompt(text, messageContext) || checkIsTerminalTopic(key)) return messageContext;
+  const block = joinMessageContextBlocks([getOpenQuestionsNote(key), messageContext?.block]);
+  return block === undefined ? messageContext : { ...messageContext, isForwarded: false, block };
 }
 
 /**
@@ -18238,6 +18285,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
     noteAgentTextPassedOver(key, meta);
     return;
   }
+  if (!checkIsProgressChunk(output)) noteAgentSpoke(key);
 
   // Sub-agent chunk (`/subagent full`, S4): render it visibly marked and
   // OUTSIDE the parent reply's edit-in-place continuation chain — it must
@@ -20795,11 +20843,16 @@ async function dropToolStatusOfThread(key: SessionKey): Promise<void> {
 }
 
 /** The one line per topic of `send_file_to_user`, `send_messages_to_user` and `answer_request`: they reach it in the order of the calls. */
-const postInToolSendTurn = createToolSendLine<SessionKey>({
+const toolSendLine = createToolSendLine<SessionKey>({
   getConversation: keyToString,
   landStreamedOutput: landStreamedOutputOfThread,
   dropToolStatus: dropToolStatusOfThread,
 });
+const postInToolSendTurn: PostInToolSendTurn<SessionKey> = (key, signal, post) =>
+  toolSendLine(key, signal, (turn) => {
+    noteAgentSpoke(key);
+    return post(turn);
+  });
 
 /**
  * Discrete-message sender behind `send_messages_to_user`. Each message is sent as
@@ -21464,6 +21517,7 @@ function wireScheduler(wiring: SchedulerWiringDeps): SchedulerMcpHandle {
     },
     sendMessagesToThread,
     compactConversation: (threadKeyStr) => armDeferredCompaction(keyFromString(threadKeyStr)),
+    closeQuestion: (threadKeyStr, request) => closeQuestionByAgent(keyFromString(threadKeyStr), request),
     listClaudeProfiles: listClaudeProfilesForAgent,
     claudeProfilesAnswers,
     // The accounts note (`limitNotes/`): the send tools' results carry it, and the two calls that mark a conversation as launching workers record it.

@@ -26,7 +26,7 @@ export function assertGoOnText(text: string | null | undefined, messageId: numbe
       '[Charness] Your question is in the topic; nobody has answered it yet. This is NOT an answer.',
       'Go on now with everything that does not depend on it; if nothing is left, end your turn. Do not wait for it and do not ask it again.',
       `Its message id is ${messageId}: use it as reply_to if you mention the question later.`,
-      'An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it.',
+      'An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it and call close_question with this id. Call it too when the question no longer matters.',
     ].join('\n'),
   );
 }

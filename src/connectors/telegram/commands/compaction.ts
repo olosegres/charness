@@ -313,6 +313,8 @@ export interface CompactionPorts
   userIdleSettleMs: number;
   /** A test's shorter {@link defaultOpenCodeCompactHoldMs}. */
   openCodeCompactHoldMs?: number;
+  /** A summary or a self-review is about to be posted: the agent's words, below which a typed number may mean one of their items. */
+  noteAgentSpoke?: (key: SessionKey) => void;
 }
 
 /**
@@ -321,7 +323,7 @@ export interface CompactionPorts
  * state the typing loop and the request probe read, and the `register…()` calls.
  */
 export function createCompaction(ports: CompactionPorts) {
-  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, surfaceOpenCodeSignInNeeded, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, checkIsStarting, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
+  const { startTypingLoader, readSleepingContext, forwardPromptToAgent, idleWindowMs, checkIsLimitWaitArmed, checkIsTopicServed = () => true, suspendThreadSession, surfaceOpenCodeSignInNeeded, resumeSleepingSessionForCompaction, checkIsPutToSleep, getThreadAdapter, checkIsStarting, compactSelfReviewFlagDirs, readCompactionSettings, getSettingsPath, userIdleWindowOverrideMs, userIdleSettleMs, openCodeCompactHoldMs = defaultOpenCodeCompactHoldMs, noteAgentSpoke, bot, command, getState, replyToThread, editThreadMessage, editThreadKeyboard, authoriseContext, withThreadLocale, checkIsGeneral, wakeSleepingSession } = ports;
 
   /**
    * @description Resolve the `/compact` route for a thread's current backend — the
@@ -636,6 +638,7 @@ export function createCompaction(ports: CompactionPorts) {
   /** Whether every part of the message reached the topic. */
   async function postHeadedPlainText(key: SessionKey, header: string, body: string): Promise<boolean> {
     let isPosted = true;
+    noteAgentSpoke?.(key);
     for (const chunk of splitMessage(`${header}\n\n${body}`, MAX_MESSAGE_LEN)) {
       const messageId = await replyToThread(key, chunk);
       if (messageId === null) isPosted = false;

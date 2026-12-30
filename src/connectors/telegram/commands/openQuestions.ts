@@ -3,7 +3,8 @@
  * (`state.json` `setAsideQuestions`), one message in the topic with its buttons and its pin, and the agent told «it is in the topic,
  * nobody answered yet, go on» as the result of its call (`utils/openQuestionPlan.ts` words it, the adapter's `setQuestionAside` sends
  * it). An answer, whenever it comes, reaches the agent as a new message. This module owns the order of an ask, the answers (a tap, a
- * reply to the message), and what else ends a question: the end of its conversation, a sixth open question.
+ * reply to the message, an option's number or words right below it), and what else ends a question: the agent itself (`close_question`),
+ * the end of its conversation, a sixth open question.
  * README: contracts.
  */
 import type { Context, Telegraf } from 'telegraf';
@@ -18,18 +19,25 @@ import type { LatePromptOutcome } from '../../../utils/promptDelivery';
 import type { ArrivingInputTicket } from '../../../utils/arrivingInputs';
 import {
   addOpenQuestion,
+  answerOnItsWayText,
   buildAnswerPrompt,
+  buildNothingToCloseText,
+  buildOpenQuestionsNote,
   buildQuestionAskedText,
+  buildQuestionClosedText,
   checkIsOpenQuestionMessage,
   createRecordOfReAskedQuestion,
   createRecordOfWaitingQuestion,
   createOpenQuestionId,
+  getCloseQuestionTarget,
   getOpenQuestionReply,
   getOpenAnswerTarget,
   getOpenQuestionAskedAgain,
+  getPlainWordsAnswer,
   getQuestionOverText,
   questionNotShownText,
   type LateAnswerEntry,
+  type PlainWordsAnswer,
   type QuestionOver,
 } from '../../../utils/openQuestionPlan';
 import { tellRetryDelayMs } from '../../../utils/questionTiming';
@@ -128,6 +136,11 @@ export interface OpenQuestionReplyCandidate {
   isForwarded: boolean;
 }
 
+/** What the agent says about the question it closes: the person answered it in an ordinary message, or it is not needed any more. */
+export type CloseQuestionReason = 'answered' | 'not_needed';
+
+const closeReasonEndings: Record<CloseQuestionReason, QuestionEnd> = { answered: 'answeredInWords', not_needed: 'notNeeded' };
+
 /** A question an older version of the bot left, now a record: what its messages still need. */
 interface ConvertedQuestion {
   key: SessionKey;
@@ -158,6 +171,11 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    * whose question ended meanwhile must not be asked anew. In memory only.
    */
   const untoldQuestions = new Map<string, UntoldQuestion>();
+  /**
+   * The record whose question is the last thing the agent said, by conversation: an option's number typed now is meant for it. In memory
+   * only: after a restart nobody knows what the agent said last.
+   */
+  const lastSaidQuestions = new Map<string, string>();
   /** What {@link convertSavedQuestions} turned into records and {@link showConvertedQuestions} has not drawn yet. */
   let convertedQuestions: ConvertedQuestion[] = [];
 
@@ -184,6 +202,20 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   function buildOpenQuestionKeyboard(record: OpenQuestionRecord, { index, question }: { index: number; question: OpenCodeQuestion }): InlineKeyboardMarkup | undefined {
     const questionPart = index === 0 ? '' : `_${index}`;
     return buildQuestionOptionsKeyboard(question, (optionIndex) => `${openQuestionButtonPrefix}${record.id}_${optionIndex}${questionPart}`);
+  }
+
+  /** Post the question of `record` that is open: from here on it is the last thing the agent said, until it says more. */
+  async function postQuestion(key: SessionKey, record: OpenQuestionRecord, target: { index: number; question: OpenCodeQuestion }): Promise<QuestionPostOutcome> {
+    const kStr = keyToString(key);
+    lastSaidQuestions.set(kStr, record.id);
+    const post = await sendQuestionMessage(key, target.question, buildOpenQuestionKeyboard(record, target));
+    if (post.kind === 'failed' && lastSaidQuestions.get(kStr) === record.id) lastSaidQuestions.delete(kStr);
+    return post;
+  }
+
+  /** @description The agent said something in the topic: a number typed from now on may be about that. */
+  function noteAgentSpoke(key: SessionKey): void {
+    lastSaidQuestions.delete(keyToString(key));
   }
 
   // ── an ask ──
@@ -299,7 +331,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     if (record.messageId !== null) return pinDueQuestion(key, record);
     if (record.isPostUnconfirmed === true) return record;
     const target = getOpenAnswerTarget(record);
-    const post: QuestionPostOutcome = target ? await sendQuestionMessage(key, target.question, buildOpenQuestionKeyboard(record, target)) : { kind: 'failed' };
+    const post: QuestionPostOutcome = target ? await postQuestion(key, record, target) : { kind: 'failed' };
     if (post.kind === 'failed') {
       console.warn(`[openQuestions] ${keyToString(key)}: the question ${record.id} could not be posted`);
       await saveRecords(key, getOpenRecords(key).filter((candidate) => candidate.id !== record.id));
@@ -344,7 +376,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       answers,
       messageId: record.messageId,
       isSubagent: asked.isSubagent,
-      closedQuestions: evicted.flatMap((closedRecord) => getOpenAnswerTarget(closedRecord)?.question ?? []),
+      closedRecords: evicted,
     });
     untoldQuestions.set(getAttemptKey(key, asked.requestId), { conversation: keyToString(key), recordId: record.id });
     await tellAgent(key, asked.requestId, { text, answers, recordId: record.id });
@@ -515,7 +547,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
         const keyboard = buildOpenQuestionKeyboard(record, target);
         // Telegram has no call that asks for a message: an edit that changes nothing tells whether it is there.
         if (await redrawQuestionMessage(key, record.messageId, target.question, keyboard) !== 'gone') continue;
-        const post = await sendQuestionMessage(key, target.question, keyboard);
+        const post = await postQuestion(key, record, target);
         if (post.kind === 'failed') continue;
         const { originalMessageId: _deleted, ...kept } = record;
         await showInNewMessage(key, kept, post);
@@ -689,7 +721,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     // The first message of the answered question is not the next one's.
     const { originalMessageId: _answeredOriginal, ...kept } = record;
     const next = getOpenAnswerTarget({ ...kept, answers });
-    const post: QuestionPostOutcome = next ? await sendQuestionMessage(key, next.question, buildOpenQuestionKeyboard(record, next)) : { kind: 'failed' };
+    const post: QuestionPostOutcome = next ? await postQuestion(key, record, next) : { kind: 'failed' };
     if (post.kind === 'failed') {
       console.warn(`[openQuestions] the next question of record ${record.id} could not be posted; the answer was not taken`);
       return null;
@@ -800,16 +832,43 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     if (replyToMessageId === null || records.length === 0 || text === '' || (!message.isForwarded && text.startsWith('/'))) return false;
     const reply = getOpenQuestionReply({ text, replyToMessageId, records, isForwarded: message.isForwarded, canAnswerWithFreeText: role === 'admin' });
     if (reply === null) return false;
-    await getState().pushMessageId(key, message.message_id);
-    const { outcome } = await giveOpenAnswer(key, {
-      target: { recordId: reply.recordId, questionIndex: reply.questionIndex, messageId: replyToMessageId },
-      answer: reply.answer,
-      answeredBy: getAnsweringMember(from, role),
-      isTapped: false,
-      arrival,
-    });
-    if (outcome === 'gone' || outcome === 'notPosted') await tellAnswerNotTaken(key, outcome);
+    await takeWrittenAnswer(from, key, message, role, { ...reply, messageId: replyToMessageId }, arrival);
     return true;
+  }
+
+  /**
+   * @description A text or a transcript that replies to nothing and is only an option number or an option's own words answers the question
+   * that is the last thing the agent said (`getPlainWordsAnswer`) — of the operator and of a topic member alike. Resolves whether it was
+   * taken; otherwise it is an ordinary message. The caller asks once nothing else in the topic waits for a number.
+   */
+  async function answerOpenQuestionByPlainWords(from: User | undefined, key: SessionKey, message: OpenQuestionReplyCandidate, role: 'admin' | 'talker', arrival?: ArrivingInputTicket): Promise<boolean> {
+    // A command for the agent is no answer, whatever an option is called.
+    if (!message.isForwarded && message.text.trim().startsWith('/')) return false;
+    const answer = getPlainWordsAnswer({
+      text: message.text,
+      messageId: message.message_id,
+      replyToMessageId: message.replyToMessageId,
+      isForwarded: message.isForwarded,
+      records: getOpenRecords(key),
+      lastSaidRecordId: lastSaidQuestions.get(keyToString(key)) ?? null,
+    });
+    if (answer === null) return false;
+    await takeWrittenAnswer(from, key, message, role, answer, arrival);
+    return true;
+  }
+
+  /** Give the answer a person typed or said; one that comes too late is told, never handed on as a prompt: it was meant as an answer. */
+  async function takeWrittenAnswer(
+    from: User | undefined,
+    key: SessionKey,
+    message: OpenQuestionReplyCandidate,
+    role: 'admin' | 'talker',
+    { recordId, questionIndex, messageId, answer }: PlainWordsAnswer,
+    arrival: ArrivingInputTicket | undefined,
+  ): Promise<void> {
+    await getState().pushMessageId(key, message.message_id);
+    const { outcome } = await giveOpenAnswer(key, { target: { recordId, questionIndex, messageId }, answer, answeredBy: getAnsweringMember(from, role), isTapped: false, arrival });
+    if (outcome === 'gone' || outcome === 'notPosted') await tellAnswerNotTaken(key, outcome);
   }
 
   /** Register the buttons of an open question (`qs_<record id>_<option index>`, a later question of a call with its index behind). */
@@ -818,6 +877,32 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       handleOpenQuestionTap(ctx, ctx.match[1], parseInt(ctx.match[2], 10), ctx.match[3] === undefined ? 0 : parseInt(ctx.match[3], 10)));
     bot.action(/^qa_(\d+)_(\d+)$/, (ctx) => handleOldButtonTap(ctx, parseInt(ctx.match[1], 10), parseInt(ctx.match[2], 10)));
     bot.action(/^reask_(\d+)$/, (ctx) => handleOldButtonTap(ctx, null, parseInt(ctx.match[1], 10)));
+  }
+
+  // ── the agent closes its own question ──
+
+  /** @description What the operator's plain message tells the agent about its open questions (`buildOpenQuestionsNote`), `null` with none. */
+  function getOpenQuestionsNote(key: SessionKey): string | null {
+    // Not one that is still being posted, nor one whose answer is on its way.
+    const records = getOpenRecords(key).filter((record) =>
+      (record.messageId !== null || record.isPostUnconfirmed === true) && !answeringRecords.has(getAttemptKey(key, record.id)));
+    return buildOpenQuestionsNote(records, Date.now());
+  }
+
+  /**
+   * @description `close_question`: the agent read the answer in an ordinary message, or needs none any more. The question's message says
+   * which, its buttons and its pin go. Nothing to close is no error. Resolves the text the agent reads.
+   */
+  function closeQuestionByAgent(key: SessionKey, { messageId, reason }: { messageId?: number; reason: CloseQuestionReason }): Promise<string> {
+    return runQuestionLifecycleOp(key, async () => {
+      const records = getOpenRecords(key);
+      const record = getCloseQuestionTarget(records, messageId);
+      if (!record) return buildNothingToCloseText(records, messageId);
+      if (answeringRecords.has(getAttemptKey(key, record.id))) return answerOnItsWayText;
+      await saveRecords(key, records.filter((candidate) => candidate.id !== record.id));
+      await closeOpenRecord(key, record, closeReasonEndings[reason]);
+      return buildQuestionClosedText(record);
+    });
   }
 
   // ── the end of a conversation ──
@@ -844,6 +929,10 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     checkIsQuestionInWork,
     registerOpenQuestionCallbacks,
     answerOpenQuestionByReply,
+    answerOpenQuestionByPlainWords,
+    noteAgentSpoke,
+    getOpenQuestionsNote,
+    closeQuestionByAgent,
     giveOpenAnswer,
     showOpenQuestionsAgainWhenGone,
     convertSavedQuestions,

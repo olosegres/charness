@@ -149,7 +149,7 @@ test('an answer a topic member chose says so, on both routes that give one: the 
   const questions = fs.readFileSync(path.join(__dirname, '..', 'connectors', 'telegram', 'commands', 'openQuestions.ts'), 'utf8');
   assert.match(questions, /return role === 'talker' && from \? getTelegramTalkerContext\(from\)\.nonOperatorSender : undefined;/);
   assert.equal(questions.match(/answeredBy: getAnsweringMember\(/g)?.length, 2);
-  assert.match(getFunctionBody('processVoiceJob'), /answerOpenQuestionByReply\([^\n]*\}, reply\.role, arrival\)/);
+  assert.match(getFunctionBody('processVoiceJob'), /answerOpenQuestionByReply\(reply\.from, key, replyCandidate, reply\.role, arrival\)/);
 });
 
 test('the sender tracking ignores a post made as a chat (a linked channel\'s carries Telegram\'s service user) and rereads the role after a grant', () => {

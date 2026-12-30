@@ -212,18 +212,22 @@ test('a topic member\'s words wipe no context: the /clear purge asks the one for
   assert.match(getFunctionBody('deliverActivePrompt'), /text\s*===\s*forwardedClearCommand\s*&&\s*!checkIsForeignWords\(messageContext\)/);
 });
 
-/** The answer route of the voice job: its `isForwarded` test is the one allowed in the shared prompt helpers. */
-const lateAnswerRouteCall = /answerOpenQuestionByReply\(reply\.from, key, \{[^}]*\}, reply\.role, arrival\)/g;
+/** What the voice job hands to its two answer routes: its `isForwarded` test is the one allowed in the shared prompt helpers. */
+const voiceAnswerCandidate = /const replyCandidate: OpenQuestionReplyCandidate = \{[^}]*\};/g;
 
 test('the shared prompt helpers do nothing for a topic member\'s words but pass them on: no control action there asks `isForwarded` alone', () => {
   assert.doesNotMatch(getFunctionBody('deliverActivePrompt'), /!isForwarded/);
   // Every other control guard of the three prompt helpers asks the one predicate (or the slash test built on it): no forward-only
   // test of a control action is left.
   for (const name of ['processVoiceJob', 'forwardPromptToLiveAgent', 'openTopicRequest']) {
-    assert.doesNotMatch(getFunctionBody(name).replace(lateAnswerRouteCall, ''), /isForwarded\s*(!==|===)\s*(true|false)/, `${name} asks checkIsForeignWords, not isForwarded`);
+    assert.doesNotMatch(getFunctionBody(name).replace(voiceAnswerCandidate, ''), /isForwarded\s*(!==|===)\s*(true|false)/, `${name} asks checkIsForeignWords, not isForwarded`);
   }
-  // The one carve-out: a voice REPLY to an open question is its answer, and a forwarded voice note never is.
-  const voiceAnswerRoutes = getFunctionBody('processVoiceJob').match(lateAnswerRouteCall) ?? [];
-  assert.equal(voiceAnswerRoutes.length, 1, 'the voice job asks `isForwarded` alone in its late-answer route only');
-  assert.match(voiceAnswerRoutes[0], /isForwarded:\s*messageContext\?\.isForwarded\s*===\s*true\s*\},\s*reply\.role, arrival\)/);
+  // The one carve-out: a voice note answers an open question — as a reply, or right below it —, and a forwarded one never does.
+  const voiceJob = getFunctionBody('processVoiceJob');
+  const candidates = voiceJob.match(voiceAnswerCandidate) ?? [];
+  assert.equal(candidates.length, 1, 'the voice job asks `isForwarded` alone for its answer routes only');
+  assert.match(candidates[0], /isForwarded: messageContext\?\.isForwarded === true \};/);
+  for (const route of ['answerOpenQuestionByReply', 'answerQuestionAboveByPlainWords']) {
+    assert.ok(voiceJob.includes(`await ${route}(reply.from, key, replyCandidate, reply.role, arrival)`), `${route} is asked with it`);
+  }
 });

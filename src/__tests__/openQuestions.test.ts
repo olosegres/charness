@@ -794,6 +794,19 @@ describe('an agent whose side does not hold the question, or did not take the wo
     assert.equal(harness.adapterCalls.at(-1)?.text, getQuestionOverText('closed'));
   });
 
+  it('one the agent closed itself meanwhile is not asked again', async () => {
+    const harness = createHarness({ withSurface: true });
+    await ask(harness, createAsk('req_a'));
+    await captureWarnings(async () => { harness.adapterCalls[0].onSettled?.(false); });
+    await harness.questions.closeQuestionByAgent(key, { reason: 'answered' });
+
+    await ask(harness, createAsk('req_a'));
+
+    assert.equal(harness.sentQuestions.length, 1);
+    assert.equal(harness.pins.length, 1);
+    assert.equal(harness.adapterCalls[1].text, getQuestionOverText('closed'));
+  });
+
   it('a question whose answer is being delivered at that moment is not told as unanswered', async () => {
     let releaseDelivery: () => void = () => {};
     const harness = createHarness({ withSurface: true, deliverLateAnswer: async () => { await new Promise<void>((resolve) => { releaseDelivery = resolve; }); return 'forwarded'; } });
@@ -1090,6 +1103,156 @@ describe('a late answer by reply', () => {
     assert.deepEqual(harness.replies, ['That question is already answered or closed — this changed nothing.']);
     assert.equal(await first, true);
     assert.equal(harness.delivered.length, 1);
+  });
+});
+
+describe('a plain message that is only an option', () => {
+  const plain = (messageId: number, text: string, overrides: Partial<OpenQuestionReplyCandidate> = {}): OpenQuestionReplyCandidate => operatorReply(messageId, text, null, overrides);
+
+  it('«2» right after the question answers it, as a reply would', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a'));
+
+    assert.equal(await harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(950, '2'), 'admin'), true);
+
+    assert.equal(harness.delivered.length, 1);
+    assert.match(harness.delivered[0].text, /Answer: Wait for the review\n/);
+    assert.deepEqual(harness.closes, [{ messageId: 901, ending: { answer: 'Wait for the review' } }]);
+    assert.deepEqual(harness.unpins, [901]);
+  });
+
+  it('once the agent wrote anything else it is a message: the numbered list it wrote may be what is meant', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a'));
+    harness.questions.noteAgentSpoke(key);
+
+    assert.equal(await harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(950, '1'), 'admin'), false);
+    assert.deepEqual(harness.delivered, []);
+    assert.equal(getSaved(harness).length, 1, 'the question stays open');
+  });
+
+  it('what the agent says while the question is being posted counts too', async () => {
+    const harness = createHarness();
+    const send = harness.ports.sendQuestionMessage;
+    harness.ports.sendQuestionMessage = async (...args) => { const post = await send(...args); questions.noteAgentSpoke(key); return post; };
+    const questions = createOpenQuestions(harness.ports);
+    questions.handleQuestionAsked(key, createAsk('req_a'));
+    await harness.settle();
+
+    assert.equal(await questions.answerOpenQuestionByPlainWords(undefined, key, plain(950, '1'), 'admin'), false);
+  });
+
+  it('after a restart nobody knows what the agent said last: it is a message', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a'));
+
+    assert.equal(await harness.restart().answerOpenQuestionByPlainWords(undefined, key, plain(950, '1'), 'admin'), false);
+    assert.equal(getSaved(harness).length, 1);
+  });
+
+  it('with several open it answers the newest', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a'));
+    await ask(harness, createAsk('req_b', { questions: [docsQuestion] }));
+
+    await harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(950, '1'), 'admin');
+
+    assert.match(harness.delivered[0].text, /Answer: README\n/);
+    assert.deepEqual(getSaved(harness).map((record) => record.id), ['1']);
+    assert.equal(await harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(951, '1'), 'admin'), false, 'the older one is not the last thing on screen');
+  });
+
+  it('a member\'s number says who gave it; their other words, a forward, a reply elsewhere and a command answer nothing', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a'));
+    for (const message of [plain(950, 'whatever you like'), plain(951, '1', { isForwarded: true }), operatorReply(952, '1', 42), plain(953, '/1')]) {
+      assert.equal(await harness.questions.answerOpenQuestionByPlainWords(topicMember, key, message, 'talker'), false, JSON.stringify(message));
+    }
+
+    assert.equal(await harness.questions.answerOpenQuestionByPlainWords(topicMember, key, plain(954, '1'), 'talker'), true);
+    assert.ok(harness.delivered[0].text.includes('Answer: Push now (answered by topic member "Tess Talker" (@tess), not the operator)'), harness.delivered[0].text);
+  });
+
+  it('the next question of a call is the last thing said once it is posted', async () => {
+    const harness = createHarness();
+    await ask(harness, createAsk('req_a', { questions: [deployQuestion, docsQuestion] }));
+
+    await harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(950, '1'), 'admin');
+    await harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(951, '3'), 'admin');
+
+    assert.equal(harness.delivered.length, 1);
+    assert.match(harness.delivered[0].text, /Answer: Push now\n\nQuestion: Which docs to update first\?\nAnswer: Both\n/);
+  });
+
+  it('a second «1» while the first is on its way is told, never handed on as words', async () => {
+    let release: () => void = () => {};
+    const harness = createHarness({ deliverLateAnswer: () => new Promise<LatePromptOutcome>((resolve) => { release = () => resolve('forwarded'); }) });
+    await ask(harness, createAsk('req_a'));
+
+    const first = harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(950, '1'), 'admin');
+    await waitUntil('the first answer to be on its way', () => harness.delivered.length === 1);
+    assert.equal(await harness.questions.answerOpenQuestionByPlainWords(undefined, key, plain(951, '1'), 'admin'), true);
+    release();
+    await first;
+
+    assert.equal(harness.delivered.length, 1);
+    assert.equal(harness.replies.length, 1);
+  });
+});
+
+describe('close_question — the agent ends its own question', () => {
+  it('answered in words: the message says so, the buttons and the pin go, nothing is delivered', async () => {
+    const harness = createHarness({ existingRecords: [createRecord('1', 500), createRecord('2', 600, { questions: [docsQuestion] })] });
+
+    const text = await harness.questions.closeQuestionByAgent(key, { messageId: 600, reason: 'answered' });
+
+    assert.equal(text, 'Closed: "Which docs to update first?".');
+    assert.deepEqual(harness.closes, [{ messageId: 600, ending: 'answeredInWords' }]);
+    assert.deepEqual(harness.unpins, [600]);
+    assert.deepEqual(getSaved(harness).map((record) => record.id), ['1']);
+    assert.deepEqual(harness.delivered, []);
+  });
+
+  it('a call answered in part: the agent gets the answer that was kept for the rest of it', async () => {
+    const harness = createHarness({ existingRecords: [createRecord('1', 500, { questions: [deployQuestion, docsQuestion], answers: [['Push now'], null] })] });
+
+    assert.equal(
+      await harness.questions.closeQuestionByAgent(key, { reason: 'answered' }),
+      'Closed: "Which docs to update first?". Answered before that: "Push the fix to main now, or wait for the review?" → "Push now".',
+    );
+    assert.deepEqual(harness.closes, [{ messageId: 500, ending: 'answeredInWords' }]);
+  });
+
+  it('no longer needed, without an id: the only open question', async () => {
+    const harness = createHarness({ existingRecords: [createRecord('1', 500)] });
+
+    await harness.questions.closeQuestionByAgent(key, { reason: 'not_needed' });
+
+    assert.deepEqual(harness.closes, [{ messageId: 500, ending: 'notNeeded' }]);
+    assert.deepEqual(getSaved(harness), []);
+  });
+
+  it('nothing under the id, or no id with several open: nothing changes, and the open ones are named', async () => {
+    const harness = createHarness({ existingRecords: [createRecord('1', 500), createRecord('2', 600, { questions: [docsQuestion] })] });
+    const openLine = 'Open now: message id 500 ("Push the fix to main now, or wait for the review?"), message id 600 ("Which docs to update first?").';
+
+    assert.equal(await harness.questions.closeQuestionByAgent(key, { messageId: 777, reason: 'answered' }), `Nothing to close: no open question has the message id 777. ${openLine}`);
+    assert.equal(await harness.questions.closeQuestionByAgent(key, { reason: 'answered' }), `Nothing closed: 2 questions are open, name one with message_id. ${openLine}`);
+    assert.equal(await createHarness().questions.closeQuestionByAgent(key, { reason: 'answered' }), 'Nothing to close: you have no open question in this topic.');
+    assert.deepEqual(harness.closes, []);
+  });
+
+  it('a question whose answer is on its way stays the answer\'s', async () => {
+    let release: () => void = () => {};
+    const harness = createHarness({ existingRecords: [createRecord('1', 500)], deliverLateAnswer: () => new Promise<LatePromptOutcome>((resolve) => { release = () => resolve('forwarded'); }) });
+    const answering = harness.questions.answerOpenQuestionByReply(undefined, key, operatorReply(700, 'Push now', 500), 'admin');
+    await waitUntil('the answer to be on its way', () => harness.delivered.length === 1);
+
+    assert.equal(await harness.questions.closeQuestionByAgent(key, { messageId: 500, reason: 'answered' }), 'Nothing to close: the user has just answered this question, the answer reaches you as a message.');
+    release();
+    await answering;
+
+    assert.deepEqual(harness.closes, [{ messageId: 500, ending: { answer: 'Push now' } }]);
   });
 });
 

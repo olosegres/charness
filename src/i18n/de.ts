@@ -498,6 +498,8 @@ export const deDict: Record<string, string> = {
   'agent.question_answered_note': '✅ Antwort: {answer}',
   'agent.question_unanswered_note': '❌ Nicht beantwortet',
   'agent.question_asked_again_note': '↓ Unten erneut gestellt',
+  'agent.question_answered_in_words_note': '✅ In deiner Nachricht beantwortet',
+  'agent.question_not_needed_note': '✖️ Der Agent braucht keine Antwort mehr',
   'agent.question_set_aside_not_taken_note': '⚠️ Der Server hat nicht bestätigt, dass dem Agenten gesagt wurde, ohne deine Antwort weiterzumachen. Wenn er hängt, sende ihm irgendeine Nachricht. Du kannst noch antworten',
   'agent.set_aside_question_gone_notice': 'Diese Frage ist schon beantwortet oder geschlossen — das hat nichts geändert.',
   'agent.set_aside_reply_failed_notice': '⚠️ Dem Agenten ließ sich nicht sagen, ohne seine Frage weiterzumachen — der Server hat die Nachricht nicht angenommen, und der Agent wartet womöglich noch darauf. Sende ihm irgendeine Nachricht, damit er weitermacht.',

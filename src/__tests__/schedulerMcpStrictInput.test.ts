@@ -139,6 +139,7 @@ async function startFixture(): Promise<Fixture> {
       toolBodyCalls.push('sendMessagesToThread');
       return sendMessagesToThread(threadKey, options);
     },
+    closeQuestion: async () => 'unused',
     compactConversation: () => {
       toolBodyCalls.push('compactConversation');
       return { ok: true, message: 'armed' };

@@ -501,6 +501,8 @@ export const ruDict: Record<string, string> = {
   'agent.question_answered_note': '✅ Ответ: {answer}',
   'agent.question_unanswered_note': '❌ Без ответа',
   'agent.question_asked_again_note': '↓ Задан снова ниже',
+  'agent.question_answered_in_words_note': '✅ Ответ взят из твоего сообщения',
+  'agent.question_not_needed_note': '✖️ Ответ агенту больше не нужен',
   'agent.question_set_aside_not_taken_note': '⚠️ Сервер не подтвердил, что агенту передали продолжать без твоего ответа. Если он завис, отправь ему любое сообщение. Ответить ещё можно',
   'agent.set_aside_question_gone_notice': 'На этот вопрос уже ответили или он закрыт — это ничего не изменило.',
   'agent.set_aside_reply_failed_notice': '⚠️ Не удалось передать агенту, что можно продолжать без ответа на вопрос: сервер не принял сообщение, и агент, возможно, всё ещё ждёт. Отправь ему любое сообщение, чтобы он продолжил.',

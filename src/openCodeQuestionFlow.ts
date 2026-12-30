@@ -83,10 +83,12 @@ export function buildQuestionBodyLinesPlain(question: OpenCodeQuestion): string[
  * text stays, and the note below it says what became of the question.
  *  - `unanswered` — it was closed with no answer (a message sent instead, `/esc`, the session gone);
  *  - `askedAgain` — the same question was put again further down (re-posted to the bottom, re-asked after the idle
- *    compaction), so this copy is only the record.
+ *    compaction), so this copy is only the record;
+ *  - `answeredInWords` — the agent closed it: the answer was in an ordinary message of the person;
+ *  - `notNeeded` — the agent closed it: it does not need an answer any more.
  * An answer is a note of its own (`agent.question_answered_note`), built where the chosen label is known.
  */
-export type QuestionClosing = 'unanswered' | 'askedAgain';
+export type QuestionClosing = 'unanswered' | 'askedAgain' | 'answeredInWords' | 'notNeeded';
 
 /** How a question's message ends: a {@link QuestionClosing}, or with the answer that was given. */
 export type QuestionEnd = QuestionClosing | { answer: string };

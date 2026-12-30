@@ -39,6 +39,7 @@ import {
   type SendMessagesToThread,
 } from '../utils/messageSendService';
 import { checkIsAbortError, getAbortError } from '../utils';
+import { closeQuestionToolName } from '../utils/openQuestionPlan';
 import { maxCheckCommandLength, maxCheckTimeoutSec } from './checkRun';
 import {
   defaultCheckStatusEveryMinutes,
@@ -590,6 +591,11 @@ export interface SchedulerMcpDeps {
    * `ok:false` when there is no active agent session to compact.
    */
   compactConversation: (threadKey: string) => { ok: boolean; message: string };
+  /**
+   * `close_question`: the agent of the conversation `threadKey` ends a question of its own that nobody answered with a button or a reply —
+   * the one in message `messageId`, or without an id the only open one. Resolves what the agent reads; nothing to close is no error.
+   */
+  closeQuestion: (threadKey: string, request: CloseQuestionRequest) => Promise<string>;
   /**
    * `jira_get_attachment`: download one attachment of the Jira issue the conversation `threadKey` names (Jira
    * prompt context C10). Supplied by the Jira connector, which stays lazily loaded; absent on an instance
@@ -1580,6 +1586,52 @@ function registerCompactConversationTool(server: ToolRegistrar, deps: SchedulerM
   );
 }
 
+/** Why an agent closes its own question. */
+const closeQuestionReasons = ['answered', 'not_needed'] as const;
+
+/** @description What `close_question` asks for: which question, and why it is over. */
+export interface CloseQuestionRequest {
+  messageId?: number;
+  reason: (typeof closeQuestionReasons)[number];
+}
+
+const closeQuestionShape = {
+  message_id: z
+    .preprocess(coerceIntegerArg, z.number().int().positive())
+    .optional()
+    .describe('The message id of the question, as the result of your question and the note on the user\'s message name it. May be left out while only one question is open.'),
+  reason: z
+    .enum(closeQuestionReasons)
+    .describe('answered: the user answered it in an ordinary message · not_needed: you do not need an answer any more.'),
+  threadKey: threadKeyArgSchema,
+};
+const closeQuestionInput = createStrictToolInput(closeQuestionShape);
+
+/**
+ * @description Register the agent→bot `close_question` tool: the agent never waits for the answer to its question, so an answer given in
+ * ordinary words closes nothing by itself. Which question is meant and what its message says is `connectors/telegram/commands/openQuestions.ts`'s.
+ */
+function registerCloseQuestionTool(server: ToolRegistrar, deps: SchedulerMcpDeps, scope: SchedulerScope): void {
+  server.registerTool(
+    closeQuestionToolName,
+    {
+      title: 'Close your open question',
+      description:
+        'End a question you asked with your question tool that still stands open in this topic: call it once the user answered it in an ' +
+        'ordinary message (reason "answered"; act on the answer), or once it no longer matters (reason "not_needed"). Its buttons and its ' +
+        'pin go. An answer by a button or a reply to the question closes it by itself: then there is nothing to call.',
+      inputSchema: closeQuestionInput,
+    },
+    async (args) => {
+      // The open questions of an older bot version become this one's while the sessions are restored.
+      await deps.whenSessionsRestored();
+      const resolved = resolveTargetThreadKey(scope, args.threadKey, deps.getThreadsForDirectory);
+      if (!resolved.ok) return errorResult(resolved.error);
+      return textResult(await deps.closeQuestion(resolved.threadKey, { messageId: args.message_id, reason: args.reason }));
+    },
+  );
+}
+
 /** The most items one `todo_update` call may name, and the longest `order` — a stand-up list is a few items (D1). */
 const todoUpdateMaxItems = 30;
 const todoOrderMaxIds = 100;
@@ -2143,6 +2195,8 @@ function registerBotTools(
   if (platform === 'telegram') {
     registerFileSendTool(server, deps, scope, call);
     registerMessageSendTool(server, deps, scope, call);
+    // Only a topic's agent has a question tool the bot shows.
+    registerCloseQuestionTool(server, deps, scope);
   }
   // The original files of the conversation's own issue: only a Jira session, and only with the connector loaded.
   if (platform === 'jira' && deps.fetchJiraAttachment) registerJiraAttachmentTool(server, deps, deps.fetchJiraAttachment, scope);

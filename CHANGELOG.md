@@ -4,6 +4,8 @@
 
 **An agent no longer stands still on its question.** It used to stop there for up to 30 minutes, and a message of yours that was no answer closed the question and cut off what the agent was doing. Now the question comes with its buttons and its pin as before, and the agent goes on at once with what does not depend on your answer. Tap an option, or reply to the question with text or voice, seconds or hours later: the agent gets your answer as a new message, also when it sleeps. A question that was open when the bot was updated can still be answered.
 
+**You can answer an agent's question in your own words, without replying to it.** Right below the question an option's number or name is enough, typed or said. Anything else you write goes to the agent as a normal message, together with a reminder of which questions are still open, so it can take the answer from there. It then closes the question itself, and the topic shows «✅ Answered in your message». A number you type after the agent wrote something else no longer goes to an older question.
+
 **A tool server's question on OpenCode 2 is open for 30 minutes, whatever the question wait is set to.** It cannot be answered later, so it no longer closes earlier or later because of a setting that was made for the agent's own questions.
 
 **When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.

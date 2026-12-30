@@ -498,6 +498,8 @@ export const kaDict: Record<string, string> = {
   'agent.question_answered_note': '✅ პასუხი: {answer}',
   'agent.question_unanswered_note': '❌ უპასუხოდ დარჩა',
   'agent.question_asked_again_note': '↓ ხელახლა დასმულია ქვემოთ',
+  'agent.question_answered_in_words_note': '✅ პასუხი თქვენს შეტყობინებაშია',
+  'agent.question_not_needed_note': '✖️ აგენტს პასუხი აღარ სჭირდება',
   'agent.question_set_aside_not_taken_note': '⚠️ სერვერმა არ დაადასტურა, რომ აგენტს უთხრეს თქვენი პასუხის გარეშე გაეგრძელებინა. თუ გაჭედილია, გაუგზავნეთ ნებისმიერი შეტყობინება. შეგიძლიათ ახლაც უპასუხოთ',
   'agent.set_aside_question_gone_notice': 'ეს კითხვა უკვე პასუხგაცემულია ან დახურულია — ამან არაფერი შეცვალა.',
   'agent.set_aside_reply_failed_notice': '⚠️ აგენტისთვის ვერ ვუთხარით, გაეგრძელებინა კითხვის გარეშე — სერვერმა შეტყობინება არ მიიღო და აგენტი შეიძლება ისევ ელოდებოდეს მას. გაუგზავნეთ ნებისმიერი შეტყობინება, რომ გააგრძელოს.',
