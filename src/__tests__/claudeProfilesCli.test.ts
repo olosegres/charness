@@ -2,6 +2,7 @@
  * `cli/claudeProfiles.ts` run in-process: `state.json` is read ONCE per call (the registry and the fallback chain are
  * both picked from that one read), whatever the flags. The built binary's behaviour is `cli.test.ts`.
  */
+import { getOpenCodeV2ActivationOf } from '../openCodeV2/selectOpenCodeVersion';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
@@ -59,6 +60,8 @@ describe('runClaudeProfilesCli', () => {
     const stateFile = path.join(dataDir, 'state.json');
     const readFileSync = fs.readFileSync;
     const reads: string[] = [];
+    // Asked once per process, and read by itself: it is no part of the report.
+    getOpenCodeV2ActivationOf(dataDir);
     mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
       if (String(args[0]) === stateFile) reads.push(String(args[0]));
       return readFileSync(...args);
