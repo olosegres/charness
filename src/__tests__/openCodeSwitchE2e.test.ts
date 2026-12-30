@@ -27,22 +27,22 @@ import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import type { OpenCodeSwitchFailure } from '../opencodeSwitch/switchTypes';
 import { createScheduleRecord } from '../scheduler/store';
 import { getOpenCodeV1ProfilesRoot } from '../utils/openCodeProfiles';
-import { keyOfEnvironment, OpenCodeSwitchFlow, type ArchiveHost, type SwitchFault, type SwitchTopic } from './openCodeE2e/openCodeSwitchFlowKit';
+import { createSwitchTopic, keyOfEnvironment, OpenCodeSwitchFlow, type ArchiveHost, type SwitchFault, type SwitchTopic } from './openCodeE2e/openCodeSwitchFlowKit';
 import { flowGroup } from './openCodeE2e/openCodeV2FlowKit';
 import { mainModel, otherModel, signInWords, type MoveTopic } from './openCodeE2e/openCodeV2MoveKit';
 
-const createTopic = (threadId: number, label: string, store: SwitchTopic['store']): SwitchTopic => ({ threadId, folder: `ocmove-${label.toLowerCase()}`, label, store });
-
-const home = createTopic(361, 'HOME', 'default');
-const scheduled = createTopic(362, 'SCHEDULED', 'default');
-const work = createTopic(363, 'WORK', 'work');
-const second = createTopic(364, 'SECOND', 'second');
+const home = createSwitchTopic(361, 'HOME', 'default');
+/** Goes through every switch that does not happen: its first words are out of what is handed over by then. */
+const tried = createSwitchTopic(368, 'TRIED', 'default');
+const scheduled = createSwitchTopic(362, 'SCHEDULED', 'default');
+const work = createSwitchTopic(363, 'WORK', 'work');
+const second = createSwitchTopic(364, 'SECOND', 'second');
 /** On an account that has to be signed in too; nobody writes in it. */
-const silent = createTopic(366, 'SILENT', 'work');
+const silent = createSwitchTopic(366, 'SILENT', 'work');
 /** Its provider has a browser sign-in on OpenCode 1, and a key of the machine's own beside it. */
-const chat: SwitchTopic = { ...createTopic(367, 'CHAT', 'default'), model: { providerID: 'openai', id: mainModel } };
+const chat: SwitchTopic = { ...createSwitchTopic(367, 'CHAT', 'default'), model: { providerID: 'openai', id: mainModel } };
 const claude: MoveTopic = { threadId: 365, folder: 'ocmove-claude' };
-const foreign = createTopic(371, 'FOREIGN', 'default');
+const foreign = createSwitchTopic(371, 'FOREIGN', 'default');
 
 const idleLimitMs = 4000;
 const scheduleDelayMs = 6000;
@@ -50,7 +50,7 @@ const msPerHour = 60 * 60 * 1000;
 /** Written twice: a message is told from another by its place in the chat, not by its words. */
 const twinText = 'yes, do it';
 
-const flow = new OpenCodeSwitchFlow('charness-ocmove-', [home, scheduled, work, silent, chat, second], { others: [claude], timings: { openCodeSwitchIdleLimitMs: idleLimitMs } });
+const flow = new OpenCodeSwitchFlow('charness-ocmove-', [home, tried, scheduled, work, silent, chat, second], { others: [claude], timings: { openCodeSwitchIdleLimitMs: idleLimitMs } });
 
 const send = ({ threadId }: MoveTopic, text: string): number => flow.fakeTelegram.pushOperatorMessage(threadId, text);
 
@@ -105,21 +105,21 @@ describe('A bot moves from OpenCode 1 to OpenCode 2: built charness, fake Bot AP
       assert.deepEqual(lastFailure, failure);
       if (isServerBroken) flow.mendServer();
       flow.clearFaults();
-      await assertNothingChanged(home, `HOME:FAILED-${index}.`);
+      await assertNothingChanged(tried, `TRIED:FAILED-${index}.`);
     }
   });
 
   it('it waits for an agent at work, and gives up after a while; it waits for an open question, and is cancelled', async () => {
-    send(home, 'HOME:WORKING.');
-    await flow.awaitFormerPrompt(home, 'HOME:WORKING.');
+    send(tried, 'TRIED:WORKING.');
+    await flow.awaitFormerPrompt(tried, 'TRIED:WORKING.');
     await flow.startSwitch();
     const waiting = await flow.waitForStatus('the switch to wait for the agent', ({ job }) => job?.step === 'idle' && job.busy !== null);
-    assert.deepEqual([waiting.job?.busy?.topics.map(({ thread }) => thread), waiting.job?.isCancellable], [[home.threadId.toString()], true]);
+    assert.deepEqual([waiting.job?.busy?.topics.map(({ thread }) => thread), waiting.job?.isCancellable], [[tried.threadId.toString()], true]);
     assert.equal(await flow.command('start', { message: null }), false, 'a second one is not begun');
     const { lastFailure } = await flow.waitUntilGivenUp();
     assert.equal(lastFailure?.kind, 'busy');
-    flow.answerFormerPrompt(home, 'HOME:WORKING.');
-    await assertNothingChanged(home, 'HOME:AFTER-WORK.');
+    flow.answerFormerPrompt(tried, 'TRIED:WORKING.');
+    await assertNothingChanged(tried, 'TRIED:AFTER-WORK.');
 
     send(second, 'SECOND:ASKING.');
     await flow.awaitFormerPrompt(second, 'SECOND:ASKING.');
@@ -158,7 +158,7 @@ describe('A bot moves from OpenCode 1 to OpenCode 2: built charness, fake Bot AP
       await flow.bootAfterKill();
       const { lastFailure } = await flow.waitForStatus('the start to be over', ({ setup, runs }) => runs === 1 && !setup.isRunning);
       assert.deepEqual(lastFailure, { kind: 'interrupted' }, `${kill.when} ${kill.port}`);
-      await assertNothingChanged(home, `HOME:KILLED-${index}.`);
+      await assertNothingChanged(tried, `TRIED:KILLED-${index}.`);
     }
     // The servers of OpenCode 1 outlived every bot.
     assert.equal(flow.listFormerServerPids().length, 3);
@@ -166,24 +166,24 @@ describe('A bot moves from OpenCode 1 to OpenCode 2: built charness, fake Bot AP
 
   it('a message kept when the bot is killed, or when the commit fails, arrives on OpenCode 1 once', async () => {
     await flow.startSwitchUpTo('collectConversations');
-    await flow.sendKept(home, 'HOME:KEPT-KILL.');
+    await flow.sendKept(tried, 'TRIED:KEPT-KILL.');
     flow.setFaults({ port: 'collectConversations', when: 'after', act: 'kill' });
     await flow.bootAfterKill();
-    await flow.awaitFormerPrompt(home, 'HOME:KEPT-KILL.');
-    flow.answerFormerPrompt(home, 'HOME:KEPT-KILL.');
-    await assertNothingChanged(home, 'HOME:AFTER-KEPT-KILL.');
-    assert.equal(flow.listFormerPrompts('HOME:KEPT-KILL.').length, 1);
+    await flow.awaitFormerPrompt(tried, 'TRIED:KEPT-KILL.');
+    flow.answerFormerPrompt(tried, 'TRIED:KEPT-KILL.');
+    await assertNothingChanged(tried, 'TRIED:AFTER-KEPT-KILL.');
+    assert.equal(flow.listFormerPrompts('TRIED:KEPT-KILL.').length, 1);
 
     await flow.startSwitchUpTo('collectConversations');
-    await flow.sendKept(home, 'HOME:KEPT-FAILED.');
+    await flow.sendKept(tried, 'TRIED:KEPT-FAILED.');
     flow.setFaults({ port: 'activate', when: 'before', act: 'throw', code: 'ENOSPC' });
     const { lastFailure } = await flow.waitUntilGivenUp();
     assert.deepEqual(lastFailure, { kind: 'noSpace' });
     flow.clearFaults();
-    await flow.awaitFormerPrompt(home, 'HOME:KEPT-FAILED.');
-    flow.answerFormerPrompt(home, 'HOME:KEPT-FAILED.');
-    await assertNothingChanged(home, 'HOME:AFTER-KEPT-FAILED.');
-    assert.equal(flow.listFormerPrompts('HOME:KEPT-FAILED.').length, 1);
+    await flow.awaitFormerPrompt(tried, 'TRIED:KEPT-FAILED.');
+    flow.answerFormerPrompt(tried, 'TRIED:KEPT-FAILED.');
+    await assertNothingChanged(tried, 'TRIED:AFTER-KEPT-FAILED.');
+    assert.equal(flow.listFormerPrompts('TRIED:KEPT-FAILED.').length, 1);
     assert.equal(flow.fake.requests.filter(({ path: requestPath }) => requestPath.endsWith('/prompt')).length, 0, 'nothing was said to OpenCode 2 so far');
   });
 

@@ -31,7 +31,7 @@ that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `
 | `ACTIVE.json` lost or damaged, `state.openCodeSwitch` there | runs OpenCode 2, writes the file anew |
 | `switch.json` is `committed`, OpenCode 2 runs | what its `open` lists: a accounts, b topics (one save of `state.json`), c keys, d OpenCode 1 servers stopped |
 | any other `switch.json` | stops the trial server, deletes what was read and the file; the last try counts as `interrupted` |
-| OpenCode 2 runs by an `ACTIVE.json` of a switch, no `state.openCodeSwitch` | all of a–d; nobody read the conversations, so each topic says it begins a new one |
+| OpenCode 2 runs by an `ACTIVE.json` of a switch, no `state.openCodeSwitch` | all of a–d. What was read is found by the id in `ACTIVE.json`; a topic whose part is lost too says that its last conversation could not be read |
 | the older `{ pin }` file | nothing |
 
 - a and b are local writes: a bot away for more than a minute drops what was sent meanwhile. When one fails, c and d wait for it.
@@ -51,4 +51,5 @@ that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `
 ## Tests
 
 `openCodeSwitch.test.ts` kills the bot before and after, and fails, every port (`openCodeSwitchWorld.ts`); `openCodeSwitchDisk.test.ts` the files and
-checks; `openCodeSwitchE2e.test.ts` and `openCodeSwitchStartE2e.test.ts` the built bot, plain and hot.
+checks. The built bot, over the kit `openCodeE2e/openCodeSwitchFlowKit.ts`: `openCodeSwitchE2e.test.ts` the way there, `openCodeSwitchStartE2e.test.ts`
+kills after the commit and lost files, `openCodeSwitchTroubleE2e.test.ts` what fails after it, `openCodeSwitchHotE2e.test.ts` hot mode.

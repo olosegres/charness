@@ -54,7 +54,7 @@ describe('whether a plain bot can restart in place', () => {
   });
 });
 
-// That nodemon answers it with a new worker under the same supervisor: `openCodeSwitchHotRestartE2e.test.ts`.
+// That nodemon answers it with a new worker under the same supervisor: `openCodeSwitchHotE2e.test.ts`.
 describe('asking the hot supervisor for a new worker', () => {
   test('touches the worker\'s entry; an install without one is an error', async (context) => {
     const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'reload-worker-'));
