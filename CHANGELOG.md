@@ -24,6 +24,8 @@
 
 **A long answer that reads exactly like the one before it is shown again.** When you asked the same thing twice within a minute and the agent answered with the same words, letter for letter, the second answer never came and nothing said so. It took 200 characters or more; a short «yes» or «done» always came. A safeguard against one text being sent over and over took it for a repeat. Now what the agent answers to a new message is always shown.
 
+**On OpenCode 2 an effort you pick just as the first answer begins is no longer lost.** This could happen on an OpenCode server that runs without the bot's plugin. If the pick landed in the few thousandths of a second in which the server stored the conversation's model, the bot confirmed it, but `/effort` went on showing the old level and the next messages ran on that one. An effort you dropped at that moment stayed in the same way. Now the next message runs what you chose.
+
 ## 4.17.0 — 2026-12-27
 
 **A long OpenCode error no longer makes the bot stand still.** Before the bot shows or logs an error it cuts out the passwords of web addresses. On a long text without spaces, such as an encoded file that a provider sent back, that took seconds (2.5 s for 40 KB, and four times as long for twice the text), and no topic got an answer meanwhile. It now takes a few milliseconds, and the passwords are still cut out.
