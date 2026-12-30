@@ -57,6 +57,7 @@ import type { OpenCodeProviderUsageRecord } from './utils/openCodeUsage';
 import type { OpenCodeAccountUsageRecord } from './utils/openCodeProfiles';
 import { pushRecentModel } from './utils/modelRecentPlan';
 import { checkIsQuestionWaitChoice, type QuestionWaitChoice } from './utils/questionWaitChoices';
+import { checkIsQuestionWithdrawHours } from './utils/questionWithdrawHours';
 import { checkIsLimitReminderChoice, type LimitReminderChoice } from './limitNotes/reminderChoices';
 import type { LimitNoteRecord } from './limitNotes/plan';
 import { topicIndicatorSwitches, type TopicStatusPrefs } from './utils/topicIndicatorPlan';
@@ -905,6 +906,11 @@ export interface StateV1 {
    * (`settings.json` `questionWait`, else the built-in default). Optional so older state files stay valid.
    */
   questionWaitOverrides?: Record<string, QuestionWaitChoice>;
+  /**
+   * After how many hours an unanswered question is withdrawn in a topic that chose its own value (`/question_wait`; `0` = never), keyed by
+   * {@link SessionKey} string. A topic with no entry follows General (`settings.json` `questionWithdrawHours`, else the built-in default).
+   */
+  questionWithdrawOverrides?: Record<string, number>;
   /**
    * What the bot remembers of the accounts notes (`limitNotes/`) the agent of a conversation got, keyed by {@link SessionKey}
    * string: when the last note reached it, the fingerprint of the limits picture that note showed, when it last called
@@ -3041,6 +3047,19 @@ export class StateStore {
       (this.state.botSkillsOverrides ??= {})[k] = enabled;
       this.scheduleSave();
     });
+  }
+
+  // ── The question withdrawal time (`/question_wait`) ──
+
+  /** @description The topic's own hours until an unanswered question is withdrawn (`0` = never), or `undefined` when it follows General (a value out of range counts as none). */
+  getQuestionWithdrawOverride(key: SessionKey): number | undefined {
+    const hours = this.state.questionWithdrawOverrides?.[keyToString(key)];
+    return checkIsQuestionWithdrawHours(hours) ? hours : undefined;
+  }
+
+  /** @description Set the topic's own hours (`null` = follow General again; an emptied map is dropped). Debounced. */
+  async setQuestionWithdrawOverride(key: SessionKey, hours: number | null): Promise<void> {
+    await this.setTopicChoiceOverride<'questionWithdrawOverrides', number>('questionWithdrawOverrides', key, hours, this.state);
   }
 
   // ── The question wait (`/question_wait`) ──

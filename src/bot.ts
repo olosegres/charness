@@ -425,7 +425,7 @@ import {
 } from './utils/claudeLivenessAction';
 import { formatIsoLocalOffset } from './utils/isoTimestamp';
 import { getThreadEffortView, setInstanceDefaultEffortReader, type ThreadEffortView } from './effortLevels';
-import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTaskAgentsProjectBalanceReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, getTopicIsolationUnknownError, loadInstanceSettingsForUpdate, readOpenCodeWorkerRoot, restoreTopicIsolation, saveInstanceSettingsChange } from './instanceSettings';
+import { createAccountLoadSettingsReader, createBotSkillsSettingsReader, createCompactionSettingsReader, createInstanceDefaultEffortReader, createLimitRemindersSettingsReader, createQuestionWaitSettingsReader, createQuestionWithdrawSettingsReader, createRunnerHostReader, createTaskAgentsMaxConcurrentReader, createTaskAgentsProjectBalanceReader, createTodoSettingsReader, createTopicIsolationReader, createTopicStatusSettingsReader, createUpdateSettingsReader, createWorkerRolesSettingsReader, getInstanceSettingsPath, getTopicIsolationUnknownError, loadInstanceSettingsForUpdate, readOpenCodeWorkerRoot, restoreTopicIsolation, saveInstanceSettingsChange } from './instanceSettings';
 import { readTaskAgentLimit, type TaskAgentLimitSources } from './trackers/taskAgentLimit';
 import { TaskAgentSlots, checkIsSlotHoldingRequest } from './trackers/taskAgentSlots';
 import { getQueueRequestKind, queueRequesterNameAttribute } from './trackers/projectBalance';
@@ -614,6 +614,7 @@ import { readClaudeContextUsedTokens, readClaudeFirstCallContextTokens, readClau
 import { createAutoContinueLimits, appendAutoContinueLimitsHint } from './connectors/telegram/commands/autoContinueLimits';
 import { createBotSkills } from './connectors/telegram/commands/botSkills';
 import { createWorkerRoles } from './connectors/telegram/commands/workerRoles';
+import { resolveQuestionWithdrawHours } from './utils/questionWithdrawHours';
 import { createQuestionWait } from './connectors/telegram/commands/questionWait';
 import { createTopicStatus } from './connectors/telegram/commands/topicStatus';
 import { createTopicAccess } from './connectors/telegram/commands/topicAccess';
@@ -8624,6 +8625,14 @@ const {
 /** The instance's question wait, re-read from `settings.json` when the file changes (`null`: not set, the default applies). */
 const readInstanceQuestionWait = createQuestionWaitSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
 
+/** General's time until an unanswered question is withdrawn, re-read from `settings.json` when the file changes (`null`: not set). */
+const readInstanceQuestionWithdrawHours = createQuestionWithdrawSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
+
+/** The ONE reader of the `/question_wait` setting: after how many hours `key`'s unanswered question is withdrawn (`0` = never). */
+function readQuestionWithdrawHours(key: SessionKey): number {
+  return resolveQuestionWithdrawHours(state.getQuestionWithdrawOverride(key), readInstanceQuestionWithdrawHours() ?? undefined);
+}
+
 const {
   handleQuestionAsked,
   checkIsQuestionInWork,
@@ -10823,6 +10832,7 @@ registerBotSkillsCommands();
 const { registerQuestionWaitCommands, registerQuestionWaitCallbacks } = createQuestionWait({
   ...botCore,
   readInstanceQuestionWait,
+  readQuestionWithdrawHours,
   getSettingsPath: () => getInstanceSettingsPath(),
 });
 

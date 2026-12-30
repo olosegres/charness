@@ -56,6 +56,7 @@ describe('/question_wait, through the module', () => {
     const questionWait = createQuestionWait({
       ...harness.core,
       readInstanceQuestionWait,
+      readQuestionWithdrawHours: () => 24,
       getSettingsPath: () => settingsPath,
     });
     questionWait.registerQuestionWaitCommands();

@@ -27,6 +27,8 @@ const choiceRows: QuestionWaitChoice[][] = [['dontWait', 'tenMinutes', 'thirtyMi
 export interface QuestionWaitPorts extends Pick<BotCore, 'bot' | 'command' | 'getState' | 'replyToThread' | 'editThreadMessage' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'> {
   /** The instance's wait as `settings.json` holds it; `null` when the file says nothing (the built-in default then applies). */
   readInstanceQuestionWait: () => QuestionWaitChoice | null;
+  /** The hours after which a topic's unanswered question is withdrawn (`0` = never). */
+  readQuestionWithdrawHours: (key: SessionKey) => number;
   /** Where `settings.json` lives (the config directory of the instance's real env file). */
   getSettingsPath: () => string;
 }
