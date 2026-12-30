@@ -961,7 +961,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
           threadModelLists.set(keyString, ['opus']);
           const bannerUpdatesBefore = harness.pinnedStatusUpdateKeys.length;
           await withFailingRestart(harness.key, pick);
-          assert.equal(harness.replies.at(-1)?.text, modelNotice('opus'));
+          assert.equal(harness.replies.at(-1)?.text, modelNotice('Opus'));
           assert.equal(harness.state.getClaudeModel(harness.key), 'sonnet', 'what did not go through is not kept');
           assert.equal(modelPicks.at(-1), 'refused', 'a move under way does not count it');
           assert.ok(harness.pinnedStatusUpdateKeys.length > bannerUpdatesBefore, 'the banner follows: the agent is stopped');
@@ -976,8 +976,8 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       for (const callbackData of ['mdl_0_1', 'model_opus']) {
         const repliesBefore = harness.replies.length;
         await withFailingRestart(harness.key, () => harness.tapButton(picker, callbackData));
-        assert.match(harness.fakeTelegram.callbackAnswers.at(-1) ?? '', /^⚠️ The model was not changed to opus: /, `${callbackData}: the toast`);
-        assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [modelNotice('opus')], `${callbackData}: the topic`);
+        assert.match(harness.fakeTelegram.callbackAnswers.at(-1) ?? '', /^⚠️ The model was not changed to Opus: /, `${callbackData}: the toast`);
+        assert.deepEqual(harness.replies.slice(repliesBefore).map((reply) => reply.text), [modelNotice('Opus')], `${callbackData}: the topic`);
         assert.equal(harness.state.getClaudeModel(harness.key), null);
       }
     });
@@ -988,7 +988,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       const picker = harness.fakeTelegram.pushOperatorMessage(harnessThreadId, 'model picker');
       try {
         await withFailingRestart(harness.key, () => harness.tapButton(picker, 'mdsame'));
-        assert.equal(harness.replies.at(-1)?.text, modelNotice('haiku'));
+        assert.equal(harness.replies.at(-1)?.text, modelNotice('Haiku'));
         assert.equal(harness.state.getClaudeModel(harness.key), 'sonnet');
       } finally {
         await harness.state.setClaudeModelChoice(harness.key, null);
@@ -1053,7 +1053,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       adapter.setModel = async () => { throw new Error('no answer'); };
       try {
         await harness.runCommand('model', 'opus');
-        assert.equal(harness.replies.at(-1)?.text, '⚠️ The model was not changed to opus: no answer');
+        assert.equal(harness.replies.at(-1)?.text, '⚠️ The model was not changed to Opus: no answer');
       } finally {
         adapter.setModel = originalSetModel;
         adapter['sessions'].delete(keyString);

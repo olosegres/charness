@@ -682,7 +682,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     try {
       return await applyModelSelection(key, modelId, shown);
     } catch (e) {
-      const message = await reportBrokenOffChange(key, e, (reason) => t('model.changeFailedNotice', { model: modelId, error: reason }));
+      const shownModel = checkIsClaudeBackend(getThreadAdapter(key).name) ? formatClaudeModelName(modelId) : modelId;
+      const message = await reportBrokenOffChange(key, e, (reason) => t('model.changeFailedNotice', { model: shownModel, error: reason }));
       return { ...buildRefusedPick(message, modelId), isBrokenOff: true };
     }
   }
