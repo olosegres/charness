@@ -56,6 +56,8 @@ export interface OpenCodeSwitchSetup {
   getStatus: () => { setup: Omit<OpenCodeSwitchStatus['setup'], 'failure' | 'isRestartNeeded'>; leftover: OpenCodeSwitchStatus['leftover'] };
   /** This start found a switch that had begun, and took it back. */
   checkIsInterrupted: () => boolean;
+  /** Only a restart by hand helps. */
+  checkIsRestartNeeded: () => boolean;
   /** Where the file this start found says the switch is shown. */
   getFoundScreen: () => Pick<OpenCodeSwitchFile, 'message' | 'isEndShown'>;
   stop: () => void;
@@ -71,6 +73,8 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
   let finishing: Promise<void> = Promise.resolve();
   /** What is being done names the failure: the accounts of OpenCode 1 are read. */
   let isReadingAccounts = false;
+  /** All is written, and the bot cannot restart itself. */
+  let isRestartNeeded = false;
   let isStopped = false;
   let isWatchingServers = false;
   /** A file this start found that is not a switch to finish: its trial server is stopped, and it goes. */
@@ -331,6 +335,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       const problems = await ports.listProblems();
       if (problems.some(({ kind }) => kind === 'restart')) {
         failure = t('openCodeSwitch.restartNeededReason');
+        isRestartNeeded = true;
       } else {
         await Promise.race([shown, ports.sleep(openCodeSwitchLastRedrawLimitMs)]);
         await ports.restart();
@@ -357,7 +362,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
   }
 
   async function retry(): Promise<boolean> {
-    if (checkIsRunning()) return false;
+    if (checkIsRunning() || isRestartNeeded) return false;
     const runs = ports.getRunningVersion();
     const file = files.get();
     if (runs === null && file !== null) {
@@ -365,6 +370,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
       return true;
     }
     if (runs !== 2) return false;
+    ports.forgetInstallFailure();
     if (failure !== null) {
       isCarrying = true;
       void onChange();
@@ -400,6 +406,7 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     waitUntilFinished: () => finishing,
     checkIsCarrying: () => isCarrying,
     getFailure: () => failure,
+    checkIsRestartNeeded: () => isRestartNeeded || (ports.getRunningVersion() === null && files.get() === null),
     listUntriedKeys: () => keys.filter(({ stand }) => stand === 'first').map(({ account, provider }) => ({ account, provider })),
     getStatus: () => ({
       setup: {

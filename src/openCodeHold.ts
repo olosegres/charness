@@ -7,6 +7,9 @@
  *  - A person writes while the bot switches: the message waits in `state.json`, survives the restart and arrives afterwards, behind what
  *    was kept before it.
  *  - The switch or the server fails: the topic is told why, and that the message is kept. It goes on the next try.
+ *  - The program file of OpenCode is gone and is downloaded again: the topics with something waiting hear one line when that begins and
+ *    one when it ends badly. A server that stays down is tried again every few minutes, without a word more.
+ *  - The start of the bot left the conversations unopened ({@link OpenCodeHoldPorts.listKeysLeftUnopened}): they are opened by themselves.
  *  - The person has the topic taken over by Claude meanwhile: what was kept goes there.
  *  - A command that would start, move or end the conversation is answered with the reason instead ({@link OpenCodeHold.getCommandRefusal}).
  *
@@ -36,7 +39,7 @@ export type OpenCodeHoldReason =
   | { kind: 'switching' }
   | { kind: 'failed'; reason: string }
   | { kind: 'keyNotTried' }
-  /** The account's server has not answered since the bot started. A command may start it all the same. */
+  /** The account's server has not answered since the bot started, cannot be started now, or the conversation is not open yet. A command may start it all the same. */
   | { kind: 'serverSilent' };
 
 /** Whether a kept prompt is done with, or stays and what the topic is told of that; no `getText`: whoever has it wait now hands it on. */
@@ -54,8 +57,17 @@ export interface OpenCodeHoldPorts {
   /** Whether the conversation goes on from one the running version cannot see. */
   checkIsHandoverPending: (key: SessionKey) => boolean;
   checkHasServerAnswered: (key: SessionKey) => boolean;
-  /** Resolves once the server of `key`'s account is up; rejects when it stays down. */
+  /** Resolves once the server of `key`'s account is up and its conversations left unopened are open; rejects when it stays down. */
   bringServerUp: (key: SessionKey) => Promise<void>;
+  /** The conversations the start of the bot did not open, as it waits for no server. */
+  listKeysLeftUnopened: () => SessionKey[];
+  /** The server of `key`'s account does not run, and its program file is not there to start it from. */
+  checkIsProgramMissing: (key: SessionKey) => boolean;
+  checkIsProgramDownloading: () => boolean;
+  /** A download that failed a moment ago is not begun again; from here on it may be. */
+  forgetDownloadFailure: () => void;
+  /** Between a start of a server that failed and the next one, as long as something waits for it. */
+  retryDelayMs?: number;
   /** Resolves once no command ends or moves the conversation. */
   waitForConversationChange: (key: SessionKey) => Promise<void>;
   /** Something else has the conversation wait: a usage limit, a pause. Whoever ends that calls {@link OpenCodeHold.open}. */
@@ -92,10 +104,14 @@ export interface OpenCodeHold {
   openAll: () => Promise<void>;
   /** Something has changed that may have ended a hold: open what is held no more. */
   review: () => void;
+  /** The download of the program file has begun. */
+  noteDownloadBegun: () => void;
   /** Resolves once the topic is not held. Has the account's server started when only that is missing. */
   waitUntilOpen: (key: SessionKey) => Promise<void>;
   /** What a command or button that starts, moves or ends the topic's conversation is answered with; `null`: it works as always. */
   getCommandRefusal: (key: SessionKey) => string | null;
+  /** What a button of a tool server's request is answered with while its conversation is not open. */
+  getNotOpenText: () => string;
   /** {@link getCommandRefusal} of a command for all topics. */
   getCommandRefusalForAll: () => string | null;
   /** The conversation ends, and its people's messages with it: they are kept no more. Whether there were any. */
@@ -103,6 +119,9 @@ export interface OpenCodeHold {
 }
 
 export const openCodeNotSwitching: OpenCodeHoldView = { isSwitching: false, failure: null, untriedKeys: [] };
+
+/** The production wait between two tries to start a server that something waits for. */
+export const openCodeServerRetryDelayMs = 5 * 60_000;
 
 const noSpaceErrorCode = 'ENOSPC';
 
@@ -122,10 +141,16 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
   /** The attempts to bring a server up, by account: topics of one account wait for the same one. */
   const serverStarts = new Map<string | null, Promise<void>>();
   const waiting = new Map<string, { key: SessionKey; resolves: Array<() => void> }>();
-  /** Topics that were told why their messages are kept, until that changes or another try fails. */
-  const toldOfFailure = new Set<string>();
+  /** The next tries of the servers that did not start, by account. */
+  const retries = new Map<string | null, NodeJS.Timeout>();
+  /** What the topics were told last of why their messages are kept, until that changes. */
+  const told = new Map<string, 'download' | 'failure'>();
 
   const checkHasKept = (key: SessionKey): boolean => ports.queue.listOpenCodePrompts(key).length > 0;
+  const checkIsIn = (list: SessionKey[], key: SessionKey): boolean => list.some((other) => keyToString(other) === keyToString(key));
+  const checkIsLeftUnopened = (key: SessionKey): boolean => checkIsIn(ports.listKeysLeftUnopened(), key);
+  /** Whether anybody misses the topic's agent now. */
+  const checkIsAwaited = (key: SessionKey): boolean => checkHasKept(key) || waiting.has(keyToString(key)) || checkIsIn(ports.listKeysWithOpenRequest(), key);
 
   function checkIsOnUntriedKey(key: SessionKey): boolean {
     if (view.untriedKeys.length === 0) return false;
@@ -139,6 +164,7 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     if (view.isSwitching) return { kind: 'switching' };
     if (view.failure !== null) return { kind: 'failed', reason: view.failure };
     if (checkIsOnUntriedKey(key)) return { kind: 'keyNotTried' };
+    if (checkIsLeftUnopened(key) || ports.checkIsProgramMissing(key)) return { kind: 'serverSilent' };
     const isServerNeeded = checkHasKept(key) || ports.checkIsHandoverPending(key);
     return isServerNeeded && !ports.checkHasServerAnswered(key) ? { kind: 'serverSilent' } : null;
   }
@@ -152,9 +178,17 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
   function tellWhyKept(key: SessionKey, getText: () => string): void {
     const topic = keyToString(key);
     // A tracker's issue is told nothing of the bot's own state.
-    if (toldOfFailure.has(topic) || !checkIsTelegramKey(key)) return;
-    toldOfFailure.add(topic);
+    if (told.get(topic) === 'failure' || !checkIsTelegramKey(key)) return;
+    told.set(topic, 'failure');
     ports.tellTopic(key, getText);
+  }
+
+  /** The line of a download that runs; one that begins after a failure was told is the bot's own next try. */
+  function tellOfDownload(key: SessionKey): void {
+    const topic = keyToString(key);
+    if (!ports.checkIsProgramDownloading() || told.has(topic) || !checkIsTelegramKey(key) || !checkIsAwaited(key)) return;
+    told.set(topic, 'download');
+    ports.tellTopic(key, getNotReadyText(key, () => t('openCodeSwitch.binaryDownloadingReason')));
   }
 
   function getNotReadyText(key: SessionKey, getReason: () => string): () => string {
@@ -177,16 +211,29 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
       start = ports.bringServerUp(key).finally(() => { serverStarts.delete(account); });
       serverStarts.set(account, start);
       // The other topics of the account waited for it as well.
-      void start.then(review, () => undefined);
+      void start.then(review, () => scheduleRetry(account));
     }
+    tellOfDownload(key);
     try {
       await start;
       return true;
     } catch (error) {
       console.warn(`[openCodeHold] ${keyToString(key)}: the server does not answer, what is kept stays:`, getErrorText(error));
-      tellWhyKept(key, getNotReadyText(key, () => getOpenCodeFailureReason(error)));
+      if (checkIsAwaited(key)) tellWhyKept(key, getNotReadyText(key, () => getOpenCodeFailureReason(error)));
       return false;
     }
+  }
+
+  /** Nobody else may come to start the server again: what waits for it would lie there. */
+  function scheduleRetry(account: string | null): void {
+    if (retries.has(account)) return;
+    const timer = setTimeout(() => {
+      retries.delete(account);
+      ports.forgetDownloadFailure();
+      void openHeld((key) => ports.getSignInOf(key).account === account);
+    }, ports.retryDelayMs ?? openCodeServerRetryDelayMs);
+    timer.unref();
+    retries.set(account, timer);
   }
 
   /** Hand `prompt` on and take it out of the queue; `false`: it stays. */
@@ -200,7 +247,7 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
       return false;
     }
     remove();
-    toldOfFailure.delete(keyToString(key));
+    told.delete(keyToString(key));
     // A kill from here on must not send it again. What could not be saved now goes with the next save.
     await ports.save().catch((error) => console.error(`[openCodeHold] ${keyToString(key)}: what was handed on could not be saved as such:`, error));
     return true;
@@ -250,9 +297,9 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     if (checkIsHeld(key) === null) ports.resumeOpenRequests(key);
   }
 
-  /** The topics with something kept, or a retry that waits. */
+  /** The topics with something kept, a retry that waits, or a conversation the start left unopened. */
   function listKeysToOpen(): SessionKey[] {
-    const keys = [...ports.listKeysWithHeldPrompts().filter(checkHasKept), ...[...waiting.values()].map(({ key }) => key)];
+    const keys = [...ports.listKeysWithHeldPrompts().filter(checkHasKept), ...[...waiting.values()].map(({ key }) => key), ...ports.listKeysLeftUnopened()];
     return [...new Map(keys.map((key) => [keyToString(key), key])).values()];
   }
 
@@ -264,22 +311,28 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     return true;
   }
 
+  /** Open the topics that wait, those of `checkIsMeant`; the ones with an open request for that too. */
+  async function openHeld(checkIsMeant: (key: SessionKey) => boolean): Promise<void> {
+    const heldWithRequest = ports.listKeysWithOpenRequest().filter((key) => checkIsMeant(key) && checkIsHeld(key) !== null);
+    await Promise.all([...listKeysToOpen().filter(checkIsMeant).map(open), ...heldWithRequest.map(openForRequest)]);
+  }
+
   async function openAll(): Promise<void> {
-    toldOfFailure.clear();
+    told.clear();
     for (const key of listKeysToOpen()) tellOfFailedVersion(key);
-    const heldWithRequest = ports.listKeysWithOpenRequest().filter((key) => checkIsHeld(key) !== null);
-    await Promise.all([...listKeysToOpen().map(open), ...heldWithRequest.map(openForRequest)]);
+    await openHeld(() => true);
   }
 
   function review(): void {
     resolveWaiting();
     for (const key of ports.listKeysWithHeldPrompts()) if (checkHasKept(key) && checkIsHeld(key) === null) void open(key);
+    for (const key of ports.listKeysLeftUnopened()) if (ports.checkHasServerAnswered(key) && !checkIsShut(key)) void open(key);
   }
 
   function setView(next: OpenCodeHoldView): void {
     const shutWithRequest = ports.listKeysWithOpenRequest().filter(checkIsShut);
     view = next;
-    toldOfFailure.clear();
+    told.clear();
     resolveWaiting();
     for (const key of listKeysToOpen()) if (!tellOfFailedVersion(key) && !checkIsShut(key)) void open(key);
     for (const key of shutWithRequest) if (!checkIsShut(key)) void openForRequest(key);
@@ -289,12 +342,13 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     const topic = keyToString(key);
     const isPerson = prompt.kind === 'person';
     // A person who writes again is answered again.
-    if (isPerson) toldOfFailure.delete(topic);
+    if (isPerson && told.get(topic) === 'failure') told.delete(topic);
     if (!ports.queue.addOpenCodePrompt(key, prompt)) console.log(`[openCodeHold] ${topic}: this ${prompt.kind} is kept already`);
     else console.log(`[openCodeHold] ${topic}: a prompt (${prompt.kind}) is kept until OpenCode is ready`);
     try {
       await ports.save();
       tellOfFailedVersion(key);
+      if (!checkIsShut(key)) tellOfDownload(key);
     } catch (error) {
       console.error(`[openCodeHold] ${topic}: what is kept could not be saved:`, error);
       if (isPerson && checkIsTelegramKey(key)) {
@@ -320,6 +374,9 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
     open: (key) => (checkHasKept(key) ? open(key) : Promise.resolve()),
     openAll,
     review,
+    noteDownloadBegun: () => {
+      for (const key of [...listKeysToOpen(), ...ports.listKeysWithOpenRequest()]) if (checkIsHeld(key)?.kind === 'serverSilent') tellOfDownload(key);
+    },
     waitUntilOpen: async (key) => {
       if (checkIsHeld(key) === null) return;
       const topic = keyToString(key);
@@ -332,6 +389,10 @@ export function createOpenCodeHold(ports: OpenCodeHoldPorts): OpenCodeHold {
       await opened;
     },
     getCommandRefusal: (key) => getRefusalOf(checkIsHeld(key)),
+    getNotOpenText: () => t('openCodeSwitch.notReady', {
+      version: ports.getVersion(),
+      reason: t(ports.checkIsProgramDownloading() ? 'openCodeSwitch.binaryDownloadingReason' : 'openCodeSwitch.serverDownReason'),
+    }),
     getCommandRefusalForAll: () => {
       if (view.isSwitching) return getRefusalOf({ kind: 'switching' });
       return getRefusalOf(view.failure === null ? null : { kind: 'failed', reason: view.failure });

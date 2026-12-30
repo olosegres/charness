@@ -40,8 +40,11 @@ test('a conversation that only sleeps or died keeps its open questions: no stop,
 test('the boot: what an older bot saved is converted ahead of the reattach, which raises what the agents stand on; then the questions of a conversation that cannot be resumed are closed', () => {
   assert.match(botSource, /reattachSessions: async \(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*await convertSavedQuestions\(getServedConversationKey\);[^}]*return reattachExistingSessions\(/);
   const restore = getFunctionBody('restoreOpenQuestions');
-  assert.match(restore, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)\)\s*\{\s*postUnpostedQuestions\(key\)/, 'one that can be resumed keeps them, and one the bot died on before it was in the topic goes there');
-  assert.match(restore, closeCall);
+  const restoreOne = getFunctionBody('restoreOpenQuestionsOf');
+  assert.match(restore, /if \(key === null\) continue;\s*restoreOpenQuestionsOf\(key\);/);
+  assert.match(restoreOne, /getThreadAdapter\(key\)\.checkIsActive\(key\)\s*\|\|\s*checkHasConversationToGoOnWith\(key\)\)\s*\{\s*postUnpostedQuestions\(key\)/, 'one that can be resumed keeps them, and one the bot died on before it was in the topic goes there');
+  assert.match(restoreOne, closeCall);
+  assert.match(getSourceSlice('onSettled: (key) => {', 'onAccountDone:'), /restoreOpenQuestionsOf\(key\);/, 'one the start left unopened is looked at again once it is settled');
   assert.match(restore, /showConvertedQuestions\(\)/);
   assert.match(getSourceSlice('restoreAfterReattach: () => {', 'recoverLimitEpisodesFromDisk();'), /restoreOpenQuestions\(\);/, 'the step runs in the restore that follows the reattach');
 });

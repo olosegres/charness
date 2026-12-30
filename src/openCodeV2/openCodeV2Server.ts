@@ -3,7 +3,7 @@
  * adopt after a bot restart, replace when its settings change, restart after a crash.
  *
  *   binary  `DATA_DIR/tools/opencode/<pin>/opencode`; absent = «not installed» (the bot never takes an `opencode` from PATH), unless
- *           `mendBinary` brings it back
+ *           `mendBinary` refuses the start first, as it brings it back
  *   store   `DATA_DIR/opencode2/stores/<name>/{data,state,config,cache,tmp}` (0700; `default` or a named account's id,
  *           `storePaths.ts`), its four `XDG_*_HOME` and `TMPDIR`, the database named by `OPENCODE_DB` — with only a password OpenCode 2 opens OpenCode 1's `opencode.db`, so a store path
  *           equal to or inside an OpenCode 1 folder refuses the start
@@ -231,7 +231,7 @@ export interface OpenCodeV2ServerOptions {
   checkAreBotSkillsEnabled?: () => boolean;
   /** The built plugin that is copied for the server; default: the one the running package ships. A test seam. */
   pluginSourceDirectory?: string;
-  /** Have the binary there before a start; a rejection with an {@link AgentBackendNoticeError} is what the topic is told. */
+  /** Look at the binary before a start, and wait for no download; a rejection with an {@link AgentBackendNoticeError} is what the topic is told. */
   mendBinary?: () => Promise<void>;
   /** The server the bot started died; a restart is under way. */
   onCrash?: () => void;

@@ -67,7 +67,7 @@ export interface FallbackDetection {
   openCodePlans?: ReadonlyMap<string, string | undefined>;
   /** The models topics recently picked on a named login, newest first (absent: none). */
   recentOpenCodeAccountModels?: readonly { account: string; label: string }[];
-  /** The providers whose STORE login is billed per use (an API key, or a key from the environment); absent: none known. */
+  /** The providers whose STORE login is billed per use (an API key, or a key from the environment), or may be; absent: none known. */
   meteredOpenCodeProviders?: readonly string[];
 }
 

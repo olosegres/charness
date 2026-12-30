@@ -503,7 +503,8 @@ describe('the bot\'s half', () => {
   });
 
   it('an OpenCode conversation the boot cannot open: the first resume that does is the restart\'s, and only that one', () => {
-    assert.match(getFunctionBody('reattachExistingSessions'), /openCodeTopicsToReopen\.add\(keyToString\(key\)\);\n(?:\s*\/\/[^\n]*\n)*\s*if \(openCodeHold\.checkIsHeld\(key\) !== null\) continue;\n\s*try \{[^]*resumeSession\([^\n]*isBotRestart: true, isAtBotStart: true \}\);\n\s*openCodeTopicsToReopen\.delete\(keyToString\(key\)\);/);
+    assert.match(getFunctionBody('reattachExistingSessions'), /openCodeTopicsToReopen\.add\(keyToString\(key\)\);[^]*if \(hold !== null\) continue;\n\s*try \{\n\s*await reopenOpenCodeConversation\(key, sessionId\);/);
+    assert.match(getFunctionBody('reopenOpenCodeConversation'), /resumeSession\([^\n]*isBotRestart: true, isAtBotStart: true \}\);\n\s*openCodeTopicsToReopen\.delete\(keyToString\(key\)\);/);
     assert.match(getFunctionBody('resumeSleepingSession'), /resumeSession\([^\n]*isBotRestart: openCodeTopicsToReopen\.has\(kStr\) \}\);\n\s*await persistSessionStart\(key, adapter\);/);
     assert.match(getFunctionBody('persistSessionStart'), /openCodeTopicsToReopen\.delete\(keyToString\(key\)\);/, 'also a start, and a pick in /sessions');
   });

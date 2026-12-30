@@ -36,9 +36,10 @@ test('the text of a start command says so', () => {
   assert.match(getFunctionBody('deliverStartText'), /isStartText: true/);
 });
 
-test('the saved requests are shown only after the saved questions are back', () => {
+test('the saved requests are shown only after the saved questions are back, also those of a conversation opened after the start', () => {
+  assert.match(botSource, /restoreOpenQuestionsOf\(key\);\n\s*toolRequests\.showWaitingRequests\(\(other\) => keyToString\(other\) === keyToString\(key\)\)/);
   const restore = botSource.indexOf('      restoreOpenQuestions();');
-  assert.ok(restore !== -1 && botSource.indexOf('toolRequests.showWaitingRequests()') > restore);
+  assert.ok(restore !== -1 && botSource.indexOf('toolRequests.showWaitingRequests((key) => !openCodeReopening.checkIsLeft(key))') > restore);
 });
 
 /** What a command does, up to the end of its registration. */

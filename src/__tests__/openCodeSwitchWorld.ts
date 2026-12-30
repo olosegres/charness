@@ -39,8 +39,8 @@ export interface SavedWorld {
 
 export interface Fault {
   port: PortName;
-  /** `kill…`: the process is gone; `fail`: the port throws, every time until {@link World.mend}. */
-  kind: 'killBefore' | 'killAfter' | 'fail';
+  /** `kill…`: the process is gone; `fail…`: the port throws, every time until {@link World.mend}, `failAfter` once it has done its work. */
+  kind: 'killBefore' | 'killAfter' | 'fail' | 'failAfter';
   error?: Error;
 }
 
@@ -57,6 +57,8 @@ export interface World {
   unread: UnreadOpenCodeConversation[];
   /** Whether OpenCode 2 is on the disk. */
   isBinaryHere: { value: boolean };
+  /** How often the bot was told to forget that the last download of it failed. */
+  forgottenFailures: { count: number };
   /** A port here does nothing until its promise resolves. */
   gates: Map<PortName, Promise<void>>;
   signingIn: KeyRef[];
@@ -93,6 +95,7 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
     downAccounts: new Set(),
     unread: [],
     isBinaryHere: { value: false },
+    forgottenFailures: { count: 0 },
     gates: new Map(),
     signingIn: [],
     announcedKeys: [],
@@ -130,6 +133,7 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
             throw new KilledError();
           }
           const value = effect(...values);
+          if (due?.kind === 'failAfter') throw due.error ?? new Error(`${port} fails`);
           if (due?.kind === 'killAfter') {
             die();
             throw new KilledError();
@@ -165,6 +169,7 @@ export function createWorld(saved: Partial<SavedWorld> = {}): World {
           if (!result.isBinaryHere.value) onDownload();
           result.isBinaryHere.value = true;
         }),
+        forgetInstallFailure: wrap('forgetInstallFailure', () => { result.forgottenFailures.count += 1; }),
         listSignInFirst: wrap('listSignInFirst', () => [...new Set(world.formerKeys.map(({ provider }) => provider))]),
         startTrialServer: wrapAsync('startTrialServer', () => addServer(2)),
         readBusy: () => result.busy.value,

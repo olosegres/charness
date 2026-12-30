@@ -329,6 +329,8 @@ export const deDict: Record<string, string> = {
     'die Datei ACTIVE.json ist nicht lesbar',
   'openCodeSwitch.restartNeededReason':
     'starte den Bot von Hand neu',
+  'openCodeSwitch.binaryDownloadingReason':
+    'die Programmdatei wird erneut heruntergeladen',
   'openCodeSwitch.binaryLostNotice':
     'Die Programmdatei von OpenCode 2 fehlt oder ist beschädigt und ließ sich nicht erneut herunterladen: {reason}.',
   'openCodeSwitch.setupFailedReason':

@@ -329,6 +329,8 @@ export const uzDict: Record<string, string> = {
     'ACTIVE.json faylini o‘qib bo‘lmadi',
   'openCodeSwitch.restartNeededReason':
     'botni qo‘lda qayta ishga tushiring',
+  'openCodeSwitch.binaryDownloadingReason':
+    'dastur fayli qayta yuklab olinmoqda',
   'openCodeSwitch.binaryLostNotice':
     'OpenCode 2 dasturi fayli yo‘qolgan yoki buzilgan, uni qayta yuklab olib bo‘lmadi: {reason}.',
   'openCodeSwitch.setupFailedReason':

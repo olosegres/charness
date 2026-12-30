@@ -14,7 +14,7 @@
 
 **When OpenCode is not signed in, the topic now says what to do about it: `/accounts`.** Until now it told you to restart the OpenCode server, which does not sign anyone in.
 
-**`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait 5 seconds and then show what the bot knows by itself.
+**`/accounts`, `/limits` and `/status` no longer stand still when the OpenCode server runs but does not answer.** They waited for it for half a minute or more. Now they wait a few seconds and then show what the bot knows by itself.
 
 **When a topic moves from OpenCode to Claude, Claude now also gets the summary of what was compacted before.** After a usage limit, or your own switch, Claude read only the last turns of the OpenCode conversation. In a long one that had been compacted, everything older was missing, so you had to explain the task again. Now the summary OpenCode made comes along, as it already did on the way from Claude to OpenCode.
 
@@ -37,6 +37,14 @@
 **`/sleep` now names the background tasks it ended.** It said only how many there were («background tasks: 1»), so you could not tell whether your dev server or a finished check had been stopped. Now the reply reads «background tasks: «npm run dev»».
 
 **An OpenCode account picked while the agent works is no longer forgotten when the bot restarts.** The bot promised to switch once the agent was done, but a restart or an update in between left the topic on the old account without a word. Now the pick is kept and the topic switches as promised.
+
+**A new list for switching at a limit never switches topics to a paid key by itself, also when the OpenCode server is slow.** «🔄 Fill from connected» puts accounts you pay for per use last and off. An account whose key comes from the environment was taken for a free one while the server did not answer in time, so a limit could have moved your topics to it. Now such an account stays off until you turn it on.
+
+**A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
+
+**After a restart the bot answers at once, also while OpenCode 2 cannot start.** It waited for the OpenCode servers one by one, for a minute each when one was silent, and for the download of a lost program file. Until then nobody got an answer, not even in the topics on Claude. Now those topics work from the first second. A topic on OpenCode that has something waiting gets one line, its message is kept, and it goes to the agent by itself as soon as the server is there.
+
+## 4.17.1 — 2026-12-30
 
 **When the agent has answered you in plain text, the bot no longer tells it to send that answer once more.** You write while the agent works, and it often answers in the last text of its turn. The bot then asked it to send the answer all the same, because such a text may as well speak only of the work before your message, and mostly the same text came a second time. Now the bot tells the agent that you already have its text and asks only for what is not answered there. A promise to answer later does not count as an answer, unless you asked to leave it for later: the agent is asked for the answer itself. Whether something is still open is the agent's judgement, so it can still repeat itself now and then. A message nobody answered is asked for as before.
 

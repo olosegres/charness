@@ -15,7 +15,7 @@ import * as path from 'node:path';
 import type { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { dataDirFs } from '../dataDirFs';
-import { buildOpenCodeV2VersionEnvironment } from '../openCodeV2/binaryVersion';
+import { buildOpenCodeV2VersionEnvironment, readInstalledOpenCodeV2Version } from '../openCodeV2/binaryVersion';
 import { getOpenCodeV2BinaryPath } from '../openCodeV2/openCodeV2Server';
 import { parseOpenCodeVersionOutput, pinnedOpenCodeV2Version } from '../openCodeV2/pin';
 import { runCommand } from '../selfUpdate/commandRunner';
@@ -63,13 +63,15 @@ export async function installOpenCodeBinary(input: InstallOpenCodeBinaryInput): 
   const binary = getOpenCodeV2BinaryPath(dataDirectory);
   const staging = path.join(dataDirectory, 'tools', '.staging');
   try {
+    if (fs.existsSync(binary)) {
+      const { version } = await readInstalledOpenCodeV2Version(dataDirectory);
+      if (version === pinnedOpenCodeV2Version) return binary;
+    }
+    input.onDownload?.();
     // What a killed run left.
     dataDirFs.rmSync(staging, { recursive: true, force: true });
     dataDirFs.mkdirSync(path.join(staging, 'home'), { recursive: true, mode: 0o700 });
     dataDirFs.mkdirSync(path.join(staging, 'tmp'), { mode: 0o700 });
-    if (fs.existsSync(binary) && (await readBinaryVersion(binary, staging)) === pinnedOpenCodeV2Version) return binary;
-
-    input.onDownload?.();
     const archive = path.join(staging, asset.fileName);
     await downloadArchive(input, archive);
     assertNotCancelled(signal);
@@ -195,7 +197,7 @@ async function unpackArchive(archive: string, staging: string): Promise<void> {
   throw new OpenCodeInstallError('unpack', 'the download cannot be unpacked');
 }
 
-/** The version a binary prints, `''` when it does not run. */
+/** The version the downloaded binary prints, `''` when it does not run. */
 async function readBinaryVersion(binary: string, staging: string): Promise<string> {
   const result = await runCommand(binary, ['--version'], {
     cwd: path.join(staging, 'home'),

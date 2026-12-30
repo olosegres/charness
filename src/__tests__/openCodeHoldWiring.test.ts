@@ -49,6 +49,10 @@ function createWorld() {
     getSignInOf: () => ({ account: null, provider: null }),
     checkIsHandoverPending: () => false,
     checkHasServerAnswered: () => true,
+    listKeysLeftUnopened: () => [],
+    checkIsProgramMissing: () => false,
+    checkIsProgramDownloading: () => false,
+    forgetDownloadFailure: () => {},
     bringServerUp: async () => {},
     waitForConversationChange: async () => {},
     checkIsDeliveryBlocked: () => true,
@@ -182,8 +186,16 @@ describe('where the bot asks', () => {
   });
 
   it('a start does not reopen the conversation of a topic that is held, and hands on what is kept once the others are back', () => {
-    assert.match(getSourceSlice('for (const { key, sessionId, opencodeAdapter } of openCodeConversations) {', 'getWorkDirStartDecision'), /openCodeTopicsToReopen\.add\(keyToString\(key\)\);\n[^\n]*\n\s*if \(openCodeHold\.checkIsHeld\(key\) !== null\) continue;/);
+    const loop = getSourceSlice('for (const { key, sessionId, opencodeAdapter } of openCodeConversations) {', 'await reopenOpenCodeConversation(');
+    assert.match(loop, /const hold = openCodeHold\.checkIsHeld\(key\);\n\s*openCodeTopicsToReopen\.add\(keyToString\(key\)\);[^]*\n\s*if \(hold !== null\) continue;/);
     assert.match(botSource, /void openCodeHold\.openAll\(\);/);
+  });
+
+  it('a start waits for no server of OpenCode 2: its conversations are left for later, and the one opener brings each server up', () => {
+    const loop = getSourceSlice('for (const { key, sessionId, opencodeAdapter } of openCodeConversations) {', 'await reopenOpenCodeConversation(');
+    assert.match(loop, /if \(isOpenedInBackground && \(hold === null \|\| hold\.kind === 'serverSilent'\)[^\n]*\{\n\s*openCodeReopening\.leave\(key, sessionId\);\n\s*continue;/);
+    assert.match(botSource, /const isOpenedInBackground = getRunningOpenCodeVersion\(\) === 2;/);
+    assert.match(botSource, /bringServerUp: \(key\) => openCodeReopening\.reopenAccount\(getOpenCodeAccountOf\(key\)\)/);
   });
 
   it('`/schedule` starts no agent for words that are kept', () => {

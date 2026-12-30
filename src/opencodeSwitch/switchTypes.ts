@@ -110,6 +110,8 @@ export interface OpenCodeSwitchPorts {
   listDeadAccounts: () => Promise<Array<string | null>>;
   /** `onDownload`: OpenCode 2 is not here yet, and is downloaded now. */
   installBinary: (signal: AbortSignal, onDownload: () => void) => Promise<void>;
+  /** The binary in use got lost and a download of it failed a moment ago: the next start of a server may try once more. */
+  forgetInstallFailure: () => void;
   listSignInFirst: () => string[];
   startTrialServer: (signInFirst: readonly string[]) => Promise<OwnServer | null>;
   /** What keeps the bot from restarting; `null`: nothing. Read in one tick. */

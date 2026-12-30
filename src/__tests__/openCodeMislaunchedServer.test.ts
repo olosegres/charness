@@ -337,9 +337,11 @@ describe('replaceMislaunchedServer on a named login\'s own server', () => {
 });
 
 describe('the boot repairs reach every OpenCode server a topic runs on', () => {
-  it('healActiveSessions runs the three steps over the shared server and every named login a bound topic runs on, one at a time', () => {
+  it('a start runs the three steps over the shared server and every named login a bound topic runs on, one at a time', () => {
     const botSource = fs.readFileSync(path.join(__dirname, '..', 'bot.ts'), 'utf8');
-    assert.match(botSource, /for \(const openCodeAdapter of listOpenCodeAdaptersWithTopics\(\)\) \{\n\s*await openCodeAdapter\.replaceMislaunchedServer\?\.\(\);\n\s*await openCodeAdapter\.activateCompactionPluginForActiveSessions\?\.\(\);\n\s*await openCodeAdapter\.reconcileSchedulerMcpForActiveSessions\?\.\(\);\n\s*\}/);
+    assert.match(botSource, /if \(getRunningOpenCodeVersion\(\) === 2\) return;\n\s*for \(const openCodeAdapter of listOpenCodeAdaptersWithTopics\(\)\) await healOpenCodeAdapter\(openCodeAdapter\);/);
+    assert.match(botSource, /onAccountDone: \(account\) => \{\n\s*void healOpenCodeAdapter\(getOpenCodeAdapterOfAccount\(account\)\);/, 'on OpenCode 2, once the account has its conversations back');
+    assert.match(botSource, /async function healOpenCodeAdapter\([^\n]*\{\n\s*await adapter\.replaceMislaunchedServer\?\.\(\);\n\s*await adapter\.activateCompactionPluginForActiveSessions\?\.\(\);\n\s*await adapter\.reconcileSchedulerMcpForActiveSessions\?\.\(\);\n\}/);
     const lister = botSource.slice(botSource.indexOf('function listOpenCodeAdaptersWithTopics('), botSource.indexOf('/** What the move messages call the login'));
     assert.match(lister, /return \[getAdapter\(openCodeAdapterName\), \.\.\.profiles\.map\(\(profile\) => getOpenCodeProfileAdapter\(profile\)\)\];/);
     assert.match(lister, /agent\?\.name === openCodeAdapterName && agent\.openCodeProfileId !== undefined/);

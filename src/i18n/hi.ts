@@ -329,6 +329,8 @@ export const hiDict: Record<string, string> = {
     'फ़ाइल ACTIVE.json पढ़ी नहीं जा सकती',
   'openCodeSwitch.restartNeededReason':
     'बॉट को खुद फिर से शुरू करें',
+  'openCodeSwitch.binaryDownloadingReason':
+    'प्रोग्राम फ़ाइल दोबारा डाउनलोड हो रही है',
   'openCodeSwitch.binaryLostNotice':
     'OpenCode 2 की प्रोग्राम फ़ाइल गायब या खराब है, और उसे दोबारा डाउनलोड नहीं किया जा सका: {reason}।',
   'openCodeSwitch.setupFailedReason':

@@ -363,7 +363,7 @@ describe('the guards are wired where they must run', () => {
     // Each skip must come before the scan first acts on the conversation.
     const restoreQuestions = botSource.slice(botSource.indexOf('function restoreOpenQuestions('), botSource.indexOf('\n}\n', botSource.indexOf('function restoreOpenQuestions(')));
     const questionSkip = restoreQuestions.search(/const key = getServedConversationKey\(keyString\);\n\s*if \(key === null\) continue;/);
-    const questionAction = restoreQuestions.indexOf('getThreadAdapter(key)');
+    const questionAction = restoreQuestions.indexOf('restoreOpenQuestionsOf(key)');
     assert.ok(questionSkip >= 0 && questionSkip < questionAction, 'the open questions\' restore acts on every conversation');
     assert.match(botSource, /function getServedConversationKey\([^\n]*\n[^\n]*\n\s*return key !== null && checkIsServedConversation\(key, ENV\.servedPlatforms\) \? key : null;/);
     assert.match(botSource, /await convertSavedQuestions\(getServedConversationKey\);/, 'the questions an older bot saved are read through the same filter');

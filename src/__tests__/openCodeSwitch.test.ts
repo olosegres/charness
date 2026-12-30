@@ -224,6 +224,7 @@ describe('the job', () => {
       [{ port: 'startTrialServer', kind: 'fail' }, { kind: 'trial' }],
       [{ port: 'startTrialServer', kind: 'fail', error: new Error('did not start', { cause: noSpace }) }, { kind: 'noSpace' }],
       [{ port: 'activate', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
+      [{ port: 'activate', kind: 'failAfter' }, { kind: 'unexpected' }],
       [{ port: 'collectConversations', kind: 'fail' }, { kind: 'unexpected' }],
       [{ port: 'collectConversations', kind: 'fail', error: noSpace }, { kind: 'noSpace' }],
     ];
@@ -422,6 +423,8 @@ describe('the start', () => {
     await world.settle();
     assert.ok(!world.calls.includes('restart'), 'it would end and not come back');
     assert.equal(bot.getStatus().setup.failure, 'restart the bot by hand');
+    assert.equal(bot.getStatus().setup.isRestartNeeded, true, '«Try again» would do nothing');
+    assert.equal(await bot.retry(), false);
     await finishStart(world, await world.start());
     assertSwitched(world);
   });
@@ -474,6 +477,7 @@ describe('the start', () => {
       assert.ok(!world.calls.includes('storeKey') && !world.calls.includes('stopLeftoverServers'));
       world.mend();
       assert.equal(await bot.retry(), true);
+      assert.equal(world.forgottenFailures.count, 1, 'a program file that could not be downloaded is asked for again');
       await world.settle();
       assertSwitched(world);
       assert.equal(bot.getStatus().setup.failure, null);

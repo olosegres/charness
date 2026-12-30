@@ -413,7 +413,8 @@ describe('toolRequests: a tool server\'s request over its ports', () => {
     assert.deepEqual(readRecords().map((record) => record.messageId), [null]);
     const restarted = createModule();
     restarted.restoreToolRequests();
-    assert.equal(harness.replies.length, 0, 'nothing is posted before the conversations are back');
+    await restarted.showWaitingRequests(() => false);
+    assert.deepEqual([harness.replies.length, readRecords().length], [0, 1], 'nothing is posted or ended before its conversation is back');
     await restarted.showWaitingRequests();
     assert.match(lastReply().text, /Deploy target$/);
     await restarted.showWaitingRequests();

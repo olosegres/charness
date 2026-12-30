@@ -28,11 +28,19 @@ interface World {
   handovers: Set<string>;
   blocked: Set<string>;
   openRequests: SessionKey[];
+  /** Conversations the start of the bot left unopened. */
+  left: Set<string>;
+  isProgramMissing: boolean;
+  isDownloading: boolean;
+  forgottenFailures: number;
   signIns: Map<string, { account: string | null; provider: string | null }>;
   deliver: (key: SessionKey, prompt: OpenCodeHeldPrompt) => Promise<KeptPromptDelivery>;
   startServer: () => Promise<void>;
   save: () => Promise<void>;
 }
+
+/** Long enough for a test to look before the next try, short enough to wait for it. */
+const retryDelayMs = 40;
 
 const keys = new Map([topicA, topicB, issue].map((key) => [keyToString(key), key]));
 
@@ -50,6 +58,10 @@ function createWorld() {
     handovers: new Set(),
     blocked: new Set(),
     openRequests: [],
+    left: new Set(),
+    isProgramMissing: false,
+    isDownloading: false,
+    forgottenFailures: 0,
     signIns: new Map(),
     deliver: () => Promise.resolve({ isOver: true }),
     startServer: () => Promise.resolve(),
@@ -78,7 +90,13 @@ function createWorld() {
       world.serverStarts.push(getServer(key));
       await world.startServer();
       world.answered.add(getServer(key));
+      for (const topic of world.left) if (getServer(keys.get(topic) ?? key) === getServer(key)) world.left.delete(topic);
     },
+    listKeysLeftUnopened: () => [...world.left].flatMap((topic) => keys.get(topic) ?? []),
+    checkIsProgramMissing: () => world.isProgramMissing,
+    checkIsProgramDownloading: () => world.isDownloading,
+    forgetDownloadFailure: () => { world.forgottenFailures += 1; },
+    retryDelayMs,
     waitForConversationChange: () => Promise.resolve(),
     checkIsDeliveryBlocked: (key) => world.blocked.has(keyToString(key)),
     deliver: async (key, prompt, onDelivered) => {
@@ -336,6 +354,127 @@ describe('the hold: the server does not answer', () => {
     world.openRequests = [topicA, topicB];
     await hold.openAll();
     assert.deepEqual([world.serverStarts, world.resumedRequests], [['store'], [keyToString(topicA)]]);
+  });
+});
+
+describe('the hold: the program file is downloaded, and the server comes later', () => {
+  const downloadLine = 'OpenCode 2 is not ready yet: its program file is being downloaded again. Your message is kept.';
+  const failure = new AgentBackendNoticeError('OpenCode', 'The file could not be downloaded: no answer.', new Error('no answer'));
+  const failureLine = 'OpenCode 2 is not ready yet: The file could not be downloaded: no answer. Your message is kept.';
+
+  /** A server whose start lasts until the test ends it. */
+  function holdServerStart(world: World): { end: (error?: Error) => Promise<void> } {
+    let settleStart = (_error?: Error): void => {};
+    world.startServer = () => new Promise((resolve, reject) => {
+      world.isDownloading = true;
+      settleStart = (error) => (error === undefined ? resolve() : reject(error));
+    });
+    return {
+      end: async (error) => {
+        world.isDownloading = false;
+        world.isProgramMissing = error !== undefined;
+        settleStart(error);
+        await settle();
+        await settle();
+      },
+    };
+  }
+
+  it('keeps a message while the file is gone, also after the server has answered once, and hands it on when the server is there', async () => {
+    const { world, hold } = createWorld();
+    world.isProgramMissing = true;
+    const start = holdServerStart(world);
+    assert.deepEqual(hold.checkIsHeld(topicA), { kind: 'serverSilent' });
+    await hold.keep(topicA, createMessage('one'));
+    await settle();
+    hold.noteDownloadBegun();
+    assert.deepEqual(world.told, [downloadLine]);
+    await hold.keep(topicA, createMessage('two'));
+    assert.deepEqual([world.told, world.delivered], [[downloadLine], []], 'one line for the whole wait');
+    await start.end();
+    assert.deepEqual([world.delivered, world.told], [['one', 'two'], [downloadLine]]);
+    assert.equal(hold.checkIsHeld(topicA), null);
+  });
+
+  it('a topic nothing waits in is told neither the beginning nor the bad end', async () => {
+    const { world, hold } = createWorld();
+    world.answered.clear();
+    world.left = new Set([keyToString(topicA), keyToString(topicB)]);
+    const start = holdServerStart(world);
+    void hold.openAll();
+    await hold.keep(topicA, createMessage('one'));
+    hold.noteDownloadBegun();
+    assert.deepEqual(world.told, [downloadLine]);
+    await start.end(failure);
+    assert.deepEqual(world.told, [downloadLine, failureLine]);
+    assert.deepEqual(world.serverStarts, ['store'], 'one start for the topics of an account');
+  });
+
+  it('a message that comes in the middle of the download is told of it', async () => {
+    const { world, hold } = createWorld();
+    world.answered.clear();
+    world.left = new Set([keyToString(topicA)]);
+    holdServerStart(world);
+    void hold.openAll();
+    await settle();
+    hold.noteDownloadBegun();
+    assert.deepEqual(world.told, []);
+    await hold.keep(topicA, createMessage('one'));
+    assert.deepEqual(world.told, [downloadLine]);
+  });
+
+  it('tries again by itself after a while and says nothing more of it, and the message goes then', async () => {
+    const { world, hold, listTexts } = createWorld();
+    world.answered.clear();
+    world.startServer = () => Promise.reject(failure);
+    await hold.keep(topicA, createMessage('one'));
+    await hold.open(topicA);
+    assert.deepEqual([world.told, world.forgottenFailures], [[failureLine], 0]);
+    await new Promise((resolve) => { setTimeout(resolve, 3 * retryDelayMs); });
+    assert.ok(world.serverStarts.length > 1, `${world.serverStarts}`);
+    assert.ok(world.forgottenFailures > 0, 'the next try may download again');
+    assert.deepEqual([world.told, listTexts(topicA)], [[failureLine], ['one']]);
+    world.startServer = () => Promise.resolve();
+    await new Promise((resolve) => { setTimeout(resolve, 3 * retryDelayMs); });
+    assert.deepEqual([world.delivered, world.told], [['one'], [failureLine]]);
+  });
+
+  it('a conversation the start left unopened is opened by itself, also after a server that did not come up', async () => {
+    const { world, hold } = createWorld();
+    world.left = new Set([keyToString(topicA)]);
+    assert.deepEqual(hold.checkIsHeld(topicA), { kind: 'serverSilent' }, 'though the server has answered');
+    world.startServer = () => Promise.reject(new Error('port taken'));
+    await hold.openAll();
+    assert.equal(world.left.size, 1);
+    assert.deepEqual(world.told, []);
+    world.startServer = () => Promise.resolve();
+    await new Promise((resolve) => { setTimeout(resolve, 3 * retryDelayMs); });
+    assert.equal(world.left.size, 0);
+    assert.equal(hold.checkIsHeld(topicA), null);
+  });
+
+  it('a server that came up another way has the conversations left unopened opened at once', async () => {
+    const { world, hold } = createWorld();
+    world.answered.clear();
+    world.left = new Set([keyToString(topicA)]);
+    hold.review();
+    assert.deepEqual(world.serverStarts, [], 'nothing is started for them by a look');
+    world.answered.add('store');
+    hold.review();
+    await settle();
+    assert.equal(world.left.size, 0);
+  });
+
+  it('an open request is taken up only after its conversation is open', async () => {
+    const { world, hold } = createWorld();
+    world.left = new Set([keyToString(issue)]);
+    world.openRequests = [issue];
+    const start = holdServerStart(world);
+    void hold.openAll();
+    await settle();
+    assert.deepEqual(world.resumedRequests, []);
+    await start.end();
+    assert.deepEqual(world.resumedRequests, [keyToString(issue)]);
   });
 });
 

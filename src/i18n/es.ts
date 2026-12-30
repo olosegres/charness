@@ -329,6 +329,8 @@ export const esDict: Record<string, string> = {
     'no se puede leer el archivo ACTIVE.json',
   'openCodeSwitch.restartNeededReason':
     'reinicia el bot a mano',
+  'openCodeSwitch.binaryDownloadingReason':
+    'el archivo de programa se está descargando de nuevo',
   'openCodeSwitch.binaryLostNotice':
     'El archivo de programa de OpenCode 2 falta o está dañado, y no se pudo descargar de nuevo: {reason}.',
   'openCodeSwitch.setupFailedReason':
