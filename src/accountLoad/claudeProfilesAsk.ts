@@ -2,7 +2,7 @@ import type { ClaudeWorkerLaunch } from '../utils/claudeAccountSettings';
 import type { AccountLoadSettings } from '../instanceSettings';
 import type { ClaudeLaunchPlaces, ClaudeProfilesReport } from '../utils/claudeUsage';
 import { parseOpenCodeModelLabel } from '../utils/fallbackChain';
-import { getUsedUpProviderUntil, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
+import { getUsedUpWorkerProvider, type OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
 import { resolveWorkerRole, type WorkerRoleId, type WorkerRoleReport, type WorkerRolesSetting } from '../utils/workerRoles';
 import { conversationMarkEnvName, getConversationMark } from './conversationMark';
 import type { Occupancy, OccupancyAsk, OccupancyReservation } from './occupancy';
@@ -154,8 +154,7 @@ export function planClaudeProfilesReservation(answer: ClaudeProfilesReport, inpu
   if (answer.worker?.unavailable !== undefined && answer.worker.unavailable !== null) return null;
   if (answer.resume?.verdict === 'handOver') return null;
   if (input.isOpenCodeAsk && answer.isWithoutOpenCodeWorkers === true) return null;
-  const openCodeProvider = answer.openCodeModel === undefined ? null : parseOpenCodeModelLabel(answer.openCodeModel)?.providerId ?? null;
-  if (openCodeProvider !== null && getUsedUpProviderUntil(answer.openCodeAccounts ?? [], openCodeProvider) !== null) return null;
+  if (getUsedUpWorkerProvider(answer) !== null) return null;
   if (input.isOpenCodeAsk) return input.mark === null ? null : { account: null, mark: input.mark, replaces: input.resumeSessionId };
   const account = answer.resume?.verdict === 'resume' ? answer.resume.profile : answer.recommended;
   return account === null ? null : { account, mark: input.mark, replaces: input.resumeSessionId };

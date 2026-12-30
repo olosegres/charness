@@ -147,6 +147,10 @@ describe('accountLoad/claudeProfilesAsk — the place an answer holds', () => {
     const usedUpAccount = { id: 'default', label: 'openai', isDefault: true, provider: 'openai', loggedIn: true, authKind: 'subscription' as const, unsetEnv: [], usage: null, limitedUntil: '2026-12-21T12:00:00.000Z' };
     const usedUp = report({ recommended: null, pickReason: 'none', openCodeModel: 'openai/gpt-5', openCodeAccounts: [usedUpAccount] });
     assert.equal(planClaudeProfilesReservation(usedUp, { mark: markX, resumeSessionId: null, isOpenCodeAsk: true }), null, 'every account of the provider is used up');
+    const usedUpRole = report({ recommended: null, pickReason: 'none', worker: { ...roleWorker, cli: 'opencode', model: 'openai/gpt-5' }, openCodeAccounts: [usedUpAccount] });
+    assert.equal(planClaudeProfilesReservation(usedUpRole, { mark: markX, resumeSessionId: null, isOpenCodeAsk: true }), null, 'the same asked by the role alone');
+    const freeRole = { ...usedUpRole, openCodeAccounts: [{ ...usedUpAccount, limitedUntil: undefined }] };
+    assert.deepEqual(planClaudeProfilesReservation(freeRole, { mark: markX, resumeSessionId: null, isOpenCodeAsk: true }), { account: null, mark: markX, replaces: null });
     assert.equal(planClaudeProfilesReservation(report({ recommended: null, pickReason: 'accountsBusy' }), claudeAsk), null);
     assert.equal(planClaudeProfilesReservation(report({ recommended: null, pickReason: 'workersBusy' }), { ...claudeAsk, isOpenCodeAsk: true }), null);
     assert.equal(planClaudeProfilesReservation(report({ worker: { ...roleWorker, unavailable: 'openCodeModelMissing' } }), { ...claudeAsk, isOpenCodeAsk: true }), null);

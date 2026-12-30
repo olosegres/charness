@@ -75,11 +75,11 @@ test('the role line: the launch and «the bot\'s default — your own instructio
 
 test('the first line of a role answer: Claude → the account verdict follows; OpenCode → «no Claude account needed»; unavailable → the role line with its own account step, never this answer\'s account verdict (picked for another model)', () => {
   const claude = buildWorkerRoleReport({}, 'reviewer', null);
-  assert.equal(describeWorkerRoleVerdict(claude, 'recommended: work → CLAUDE_CONFIG_DIR=/p/work (soonest weekly reset)'), 'reviewer: claude -p --model opus --effort xhigh — the bot\'s default for this role; a model the user or your general delegate skill names wins | account: recommended: work → CLAUDE_CONFIG_DIR=/p/work (soonest weekly reset)');
+  assert.equal(describeWorkerRoleVerdict(claude, 'recommended: work → CLAUDE_CONFIG_DIR=/p/work (soonest weekly reset)', null), 'reviewer: claude -p --model opus --effort xhigh — the bot\'s default for this role; a model the user or your general delegate skill names wins | account: recommended: work → CLAUDE_CONFIG_DIR=/p/work (soonest weekly reset)');
   const openCode = buildWorkerRoleReport({ reviewer: { cli: 'opencode', model: 'openai/gpt-6-astra', effort: null } }, 'reviewer', null);
-  assert.match(describeWorkerRoleVerdict(openCode, 'ignored'), /names wins; no Claude account needed$/);
+  assert.match(describeWorkerRoleVerdict(openCode, 'ignored', null), /names wins; no Claude account needed$/);
   const unavailable = buildWorkerRoleReport({}, 'reviewer', 'noClaudeAccount');
-  const unavailableLine = describeWorkerRoleVerdict(unavailable, 'recommended: work → CLAUDE_CONFIG_DIR=/p/work (soonest weekly reset)');
+  const unavailableLine = describeWorkerRoleVerdict(unavailable, 'recommended: work → CLAUDE_CONFIG_DIR=/p/work (soonest weekly reset)', null);
   assert.equal(unavailableLine, describeWorkerRole(unavailable));
   assert.match(unavailableLine, /— on Claude, call claude_profiles again with that model and take that answer's account; on OpenCode, call it again with `model: "<provider>\/<model>"` and take an account of that answer's `openCodeAccounts` — this answer reserved nothing$/);
   assert.doesNotMatch(unavailableLine, /recommended: work/, 'the account verdict of this answer is not offered for it');
@@ -124,7 +124,7 @@ test('on OpenCode 2 an OpenCode role cannot run, whatever the catalog holds, and
   assert.ok(report);
   assert.equal(report.unavailable, 'noOpenCodeWorkers');
   assert.equal(
-    describeWorkerRoleVerdict(report, 'unused'),
+    describeWorkerRoleVerdict(report, 'unused', null),
     'reviewer: the bot\'s default is opencode run --model openai/gpt-5, but workers cannot run on OpenCode 2 accounts yet → launch it on Claude: call claude_profiles again with a Claude model and take that answer\'s account — this answer reserved nothing',
   );
   assert.equal(buildWorkerRoleReportForQuery(setting, 'builder', [{ loggedIn: true }], openCode)?.unavailable, null);

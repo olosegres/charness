@@ -21,6 +21,7 @@ import {
   formatClaudeProfilesAnswer,
   formatClaudeProfilesRepeatAnswer,
   formatClaudeProfilesVerboseAnswer,
+  buildClaudeProfilesVerdict,
 } from '../utils/claudeProfilesAnswer';
 import type { ClaudeProfileReportEntry, ClaudeProfilesReport } from '../utils/claudeUsage';
 import type { OpenCodeWorkerAccount } from '../utils/openCodeProfiles';
@@ -246,6 +247,18 @@ describe('the short claude_profiles answer', () => {
       '✗ work: switched off in the /limits list · max · 5h 100% 🔄 in 6h · week —',
       '• fresh: not probed yet',
     ].join('\n'));
+  });
+
+  it('a role on OpenCode whose provider is used up says so in its first line, as an ask by that model does', () => {
+    const worker = { role: 'reviewer' as const, cli: 'opencode' as const, model: 'openai/gpt-6-astra', effort: 'medium', isBuiltIn: false, unavailable: null };
+    const account = { id: 'default', label: 'openai', isDefault: true, provider: 'openai', loggedIn: true, authKind: 'subscription' as const, unsetEnv: [], usage: null, limitedUntil: '2026-12-21T12:00:00.000Z' };
+    const usedUp: ClaudeProfilesReport = { ...createReport(), worker, openCodeAccounts: [account] };
+    assert.equal(
+      buildClaudeProfilesVerdict(usedUp, null),
+      'reviewer: the bot\'s default is opencode run --model openai/gpt-6-astra --variant medium, but every signed-in account of `openai` is at its limit, the first until 2026-12-21T12:00:00.000Z → launch it on Claude: call claude_profiles again with a Claude model and take that answer\'s account — this answer reserved nothing',
+    );
+    const withFree = { ...usedUp, openCodeAccounts: [account, { ...account, id: 'second', limitedUntil: undefined }] };
+    assert.match(buildClaudeProfilesVerdict(withFree, null), /names wins; no Claude account needed$/);
   });
 
   it('a query by role opens with the role\'s launch; verbose is the verdict and the whole report as JSON', () => {

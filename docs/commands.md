@@ -550,7 +550,8 @@ so one account's usage limit does not stop every topic.
   refresh two seconds at most, like `/limits`.
   A ChatGPT account that was refused for its usage limit counts as used up, for all its models, until its reset or until its figures can
   be read again: agents see it marked `✗ … limited until …` and are told to launch nothing on it, and one whose usage reads `?` is
-  offered only when no other is left. When it was an agent's own worker that was refused, the agent reports it, and only agents are kept off. The same answer from a shell, for a worker without
+  offered only when no other is left. Asked for a worker role that runs on OpenCode, the answer opens with that too when no account of its
+  provider is left, and sends the worker to Claude. When it was an agent's own worker that was refused, the agent reports it, and only agents are kept off. The same answer from a shell, for a worker without
   MCP: `charness claude-profiles [--best] [--model <name>] [--current <name>
   [--stopped-by-limit] [--last-run-ended-at <ISO>]] [--resume-session <session-id>] [--json]` — a hand-over prints
   a `hand over: …` line (on stderr with `--best`, `resume` in `--json`) instead of the

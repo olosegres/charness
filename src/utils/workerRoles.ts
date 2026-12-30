@@ -172,11 +172,13 @@ export const workerNoClaudeAccountNeededWords = 'no Claude account needed';
  * @description The first line of a `claude_profiles` answer asked with a `role` (also the CLI's): the role's line, then — for a role
  * that can run — the account verdict of today (Claude) or «no Claude account needed» (OpenCode). A role that cannot run here ends
  * at its fallback, whose account step is a SECOND call with the conversation's own model: this answer's account verdict was picked for
- * another model, so it is left out of the line.
+ * another model, so it is left out of the line. So does an OpenCode role whose provider has no account left (`usedUpWords`:
+ * `describeUsedUpWorkerProvider`; `null` when one can take it).
  */
-export function describeWorkerRoleVerdict(worker: WorkerRoleReport, accountVerdict: string): string {
+export function describeWorkerRoleVerdict(worker: WorkerRoleReport, accountVerdict: string, usedUpWords: string | null): string {
   const head = describeWorkerRole(worker);
   if (worker.unavailable !== null) return head;
+  if (usedUpWords !== null) return `${worker.role}: the bot's default is ${describeWorkerLaunchFlags(worker)}, but ${usedUpWords} → ${launchOnClaudeFallback}`;
   return worker.cli === 'opencode' ? `${head}; ${workerNoClaudeAccountNeededWords}` : `${head} | account: ${accountVerdict}`;
 }
 
