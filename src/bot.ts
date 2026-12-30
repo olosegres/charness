@@ -6619,6 +6619,8 @@ async function releaseThreadSession(key: SessionKey): Promise<ReturnType<typeof 
  * whose stop would say so, so the release itself has to — every release of a conversation that may be asleep goes through here.
  */
 async function releaseConversationIds(key: SessionKey): Promise<void> {
+  // First: a sign-in that comes during the release must find no wait, or it would start a new conversation.
+  openCodeSignInWaits.end(key);
   await pendingOpenCodeMoves.drop(key);
   // One that is asleep has no stop to end what its backend still keeps for its next prompt.
   getThreadAdapter(key).dropUnreadInputs?.(key);

@@ -1,6 +1,7 @@
 /**
  * @description What else of the bot a sign-in wait holds back: its notice stays up when the topic's session ends under it (a server
- * that stops, then comes back), the bot's own reminders write nothing into the topic, and both end with the wait. The functions of
+ * that stops, then comes back), the bot's own reminders write nothing into the topic, both end with the wait, and a release of the
+ * conversation ends the wait. The functions of
  * `bot.ts` run as they stand there. The wait itself: `openCodeSignInWaits.test.ts`; the wake-ups it stops:
  * `wakeUpEngine.test.ts` › «a usage limit nothing resumes».
  */
@@ -44,6 +45,16 @@ it('what ends the topic\'s notices ends the wait first, so that nothing of them 
   const topic = createTopic(true);
   topic.functions.endAuthNotices(key);
   assert.deepEqual([topic.ended, topic.unpinned, topic.slots.size, topic.leftBehind.size], [[key], [7], 0, 0]);
+});
+
+it('a conversation released for good (`/quitall`, `/unbind`, `/quit` of a sleeping one) ends the wait: a sign-in starts nothing there', () => {
+  const ended: SessionKey[] = [];
+  const { releaseConversationIds } = createBotFunctions(['releaseConversationIds'], {
+    openCodeSignInWaits: { end: (ending: SessionKey) => { ended.push(ending); return null; } },
+  });
+  // The wait ends ahead of everything the release waits for, so only its start is run.
+  releaseConversationIds(key);
+  assert.deepEqual(ended, [key]);
 });
 
 it('a waiting topic cannot be answered: neither reminder of the bot\'s own goes into it', () => {
