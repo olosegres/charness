@@ -344,6 +344,26 @@ describe('createOpenCodeUsagePoller', () => {
     assert.deepEqual(await poll({ ...named, until: new Date(nowMs - 1).toISOString() }), inOneHour);
   });
 
+  it('a refusal noted while the figures are read outlives them: they may be from before it; the next reading ends it (TGC-172)', async () => {
+    const refusal = { until: new Date(nowMs + 3 * 3_600_000).toISOString(), loginKey: 'k' };
+    const old = { until: new Date(nowMs + 3_600_000).toISOString(), loginKey: 'k' };
+    let isRefusedMeanwhile = true;
+    const h = createHarness({
+      credentials: { openai: subscription() },
+      records: { openai: { authKind: 'subscription', refusal: old } },
+      read: async () => {
+        if (isRefusedMeanwhile) h.records.set('openai', { authKind: 'subscription', refusal });
+        return { ok: true, buckets };
+      },
+    });
+    await h.poller.refreshAll();
+    assert.deepEqual(h.records.get('openai')?.refusal, refusal);
+    assert.deepEqual(h.records.get('openai')?.usage?.buckets, buckets);
+    isRefusedMeanwhile = false;
+    await h.poller.refreshAll();
+    assert.equal(h.records.get('openai')?.refusal, undefined);
+  });
+
   it('an API key is stored as its kind alone and never polled', async () => {
     const h = createHarness({ credentials: { openrouter: apiKey } });
     await h.poller.refreshAll();

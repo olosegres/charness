@@ -787,6 +787,15 @@ export function createOpenCodeWorkerAccounts(options: {
     return true;
   }
 
+  /** The usage record of OpenCode's own ChatGPT login for the accounts note: its refusal only while it holds for the sign-in there now. */
+  function getStoreChatGptUsage(nowMs: number): Readonly<Record<string, OpenCodeProviderUsageRecord>> {
+    const record = options.getStoreUsage(chatGptProviderId);
+    if (record === undefined) return {};
+    const loginKey = getChatGptLogin({ id: openCodeStoreAccountId, provider: chatGptProviderId })?.loginKey ?? null;
+    const { refusal, ...usage } = record;
+    return { [chatGptProviderId]: getOpenCodeRefusedUntil(refusal, loginKey, nowMs) === undefined ? usage : record };
+  }
+
   /** The ChatGPT logins the bot saw refused for their usage limit and that still are: the topics' limit marks of the whole login. */
   function listRefusals(nowMs: number = Date.now()): OpenCodeLoginLimit[] {
     const refusedIds = [
@@ -870,6 +879,7 @@ export function createOpenCodeWorkerAccounts(options: {
     readAccounts,
     readStoreUsageCredentials,
     noteRefusal,
+    getStoreChatGptUsage,
     listRefusals,
     getNamedLoginUsage,
     refreshAll: async (refreshOptions: { maxAgeMs?: number; signal?: AbortSignal }) => {

@@ -3370,11 +3370,7 @@ export class StateStore {
     this.scheduleSave();
   }
 
-  /** The recorded sign-in kind and usage of every OpenCode provider the poller has seen (`utils/openCodeUsage.ts`). */
-  getOpenCodeProviderUsages(): Readonly<Record<string, OpenCodeProviderUsageRecord>> {
-    return this.state.openCodeProviderUsage ?? {};
-  }
-
+  /** The recorded sign-in kind and usage of an OpenCode provider the poller has seen (`utils/openCodeUsage.ts`). */
   getOpenCodeProviderUsage(providerId: string): OpenCodeProviderUsageRecord | undefined {
     return this.state.openCodeProviderUsage?.[providerId];
   }
