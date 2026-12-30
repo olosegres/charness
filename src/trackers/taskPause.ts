@@ -2,7 +2,7 @@ import { keyToString, tryKeyFromString, type SessionKey } from '../sessionKey';
 import type { RequestLedger } from '../requests/requestLedger';
 import type { OpenRequestState } from '../requests/types';
 import type { LimitHeldPrompt } from '../utils/limitHeldPrompts';
-import type { LimitHeldPromptQueue, PauseItemsClaim } from '../utils/limitHeldPromptQueue';
+import type { HeldPromptsClaim, LimitHeldPromptQueue } from '../utils/limitHeldPromptQueue';
 import { checkIsSlotHoldingOrigin, type TaskAgentSlots, type TaskPauseEnd, type TaskPauseStart } from './taskAgentSlots';
 import type { TaskPauseReason } from './types';
 
@@ -523,7 +523,7 @@ export class TaskPause {
     if (this.continuePrompts.has(conversationKey)) return;
     const run: ContinuePromptRun = { isPersonWake: this.checkHasPersonItems(key) };
     this.continuePrompts.set(conversationKey, run);
-    let claim: PauseItemsClaim | null = null;
+    let claim: HeldPromptsClaim | null = null;
     try {
       if (!run.isPersonWake) await this.ports.awaitBotWakeSlot(key);
       // Checked right after the gate, before the ensure: a request closed while the prompt waited does not cold-resume a stopped process

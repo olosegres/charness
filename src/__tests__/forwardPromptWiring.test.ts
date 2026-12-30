@@ -70,7 +70,7 @@ test('the live forward awaits the write\'s outcome — except for a person\'s ow
   const body = getFunctionBody('forwardPromptToLiveAgent');
   assert.match(body, /\n\s*written = adapter\.sendInputAndWait \? adapter\.sendInputAndWait\(key, promptText, sendInputOptions\) : \(adapter\.sendInput\(key, promptText, sendInputOptions\), Promise\.resolve\(\)\);/);
   // The write carries the mid-turn answer watch decided at the person's write (`utils/midTurnAnswerWatch.ts`), never re-derived here.
-  assert.ok(body.includes('const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true, isPersonInput: options.isPersonInput === true };'));
+  assert.match(body, /const sendInputOptions: SendInputOptions = \{\n\s*isMidTurnAnswerWatched: options\.isMidTurnAnswerWatched === true,\n\s*isPersonInput: options\.isPersonInput === true,\n/);
   const personBranch = body.indexOf('if (options.isPersonInput === true && options.keptPrompt === undefined) {');
   const awaitWritten = body.indexOf('await written;');
   assert.ok(personBranch > body.indexOf('written = adapter.sendInputAndWait'), 'the write is handed over first');
@@ -98,7 +98,7 @@ test('only a person\'s own prompts are marked as such: the text, voice and label
   // A buffered prompt replays with the options it was buffered with (its person flag among them).
   assert.ok(botSource.includes('const outcome = await forwardPromptToAgent(key, adapter, prompt, undefined, options);'));
   // R23: what people asked for during a usage-limit wait, released to the next session — a failed write was only logged.
-  assert.match(getFunctionBody('replayBufferedPrompts'), /await forwardPromptToAgent\(key, adapter, heldText, undefined, \{ isPersonInput: true \}\);/);
+  assert.match(getFunctionBody('replayBufferedPrompts'), /await forwardPromptToAgent\(key, adapter, heldText, undefined, \{ isPersonInput: true, heldPrompts \}\);/);
 });
 
 test('the lost-work wake of a request a passing watch holds tells the requester only if they must know: the wake message\'s flag reaches the note the prompt carries', () => {
@@ -118,7 +118,7 @@ test('the turn probe reads the startup buffer\'s replay as the start, and the he
   assert.ok(botSource.includes('checkIsReplayingBufferedPrompts: (keyString) => startupPromptBuffer.checkIsReplaying(keyString),'));
   const replay = getFunctionBody('replayBufferedPrompts');
   assert.match(replay, /afterReplay: async \(\) => \{/);
-  assert.ok(replay.indexOf('afterReplay') < replay.indexOf('limitHeldPrompts.releaseAll(key)'), 'the held prompts are the replay\'s after-step');
+  assert.ok(replay.indexOf('afterReplay') < replay.indexOf('limitHeldPrompts.listForStart(key)'), 'the held prompts are the replay\'s after-step');
 });
 
 test('a turn\'s end is decided at the adapter\'s own turn-end event, after a per-turn stop is queued — the stop would otherwise leave the watch to «session gone» (review 15 P1)', () => {

@@ -272,7 +272,7 @@ import { getPersistedConversations, getUnservedStateError } from './platform/uns
 import { buildJiraContextPreamble } from './connectors/jira/contextPreamble';
 import { postToIdleSession, postToSession, registerPostWaitWindows, type PostToSessionDeps } from './postToSession';
 import { clearLeftTempFiles, clearLeftTempFilesOutsideDataDir } from './utils/leftTempFiles';
-import { getLimitResumeMessage, getTextWithHeldPrompts, type LimitResumeMessage } from './utils/limitHeldPrompts';
+import { getHeldPromptsText, getLimitResumeMessage, getTextWithHeldPrompts, type LimitResumeMessage } from './utils/limitHeldPrompts';
 import { waitForAdoptedReplay } from './utils/adoptReplayGate';
 import { createTopicRequestSettler } from './requests/topicRequestSettle';
 import { createTrackerTurnPoster } from './requests/trackerTurnPoster';
@@ -435,7 +435,7 @@ import { formatTaskQueueIssue, formatTaskQueuePicture } from './trackers/taskQue
 import { TaskPause, taskPauseCompactionThresholdTokens, type TaskPauseContinuePrompt } from './trackers/taskPause';
 import { buildTaskPauseInTurnNotice, buildTaskPauseNote, buildTaskPauseResumeHeader } from './trackers/taskPauseText';
 import type { KeptPromptWrite, LimitHeldPrompt, PauseHeldKind } from './utils/limitHeldPrompts';
-import type { PauseHeldItem } from './utils/limitHeldPromptQueue';
+import type { HeldPromptsClaim, PauseHeldItem } from './utils/limitHeldPromptQueue';
 import { checkIsBotSkillsEnabled, createBotSkillsReader, readBotSkillsInstanceValue, setBotSkillsReader, type BotSkillsSources } from './utils/botSkills';
 import { setContextCapReader, setIdleCompactionReader } from './utils/claudeAutoCompactWindow';
 import { escapeClaudeProfileLabelForMarkdown, getClaudeProfileCommandName, getClaudeProfileLabel, setClaudeProfileLabelReader } from './utils/claudeProfileLabels';
@@ -8065,11 +8065,17 @@ async function replayBufferedPrompts(key: SessionKey): Promise<void> {
       // session go to this one — on their own when nothing above carried them. They
       // are what people asked for meanwhile: a write that fails is told in the topic
       // like a person's own message, never only logged.
-      const heldText = limitHeldPrompts.releaseAll(key);
+      const held = limitHeldPrompts.listForStart(key);
+      const heldText = getHeldPromptsText(held);
       if (heldText === null) return;
+      const heldPrompts = limitHeldPrompts.claim(key, held);
       try {
-        await forwardPromptToAgent(key, adapter, heldText, undefined, { isPersonInput: true });
+        const outcome = await forwardPromptToAgent(key, adapter, heldText, undefined, { isPersonInput: true, heldPrompts });
+        // `forwarded`: its write settles them. Anywhere else they are kept by whoever has them now, or wait for the next prompt.
+        if (outcome === 'noSession' || outcome === 'dropped') heldPrompts.release();
+        else if (outcome !== 'forwarded') heldPrompts.commit();
       } catch (err) {
+        heldPrompts.release();
         console.error('[replayBufferedPrompts] forwarding the held prompts failed:', err);
       }
     },
@@ -8209,6 +8215,8 @@ interface PromptForwardOptions {
   shellInput?: ShellInput;
   /** It was kept until OpenCode was ready ({@link openCodeHold}): its write is waited for, and what becomes of it is told by who kept it. */
   keptPrompt?: KeptPromptWrite;
+  /** The text is these held prompts, which a session gets on its own at its start: they leave the hold once it was taken. */
+  heldPrompts?: HeldPromptsClaim;
 }
 
 /** @description Whether the topic is a terminal: what is written there goes into a shell, and no agent reads it. */
@@ -8347,7 +8355,8 @@ async function forwardPromptToLiveAgent(
   // part of a forwarded message. The folded `body` is what gets cached,
   // preamble-wrapped and timestamped below.
   const ownBody = getPromptWithMessageContext(text, options.messageContext);
-  const quotedBody = isReplayable && adapter.checkIsActive(key) ? limitHeldPrompts.releaseWithForward(key, ownBody) : ownBody;
+  const ridingPrompts = isReplayable && adapter.checkIsActive(key) ? limitHeldPrompts.listForForward(key) : [];
+  const quotedBody = getTextWithHeldPrompts(ownBody, ridingPrompts);
   // The request header (S7) leads the per-message body, like the message context and
   // unlike the once-per-change thread preamble: it names THIS message's request.
   const messageBody = options.requestHeader ? `${options.requestHeader}${quotedBody}` : quotedBody;
@@ -8409,6 +8418,17 @@ async function forwardPromptToLiveAgent(
     ? getLimitNotes().takeTurnStartNote(key, getAccountsNoteQuietMs({ lastTurnEndAt: state.getCompactIdleTracking(key).lastTurnEndAt, isBusy: adapter.checkIsBusy?.(key), nowMs: Date.now() }))
     : null;
   if (accountsNote !== null) promptText = appendLimitNote(promptText, accountsNote.text);
+  // The held prompts it carries leave their hold once the backend took it; one it did not take leaves them for the next prompt.
+  const heldClaims = [...(ridingPrompts.length > 0 ? [limitHeldPrompts.claim(key, ridingPrompts)] : []), ...(options.heldPrompts ? [options.heldPrompts] : [])];
+  const settleHeldPrompts = (isTaken: boolean): void => {
+    // A recovery that sent this prompt again would bring them in beside the next one.
+    if (!isTaken && heldClaims.length > 0 && lastForwardedPrompt.get(keyToString(key)) === body) lastForwardedPrompt.delete(keyToString(key));
+    for (const claim of heldClaims) {
+      if (isTaken) claim.commit();
+      else claim.release();
+    }
+  };
+  const isOutcomeReported = adapter.sendInputUntilAccepted !== undefined;
   // The note is in flight from here, the tick it was read in, until the record is cleared or the write failed: a queued lost-work post
   // writes nothing meanwhile. A throw before the write's outcome is attached gives it back (the record stays for the next prompt).
   const releaseLostWorkNote = lostWorkRecord ? markLostWorkNoteInFlight(key) : null;
@@ -8424,7 +8444,11 @@ async function forwardPromptToLiveAgent(
     // on its own.
     getLimitNotes().noteTurnStart(key, { isBookkeeping: options.isAccountsNoteCarrier !== true && !isSlashCommand, isSessionIdle: adapter.checkIsBusy?.(key) === false });
     // A watched message (decided at the person's write) that the backend takes into a running turn has its answer watched.
-    const sendInputOptions: SendInputOptions = { isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true, isPersonInput: options.isPersonInput === true };
+    const sendInputOptions: SendInputOptions = {
+      isMidTurnAnswerWatched: options.isMidTurnAnswerWatched === true,
+      isPersonInput: options.isPersonInput === true,
+      ...(isOutcomeReported ? { onOutcome: settleHeldPrompts } : {}),
+    };
     const { keptPrompt } = options;
     if (keptPrompt !== undefined && adapter.sendInputUntilAccepted) {
       // Kept until the backend has it. One the person stopped is done with as well, whatever that stop left of the conversation.
@@ -8435,6 +8459,7 @@ async function forwardPromptToLiveAgent(
     // A write that failed keeps the lost-work record: the note is no longer in flight, the next prompt (or the queued lost-work post) carries it.
     if (releaseLostWorkNote !== null) void written.catch(() => releaseLostWorkNote());
     if (handover !== null) void written.catch(() => handover.release());
+    if (!isOutcomeReported) void written.catch(() => settleHeldPrompts(false));
     // S2 busy-onset arm: start the Claude liveness loop the moment the prompt is
     // forwarded — driven by `checkIsBusy`, not by waiting for an opportunistic
     // scrape emit that may never come during a long quiet think. The arming grace
@@ -8446,11 +8471,13 @@ async function forwardPromptToLiveAgent(
   } catch (error) {
     releaseLostWorkNote?.();
     handover?.release();
+    settleHeldPrompts(false);
     throw error;
   }
   if (toldAhead !== '') lastWakeNotes.set(keyToString(key), { text: toldAhead, sleepNote, lostWork: lostWorkRecord, handover: handover?.record });
   // Told only once the prompt carrying the note reached a live session: a forward that failed keeps it for the next.
   const noteToldIfDelivered = (): void => {
+    if (!isOutcomeReported) settleHeldPrompts(adapter.checkIsActive(key));
     if (lostWorkRecord && adapter.checkIsActive(key)) void state.clearLostWork(key).finally(() => releaseLostWorkNote?.());
     else releaseLostWorkNote?.();
     // The agent is awake and told: the watches `/sleep` made quiet wake it again from here.

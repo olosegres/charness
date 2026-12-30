@@ -126,6 +126,8 @@ interface TakenPrompt {
    * nobody waits, and a post that fails is told in the topic.
    */
   settle: ((outcome: TakenPromptOutcome) => void) | null;
+  /** {@link SendInputOptions.onOutcome}: beside whoever waits, and beside what is told in the topic. */
+  onOutcome: SendInputOptions['onOutcome'];
 }
 
 /** `stopped`: a stop came before its post; an error: why the server does not have it. */
@@ -2527,6 +2529,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
       isStopped: false,
       postedMessageId: null,
       settle,
+      onOutcome: options.onOutcome,
     };
     const keyString = keyToString(key);
     const notPosted = this.promptsNotPosted.get(keyString) ?? new Set();
@@ -2544,7 +2547,12 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
   /** The prompt has no conversation to go into any more, and is not posted. */
   private dropTakenPrompt(key: SessionKey, prompt: TakenPrompt): void {
     this.forgetTakenPrompt(key, prompt);
-    prompt.settle?.(new Error(closedConversationReason));
+    this.settleTakenPrompt(prompt, new Error(closedConversationReason));
+  }
+
+  private settleTakenPrompt(prompt: TakenPrompt, outcome: TakenPromptOutcome): void {
+    prompt.onOutcome?.(outcome === 'accepted');
+    prompt.settle?.(outcome);
   }
 
   /**
@@ -2720,7 +2728,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         prompt.postedMessageId = postedMessageId;
         this.forgetTakenPrompt(key, prompt);
         await this.apiRequest('POST', `/session/${session.sessionId}/prompt_async`, body);
-        prompt.settle?.('accepted');
+        this.settleTakenPrompt(prompt, 'accepted');
       } catch (e) {
         this.forgetTakenPrompt(key, prompt);
         // A prompt OpenCode never accepted will never show up as a user message,
@@ -2746,8 +2754,8 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
         }
         console.error(`[OpenCode] Failed to send message:`, e);
         const error = e instanceof Error ? e : new Error(String(e));
+        this.settleTakenPrompt(prompt, error);
         if (prompt.settle === null) this.emit('error', key, error);
-        else prompt.settle(error);
       }
     })();
   }
@@ -2762,7 +2770,7 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     for (const prompt of stopped) {
       prompt.isStopped = true;
       this.forgetTakenPrompt(key, prompt);
-      prompt.settle?.('stopped');
+      this.settleTakenPrompt(prompt, 'stopped');
     }
     return stopped;
   }

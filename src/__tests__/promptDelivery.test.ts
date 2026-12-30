@@ -837,7 +837,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const replay = getBody('async function replayBufferedPrompts(', 'async function forwardPromptToLiveAgent(');
     const afterReplay = replay.slice(replay.indexOf('afterReplay: async () => {'));
     assert.ok(afterReplay.indexOf('if (conversationEndings.checkIsRefusingMessages(keyToString(key))) return;') >= 0, 'the held prompts are left for the command\'s first prompt');
-    assert.ok(afterReplay.indexOf('if (conversationEndings.checkIsRefusingMessages(keyToString(key))) return;') < afterReplay.indexOf('limitHeldPrompts.releaseAll(key)'), 'before they are taken');
+    assert.ok(afterReplay.indexOf('if (conversationEndings.checkIsRefusingMessages(keyToString(key))) return;') < afterReplay.indexOf('limitHeldPrompts.listForStart(key)'), 'before they are taken');
   });
 
   it('a person\'s prompt on its way to its write is not the ending command\'s to tell: its request is marked in delivery from its creation until its delivery is settled, and the cancel adds those to what it does not name — each person is told once (review 27 #1)', () => {

@@ -134,7 +134,7 @@ export function createKeptPromptDelivery(ports: KeptPromptDeliveryPorts): OpenCo
       }
       return isPerson ? await deliverPersonPrompt(key, prompt, write) : await deliverBotPrompt(key, prompt, write);
     } catch (error) {
-      console.warn(`[openCodeHold] ${keyToString(key)}: a kept prompt (${prompt.kind}) was not handed on:`, error instanceof Error ? error.message : error);
+      console.warn(`[openCodeHold] ${keyToString(key)}: a kept prompt (${prompt.kind}) was not handed on:`, getErrorText(error));
       return hasLanded ? over : { isOver: false, getText: () => withMessageKept(getFailureText(key, error)) };
     }
   };

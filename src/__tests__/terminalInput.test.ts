@@ -16,6 +16,7 @@ import { createMediaGroupCollector } from '../utils/mediaGroupCollector';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { StartupPromptBuffer } from '../startupPromptBuffer';
 import { getEnsureSessionPlan } from '../utils/ensureSessionPlan';
+import { getHeldPromptsText, getTextWithHeldPrompts } from '../utils/limitHeldPrompts';
 import { checkIsForeignWords, checkIsSlashCommandPrompt, getPromptWithMessageContext, type MessageContext } from '../utils/messageContext';
 import * as promptDelivery from '../utils/promptDelivery';
 import * as topicRequest from '../utils/topicRequest';
@@ -55,6 +56,7 @@ function createWorld() {
     sendInput: (_key: SessionKey, text: string) => { typed.push(text); },
   };
   const held = { text: null as string | null };
+  const listHeld = () => (held.text === null ? [] : [{ text: held.text }]);
   // It came while the topic was a terminal; `sendToAgent` turns that round.
   const arrival = { isForShell: true, isLost: false, checkIsLost: () => arrival.isLost, claimHandOver: () => !arrival.isLost, noteRequest: () => {}, keepPastHandling: () => {}, settle: () => {} };
   const scope: Record<string, unknown> = {
@@ -98,7 +100,9 @@ function createWorld() {
     takeTodoPromptBoard: () => '[Todo board]',
     takeTodoPromptReminder: () => null,
     checkIsAccountsNoteCarried: () => false,
-    limitHeldPrompts: { releaseAll: () => { const text = held.text; held.text = null; return text; }, releaseWithForward: (_key: SessionKey, body: string) => (held.text === null ? body : `${body}\n\n${held.text}`), holdPrompt: () => false },
+    getHeldPromptsText,
+    getTextWithHeldPrompts,
+    limitHeldPrompts: { listForStart: () => listHeld(), listForForward: () => listHeld(), claim: () => ({ commit: () => { held.text = null; }, release: () => {} }), holdPrompt: () => false },
     lastForwardedPrompt: new Map<string, string>(),
     lastWakeNotes: new Map<string, unknown>(),
     pendingQuestions: new Map<string, unknown>(),

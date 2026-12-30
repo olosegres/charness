@@ -369,6 +369,18 @@ describe('the hold: handing on', () => {
     assert.deepEqual(world.delivered, ['one', 'two']);
   });
 
+  it('does not say that a message is kept when `/new` dropped it while it was being sent', async () => {
+    const { world, hold } = createWorld();
+    let failSend = (): void => {};
+    world.deliver = () => new Promise((resolve) => { failSend = () => resolve({ isOver: false, getText: () => 'fetch failed\nYour message is kept.' }); });
+    await hold.keep(topicA, createMessage('one'));
+    await settle();
+    assert.equal(hold.dropPersonPrompts(topicA), true);
+    failSend();
+    await settle();
+    assert.deepEqual([world.told, world.delivered], [[], []]);
+  });
+
   it('waits behind a limit or a pause, and goes on when that is over', async () => {
     const { world, hold, listTexts } = createWorld();
     hold.setView(switching);
