@@ -55,8 +55,8 @@ per-backend controls are optional methods the bot checks before calling.
 ## Key concepts (project-wide invariants)
 
 - **The operator runs ALL topics muted.** A plain bot message is silent; **pinning** pierces a muted topic
-  (a notification, no sound). So a pending interactive question is PINNED (`pinThreadQuestion` /
-  `unpinThreadQuestion`, unpinned on resolve) — exactly one notification per question, re-pins are silent.
+  (a notification, no sound). So the agent's question is PINNED until it is answered, closed or
+  withdrawn — exactly one notification per question, re-pins are silent.
   Design any "the user must notice this" signal the same way.
 - **An agent never waits on its question.** Asking makes an OPEN question at once (`state.json` `setAsideQuestions`, `commands/openQuestions.ts`): one message with
   buttons and a pin, and the agent's call returns «go on». The answer comes later as a message of its own (`deliverLateAnswerPrompt`), or in the operator's ordinary words: then the agent ends the question with `close_question`. Nothing may treat an open question as a
