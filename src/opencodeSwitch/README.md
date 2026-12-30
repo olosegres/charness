@@ -11,7 +11,8 @@ no menu, help or user doc names the command yet. A bot where nobody does works o
 - **It does not.** Whatever fails up to the restart, a cancel, or a kill ends with the bot as it was, on OpenCode 1. A hot bot whose worker is not
   replaced within a minute too.
 - **Something fails after the restart.** No OpenCode topic runs on a wrong account: messages are kept, the topic says why, and «Try again» does the rest.
-  An account whose server does not start holds only its own topics.
+  An account whose server does not start holds only its own topics. A binary of OpenCode 2 that is lost or damaged is downloaded again before a server
+  starts.
 - **An API key** is stored on OpenCode 2 before the first message of its topics goes on. A browser sign-in is made anew by the person.
 - **A lost or damaged file** (`ACTIVE.json`, `switch.json`) never brings a bot whose topics were taken over back to OpenCode 1.
 

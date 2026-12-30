@@ -236,7 +236,8 @@ Built, on an instance with the activation file:
 - What OpenCode ran on a Claude subscription is no conversation of the Claude backend: a Claude topic's `/sessions` does not list it.
 - A tool server's request and the web search question belong to the server of the topic's account. Each account's server asks
   its web search question once.
-- The pinned binary is not at its managed path: the «server unavailable» line, the path in the log. `/doctor` names the path, and its version line says
+- The pinned binary is not at its managed path, or damaged: it is downloaded again before the server starts (`opencodeProvision/mendBinary.ts`), and when
+  that fails the topic is told why. On a system the bot has no build for: the «server unavailable» line, the path in the log. `/doctor` names the path, and its version line says
   whether the Charness plugin works in the default login's server; it starts none to find out.
   An operator's own server (`externalUrl`) is asked for its version itself, and named by its address. `--version` is asked in folders of its own (`binaryVersion.ts`).
 - The agent asks with its question tool: the topic asks it as on OpenCode 1 (buttons, a typed option number, the same people may

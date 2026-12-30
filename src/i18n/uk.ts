@@ -330,6 +330,8 @@ export const ukDict: Record<string, string> = {
     'не вдалося прочитати файл ACTIVE.json',
   'openCodeSwitch.restartNeededReason':
     'перезапусти бота вручну',
+  'openCodeSwitch.binaryLostNotice':
+    'Файл програми OpenCode 2 зник або пошкоджений, і завантажити його знову не вдалося: {reason}.',
   'openCodeSwitch.setupFailedReason':
     'щось пішло не так, подробиці в лозі бота',
   'openCodeSwitch.commandTryAgainSoon':

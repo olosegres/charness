@@ -108,6 +108,30 @@ describe('What fails after a move to OpenCode 2: built charness, fake Bot API, s
     await flow.assertArrived(home, ['HOME:DOWN.', 'HOME:DOWN-LATER.']);
   });
 
+  it('the binary of OpenCode 2 is lost: it is downloaded again; while that fails every topic says why', async () => {
+    await switchAgain('LOST');
+    // The one that was tried out would serve on.
+    const triedPid = flow.findServerPid();
+    assert.ok(triedPid);
+    flow.killServer(triedPid);
+    const tools = path.join(flow.getLayout().dataDir, 'tools');
+    fs.rmSync(tools, { recursive: true });
+    flow.setArchiveHost('brokenOff');
+    flow.clearFaults();
+    const reason = 'The program file of OpenCode 2 is missing or damaged, and it could not be downloaded again: the download broke off';
+    const { setup } = await flow.waitForStatus('both servers to be missed', ({ setup: { silentAccounts, isRunning } }) => silentAccounts.length === 2 && !isRunning);
+    assert.deepEqual([...new Set(setup.silentAccounts.map((account) => account.reason))], [reason]);
+    await flow.assertKept(home, 'HOME:LOST-LATER.', reason);
+    assert.equal(flow.checkIsTaken(':LOST'), false);
+
+    flow.setArchiveHost('good');
+    assert.equal(await flow.command('retry'), true);
+    await flow.waitUntilSwitched();
+    await flow.assertArrived(home, ['HOME:LOST.', 'HOME:LOST-LATER.']);
+    await flow.assertArrived(second, ['SECOND:LOST.']);
+    assert.deepEqual(fs.readdirSync(tools), ['opencode'], 'nothing is left of the download');
+  });
+
   it('the server of one account does not start: only its topics wait; Claude takes one of them over with all that was said', async () => {
     await switchAgain('ONE');
     flow.breakServer('second');

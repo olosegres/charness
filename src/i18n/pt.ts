@@ -325,6 +325,8 @@ export const ptDict: Record<string, string> = {
     'não é possível ler o ficheiro ACTIVE.json',
   'openCodeSwitch.restartNeededReason':
     'reinicia o bot à mão',
+  'openCodeSwitch.binaryLostNotice':
+    'O ficheiro do programa do OpenCode 2 falta ou está danificado, e não foi possível transferi-lo de novo: {reason}.',
   'openCodeSwitch.setupFailedReason':
     'algo correu mal, os detalhes estão no registo do bot',
   'openCodeSwitch.commandTryAgainSoon':

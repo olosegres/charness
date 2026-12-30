@@ -21,8 +21,9 @@ import type { OpenCodeV2Client } from '../openCodeV2/client';
 import { OpenCodeV2PromptStore } from '../openCodeV2/promptStore';
 import { getOpenCodeV2Activation } from '../openCodeV2/selectOpenCodeVersion';
 import { deleteOpenCodeV2StoreAside, moveOpenCodeV2StoreAside } from '../openCodeV2/removeStore';
-import { readClaudeAccountOfOpenCodeV2Server } from '../openCodeV2/openCodeV2Server';
+import { createOpenCodeV2Server, readClaudeAccountOfOpenCodeV2Server } from '../openCodeV2/openCodeV2Server';
 import { defaultOpenCodeV2StoreName, getOpenCodeV2Store } from '../openCodeV2/storePaths';
+import { mendOpenCodeBinary } from '../opencodeProvision/mendBinary';
 import { resolveDataDir } from '../state';
 
 // The predicate lives with the names (a reader of a name should not load a backend); callers keep importing it here.
@@ -36,7 +37,13 @@ function createOpenCodeBackend(profile?: OpenCodeProfile): AgentAdapter {
   if (!activation) return new OpenCodeAdapter(profile);
   // An operator's own server has one store: nothing can be anywhere else.
   const conversations = activation.externalUrl === undefined ? getOpenCodeV2Conversations() : undefined;
-  return new OpenCodeV2Adapter({ externalUrl: activation.externalUrl, signInFirst: activation.signInFirst, profile, conversations });
+  return new OpenCodeV2Adapter({
+    externalUrl: activation.externalUrl,
+    signInFirst: activation.signInFirst,
+    profile,
+    conversations,
+    createServer: (options) => createOpenCodeV2Server({ ...options, mendBinary: () => mendOpenCodeBinary(options.dataDirectory) }),
+  });
 }
 
 let openCodeV2Conversations: OpenCodeV2Conversations | null = null;

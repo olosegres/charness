@@ -7,7 +7,7 @@
 import { formatOpenCodeAccountTitle, type OpenCodeAccountTitle } from '../agentLogin/agentLogin';
 import { t } from '../i18n';
 import type { KeyRef } from '../opencodeProvision/carryKeys';
-import type { OpenCodeInstallFailure } from '../opencodeProvision/installBinary';
+import { getOpenCodeInstallFailureReason } from '../opencodeProvision/installFailureReason';
 import type { OpenCodeSwitchBusy, OpenCodeSwitchFailure, OpenCodeSwitchProblem, OpenCodeSwitchStatus, OpenCodeSwitchStep } from '../opencodeSwitch/switchTypes';
 import { compareVersionTexts } from '../selfUpdate/semver';
 import type { SessionKey } from '../sessionKey';
@@ -117,21 +117,6 @@ function getProblemReasons(problems: readonly OpenCodeSwitchProblem[], nodeVersi
   return problems.map((problem) => getProblemReason(problem, nodeVersion)).join('; ');
 }
 
-function getInstallReason(cause: Exclude<OpenCodeInstallFailure, 'cancelled'>): string {
-  switch (cause) {
-    case 'download':
-      return t('openCodeSwitch.screen.downloadReason');
-    case 'checksum':
-      return t('openCodeSwitch.screen.checksumReason');
-    case 'unpack':
-      return t('openCodeSwitch.screen.unpackReason');
-    case 'version':
-      return t('openCodeSwitch.screen.binaryReason');
-    case 'disk':
-      return t('openCodeSwitch.screen.saveReason');
-  }
-}
-
 function getFormerServerDownText(accounts: ReadonlyArray<string | null>, getAccountName: OpenCodeSwitchScreenInput['getAccountName']): string {
   const names = accounts.flatMap((account) => (account === null ? [] : [quoteName(getAccountName(account))]));
   // The default login has no name a person knows it by: its topics are named instead.
@@ -152,7 +137,7 @@ function getFailureText(failure: OpenCodeSwitchFailure, { getTopicName, getAccou
     case 'formerServerDown':
       return getFormerServerDownText(failure.accounts, getAccountName);
     case 'binary':
-      return failure.cause === 'cancelled' ? t('openCodeSwitch.screen.cancelled') : getText(getInstallReason(failure.cause));
+      return failure.cause === 'cancelled' ? t('openCodeSwitch.screen.cancelled') : getText(getOpenCodeInstallFailureReason(failure.cause));
     case 'trial':
       return getText(t('openCodeSwitch.screen.trialReason'));
     case 'busy':

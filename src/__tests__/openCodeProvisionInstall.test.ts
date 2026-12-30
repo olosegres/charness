@@ -16,6 +16,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { Writable } from 'node:stream';
 import { getProcessLibc, pickAsset, releaseSumsVersion, type OpenCodeAsset } from '../opencodeProvision/releaseAssets';
+import { mendOpenCodeBinary } from '../opencodeProvision/mendBinary';
+import { AgentBackendNoticeError } from '../adapters/backendUnavailableError';
 import { installOpenCodeBinary, OpenCodeInstallError, type InstallOpenCodeBinaryInput, type OpenCodeInstallFailure } from '../opencodeProvision/installBinary';
 import { getOpenCodeV2BinaryPath } from '../openCodeV2/openCodeV2Server';
 import { pinnedOpenCodeV2Version } from '../openCodeV2/pin';
@@ -144,6 +146,40 @@ describe('the archive of this system', () => {
     assert.equal(getProcessLibc(), libc);
     assert.deepEqual(seen, [true, true]);
     assert.equal(process.report.excludeNetwork, former);
+  });
+});
+
+describe('mending the binary of the OpenCode 2 in use', () => {
+  test('lost or damaged it is downloaded, once for all the servers that start; a good one is left alone', async () => {
+    const dataDirectory = createDataDirectory();
+    const binary = getOpenCodeV2BinaryPath(dataDirectory);
+    const asset = getAsset(serve(goodArchive));
+    await Promise.all([mendOpenCodeBinary(dataDirectory, asset), mendOpenCodeBinary(dataDirectory, asset)]);
+    assert.equal(fs.readFileSync(binary, 'utf8'), getFakeBinary(pinnedOpenCodeV2Version));
+    assert.equal(requested.length, 1);
+    await mendOpenCodeBinary(dataDirectory, asset);
+    assert.equal(requested.length, 1);
+    fs.writeFileSync(binary, getFakeBinary(pinnedOpenCodeV2Version).slice(0, 5));
+    await mendOpenCodeBinary(dataDirectory, asset);
+    assert.equal(fs.readFileSync(binary, 'utf8'), getFakeBinary(pinnedOpenCodeV2Version));
+    assert.equal(requested.length, 2);
+  });
+
+  test('one that cannot be downloaded: the topic is told why, and the next try begins anew', async () => {
+    const dataDirectory = createDataDirectory();
+    const asset = getAsset(serveHalf((response) => response.destroy()));
+    await assert.rejects(mendOpenCodeBinary(dataDirectory, asset), (error: unknown) => {
+      assert.ok(error instanceof AgentBackendNoticeError, `${error}`);
+      assert.equal(error.notice, 'The program file of OpenCode 2 is missing or damaged, and it could not be downloaded again: the download broke off.');
+      return true;
+    });
+    await mendOpenCodeBinary(dataDirectory, getAsset(serve(goodArchive)));
+    assert.equal(fs.existsSync(getOpenCodeV2BinaryPath(dataDirectory)), true);
+  });
+
+  test('a system the bot has no build for keeps the binary a person put there', async () => {
+    await mendOpenCodeBinary(createDataDirectory(), null);
+    assert.deepEqual(requested, []);
   });
 });
 

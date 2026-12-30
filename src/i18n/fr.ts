@@ -325,6 +325,8 @@ export const frDict: Record<string, string> = {
     'le fichier ACTIVE.json est illisible',
   'openCodeSwitch.restartNeededReason':
     'redémarrez le bot à la main',
+  'openCodeSwitch.binaryLostNotice':
+    'Le fichier programme d’OpenCode 2 manque ou est endommagé, et il n’a pas pu être téléchargé à nouveau : {reason}.',
   'openCodeSwitch.setupFailedReason':
     'une erreur est survenue, les détails sont dans le journal du bot',
   'openCodeSwitch.commandTryAgainSoon':

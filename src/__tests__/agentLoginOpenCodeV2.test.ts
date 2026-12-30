@@ -78,7 +78,7 @@ describe('a sign-in on the account\'s own OpenCode 2 server', () => {
     fs.writeFileSync(path.join(getTestDataDir(), 'opencode2', 'ACTIVE.json'), JSON.stringify({ gen: 'g1', pin: pinnedOpenCodeV2Version }));
     const binary = getOpenCodeV2BinaryPath(getTestDataDir());
     fs.mkdirSync(path.dirname(binary), { recursive: true });
-    fs.writeFileSync(binary, `#!/bin/sh\necho "$@" >> '${launchMark}'\nexit 1\n`, { mode: 0o755 });
+    fs.writeFileSync(binary, `#!/bin/sh\n[ "$1" = --version ] && echo 'opencode v${pinnedOpenCodeV2Version}' && exit 0\necho "$@" >> '${launchMark}'\nexit 1\n`, { mode: 0o755 });
   });
 
   beforeEach(() => {
