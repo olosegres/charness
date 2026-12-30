@@ -20,10 +20,11 @@ const trustedGapPeriods = 5;
 
 /**
  * @description Whether a tick of the sweep may withdraw anything: not the first one, and not one after a gap — what people wrote while the
- * bot or its server stood still has to be taken in first.
+ * bot or its server stood still has to be taken in first —, nor one before the last: the clock was set back, and the moments noted by the
+ * old one lie ahead.
  */
 export function checkIsSweepTickTrusted(lastTickAtMs: number | null, nowMs: number, periodMs: number): boolean {
-  return lastTickAtMs !== null && nowMs - lastTickAtMs <= trustedGapPeriods * periodMs;
+  return lastTickAtMs !== null && nowMs >= lastTickAtMs && nowMs - lastTickAtMs <= trustedGapPeriods * periodMs;
 }
 
 /** @description The clock the questions of a conversation are measured by. */

@@ -407,6 +407,27 @@ describe('a question nobody answered in time', () => {
 });
 
 describe('a sweep that must not count', () => {
+  it('one by a clock that was set back since: the time runs on, by the right clock', async () => {
+    const host: CallApiHost = { callApi: async () => [] };
+    world.withdrawal.stop();
+    await restart();
+    world.updates = installFirstUpdateBatchNote(host);
+    /** A look a minute later, with a poll sent and answered ahead of it. */
+    const pollAndTick = async (): Promise<void> => {
+      await host.callApi('getUpdates', {});
+      await tick();
+    };
+    // The clock stands two days ahead when the bot starts, and is set right half a minute later.
+    mock.timers.setTime(startAt + 48 * hourMs);
+    world.withdrawal.start();
+    await pollAndTick();
+    mock.timers.setTime(startAt + sweepMs / 2);
+    await ask([database]);
+    world.hours = 1;
+    for (let minute = 0; minute < 63; minute += 1) await pollAndTick();
+    assert.equal(getOpen().length, 0);
+  });
+
   it('one that comes while the last is still at work: one topic a look, whatever its pace', async () => {
     await ask([database]);
     await ask([region], otherTopic);

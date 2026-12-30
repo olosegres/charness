@@ -104,11 +104,12 @@ describe('what goes together', () => {
 });
 
 describe('which ticks of the sweep count', () => {
-  it('not the first one, not one more than five periods after the last, every other', () => {
+  it('not the first one, not one more than five periods after the last, not one before it, every other', () => {
     assert.equal(checkIsSweepTickTrusted(null, 1000, minuteMs), false);
     assert.equal(checkIsSweepTickTrusted(1000, 1000 + minuteMs, minuteMs), true);
     assert.equal(checkIsSweepTickTrusted(1000, 1000 + 5 * minuteMs, minuteMs), true);
     assert.equal(checkIsSweepTickTrusted(1000, 1001 + 5 * minuteMs, minuteMs), false);
+    assert.equal(checkIsSweepTickTrusted(1000, 999, minuteMs), false, 'the clock was set back');
   });
 });
 
