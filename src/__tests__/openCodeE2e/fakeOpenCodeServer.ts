@@ -185,7 +185,7 @@ interface ConvertedSnapshot {
 
 /** A message of the session's stored history, the shape `GET /session/:id/message` serves. */
 interface StoredMessage {
-  info: { id: string; sessionID: string; role: 'user' | 'assistant'; summary?: true; finish?: string; parentID?: string; time?: { created: number } };
+  info: { id: string; sessionID: string; role: 'user' | 'assistant'; summary?: true; finish?: string; parentID?: string; time?: { created: number }; providerID?: string; modelID?: string };
   parts: Array<{ id?: string; type: string; text?: string; time?: { start: number; end?: number }; synthetic?: boolean; tool?: string; state?: { status: string; input: { name: string }; metadata: { name: string; dir: string } } }>;
 }
 
@@ -463,15 +463,15 @@ export class FakeOpenCodeServer {
     this.broadcast({ type: 'message.part.updated', properties: { part: { ...part, id: partId, messageID: messageId, sessionID: sessionId } } }, directory);
   }
 
-  /** @description The assistant beginning a text of its message: stored, and announced, with no words yet (see the header). */
-  beginText(sessionId: string, messageId: string, partId: string): void {
+  /** @description The assistant beginning a text of its message: stored, and announced, with no words yet (see the header). `model`: which one writes it. */
+  beginText(sessionId: string, messageId: string, partId: string, model?: { providerID: string; modelID: string }): void {
     const { directory } = this.getSessionOrThrow(sessionId);
     this.sessionsServedInOrder.add(sessionId);
     this.broadcastAssistantMessage(sessionId, messageId, directory);
     const part = { id: partId, type: 'text', text: '', time: { start: Date.now() } };
     const stored = this.timelines.get(sessionId)?.find((message) => message.info.id === messageId);
     if (stored) stored.parts.push(part);
-    else this.pushStoredMessage(sessionId, { info: { id: messageId, sessionID: sessionId, role: 'assistant', time: { created: Date.now() } }, parts: [part] });
+    else this.pushStoredMessage(sessionId, { info: { id: messageId, sessionID: sessionId, role: 'assistant', time: { created: Date.now() }, ...model }, parts: [part] });
     this.openTexts.set(partId, '');
     this.broadcastTextPart(sessionId, messageId, partId, part);
   }
