@@ -599,7 +599,7 @@ import { listOpenCodeSwitchProblems } from './opencodeSwitch/switchChecks';
 import type { OpenCodeSwitchBusy } from './opencodeSwitch/switchTypes';
 import { createKeptPromptDelivery, type KeptPromptStart } from './openCodeKeptPrompts';
 import type { OpenCodeHandoverRecord } from './utils/openCodeCarryOver';
-import { getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
+import { checkIsServerAwaitedByCommand, getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { deleteOpenCodeV2StoresLeftAside } from './openCodeV2/removeStore';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
@@ -2408,8 +2408,11 @@ function logAnswersLeftToNextBot(): void {
 }
 
 /** @description The topic's agent, or the conversation it is on, is another one now. */
-function noteConversationChanged(key: SessionKey): void {
+function noteConversationChanged(key: SessionKey, options: { isConversationKept?: boolean } = {}): void {
   if (checkIsTelegramKey(key)) shownAnswers.noteConversationChanged(key);
+  // An automatic move keeps the open questions, and until the next agent is up the topic has no conversation they could belong to:
+  // looked at now they would be closed, so what the start put off waits for `persistSessionStart`.
+  if (options.isConversationKept !== true) openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -6813,6 +6816,8 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   // of the next agent's questions.
   toolRequests.endRequests(key);
   closeOpenQuestionsInBackground(key);
+  // Its opening may never come: its server is silent, or the start of the next conversation fails.
+  openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -6946,7 +6951,7 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // fields we kept.
   await state.removeAgent(key);
   await state.setAgent(key, next);
-  noteConversationChanged(key);
+  noteConversationChanged(key, options);
   // A topic General's OpenCode change still had to reach left OpenCode: it gets General's when it comes back.
   if (newName !== openCodeAdapterName) await openCodeForAllTopics.releaseOwedTopic(key);
   return switchCutOffWork;
@@ -7094,7 +7099,6 @@ async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Prom
   await persistAdapterSessionIds(key, adapter, state);
   noteConversationChanged(key);
   openCodeTopicsToReopen.delete(keyToString(key));
-  openCodeReopening.noteOpenedOtherwise(key);
   if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
@@ -8617,6 +8621,8 @@ function command(
       await replyToThread(event.key, refusal);
       return;
     }
+    // The start of the bot has not reached the topic's server yet, and these wait for it, up to a minute: said at once, not after that.
+    if (checkIsServerAwaitedByCommand(parsed.name) && openCodeReopening.checkIsLeft(event.key)) await replyToThread(event.key, openCodeHold.getNotOpenText());
     await handler(event.raw as CommandContext, event.key, parsed);
   }, options);
 }
@@ -9915,7 +9921,7 @@ async function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
   const externalUrl = getOpenCodeV2Activation()?.externalUrl;
   if (externalUrl !== undefined) {
     const { check } = await checkExternalOpenCodeServer(externalUrl);
-    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false };
+    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false, isEndedByItself: false };
   }
   return getRunningOpenCodeVersion() === 1 ? readOpenCodeVersion() : readInstalledOpenCodeV2Version(resolveDataDir());
 }
@@ -10689,7 +10695,7 @@ async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, 
   }
   const intake: TopicRequestIntake = { source: 'text', requesterId };
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { message, isStartText: true, arrival });
@@ -15667,6 +15673,11 @@ command(escapeCommandNames, async (ctx, key) => {
       return;
     }
   }
+  // What the agent does cannot be seen or stopped before its conversation is open again after a start of the bot.
+  if (openCodeReopening.checkIsLeft(key)) {
+    await replyToThread(key, openCodeHold.getNotOpenText());
+    return;
+  }
   const adapter = getThreadAdapter(key);
   if (adapter.sendEscape) {
     // An admin's interrupt also drops the OpenCode login move that waited for this turn's end (D18) — before the turn ends, so the
@@ -16044,7 +16055,7 @@ async function deliverTalkerText(
   const intake: TopicRequestIntake = { source: 'text', requesterId: getTopicRequesterId(ctx.from) };
   const sentAtMs = ctx.message.date * 1000;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   if (adapter.checkIsActive(key)) {
@@ -16337,7 +16348,7 @@ async function deliverOperatorText(
   const messageContext = await getMessageContext(key, ctx.message);
   if (arrival.checkIsLost()) return;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, arrival);
     return;
   }
 
@@ -16721,7 +16732,7 @@ async function processVoiceJob(
     // Session is mid-startup → buffer the transcript and replay it once ready; a command ends or replaces the conversation → refused at
     // the write (review 25 #1: a transcript is ready seconds after its voice note, often while a move or a release runs).
     if (checkIsArrivalRoutedAtWrite(key)) {
-      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, messageContext, arrival);
+      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, sentAtMs, messageContext, arrival);
       return;
     }
 
@@ -18030,13 +18041,14 @@ async function deliverPromptDuringStartup(
   key: SessionKey,
   text: string,
   intake: TopicRequestIntake,
+  sentAtMs?: number,
   messageContext?: MessageContext,
   arrival?: ArrivingInputTicket,
 ): Promise<void> {
   // A person wrote, in a window where the session is starting or being stopped: it counts like a message that reaches
   // `deliverActivePrompt` — the idle countdown restarts.
   notePersonActivity(key);
-  await deliverPromptByState(key, text, intake, undefined, messageContext, false, arrival);
+  await deliverPromptByState(key, text, intake, sentAtMs, messageContext, false, arrival);
 }
 
 /**

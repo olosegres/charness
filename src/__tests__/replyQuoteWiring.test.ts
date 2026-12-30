@@ -116,7 +116,7 @@ test('a request names who sent the message, and keeps that name in the prompt it
 test('a voice transcript that arrives in a session\'s start window keeps its reply quote', () => {
   assert.match(
     getFunctionBody('processVoiceJob'),
-    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*transcript\s*,\s*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*,\s*messageContext\s*,\s*arrival\s*\)/,
+    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*transcript\s*,\s*\{\s*source:\s*'voice'\s*,\s*requesterId\s*\}\s*,\s*sentAtMs\s*,\s*messageContext\s*,\s*arrival\s*\)/,
   );
 });
 
@@ -130,7 +130,7 @@ test('a voice transcript forwarded to a live session keeps its reply quote', () 
 test('a typed text that arrives in a session\'s start window keeps its reply quote too', () => {
   assert.match(
     botSource,
-    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*messageContext\s*,\s*arrival\s*\)/,
+    /await\s+deliverPromptDuringStartup\(\s*key\s*,\s*text\s*,\s*\{\s*source:\s*'text'[^}]*\}\s*,\s*ctx\.message\.date \* 1000\s*,\s*messageContext\s*,\s*arrival\s*\)/,
   );
 });
 
@@ -167,7 +167,7 @@ test('the request ledger keeps the prompt WITH its message context, at every ent
   const opener = getFunctionBody('openTopicRequest');
   assert.match(opener, /const\s+promptBody\s*=\s*getPromptWithMessageContext\(\s*text\s*,\s*messageContext\s*\)/);
   assert.match(opener, /buildTopicRequestPrompt\(\{[^}]*\bpromptBody\b[^}]*\}\)/);
-  assert.match(getFunctionBody('deliverPromptDuringStartup'), /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*undefined\s*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
+  assert.match(getFunctionBody('deliverPromptDuringStartup'), /deliverPromptByState\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*sentAtMs\s*,\s*messageContext\s*,\s*false\s*,\s*arrival\s*\)/);
   const active = getFunctionBody('deliverActivePrompt');
   assert.match(getFunctionBody('deliverPromptByState'), /deliverPersonPromptInRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/, 'the one route, which a late answer shares');
   assert.match(getFunctionBody('deliverPersonPromptInRequest'), /openTopicRequest\(\s*key\s*,\s*text\s*,\s*intake\s*,\s*messageContext\s*,/, 'which opens the request with the context');

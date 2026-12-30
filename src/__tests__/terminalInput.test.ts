@@ -237,7 +237,7 @@ describe('a terminal is typed what the person said, and nothing of the bot\'s ow
 
   it('a forwarded text runs: the operator saw it and sent it on as it stands', async () => {
     world.startupPromptBuffer.markStarting(keyToString(key));
-    await world.bot.deliverPromptDuringStartup(key, 'ls -l', { source: 'text', requesterId: '1' }, forwarded, world.arrival);
+    await world.bot.deliverPromptDuringStartup(key, 'ls -l', { source: 'text', requesterId: '1' }, 0, forwarded, world.arrival);
     await world.bot.replayBufferedPrompts(key);
     assert.deepEqual(world.typed, ['ls -l']);
   });
@@ -326,7 +326,7 @@ const slowWays: Array<{ name: string; run: (world: ReturnType<typeof createWorld
     name: 'a text that waits for a start',
     run: async (world, switchTopic) => {
       world.startupPromptBuffer.markStarting(keyToString(key));
-      await world.bot.deliverPromptDuringStartup(key, 'hunter2', { source: 'text', requesterId: '1' }, undefined, world.arrival);
+      await world.bot.deliverPromptDuringStartup(key, 'hunter2', { source: 'text', requesterId: '1' }, 0, undefined, world.arrival);
       switchTopic();
       await world.bot.replayBufferedPrompts(key);
     },

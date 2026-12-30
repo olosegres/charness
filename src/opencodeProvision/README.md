@@ -19,8 +19,10 @@ calls these, but for `mendOpenCodeBinary`.
   another version, is downloaded again: once, in the background, for all accounts. No start of a server waits for that: it is refused at once with
   `OpenCodeBinaryDownloadingError`, whose `ended` settles as the download does. A failure is remembered for 4 minutes, and until then the starts are
   refused with it and begin no other download; «Try again» and the bot's own next try (`../openCodeHold.ts`) forget it first.
-- A binary that is there and says nothing within 5 s (a busy computer) is not judged: the server is tried. So one damaged in a way that leaves it silent
-  is not replaced by itself; delete it and the bot downloads it again. The switch, which nobody waits for, downloads such a one again.
+- A binary that is there and gives no version is judged by how it ended. By itself (an exit code, no output, a fault such as SIGBUS): it is damaged and
+  is downloaded again. Not within 5 s (a busy computer), stopped from outside, or impossible to start: the server is tried from it. The log names the
+  file and the reason either way. Where a whole download gives no version either, such a file is left for an hour and the server is tried: the archive
+  has about 135 MB. The switch, which nobody waits for, downloads every silent one again.
 
 ## The activation file (`activationFile.ts`; read by `../openCodeV2/selectOpenCodeVersion.ts`)
 

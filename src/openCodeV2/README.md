@@ -246,8 +246,8 @@ Built, on an instance with the activation file:
 - The bot starts: it waits for no server and no download, so the topics on Claude work at once. The conversations are opened in the background, each
   account's one after another once its server answers (`../openCodeReopening.ts`), with their open question, what was missed and their requests. What a
   person does in such a topic waits up to 5 s for that; after them a message is kept (`../openCodeHold.ts`), the answer to an open question too (an agent that still stands on that question is told so, it is not asked again); a button of a tool
-  server's request says that OpenCode is not ready. A server that stays down is tried again every 5 minutes while something waits for it.
-- The pinned binary is not at its managed path, or of another version: it is downloaded again, apart from everything else (`opencodeProvision/mendBinary.ts`).
+  server's request and `/esc` say that OpenCode is not ready; so do `/claude`, `/model` and `/compact`, which then wait for the server. `/quit` or a move ends what waited for the opening at once. A server that stays down is tried again every 5 minutes while something waits for it.
+- The pinned binary is not at its managed path, of another version, or damaged (it ends without naming its version): it is downloaded again, apart from everything else (`opencodeProvision/mendBinary.ts`).
   A topic with something waiting gets one line when that begins and one when it fails, and its message goes by itself once the server is there. On a system the bot has no build for: the «server unavailable» line, the path in the log. `/doctor` names the path, and its version line says
   whether the Charness plugin works in the default login's server; it starts none to find out.
   An operator's own server (`externalUrl`) is asked for its version itself, and named by its address. `--version` is asked in folders of its own (`binaryVersion.ts`).

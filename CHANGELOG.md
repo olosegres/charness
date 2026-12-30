@@ -42,7 +42,7 @@
 
 **A usage limit in a topic on Claude is told within seconds, also while OpenCode 2 does not answer.** With OpenCode in the list of `/limits_autoswitch`, the bot waited up to a minute for its models before it said anything, and the topic looked dead.
 
-**After a restart the bot answers at once, also while OpenCode 2 cannot start.** It waited for the OpenCode servers one by one, for a minute each when one was silent, and for the download of a lost program file. Until then nobody got an answer, not even in the topics on Claude. Now those topics work from the first second. A topic on OpenCode that has something waiting gets one line, its message is kept, and it goes to the agent by itself as soon as the server is there.
+**After a restart the bot answers at once, also while OpenCode 2 cannot start.** It waited for the OpenCode servers one by one, for a minute each when one was silent, and for the download of a lost program file. A damaged program file was not replaced at all. Until then nobody got an answer, not even in the topics on Claude. Now those topics work from the first second. A topic on OpenCode that has something waiting gets one line, its message is kept, and it goes to the agent by itself as soon as the server is there. A stop with `/esc` is answered with the reason, and after `/quit` a question of that agent no longer keeps its buttons.
 
 ## 4.17.1 — 2026-12-30
 
