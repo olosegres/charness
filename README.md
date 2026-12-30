@@ -7,7 +7,9 @@
   <a href="https://github.com/olosegres/charness/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Charness%20License-blue" alt="license: Charness License"></a>
 </p>
 
-<h2 align="center">“Harness over harness” for running Claude Code and OpenCode agents with enhancements in the cloud or on your laptop, controlled via Telegram or Jira.</h2>
+<h2 align="center">Charness is a custom meta harness for agents.<br>
+It links Claude Code and OpenCode to Telegram or Jira.<br>
+So you use a familiar interface, but underneath are agents instead of humans.</h2>
 
 **In other words, Charness is a gateway that provides you with a way to set up agentic pipelines and control them via Telegram or Jira.** It runs your agents for you and brings their controls to the entry point you prefer — Telegram and Jira are supported now. In essence, it is a foundation for any AI cloud factory: agents that work around the clock on your own servers, each with its own project, schedule and accounts, handing work to each other and reporting back to you.
 
@@ -38,8 +40,6 @@ One topic is one AI pipeline: its own project folder, its own agent, its own sch
 - **Inbox triage and support** — a scheduled agent sorts incoming messages or support requests (through the MCP servers you connect), drafts replies and posts what needs a human.
 - **News aggregation** — a morning digest in a topic: the agent collects the sources you list and posts them as one digest message.
 - **Tracking new research and publications** — arXiv, blogs, releases of the tools you depend on: a scheduled agent checks them and posts a short summary of what is new.
-
-In Telegram it may literally become your J.A.R.V.I.S. 😄 You talk — Charness does the rest. Send a voice note from the street — and an agent on your server opens the browser, calls your APIs, writes code, edits a video, drafts a post, generates an image, answers your email or messages someone for you, and sends you the result. It never sleeps: it keeps working while you do. Plug in a tool — and that becomes one more thing it can do.
 
 ## Quick start
 

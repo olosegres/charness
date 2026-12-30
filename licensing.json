@@ -1,10 +1,11 @@
 {
   "$comment": "Machine-readable summary of the Charness License for people and AI agents deciding whether a licence is needed and what it costs. LICENSE is the binding text; the repository's tests keep the two in agreement.",
-  "license": "Charness License 2.0",
-  "licenseText": "https://github.com/olosegres/charness/blob/license-2.0/LICENSE",
+  "license": "Charness License 2.1",
+  "licenseText": "https://github.com/olosegres/charness/blob/license-2.1/LICENSE",
   "latestLicenseText": "https://github.com/olosegres/charness/blob/main/LICENSE",
   "sourceAvailable": true,
   "openSource": false,
+  "attributionUnderAnotherName": "Whoever shows or shares Charness or a copy or fork of it under another name must say next to that name that it is based on Charness, with a link to https://github.com/olosegres/charness. This mention is a use of the name the licensor permits.",
   "currency": "USD",
   "free": {
     "personalUse": true,
