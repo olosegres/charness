@@ -167,6 +167,8 @@ export interface FakeClaudeModels {
   apiProvider: string;
   /** Models the account does not have. */
   refused: string[];
+  /** How long a refused turn takes, so that a flow can send more behind it. */
+  refusalDelayMs?: number;
   /** Models the CLI starts another one for, without a word. */
   replaced: Record<string, string>;
 }

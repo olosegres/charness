@@ -1719,9 +1719,11 @@ function getReportedModel(argv: readonly string[]): string {
 }
 
 /** A turn on a model the account does not have: the CLI's own words in the assistant's place, and nothing done. `false`: it has the model. */
-function endTurnOnRefusedModel(argv: readonly string[], sessionId: string): boolean {
+async function endTurnOnRefusedModel(argv: readonly string[], sessionId: string): Promise<boolean> {
   const model = getFlagValues(argv, '--model')[0];
-  if (model === undefined || readFakeModels()?.refused.includes(model) !== true) return false;
+  const models = readFakeModels();
+  if (model === undefined || models?.refused.includes(model) !== true) return false;
+  await new Promise((resolve) => setTimeout(resolve, models.refusalDelayMs ?? 0));
   const text = `There's an issue with the selected model (${model}). It may not exist or you may not have access to it.`;
   writeStdout({ type: 'assistant', error: 'model_not_found', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] }, session_id: sessionId });
   writeStdout({ type: 'result', subtype: 'success', is_error: true, result: text, session_id: sessionId, usage: { input_tokens: 0, output_tokens: 0 }, total_cost_usd: addConversationCost(0) });
@@ -1817,7 +1819,8 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
   recordTranscriptMessage(sessionId, content);
   writeTurnStart(argv, sessionId);
   writeStdout({ type: 'user', message: { role: 'user', content }, session_id: sessionId });
-  if (endTurnOnRefusedModel(argv, sessionId)) return;
+  const isModelRefused = await endTurnOnRefusedModel(argv, sessionId);
+  if (isModelRefused) return;
   logRestoreContext(sessionId, 'turn');
   runSkillLoads(sessionId, content);
   startDetachedWorker(content);

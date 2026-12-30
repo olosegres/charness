@@ -6,9 +6,11 @@
  *   before Claude Code has started once: the short names stand without a version
  *   → `/claude` → each short name with the version it stands for now → Sonnet by its button → «Other version…»: the list → Opus 5.5 by a button: the agent runs it
  *   → «Type a name»: a text that is no name gets a hint, words for the agent reach it and end the step, «Sonnet 5.5» is taken
- *   → a version the account does not have: the topic says so, goes back, and the agent goes on with the message on the version before
+ *   → a version the account does not have, with two messages sent one behind the other: the topic says so once, goes back, and the agent goes on
+ *     on the version before, both messages in its conversation once and in their order
  *   → one Claude Code replaces without a word: the topic says so and goes back
- *   → «As in General» → General: the same screen for all topics, and back to «Claude decides»
+ *   → «As in General» → General: the same screen for all topics
+ *   → General's version refused in the topic: it stays General's, the topic runs the one before, both chats say so → back to «Claude decides»
  *   → `/limits`, `/limits_autoswitch` and `/workers` name the current versions
  *   → an account on another provider: no version anywhere, no «Other version…», and the typed name stays.
  *
@@ -23,7 +25,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage, type TelegramUser } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeLogFileNames, fakeClaudeModelsFileName, getFlagValues, type FakeClaudeModels, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeLogFileNames, fakeClaudeModelsFileName, getFakeClaudeTranscriptPath, getFlagValues, type FakeClaudeModels, type FakeClaudePrompt } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -58,6 +60,8 @@ const anthropicModels: FakeClaudeModels = {
   versions: { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5' },
   apiProvider: 'firstParty',
   refused: ['claude-opus-4-7', 'claude-opus-4-6'],
+  // Time enough for a second message to be read behind the refused one.
+  refusalDelayMs: 4000,
   replaced: { 'claude-opus-4-1': 'claude-opus-5-6' },
 };
 const currentVersions = 'Fable 5.2 · Opus 5.6 · Sonnet 5.6 · Haiku 5.5';
@@ -76,18 +80,24 @@ interface Walk {
   /** Answered on Sonnet 5.5, so that it is what a refused version goes back to. */
   provingTask: string;
   secondTask: string;
+  /** Sent while Claude Code still works on `secondTask`. */
+  followUp: string;
+  /** Sent once the agent goes on. */
+  nextTask: string;
   lastTask: string;
+  /** Sent on a model of General's that the account does not have. */
+  generalTask: string;
 }
 
 const englishWalk: Walk = {
   language: 'en', dict: enDict, from: { ...operator, language_code: 'en' }, threadId: 111, folder: 'proj-en',
   refused: { id: 'claude-opus-4-7', name: 'Opus 4.7' },
-  wordsForAgent: 'look at the failing test', firstTask: 'rename the button', provingTask: 'sort the list', secondTask: 'fix the login page', lastTask: 'update the notes',
+  wordsForAgent: 'look at the failing test', firstTask: 'rename the button', provingTask: 'sort the list', secondTask: 'fix the login page', followUp: 'and check it on a phone', nextTask: 'now the footer', lastTask: 'update the notes', generalTask: 'check the links',
 };
 const russianWalk: Walk = {
   language: 'ru', dict: ruDict, from: { ...operator, language_code: 'ru' }, threadId: 222, folder: 'proj-ru',
   refused: { id: 'claude-opus-4-6', name: 'Opus 4.6' },
-  wordsForAgent: 'посмотри упавший тест', firstTask: 'переименуй кнопку', provingTask: 'отсортируй список', secondTask: 'исправь страницу входа', lastTask: 'обнови заметки',
+  wordsForAgent: 'посмотри упавший тест', firstTask: 'переименуй кнопку', provingTask: 'отсортируй список', secondTask: 'исправь страницу входа', followUp: 'и проверь на телефоне', nextTask: 'теперь подвал сайта', lastTask: 'обнови заметки', generalTask: 'проверь ссылки',
 };
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -211,6 +221,14 @@ function getModelsThatRead(task: string): Array<string | null> {
     .map((prompt) => getFlagValues(launches.filter((launch) => launch.pid === prompt.pid).at(-1)?.argv ?? [], '--model')[0] ?? null);
 }
 
+/** What stands in the walk's conversation of `tasks`, in the order it stands there. */
+function getTasksInConversation(walk: Walk, tasks: string[]): string[] {
+  const { instanceHome, workRoot } = getLayout();
+  const sessionId = readPersistedState(getLayout()).agents?.[`${group.id}:${walk.threadId}`]?.claudeSessionId ?? '';
+  return readJsonLines<{ message?: { content?: string } }>(getFakeClaudeTranscriptPath({ homeDir: instanceHome, workDir: path.join(workRoot, walk.folder), sessionId }))
+    .flatMap((entry) => tasks.filter((task) => entry.message?.content?.split('\n').includes(task)));
+}
+
 async function waitForModelsThatRead(task: string, models: Array<string | null>): Promise<void> {
   await getCharness().waitFor(`«${task}» to be read on ${models.join(', then ')}`, agentTimeoutMs, () => getModelsThatRead(task).length >= models.length);
   assert.deepEqual(getModelsThatRead(task), models);
@@ -294,16 +312,24 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
         assert.deepEqual([...getModelsThatRead('5.5'), ...getModelsThatRead('Sonnet 5.5')], [], 'neither reached the agent');
       });
 
-      it('a version the account does not have: the topic says so, goes back, and the agent goes on with the message', async () => {
+      it('a version the account does not have: the topic says so once, goes back, and the agent goes on, no message lost or read twice', async () => {
         await topic.tap(screen, pickedSonnet + ' ✓');
         await topic.waitForMessageText('the list of versions', screen, (text) => text.endsWith(say(walk, 'model.versionsNote')));
         await topic.tap(screen, walk.refused.name);
         await topic.waitForPick(screen, getPickedVersionLabel(walk, walk.refused.name));
-        const notice = await topic.sendAndWait(walk.secondTask, say(walk, 'model.refused', { model: walk.refused.name }));
-        assert.ok(notice.text.includes(`${say(walk, 'model.backToPrevious', { previous: 'Sonnet 5.5' })} ${say(walk, 'model.agentGoesOn')}`), notice.text);
+        const refusedText = say(walk, 'model.refused', { model: walk.refused.name });
+        topic.type(walk.secondTask);
         await waitForModelsThatRead(walk.secondTask, [walk.refused.id]);
-        // The message itself stands in the conversation Claude Code resumes.
+        const notice = await topic.sendAndWait(walk.followUp, refusedText);
+        assert.ok(notice.text.includes(`${say(walk, 'model.backToPrevious', { previous: 'Sonnet 5.5' })} ${say(walk, 'model.agentGoesOn')}`), notice.text);
+        // The messages themselves stand in the conversation Claude Code resumes.
         await waitForModelsThatRead(say(walk, 'apiRetry.continueNudge'), ['claude-sonnet-5-5']);
+        topic.type(walk.nextTask);
+        await waitForModelsThatRead(walk.nextTask, ['claude-sonnet-5-5']);
+        for (const message of [walk.secondTask, walk.followUp]) assert.deepEqual(getModelsThatRead(message), [walk.refused.id], `«${message}» reached one process`);
+        assert.deepEqual(getTasksInConversation(walk, [walk.secondTask, walk.followUp]), [walk.secondTask, walk.followUp], 'both stand in the conversation once, in order');
+        assert.deepEqual(getModelsThatRead(say(walk, 'apiRetry.continueNudge')), ['claude-sonnet-5-5'], 'told to go on once');
+        assert.equal(topic.listMessages().filter((message) => message.text.includes(refusedText)).length, 1, 'said once');
         await assertOnceSaved(() => assert.equal(readModelChoice(walk), 'claude-sonnet-5-5'));
 
         screen = await topic.open();
@@ -340,6 +366,25 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
 
         const following = await topic.open();
         await topic.waitForPick(following, say(walk, 'topicSetting.sameAsGeneralButton', { value: 'Haiku 4.5' }));
+      });
+
+      it('General\'s model refused in a topic: it stays General\'s, the topics of that account run the one before, and both chats say so', async () => {
+        const general = new ModelScreens(walk, generalTopicThreadId);
+        await general.sendAndWait(`/model ${walk.refused.name}`, walk.refused.name);
+        const refusedText = say(walk, 'model.refused', { model: walk.refused.name });
+        const accountLine = say(walk, 'model.refusedOnAccount', { account: say(walk, 'account.mainLabel'), model: 'Haiku 4.5' });
+        topic.type('/new');
+        const notice = await topic.sendAndWait(walk.generalTask, refusedText);
+        assert.equal(notice.text, [refusedText, `${say(walk, 'model.backToPrevious', { previous: 'Haiku 4.5' })} ${say(walk, 'model.agentGoesOn')}`].join('\n'));
+        const told = await general.waitForMessage('General to be told', (message) => message.text.includes(refusedText));
+        assert.equal(told.text, `${refusedText}\n${accountLine}`);
+        await getCharness().waitFor('the agent to be told to go on', agentTimeoutMs, () => getModelsThatRead(say(walk, 'apiRetry.continueNudge')).at(-1)?.startsWith('claude-haiku-4-5') === true);
+
+        const following = await topic.open();
+        await topic.waitForPick(following, say(walk, 'topicSetting.sameAsGeneralButton', { value: 'Haiku 4.5' }));
+        assert.ok(following.text.includes(say(walk, 'model.generalRefusedHere', { model: walk.refused.name })), following.text);
+        const generalScreen = await general.open();
+        assert.ok(generalScreen.text.includes(`${say(walk, 'model.general.claudeLine', { model: walk.refused.name })}\n${accountLine}`), generalScreen.text);
         await general.tap(generalScreen, say(walk, 'model.general.claudeDecidesButton'));
         await general.waitForPick(generalScreen, say(walk, 'model.general.claudeDecidesButton'));
       });
