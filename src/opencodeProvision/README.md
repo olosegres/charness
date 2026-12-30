@@ -26,6 +26,9 @@ OpenCode 2 server still expects the binary to be there.
 - After a move the servers of the version left behind stay up. `stopLeftoverServers(dataDirectory, runningVersion, recorded)`
   stops them: OpenCode 2 by each store's `server.json`, OpenCode 1 by each named login's `.server` and the server at
   `OPENCODE_URL` when proven. Never one the bot cannot prove its own; that one is returned as `unprovenEndpoint`.
+- Nothing is there at `OPENCODE_URL` only when it refuses the connection (or is no address): a server that is silent or
+  answers with an error is named. A store or login whose record cannot be read is returned in `unreadRecords`.
+- A data folder another running instance holds: `listOwnServers` and `stopOwnServers` throw.
 - Proof of the default OpenCode 1 server (`findOwnOpenCodeServer`, `../installManager.ts`): this process's handle or a
   saved hot record of a start, else the bot's random password (refused without it, taken with it). With
   `OPENCODE_PASSWORD` set the password proves nothing, so a plain bot can only prove it BEFORE it restarts: list then and

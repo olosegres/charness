@@ -5,6 +5,8 @@
  *
  * OpenCode 2: the `server.json` of each store. OpenCode 1: the `.server` record of each named login, and the server at
  * `OPENCODE_URL` when proven (`findOwnOpenCodeServer`).
+ *
+ * A data folder another running instance holds is refused: a script or a test with that bot's `DATA_DIR` would stop its servers.
  */
 
 import * as fs from 'node:fs';
@@ -13,6 +15,7 @@ import { profileServerRecordFileName, readProfileServerRecord } from '../adapter
 import { checkIsProcessIdentityCurrent, findOwnOpenCodeServer, stopOwnOpenCodeProcess, type ExternalProcessIdentity } from '../installManager';
 import { readOpenCodeV2ServerRecord } from '../openCodeV2/openCodeV2Server';
 import { getOpenCodeV2Store, getOpenCodeV2StoresRoot } from '../openCodeV2/storePaths';
+import { checkIsDataDirHeldByOtherInstance } from '../instanceLock';
 import { getCaughtErrnoCode, getErrnoCode } from '../utils/errnoCode';
 import { getOpenCodeV1ProfilesRoot } from '../utils/openCodeProfiles';
 
@@ -23,8 +26,10 @@ export type OwnServer = ExternalProcessIdentity;
 
 export interface OwnServersOfVersion {
   own: OwnServer[];
-  /** OpenCode 1 only: a server answers at `OPENCODE_URL` and is not proven the bot's, so the screen names it. */
+  /** OpenCode 1 only: something holds `OPENCODE_URL` and is not proven the bot's, so the screen names it. */
   unprovenEndpoint: string | null;
+  /** Server records that cannot be read, as paths in the data folder: their servers may still run, so the screen names them. */
+  unreadRecords: string[];
 }
 
 export interface LeftoverServers {
@@ -32,19 +37,22 @@ export interface LeftoverServers {
   /** Proven the bot's, and still running after SIGKILL or not allowed to be signalled. */
   failed: OwnServer[];
   unprovenEndpoint: string | null;
+  unreadRecords: string[];
 }
 
 /** @description The running servers of `version` that are the bot's. */
 export async function listOwnServers(dataDirectory: string, version: OpenCodeVersion): Promise<OwnServersOfVersion> {
+  assertDataDirectoryNotHeld(dataDirectory);
   if (version === 2) {
-    const records = readRecords(getOpenCodeV2StoresRoot(dataDirectory), (storeName) =>
-      readOpenCodeV2ServerRecord(getOpenCodeV2Store(dataDirectory, storeName).recordFile));
-    return { own: getRunningServers(records), unprovenEndpoint: null };
+    const { records, unreadRecords } = readRecords(dataDirectory, getOpenCodeV2StoresRoot(dataDirectory),
+      (storeName) => getOpenCodeV2Store(dataDirectory, storeName).recordFile, readOpenCodeV2ServerRecord);
+    return { own: getRunningServers(records), unprovenEndpoint: null, unreadRecords };
   }
   const profilesRoot = getOpenCodeV1ProfilesRoot(dataDirectory);
-  const records = readRecords(profilesRoot, (id) => readProfileServerRecord(path.join(profilesRoot, id, profileServerRecordFileName)));
+  const { records, unreadRecords } = readRecords(dataDirectory, profilesRoot,
+    (id) => path.join(profilesRoot, id, profileServerRecordFileName), readProfileServerRecord);
   const { own, unprovenEndpoint } = await findOwnOpenCodeServer();
-  return { own: getRunningServers(own === null ? records : [...records, own]), unprovenEndpoint };
+  return { own: getRunningServers(own === null ? records : [...records, own]), unprovenEndpoint, unreadRecords };
 }
 
 /**
@@ -52,13 +60,14 @@ export async function listOwnServers(dataDirectory: string, version: OpenCodeVer
  * the bot's from before (a trial server, those listed before a restart, when this process could still prove them).
  */
 export async function stopLeftoverServers(dataDirectory: string, runningVersion: OpenCodeVersion, recorded: readonly OwnServer[] = []): Promise<LeftoverServers> {
-  const { own, unprovenEndpoint } = await listOwnServers(dataDirectory, runningVersion === 1 ? 2 : 1);
-  const { stopped, failed } = await stopOwnServers([...own, ...recorded]);
-  return { stopped, failed, unprovenEndpoint };
+  const { own, unprovenEndpoint, unreadRecords } = await listOwnServers(dataDirectory, runningVersion === 1 ? 2 : 1);
+  const { stopped, failed } = await stopOwnServers(dataDirectory, [...own, ...recorded]);
+  return { stopped, failed, unprovenEndpoint, unreadRecords };
 }
 
 /** @description Stop servers proven the bot's; one already gone is neither stopped nor failed. */
-export async function stopOwnServers(servers: readonly OwnServer[]): Promise<{ stopped: OwnServer[]; failed: OwnServer[] }> {
+export async function stopOwnServers(dataDirectory: string, servers: readonly OwnServer[]): Promise<{ stopped: OwnServer[]; failed: OwnServer[] }> {
+  assertDataDirectoryNotHeld(dataDirectory);
   const stopped: OwnServer[] = [];
   const failed: OwnServer[] = [];
   await Promise.all(getRunningServers(servers).map(async (server) => {
@@ -82,22 +91,43 @@ function getRunningServers(servers: readonly OwnServer[]): OwnServer[] {
   return [...byPid.values()];
 }
 
-/** The server record of every folder in `root`; a folder that cannot be read is logged and left alone. */
-function readRecords(root: string, readRecord: (name: string) => OwnServer | null): OwnServer[] {
+function assertDataDirectoryNotHeld(dataDirectory: string): void {
+  if (checkIsDataDirHeldByOtherInstance(dataDirectory)) {
+    throw new Error(`[OpenCode] ${dataDirectory} belongs to another running instance (its instance.lock): its servers are left alone`);
+  }
+}
+
+/** The server record of every folder in `root`; a folder that has one that cannot be read is told apart from one with none. */
+function readRecords(
+  dataDirectory: string,
+  root: string,
+  getRecordFile: (name: string) => string,
+  readRecord: (recordFile: string) => OwnServer | null,
+): { records: OwnServer[]; unreadRecords: string[] } {
+  const records: OwnServer[] = [];
+  const unreadRecords: string[] = [];
   let names: string[];
   try {
     names = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   } catch (error) {
-    if (getErrnoCode(error) === 'ENOENT') return [];
+    if (getErrnoCode(error) === 'ENOENT') return { records, unreadRecords };
     throw error;
   }
-  return names.flatMap((name) => {
+  const addUnread = (recordFile: string, reason: string) => {
+    const relativePath = path.relative(dataDirectory, recordFile);
+    console.warn(`[OpenCode] the server record ${relativePath} cannot be read: ${reason}`);
+    unreadRecords.push(relativePath);
+  };
+  for (const name of names) {
+    const recordFile = getRecordFile(name);
     try {
-      const record = readRecord(name);
-      return record === null ? [] : [record];
+      const record = readRecord(recordFile);
+      if (record !== null) records.push(record);
+      // The readers answer `null` for a missing file and for a damaged one alike.
+      else if (fs.existsSync(recordFile)) addUnread(recordFile, 'it is not a record');
     } catch (error) {
-      console.warn(`[OpenCode] the server record of ${name} cannot be read:`, getCaughtErrnoCode(error));
-      return [];
+      addUnread(recordFile, getCaughtErrnoCode(error));
     }
-  });
+  }
+  return { records, unreadRecords };
 }
