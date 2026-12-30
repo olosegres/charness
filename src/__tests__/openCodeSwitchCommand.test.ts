@@ -8,6 +8,7 @@
 
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout as wait } from 'node:timers/promises';
 import type { OpenCodeAccountTitle } from '../agentLogin/agentLogin';
 import { createOpenCodeSwitchScreen } from '../connectors/telegram/commands/openCodeSwitch';
 import { getTelegramChatId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
@@ -24,6 +25,9 @@ let harness: CommandHarness;
 let world: World;
 let bot: OpenCodeSwitch;
 let notSignedIn: OpenCodeAccountTitle[];
+/** The server of the accounts is silent: a read of them never ends. */
+let areAccountsSilent: boolean;
+let accountReadCount: number;
 
 /** The bot's process up to where its start is still at work on OpenCode 2. */
 async function beginStart(fault?: Fault): Promise<{ finished: Promise<void> }> {
@@ -32,11 +36,16 @@ async function beginStart(fault?: Fault): Promise<{ finished: Promise<void> }> {
     ...harness.core,
     getOpenCodeSwitch: () => bot,
     getGeneralKey: (chatId) => ({ ...harness.generalKey, space: chatId.toString() }),
-    readAccounts: async () => ({
-      signInAgain: [{ name: 'Work', providerName: 'OpenAI' }],
-      notSignedIn,
-      getKeyTitle: ({ account, provider }) => ({ name: account ?? 'Main', providerName: provider }),
-    }),
+    readAccounts: async () => {
+      accountReadCount += 1;
+      if (areAccountsSilent) await new Promise<never>(() => {});
+      return {
+        signInAgain: [{ name: 'Work', providerName: 'OpenAI' }],
+        notSignedIn,
+        getKeyTitle: ({ account, provider }) => ({ name: account ?? 'Main', providerName: provider }),
+      };
+    },
+    accountsLimitMs: 5,
     getTopicName: (key) => (key === shop ? 'Shop' : key.thread),
     getAccountName: (account) => account,
     checkIsDownloadNeeded: () => !world.isBinaryHere.value,
@@ -95,12 +104,20 @@ function read(messageId: number): { text: string; buttons: string[] } {
   return { text: shown.text, buttons: harness.getKeyboardData(shown).flat() };
 }
 
+/** The limit on the read of the accounts runs on the real clock. */
+async function waitForText(messageId: number, expected: RegExp): Promise<void> {
+  for (let look = 0; look < 200 && !expected.test(read(messageId).text); look += 1) await wait(5);
+  assert.match(read(messageId).text, expected);
+}
+
 const countSwitches = (): number => world.calls.filter((port) => port === 'installBinary').length;
 
 beforeEach(async () => {
   harness = await createCommandHarness();
   world = createWorld();
   notSignedIn = [];
+  areAccountsSilent = false;
+  accountReadCount = 0;
 });
 
 afterEach(async () => {
@@ -298,6 +315,32 @@ describe('after the restart', () => {
     assert.deepEqual(read(older), { text: moved, buttons: [] });
     await release();
     assert.doesNotMatch(read(newer).text, settingUp);
+  });
+
+  it('the accounts are not waited for while it is set up: neither the message nor the command stands still', async () => {
+    world.saved.formerKeys = [workKey];
+    const older = await switchOver();
+    const release = hold('bringServerUp');
+    areAccountsSilent = true;
+    accountReadCount = 0;
+    await beginStart();
+    assert.match(read(older).text, settingUp);
+    const newer = await open();
+    await world.settle();
+    assert.match(read(newer).text, settingUp);
+    assert.deepEqual(read(older), { text: moved, buttons: [] });
+    assert.equal(accountReadCount, 0, 'the screen does not name them yet');
+    areAccountsSilent = false;
+    await release();
+  });
+
+  it('a server that never tells the accounts: the message and the command answer without them', async () => {
+    const message = await switchOver();
+    areAccountsSilent = true;
+    notSignedIn = [{ name: 'Work', providerName: 'OpenAI' }];
+    await startBot();
+    await waitForText(message, /^OpenCode 2: on since .*\nVersion [^\n]+$/);
+    assert.match(read(await open()).text, /^OpenCode 2: on since .*\nVersion [^\n]+$/);
   });
 
   it('«Try again» on two messages: one shows it to its end, the other says so', async () => {

@@ -7,6 +7,9 @@
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
 import { checkIsRecord } from './checkIsRecord';
 
+/** A server that runs but does not answer holds a screen, or `/doctor`, up no longer: they go on without what it would say. */
+export const openCodePeekLimitMs = 5_000;
+
 const providerIdRe = /^[a-z0-9][a-z0-9._-]*$/;
 
 /** A provider id safe to put in a path, an argv or a callback: lowercase letters, digits, `.`, `_`, `-`. */

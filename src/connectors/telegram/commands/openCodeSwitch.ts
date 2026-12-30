@@ -23,6 +23,7 @@ import {
   type OpenCodeSwitchScreen,
   type OpenCodeSwitchScreenInput,
 } from '../../../utils/openCodeSwitchScreenPlan';
+import { withDeadline } from '../../../utils/withDeadline';
 import { getTelegramChatId } from '../sessionKeyCodec';
 import type { BotCore, ThreadMessageEdit } from './botCore';
 import { buildButtonKeyboard, getCallbackMessageId } from './callbackMessage';
@@ -30,6 +31,9 @@ import { answerCallbackQuerySafely } from './callbackToast';
 
 /** A failed drawing of how it ended is tried again after this: nothing else would draw it anew. */
 const endRedrawDelayMs = 5000;
+
+/** The read of the accounts has its own limit for a silent server (`openCodePeekLimitMs`); this one is for whatever else keeps it. */
+const defaultAccountsLimitMs = 8000;
 
 export interface OpenCodeSwitchScreenPorts
   extends Pick<BotCore, 'bot' | 'command' | 'replyToThread' | 'editThreadMessageDetailed' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'>,
@@ -44,6 +48,8 @@ export interface OpenCodeSwitchScreenPorts
   checkIsDownloadNeeded: () => boolean;
   /** Test seam: the clock of {@link endRedrawDelayMs}. */
   sleep?: (ms: number) => Promise<void>;
+  /** Test seam: how long the accounts are waited for. */
+  accountsLimitMs?: number;
 }
 
 type ScreenFacts = Pick<OpenCodeSwitchScreenInput, 'offer' | 'notSignedIn' | 'getKeyTitle'>;
@@ -72,10 +78,23 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
   /** What «Switch anyway» in a message agrees to: the accounts it named, and no other that died since. */
   const agreements = new Map<string, ReadonlyArray<string | null>>();
 
+  /** Once OpenCode 2 runs the accounts are a help, and nothing is decided by them: the screen goes on without them. */
+  async function readAccountsSoon(): Promise<OpenCodeSwitchAccounts> {
+    try {
+      return await withDeadline(ports.readAccounts(), ports.accountsLimitMs ?? defaultAccountsLimitMs);
+    } catch (error) {
+      console.warn('[OpenCode switch] the accounts could not be read, the screen says nothing of them:', error instanceof Error ? error.message : error);
+      return { signInAgain: [], notSignedIn: [], getKeyTitle: noFacts.getKeyTitle };
+    }
+  }
+
   async function readFacts(): Promise<ScreenFacts> {
-    const { runs, job } = getOpenCodeSwitch().getStatus();
-    if (job !== null || runs === null) return noFacts;
-    const [problems, { signInAgain, notSignedIn, getKeyTitle }] = await Promise.all([runs === 1 ? getOpenCodeSwitch().listProblems() : [], ports.readAccounts()]);
+    const { runs, job, setup } = getOpenCodeSwitch().getStatus();
+    // While OpenCode 2 is being got ready the screen names no account.
+    if (job !== null || runs === null || (runs === 2 && setup.isRunning)) return noFacts;
+    const [problems, { signInAgain, notSignedIn, getKeyTitle }] = await Promise.all(runs === 1
+      ? [getOpenCodeSwitch().listProblems(), ports.readAccounts()]
+      : [[], readAccountsSoon()]);
     return { offer: { problems, signInAgain, isDownloadNeeded: ports.checkIsDownloadNeeded() }, notSignedIn, getKeyTitle };
   }
 

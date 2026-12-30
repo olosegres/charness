@@ -27,6 +27,7 @@ import { checkIsRecord } from './utils/checkIsRecord';
 import { getErrorText } from './utils/errorText';
 import { buildUpgradeHandover, fallbackBridgeTurnLimit } from './utils/fallbackBridge';
 import type { CollectedOpenCodeConversation, OpenCodeHandoverRecord, OpenCodeSwitchRecord } from './utils/openCodeCarryOver';
+import { withDeadline } from './utils/withDeadline';
 
 /** A server that does not answer costs its topics the summary, not the bot its restart. */
 export const conversationReadTimeoutMs = 10_000;
@@ -115,20 +116,6 @@ function readCollectedFile(filePath: string): (ConversationForHandover & { keySt
     const reason = error instanceof SyntaxError ? 'its file is damaged' : error;
     console.warn('[openCodeHandover] what was read of a conversation cannot be read back:', reason instanceof Error ? reason.message : reason);
     return null;
-  }
-}
-
-async function withDeadline<TResult>(work: Promise<TResult>, timeoutMs: number): Promise<TResult> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`no answer within ${timeoutMs} ms`)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

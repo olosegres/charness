@@ -9,6 +9,7 @@ import { t } from '../i18n';
 import { openCodeV2CompactionDeadlineMs } from '../openCodeV2/compaction';
 import { createOpenCodeV2Server } from '../openCodeV2/openCodeV2Server';
 import type { CompactionResult } from '../types';
+import { openCodePeekLimitMs } from '../utils/openCodeProviderCatalog';
 import {
   adapter,
   createAdapter,
@@ -245,6 +246,18 @@ describe('OpenCode 2 compaction in the backend', () => {
     });
     assert.equal(await createWith(false).getPluginState(), 'serverDown');
     assert.equal(await createWith(true).getPluginState(), 'serverSilent');
+  });
+
+  test('a server that runs and never answers holds up neither `/doctor` nor a screen that lists the accounts', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    createAdapter({
+      createServer: (given) => ({ ...createOpenCodeV2Server(given), checkIsRunning: () => true, ensure: () => new Promise<never>(() => {}) }),
+    });
+    const pluginState = adapter.getPluginState();
+    const catalog = assert.rejects(adapter.peekProviderCatalog(), /no answer within/);
+    context.mock.timers.tick(openCodePeekLimitMs);
+    assert.equal(await pluginState, 'serverSilent');
+    await catalog;
   });
 
   test('`/doctor` with no folder to ask in says nothing of the plugin', async () => {
