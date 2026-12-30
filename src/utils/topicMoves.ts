@@ -23,6 +23,10 @@
  * A command can end the conversation meanwhile ({@link TopicMoves.endConversation}): nothing of it goes on then, whoever makes the move.
  * The bot's own moves are off for good; a person's pick still brings the topic to its new place, with no prompt.
  *
+ * Two mechanisms stop work that a command ended, and they do not know of each other. A wait for a sign-in is a record in `state.json`, and
+ * going on takes that record first: gone, nothing goes on (TGC-96). A move under way has no record left to take, only the mark in memory that
+ * {@link TopicMoves.endConversation} sets here (TGC-178): a new command that ends a conversation must call it, nothing else tells the moves.
+ *
  * Pure bookkeeping, in memory: a restart ends every move, so an update of the bot waits for them ({@link TopicMoves.checkIsAnyExpected}).
  */
 

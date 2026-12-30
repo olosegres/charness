@@ -10,7 +10,7 @@
 
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 
-**A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.
+**A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away. Nor does a topic say any more that it continues on the account you picked there when `/quitall` came while the agent was starting.
 
 **With «Stream + answers» an answer no longer comes twice, and the line of the bot's own answer tool is gone.** The agent often wrote its answer into the stream and then sent the same words as the pinned answer, and at the levels «short» and «full» a line like `🔧 mcp__charness__answer_request → Delivered…` stood between them. Now the agent is told to write the answer only once, and that line shows only when the answer could not be delivered.
 

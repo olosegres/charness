@@ -241,6 +241,10 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     isWaitOn?: boolean;
     /** The other program is started by the tap on «Continue» under the hand-over question (`/opencode`). */
     isSwitchConfirmed?: boolean;
+    /** The pick is a tap on «Switch to …» under a limit notice, which reads the outcome (`takeFallbackSwitchOffer`). */
+    isOfferTapped?: boolean;
+    /** A `/quitall` comes while the process of a live agent is replaced for the pick. */
+    isQuitDuringRestart?: boolean;
   }
 
   const startError = 'exit 1';
@@ -249,7 +253,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic on the account `main` whose work `stoppedBy` stops, in the bot's REAL functions: the pick, the switch, the start of the agent and the
    * bot's own move. Only what they do to the world stands in: the topic's records, the process of its agent, the armed wait, the messages.
    */
-  async function stop(stoppedBy: StoppedBy, { choices, picked, broken, isAgentUp = false, isWaitOn = false, isSwitchConfirmed = false }: Stop): Promise<{ steps: string[]; topic: Topic }> {
+  async function stop(stoppedBy: StoppedBy, { choices, picked, broken, isAgentUp = false, isWaitOn = false, isSwitchConfirmed = false, isOfferTapped = false, isQuitDuringRestart = false }: Stop): Promise<{ steps: string[]; topic: Topic }> {
     const steps: string[] = [];
     const topic: Topic = { family: 'claude', claudeRecord: null, generalAccount: 'main', isAgentUp, isWaitArmed: isWaitOn && stoppedBy === 'announceUsageLimitOrSwitch', isLimitStanding: true };
     const getAccount = (): string => topic.claudeRecord?.name ?? topic.generalAccount;
@@ -258,12 +262,17 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     const getName = (rung: FallbackChainEntry): string => (rung.backend === 'claude' ? rung.profile : 'opencode');
     const say = (text: string): void => { steps.push(text); };
     const plan = { ...(choices?.length ? { action: 'auto', to: choices[0].to } : { action: 'none' }), from: buildRung('main'), earliest: null, ownChoices: choices };
+    const moves = new TopicMoves<Record<string, unknown>>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs: 60_000 });
     let harnessError: unknown;
     const pick = async (): Promise<void> => {
       if (picked === null) return;
       try {
         if (isSwitchConfirmed) {
           await bot.executeBackendSwitch(key, openCodeRung, { isBridged: true });
+          return;
+        }
+        if (isOfferTapped) {
+          say(`answer: ${Object(await bot.switchTopicToFallbackEntry(key, buildRung('main'), buildRung(picked), { isAnnounced: false })).notice}`);
           return;
         }
         const outcome = Object(await bot.makeOperatorSwitch(key, picked === 'opencode' ? openCodeRung : buildRung(picked)));
@@ -281,7 +290,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       stoppedBy, ...realFunctions,
     ], {
       keyToString,
-      topicMoves: new TopicMoves<Record<string, unknown>>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs: 60_000 }),
+      topicMoves: moves,
       limitMovesUnderWay: new KeyedInFlight(),
       moveStoppedWork,
       checkIsNewFailedPick,
@@ -345,6 +354,10 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       applyClaudeProfileToThread: async () => {
         if (!topic.isAgentUp) return 'inactive';
         steps.push(`restart on ${getAccount()}`);
+        if (isQuitDuringRestart) {
+          moves.endConversation(keyToString(key), 'quit');
+          topic.isAgentUp = false;
+        }
         if (!broken.includes(getAccount())) return 'respawned';
         topic.isAgentUp = false;
         throw new Error(startError);
@@ -413,6 +426,13 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       const other = await stop(stoppedBy, { choices: [paid('console'), free('home')], picked: 'spare', broken: ['spare'], isWaitOn: true });
       assert.equal(other.steps.at(-1), 'continue on home', stoppedBy);
     }
+  });
+
+  it('a topic ended by `/quitall` while the agent restarts for the pick is not told that it goes on there (TGC-178)', async () => {
+    const quit = { choices: [free('work')], picked: 'spare', broken: [] as string[], isAgentUp: true, isWaitOn: true, isQuitDuringRestart: true };
+    assert.deepEqual((await stop('announceUsageLimitOrSwitch', quit)).steps, ['restart on spare']);
+    const tapped = await stop('announceUsageLimitOrSwitch', { ...quit, isOfferTapped: true });
+    assert.deepEqual(tapped.steps, ['restart on spare', 'answer: backendSwitch.switched spare'], 'the tapped notice names the account, and nothing that goes on');
   });
 
   it('with no other account free, or the automatic switch off, it waits and says that the picked one failed', async () => {

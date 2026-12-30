@@ -1,10 +1,11 @@
 /**
  * @description A topic quit, or given `/new`, in the seconds the bot takes to go on by itself after a usage limit or on another account, at
  * PROCESS level: the built charness, a loopback fake Bot API and the fake `claude`, whose next start takes some seconds — the command lands
- * inside them (TGC-178). In each of the bot's three ways to go on, the agent is not told to continue:
+ * inside them (TGC-178). In each of the bot's three ways to go on, and in a person's own pick (`/quitall`), the agent is not told to continue:
  *   - the wait for a limit is over and the sleeping conversation is resumed;
  *   - a conversation that waited for an account that can work is resumed;
- *   - the topic is moved from an account at its limit to the next one of the list.
+ *   - the topic is moved from an account at its limit to the next one of the list;
+ *   - a person picked another account for the work a limit stopped. The topic is not told that it continues there either.
  * And with no command in between it goes on, so that the assertions above cannot pass on a bot that never does.
  *
  * The order inside the resume of a limit: `apiRetryKick.test.ts` › "left while the session comes up"; which move gives way: `topicMoves.test.ts`.
@@ -17,7 +18,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { FakeTelegram } from './telegramE2e/fakeTelegram';
+import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import {
   builtCliPath,
@@ -36,6 +37,7 @@ import {
   computeResetsAtIso,
   getSessionLaunches,
   listContinuePrompts,
+  listSwitchNotices,
   readPersistedState,
   restartCharnessWithState,
   startCharnessOnInstance,
@@ -60,9 +62,10 @@ const topics = {
   accountNew: { threadId: 155, folder: 'left-account-new' },
   moveQuit: { threadId: 156, folder: 'left-move-quit' },
   moveNew: { threadId: 157, folder: 'left-move-new' },
+  pickQuitAll: { threadId: 158, folder: 'left-pick-quitall' },
 } as const;
 type LeftTopic = (typeof topics)[keyof typeof topics];
-type LeavingCommand = '/quit' | '/new';
+type LeavingCommand = '/quit' | '/quitall' | '/new';
 
 /** The account the fallback list names: where the bot moves a topic whose account hit its limit. */
 const listAccount = 'work';
@@ -131,13 +134,13 @@ function slowNextStartDown(): () => Promise<void> {
   return () => getCharness().waitFor('the bot to be starting the agent', agentStartTimeoutMs, () => getSessionLaunches(getLayout()).length > launchesBefore);
 }
 
-/** Leave the conversation while the bot starts its agent: nobody is told to continue, in it or in the new one. */
+/** Leave the conversation while the bot starts its agent (`/quitall` is General's): nobody is told to continue, in it or in the new one. */
 async function assertNothingGoesOnAfter(driver: TopicDriver, topic: LeftTopic, command: LeavingCommand, promptsBefore: number): Promise<void> {
-  fakeTelegram.pushOperatorMessage(topic.threadId, command);
+  fakeTelegram.pushOperatorMessage(command === '/quitall' ? generalTopicThreadId : topic.threadId, command);
   await new Promise((resolve) => setTimeout(resolve, settleMs));
   assert.equal(listContinuePrompts(getLayout()).length, promptsBefore, `${command}: the agent is not told to continue`);
   const agent = readPersistedState(getLayout()).agents?.[getTopicKey(topic)];
-  if (command === '/quit') assert.equal(agent?.claudeSessionId, undefined, 'the topic stays quit');
+  if (command !== '/new') assert.equal(agent?.claudeSessionId, undefined, 'the topic stays quit');
   // The topic takes the person's next message as ever.
   await driver.sendAndAwaitReply('/status', 'laude');
 }
@@ -145,6 +148,14 @@ async function assertNothingGoesOnAfter(driver: TopicDriver, topic: LeftTopic, c
 /** The wait for a limit that is over by now: the bot goes on a moment after its start. */
 function armOverdueLimitWait(persisted: PersistedState, topic: LeftTopic): void {
   persisted.apiRetries = { [getTopicKey(topic)]: { kind: 'usageLimit', attempt: 1, fireAt: Date.now() } };
+}
+
+/** Nobody is at a limit, and the list names {@link listAccount}: the bot moves a limited topic there by itself, or leaves it to a person. */
+function offerListAccount(persisted: PersistedState, { isSwitchedByItself }: { isSwitchedByItself: boolean }): void {
+  persisted.claudeProfiles = { ...persisted.claudeProfiles, [listAccount]: { createdAt: new Date().toISOString(), loggedIn: true, email: `${listAccount}@example.com`, subscriptionType: 'max' } };
+  for (const profile of Object.values(persisted.claudeProfiles)) delete profile.limitedUntil;
+  persisted.fallbackChain = [{ backend: 'claude', profile: listAccount, model: null }];
+  persisted.claudeAutoSwitchOnLimitEnabled = isSwitchedByItself;
 }
 
 describe('A topic left while the bot is about to go on by itself: built charness, fake Bot API, fake claude', () => {
@@ -216,12 +227,7 @@ describe('A topic left while the bot is about to go on by itself: built charness
 
   for (const [command, topic] of [['/quit', topics.moveQuit], ['/new', topics.moveNew]] as const) {
     it(`${command} while the bot moves the topic from an account at its limit to the next one: nothing goes on`, async () => {
-      await restartWithState((persisted) => {
-        persisted.claudeProfiles = { ...persisted.claudeProfiles, [listAccount]: { createdAt: new Date().toISOString(), loggedIn: true, email: `${listAccount}@example.com`, subscriptionType: 'max' } };
-        for (const profile of Object.values(persisted.claudeProfiles)) delete profile.limitedUntil;
-        persisted.fallbackChain = [{ backend: 'claude', profile: listAccount, model: null }];
-        persisted.claudeAutoSwitchOnLimitEnabled = true;
-      });
+      await restartWithState((persisted) => { offerListAccount(persisted, { isSwitchedByItself: true }); });
       const driver = await openTopic(topic);
       const promptsBefore = listContinuePrompts(getLayout()).length;
       const waitForStart = slowNextStartDown();
@@ -230,4 +236,19 @@ describe('A topic left while the bot is about to go on by itself: built charness
       await assertNothingGoesOnAfter(driver, topic, command, promptsBefore);
     });
   }
+
+  // A topic's own `/quit` waits in the topic's queue until a pick made there is over; `/quitall` in General comes in between.
+  it('/quitall while the agent restarts on the account a person picked after a limit: nothing goes on, and the topic is not told that it does', async () => {
+    const topic = topics.pickQuitAll;
+    await restartWithState((persisted) => { offerListAccount(persisted, { isSwitchedByItself: false }); });
+    const driver = await openTopic(topic);
+    const promptsBefore = listContinuePrompts(getLayout()).length;
+    fakeTelegram.pushOperatorMessage(topic.threadId, `PICK-${topic.threadId} [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(limitDaysAhead)}] please carry on`);
+    await getCharness().waitFor('the topic to wait for the reset', agentStartTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topic)]?.kind === 'usageLimit');
+    const waitForStart = slowNextStartDown();
+    fakeTelegram.pushOperatorMessage(topic.threadId, `/accounts use ${listAccount}`);
+    await waitForStart();
+    await assertNothingGoesOnAfter(driver, topic, '/quitall', promptsBefore);
+    assert.deepEqual(listSwitchNotices(driver).map((message) => message.text), []);
+  });
 });
