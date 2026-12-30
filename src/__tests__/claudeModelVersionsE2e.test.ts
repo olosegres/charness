@@ -73,6 +73,8 @@ interface Walk {
   refused: { id: string; name: string };
   wordsForAgent: string;
   firstTask: string;
+  /** Answered on Sonnet 5.5, so that it is what a refused version goes back to. */
+  provingTask: string;
   secondTask: string;
   lastTask: string;
 }
@@ -80,12 +82,12 @@ interface Walk {
 const englishWalk: Walk = {
   language: 'en', dict: enDict, from: { ...operator, language_code: 'en' }, threadId: 111, folder: 'proj-en',
   refused: { id: 'claude-opus-4-7', name: 'Opus 4.7' },
-  wordsForAgent: 'look at the failing test', firstTask: 'rename the button', secondTask: 'fix the login page', lastTask: 'update the notes',
+  wordsForAgent: 'look at the failing test', firstTask: 'rename the button', provingTask: 'sort the list', secondTask: 'fix the login page', lastTask: 'update the notes',
 };
 const russianWalk: Walk = {
   language: 'ru', dict: ruDict, from: { ...operator, language_code: 'ru' }, threadId: 222, folder: 'proj-ru',
   refused: { id: 'claude-opus-4-6', name: 'Opus 4.6' },
-  wordsForAgent: 'посмотри упавший тест', firstTask: 'переименуй кнопку', secondTask: 'исправь страницу входа', lastTask: 'обнови заметки',
+  wordsForAgent: 'посмотри упавший тест', firstTask: 'переименуй кнопку', provingTask: 'отсортируй список', secondTask: 'исправь страницу входа', lastTask: 'обнови заметки',
 };
 
 let layout: IsolatedInstanceLayout | null = null;
@@ -278,6 +280,9 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
         topic.type('Sonnet 5.5');
         await topic.waitForPick(screen, pickedSonnet);
         await assertOnceSaved(() => assert.equal(readModelChoice(walk), 'claude-sonnet-5-5'));
+        topic.type(walk.provingTask);
+        await waitForModelsThatRead(walk.provingTask, ['claude-sonnet-5-5']);
+        await getCharness().waitFor('Sonnet 5.5 to have answered', agentTimeoutMs, () => readPersistedState(getLayout()).claudeModelTrials?.[`${group.id}:${walk.threadId}`] === undefined);
         assert.deepEqual([...getModelsThatRead('5.5'), ...getModelsThatRead('Sonnet 5.5')], [], 'neither reached the agent');
       });
 

@@ -12,7 +12,7 @@ import { enDict } from '../../i18n/en';
 import { IsolatedCharness, readJsonLines, type IsolatedCharnessOptions, type IsolatedInstanceLayout } from './isolatedCharness';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
-import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeProfileRecord, CompactIdleTrackingEntry, OpenCodeSignInWaitRecord, ParkedSession } from '../../state';
+import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeModelTrial, ClaudeProfileRecord, CompactIdleTrackingEntry, OpenCodeSignInWaitRecord, ParkedSession } from '../../state';
 import type { ClaudeProfileOverrideSource } from '../../accountLoad/wakeAdmission';
 import type { LimitHeldPrompt } from '../../utils/limitHeldPrompts';
 import type { OpenRequestState } from '../../requests/types';
@@ -46,6 +46,8 @@ export interface PersistedState {
   claudeProfileDefault?: string;
   /** What each account said of its Claude models at its last start, and the versions seen (`claudeModels.ts`). */
   claudeModels?: ClaudeModelStore;
+  /** The picked models that have not answered yet, by the topic. */
+  claudeModelTrials?: Record<string, ClaudeModelTrial>;
   /** General's values for all topics, and what a person chose in each topic (`topicChoices.ts`). */
   topicDefaults?: TopicDefaults;
   topicChoices?: Record<string, TopicChoices>;
