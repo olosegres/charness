@@ -20,7 +20,8 @@
  *   → «Paste», signed in twice, is removed: no login is left in its store, its server stops
  *   → ➕ an account that runs Claude Code: its name, then which of the bot's Claude accounts pays; B's conversation goes on there
  *   → Claude Code says in the middle that this Claude account is signed out: one pinned notice; once it is signed in
- *     again the notice comes down and the topic goes on
+ *     again the notice comes down and the topic goes on; signed in with an API key instead, which OpenCode may not spend: a message is
+ *     held, and restarts of the bot say nothing until the subscription is back
  *   → its limit is used up: the Claude account is marked, and the OpenCode account's models show it
  *   → that account is removed: B's conversation is kept, its next message waits until a model is picked again
  *   → a topic quit while it waits for a sign-in: the notice loses its button and its promise, and nothing is sent after
@@ -35,6 +36,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { accountLoadSnapshotFileName } from '../accountLoad/snapshot';
 import { enDict } from '../i18n/en';
 import { getOpenCodeV2StoreDataHome } from '../openCodeV2/storePaths';
 import { claudeAgentProviderId } from '../opencodePlugin/claudeAgentProvider';
@@ -131,6 +133,20 @@ function signInClaudeAccount(refreshToken: string): void {
   const configDir = getAccountConfigDir(flow.getLayout(), claudeAccount);
   fs.writeFileSync(path.join(configDir, fakeClaudeLoginFileName), JSON.stringify({ method: 'claudeai' }));
   fs.writeFileSync(path.join(configDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { refreshToken } }), { mode: 0o600 });
+}
+
+/** Restart the bot, `whileDown` in between, until it has looked at its start which accounts are signed in. */
+async function restartBot(whileDown: Parameters<typeof restartCharnessWithState>[3] = () => {}): Promise<void> {
+  let stoppedAtMs = 0;
+  flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), (persisted) => {
+    stoppedAtMs = Date.now();
+    whileDown(persisted);
+  }));
+  const snapshotPath = path.join(flow.getLayout().dataDir, accountLoadSnapshotFileName);
+  // The same step of the start writes it, after that look.
+  await flow.waitFor('the start to look at the accounts', () => fs.existsSync(snapshotPath) && fs.statSync(snapshotPath).mtimeMs > stoppedAtMs);
+  // Not a screen of the accounts: opening one asks whether they are signed in.
+  await onWork.sendAndAwaitReply('/version', 'Charness');
 }
 
 /** The `/accounts` screen, tapped through by its buttons' names. */
@@ -402,15 +418,10 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     }));
     await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
     const nudgesBefore = countPrompts(continueNudge);
-    const restart = async (whileDown: Parameters<typeof restartCharnessWithState>[3]) => {
-      flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), whileDown));
-      // Not a screen of the accounts: opening one asks whether they are signed in.
-      await onWork.sendAndAwaitReply('/version', 'Charness');
-    };
-    await restart(() => {});
+    await restartBot();
     assert.equal(countPrompts(continueNudge), nudgesBefore, 'nobody signed in');
     assert.equal(flow.fakeTelegram.getMessage(notice.message_id)?.reply_markup?.inline_keyboard?.length, 1, 'the button is still there');
-    await restart(({ claudeProfiles }) => {
+    await restartBot(({ claudeProfiles }) => {
       signInClaudeAccount('fake-refresh-token-of-a-sign-in-while-away');
       // The scan of the accounts at the start is often ahead of the restored topics: by then nothing is left that says the account was refused.
       const record = claudeProfiles?.[claudeAccount];
@@ -420,6 +431,32 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     await flow.waitFor('the agent to be told to continue', () => countPrompts(continueNudge) === nudgesBefore + 1);
     await assertNoticeRetired(notice.message_id);
     await answerTurn(onWork, sessionId, [continueNudge], 'msg_c4', 'Back once more.');
+  });
+
+  it('the Claude account is signed in with an API key: a message is held, two restarts say nothing more, and with the subscription back it goes, alone', async () => {
+    const configDir = getAccountConfigDir(flow.getLayout(), claudeAccount);
+    fs.writeFileSync(path.join(configDir, fakeClaudeLoginFileName), JSON.stringify({ method: 'console' }));
+    await openAccountsScreen();
+    const checkIsPaidPerUse = () => readPersistedState(flow.getLayout()).claudeProfiles?.[claudeAccount]?.billing === 'api';
+    await flow.waitFor('the account to be known as paid per use', checkIsPaidPerUse);
+    const listResumed = () => onWork.listMessages().filter((message) => message.text === enDict['apiRetry.resuming']);
+    const resumedBefore = listResumed().length;
+    const nudgesBefore = countPrompts(continueNudge);
+    const notice = await waitForNewMessage(onWork, 'needs signing in again', () => void typeOnWork('KEPT-7 and this'));
+    await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
+    const noticesBefore = listNotices(onWork).length;
+    await restartBot();
+    await restartBot();
+    assert.deepEqual([listNotices(onWork).length, listResumed().length], [noticesBefore, resumedBefore], 'nobody signed in, so the topic is told nothing');
+    assert.ok(checkIsPaidPerUse(), 'precondition');
+
+    signInClaudeAccount('fake-refresh-token-of-the-subscription-again');
+    await openAccountsScreen();
+    await flow.waitFor('the held message to be sent', () => countPrompts('KEPT-7') === 1);
+    await assertNoticeRetired(notice.message_id);
+    await onWork.waitForMessage('«Resuming»', () => listResumed().length === resumedBefore + 1);
+    assert.deepEqual([listNotices(onWork).length, countPrompts(continueNudge)], [noticesBefore, nudgesBefore], 'no second notice, and nothing of the bot\'s own is sent');
+    await answerTurn(onWork, workSessionId, ['KEPT-7'], 'msg_c5', 'On the subscription.');
   });
 
   it('the subscription is used up through OpenCode: the Claude account itself is limited, and the OpenCode account shows it for every model', async () => {

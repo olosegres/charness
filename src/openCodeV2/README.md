@@ -484,7 +484,8 @@ Built, on an instance with the activation file:
   ended in one function. A sign-in only marks the wait, and `goOn` looks at the topic every half a second (`readStanding`) until it can go on; the
   wait ends in the tick its prompt goes out (`claim`, called by `carryOn` with the session up). So whatever ends a wait before that tick —
   every command and pick does — is also what keeps the prompt from going: nothing is decided ahead of an `await` and acted on after it.
-  A move the bot makes itself (General's choice, a limit) takes the wait along (`moveAlong`) and ends it the same way. The adapter
+  A move the bot makes itself (General's choice, a limit) takes the wait along (`moveAlong`) and ends it the same way. A Claude account that is
+  back marks only the OpenCode accounts on it that may send again (`checkIsOpenCodeProfileSignedIn`, the question the hold asks too). The adapter
   tells a refused turn from a message held before anything was sent (`isNothingSent`): the first gets the «continue» nudge, the second
   only what is held (`sendHeldInputs`). A notice about a model left behind by a removed account is no wait and is kept in memory only.
 - **A sign-out** (`signOut`). A running turn makes its next calls without asking the bot, and with the login gone would take a key of the
