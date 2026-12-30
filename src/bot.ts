@@ -6915,7 +6915,8 @@ function closeOpenQuestionsInBackground(key: SessionKey): void {
  *
  * Onto another agent or a shell it closes the conversation's requests (`cancelEndingConversationRequests`), telling a person whose words
  * the agent never took in; `options.endReading` is what a bridged move read of them ahead of its bridge (absent: read
- * here, before the old process is stopped). `options.isConversationKept` keeps the open questions (an automatic move).
+ * here, before the old process is stopped). `options.isConversationKept` keeps the open questions (an automatic move, or a person's that
+ * may still come back: `SharedMoveState.areQuestionsLeftBehind`).
  * `options.openCodeAccount` names the OpenCode login the topic moves onto (`null`: the provider's own store login); absent, a topic that stays
  * on OpenCode keeps its login and one that comes back to a parked OpenCode session gets that session's login (`getAdapterSwitchSessionIds`).
  */
@@ -13143,6 +13144,11 @@ interface SharedMoveState {
   isBackgroundStopUntold: boolean;
   /** A move stopped the agent's process and none came back. */
   isProcessLost: boolean;
+  /**
+   * A person took the topic to the other program while its work was stopped: the questions open in the conversation it left are closed once
+   * an agent is up there ({@link endLimitWaitOfMove}). With none the topic goes back to them ({@link returnToStoppedWork}).
+   */
+  areQuestionsLeftBehind?: boolean;
 }
 
 /**
@@ -13476,6 +13482,7 @@ async function returnToStoppedWork(key: SessionKey, move: TopicMove<SharedMoveSt
     await move.runSwitch(() => moveTopicToOtherBackend(key, conversationEndings.hold(key), family, null, { isConversationKept: true, openCodeAccount: from?.backend === 'opencode' ? from.account ?? null : undefined }));
     // The bridge was for the program that did not start; a message only it carried was told as not read.
     move.shared.handOver = undefined;
+    move.shared.areQuestionsLeftBehind = false;
     // Both stops are over while the wait is still kept from them.
     for (const adapter of [left, getThreadAdapter(key)]) await adapter.stopSessionAndWait?.(key);
   }
@@ -13633,12 +13640,14 @@ async function switchTopicToFallbackEntryNow(
           ending = conversationEndings.hold(key);
         }
         modelError = await move.runSwitch(async () => {
-          // An automatic fallback keeps the conversation (parked, bridged): its open questions can still be answered.
+          // An automatic fallback keeps the conversation (parked, bridged): its open questions can still be answered. A person's pick ends
+          // it, but only once an agent is up at the other end.
           const isBackgroundStopped = await moveTopicToOtherBackend(key, ending, to.backend, to.backend === 'claude' && accountSource !== null ? { name: to.profile, source: accountSource } : null, {
-            isConversationKept: isAutomatic,
+            isConversationKept: true,
             endReading,
             openCodeAccount: to.backend === 'opencode' ? to.account ?? null : undefined,
           });
+          if (!isAutomatic) move.shared.areQuestionsLeftBehind = true;
           if (to.backend === 'claude') profileOfMove = state.resolveClaudeProfileName(key);
           // A bridge still unsent: the agent this move leaves was told nothing, and the topic is back in the conversation the work stopped in.
           leaveHandOver(key, move.shared, move.shared.handOver === undefined ? { text, isMessageCarried } : undefined);
@@ -13765,6 +13774,11 @@ function endLimitWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): 
   const isAutoResumeOffNoticed = autoContinueOffNoticedThreads.has(k);
   move.takeOver();
   cancelApiRetry(key);
+  if (move.shared.areQuestionsLeftBehind === true) {
+    move.shared.areQuestionsLeftBehind = false;
+    // Ahead of the first prompt: the agent there has asked nothing yet.
+    closeOpenQuestionsInBackground(key);
+  }
   return () => {
     if (move.conversationEnd !== null || getArmedApiRetry(key) !== null) return;
     if (isAutoResumeOffNoticed) autoContinueOffNoticedThreads.add(k);
@@ -14072,10 +14086,13 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
       ending = lastPickEnding;
       await move.runSwitch(async () => {
         const isBackgroundStopped = await moveTopicToOtherBackend(key, lastPickEnding, target.backend, target.backend === 'claude' && target.isProfilePicked ? { name: target.profile, source: 'operator' } : null, {
+          // With no stopped work to go back to, the topic stays there whether the agent starts or not.
+          isConversationKept: stopped !== undefined,
           endReading,
           // A picked login (`null`: the store's) wins, and `/opencode` names none: it comes back to the parked session's login.
           openCodeAccount: target.backend === 'opencode' ? target.account : undefined,
         });
+        if (stopped !== undefined) move.shared.areQuestionsLeftBehind = true;
         if (isBackgroundStopped) move.shared.isBackgroundStopUntold = true;
         leaveHandOver(key, move.shared, bridge === null ? undefined : { text: bridge, isMessageCarried: isTextTyped || endReading?.isMessageCarried === true });
         move.takeOver();

@@ -389,7 +389,8 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   «asked again». Its old buttons (`qa_<question>_<option>`, `reask_<option>`) answer the question whose message they are on (`handleOldButtonTap`).
 - **Ends**: the release of a conversation's ids (`/new`, `/quit`, `/quitall`, leaving the folder), a switch to another backend or conversation, and a
   boot that finds the conversation released close every open question as «not answered» and release the pins (`closeOpenQuestions`: the list is emptied
-  first, so a late tap finds nothing). Esc, the idle stop, a suspend, an unexpected exit and an AUTOMATIC usage-limit move across backends
+  first, so a late tap finds nothing). A switch by hand while stopped work waits (a usage limit) closes them only once the agent on the other backend is up:
+  one that does not start brings the topic back to them (`SharedMoveState.areQuestionsLeftBehind`). Esc, the idle stop, a suspend, an unexpected exit and an AUTOMATIC usage-limit move across backends
   (`isConversationKept`) do NOT: the answer goes to the agent that runs then, or wakes it. Esc in the moment before the agent was told to go on denies a
   Claude agent's call with words that say so (`questionInterruptedText`): nobody answered, and nobody declined. The end of a conversation also
   forgets its withdrawn questions.

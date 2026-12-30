@@ -226,7 +226,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic's records. `isWaitArmed`: it waits for the reset; `isLimitStanding`: the limit that stopped it is not settled — the armed wait, or with
    * «wait for the reset» off the limit alone.
    */
-  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean; isAccountAwaited?: boolean; rearmed?: object }
+  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean; isAccountAwaited?: boolean; rearmed?: object; areQuestionsClosed?: boolean }
 
   /** What stops the work, and what a person does while the bot decides. */
   interface Stop {
@@ -326,6 +326,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       getArmedUsageLimit: () => (topic.isWaitArmed ? armedWait : null),
       armApiRetryTimer: (_key: SessionKey, arming: object) => { topic.isWaitArmed = true; topic.isLimitStanding = true; topic.rearmed = arming; },
       autoContinueOffNoticedThreads: new Set(),
+      closeOpenQuestionsInBackground: () => { topic.areQuestionsClosed = true; },
       checkIsLimitWaitStanding: () => topic.isLimitStanding,
       cancelApiRetry: () => { topic.isWaitArmed = false; topic.isLimitStanding = false; },
       fallbackSwitchOffers: new Map(),
@@ -384,7 +385,8 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         topic.isAgentUp = false;
         throw new Error(startError);
       },
-      moveTopicToOtherBackend: async (_key: SessionKey, _ending: object, family: Topic['family'], account: Topic['claudeRecord']) => {
+      moveTopicToOtherBackend: async (_key: SessionKey, _ending: object, family: Topic['family'], account: Topic['claudeRecord'], options: { isConversationKept?: boolean } = {}) => {
+        if (options.isConversationKept !== true) topic.areQuestionsClosed = true;
         if (account !== null) topic.claudeRecord = account;
         topic.family = family;
         if (topic.isAgentUp) stopUnderWay = new Promise((resolve) => { setTimeout(() => { bot.handleAgentStopped(key); resolve(); }, 5); });
@@ -590,6 +592,43 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       assert.equal(waits.steps.at(-1), 'wait', name);
       assert.equal(waits.topic.isWaitArmed, true, name);
     }
+  });
+
+  it('the other program that does not start leaves the open questions to the conversation the topic returns to; they are closed once an agent there is up', async () => {
+    for (const isSwitchConfirmed of [false, true]) {
+      const down = createTopic('announceUsageLimitOrSwitch', { choices: null, picked: 'opencode', broken: ['opencode'], isWaitArmed: true, isSwitchConfirmed });
+      await down.pick();
+      await down.settle();
+      assert.equal(down.topic.family, 'claude');
+      assert.equal(down.topic.areQuestionsClosed, undefined, `confirmed: ${isSwitchConfirmed}`);
+      const up = createTopic('announceUsageLimitOrSwitch', { choices: null, picked: 'opencode', broken: [], isWaitArmed: true, isSwitchConfirmed });
+      await up.pick();
+      await up.settle();
+      assert.equal(up.steps.at(-1), 'bridge on opencode');
+      assert.equal(up.topic.areQuestionsClosed, true, `confirmed: ${isSwitchConfirmed}`);
+    }
+  });
+
+  it('they stay too when the bot goes on at its own choice after such a pick: that move keeps the conversation', async () => {
+    for (const isSwitchConfirmed of [false, true]) {
+      const { steps, topic } = await stop('announceUsageLimitOrSwitch', { choices: [free('work')], picked: 'opencode', broken: ['opencode'], isWaitOn: true, isSwitchConfirmed });
+      assert.equal(steps.at(-1), 'continue on work');
+      assert.equal(topic.areQuestionsClosed, undefined, `confirmed: ${isSwitchConfirmed}`);
+    }
+  });
+
+  it('with no work stopped the topic stays on the program picked, started or not: the questions of the conversation left are closed at once', async () => {
+    const { pick, settle, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, picked: 'opencode', broken: ['opencode'], isSwitchConfirmed: true });
+    await pick();
+    await settle();
+    assert.equal(topic.family, 'opencode');
+    assert.equal(topic.areQuestionsClosed, true);
+  });
+
+  it('the bot takes the work to the other program by itself: the questions stay open there', async () => {
+    const { steps, topic } = await stop('announceUsageLimitOrSwitch', { choices: [{ to: openCodeRung, isPaidPerRequest: false }], picked: null, broken: [], isWaitOn: true });
+    assert.equal(steps.at(-1), 'bridge on opencode');
+    assert.equal(topic.areQuestionsClosed, undefined);
   });
 
   type WorldOfTopic = ReturnType<typeof createTopic>;

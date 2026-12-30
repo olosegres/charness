@@ -130,10 +130,10 @@ test('the operator\'s own words carry the open questions, nobody else\'s; the ag
   assert.match(botSource, /closeQuestion: \(threadKeyStr, request\) => closeQuestionByAgent\(keyFromString\(threadKeyStr\), request\),/);
 });
 
-test('a backend switch closes the open questions only when the operator chose it: an AUTOMATIC usage-limit fallback keeps the conversation, parked and bridged', () => {
+test('a backend switch closes the open questions only when the operator chose it, and then once the agent there is up: an AUTOMATIC usage-limit fallback keeps the conversation, parked and bridged', () => {
   assert.match(getFunctionBody('switchThreadAdapter'), /if\s*\(options\.isConversationKept\s*!==\s*true\)\s*closeOpenQuestionsInBackground\(key\)/);
   assert.match(getFunctionBody('moveTopicToOtherBackend'), /switchThreadAdapter\([^;]*,\s*options\)/, 'the flag is handed on');
-  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /moveTopicToOtherBackend\([^;]*\{\s*isConversationKept:\s*isAutomatic,\s*endReading,\s*openCodeAccount:[^}]*\}\)/);
+  assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /moveTopicToOtherBackend\([^;]*\{\s*isConversationKept:\s*true,\s*endReading,\s*openCodeAccount:[^}]*\}\);\s*if \(!isAutomatic\) move\.shared\.areQuestionsLeftBehind = true;/);
   assert.match(getFunctionBody('switchTopicToFallbackEntryNow'), /const isAutomatic = options\.isAutomatic === true;/);
   // The automatic callers say so …
   // The retry kick's port, from its key to the next port (it decides first whether the wait's end moves the conversation at all).
@@ -148,7 +148,8 @@ test('a backend switch closes the open questions only when the operator chose it
   assert.match(getFunctionBody('moveOffRefusedClaudeAccount'), /await moveInterruptedWork\(key, plan, move, \{\s*reason: 'signIn',/, 'off an account the CLI refused');
   // … and an operator's own move (a pick, a tapped offer, `/claude` · `/opencode`) does not.
   assert.equal(botSource.match(/await switchTopicToFallbackEntry\([^\n]*\bisAutomatic\b/g)?.length, 2, 'two automatic callers, no more');
-  assert.doesNotMatch(getFunctionBody('executeBackendSwitch'), /isConversationKept/, 'the operator\'s manual switch ends the conversation it leaves');
+  // What becomes of the questions then: `topicMovesWiring.test.ts`.
+  assert.match(getFunctionBody('executeBackendSwitch'), /isConversationKept: stopped !== undefined,/, 'the operator\'s manual switch ends the conversation it leaves, at once with no stopped work to return to');
 });
 
 test('the withdrawal: started once the wake queue is open, stopped with the bot; what a person writes is noted for its note', () => {
