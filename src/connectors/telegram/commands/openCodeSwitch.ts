@@ -39,7 +39,7 @@ export interface OpenCodeSwitchScreenPorts
   extends Pick<BotCore, 'bot' | 'command' | 'replyToThread' | 'editThreadMessageDetailed' | 'authoriseContext' | 'withThreadLocale' | 'checkIsGeneral'>,
   Pick<OpenCodeSwitchScreenInput, 'getTopicName' | 'getAccountName' | 'formatTime'> {
   /** The switch itself is built with this screen as one of its ports. */
-  getOpenCodeSwitch: () => Pick<OpenCodeSwitch, 'getStatus' | 'listProblems' | 'start' | 'cancel' | 'retry' | 'getMessage' | 'showIn' | 'checkIsUnderWay'>;
+  getOpenCodeSwitch: () => Pick<OpenCodeSwitch, 'getStatus' | 'listProblems' | 'start' | 'cancel' | 'retry' | 'getMessage' | 'showIn' | 'checkIsEndShown' | 'noteEndShown' | 'checkIsUnderWay'>;
   /** The General topic of a chat. */
   getGeneralKey: (chatId: number) => SessionKey;
   /** What there is to say of the accounts now, on whichever OpenCode the bot runs. */
@@ -73,8 +73,6 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
   const { bot, command, replyToThread, editThreadMessageDetailed, authoriseContext, withThreadLocale, checkIsGeneral, getOpenCodeSwitch, getGeneralKey } = ports;
   /** One edit after another: the last one drawn is the one that shows what is now. */
   let drawing: Promise<void> = Promise.resolve();
-  /** Whether the person has been shown how what went on has ended. */
-  let isEndShown = false;
   /** What «Switch anyway» in a message agrees to: the accounts it named, and no other that died since. */
   const agreements = new Map<string, ReadonlyArray<string | null>>();
 
@@ -145,13 +143,13 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
   async function drawNow(message: OpenCodeSwitchMessage, isFailureDismissed: boolean): Promise<void> {
     let isEnd = !getOpenCodeSwitch().checkIsUnderWay();
     let outcome = await edit(message, isFailureDismissed);
-    if (!checkIsFollowed(message) || isEndShown) return;
+    if (!checkIsFollowed(message) || getOpenCodeSwitch().checkIsEndShown()) return;
     if (isEnd && outcome === 'failed') {
       await (ports.sleep ?? sleep)(endRedrawDelayMs);
       isEnd = !getOpenCodeSwitch().checkIsUnderWay();
       outcome = await edit(message, isFailureDismissed);
     }
-    if (outcome === 'edited' || (outcome === 'gone' && await postAnew(message))) isEndShown = isEnd;
+    if ((outcome === 'edited' || (outcome === 'gone' && await postAnew(message))) && isEnd) getOpenCodeSwitch().noteEndShown();
   }
 
   function draw(message: OpenCodeSwitchMessage, { isFailureDismissed = false } = {}): Promise<void> {
@@ -180,12 +178,8 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
 
   function begin(message: OpenCodeSwitchMessage, withoutSummaries: ReadonlyArray<string | null>): void {
     const begun = getOpenCodeSwitch().start({ message, withoutSummaries });
-    if (begun === null) {
-      run('drawing the screen', show(message));
-      return;
-    }
-    isEndShown = false;
-    run('the switch', begun);
+    if (begun === null) run('drawing the screen', show(message));
+    else run('the switch', begun);
   }
 
   async function retry(message: OpenCodeSwitchMessage): Promise<void> {
@@ -194,7 +188,6 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
       return;
     }
     const former = follow(message);
-    isEndShown = false;
     const [isTried] = await Promise.all([getOpenCodeSwitch().retry(), former === null ? undefined : draw(former)]);
     if (!isTried) await draw(message);
   }
@@ -242,7 +235,7 @@ export function createOpenCodeSwitchScreen(ports: OpenCodeSwitchScreenPorts) {
     } else if (getOpenCodeSwitch().getStatus().runs !== 1) {
       // A sign-in is shown here from now on.
       follow(message);
-      isEndShown = true;
+      getOpenCodeSwitch().noteEndShown();
     }
   }
 

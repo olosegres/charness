@@ -35,6 +35,9 @@ export interface OpenCodeSwitch {
   getMessage: () => OpenCodeSwitchMessage | null;
   /** The screen is this message from now on. */
   showIn: (message: OpenCodeSwitchMessage) => void;
+  /** Whether the person has seen how the last attempt ended, in this run of the bot or an earlier one. */
+  checkIsEndShown: () => boolean;
+  noteEndShown: () => void;
 
   /** At every start, once the state is loaded and before any session is taken up. Local writes only. */
   carryOver: () => Promise<void>;
@@ -55,6 +58,7 @@ export interface OpenCodeSwitch {
 export function createOpenCodeSwitch(ports: OpenCodeSwitchPorts): OpenCodeSwitch {
   const files = createSwitchFileKeeper(ports);
   let message: OpenCodeSwitchMessage | null = null;
+  let isEndShown = false;
   let shownView = JSON.stringify(openCodeNotSwitching);
   let isAtStart = true;
   /** Begun since this start: how one before it ended is not shown any more. */
@@ -103,6 +107,14 @@ export function createOpenCodeSwitch(ports: OpenCodeSwitchPorts): OpenCodeSwitch
     return redraw();
   }
 
+  function saveScreen(): void {
+    try {
+      files.update({ message, isEndShown });
+    } catch (error) {
+      console.warn('[OpenCode switch] where the screen is could not be saved:', error instanceof Error ? error.message : error);
+    }
+  }
+
   async function listProblems(): Promise<OpenCodeSwitchProblem[]> {
     return ports.getRunningVersion() === null ? [{ kind: 'activationUnreadable' }] : ports.listProblems();
   }
@@ -131,23 +143,31 @@ export function createOpenCodeSwitch(ports: OpenCodeSwitchPorts): OpenCodeSwitch
     start: (request) => {
       if (job.checkIsRunning() || job.checkIsStuck() || ports.getRunningVersion() === 2) return null;
       message = request.message;
+      isEndShown = false;
       isTried = true;
       return job.start(request);
     },
     cancel: job.cancel,
-    retry: async () => (job.checkIsRunning() || job.checkIsStuck() ? false : setup.retry()),
+    retry: async () => {
+      if (job.checkIsRunning() || job.checkIsStuck()) return false;
+      isEndShown = false;
+      saveScreen();
+      return setup.retry();
+    },
     getMessage: () => message,
     showIn: (next) => {
       message = next;
-      try {
-        files.update({ message });
-      } catch (error) {
-        console.warn('[OpenCode switch] where the screen is could not be saved:', error instanceof Error ? error.message : error);
-      }
+      saveScreen();
+    },
+    checkIsEndShown: () => isEndShown,
+    noteEndShown: () => {
+      if (isEndShown) return;
+      isEndShown = true;
+      saveScreen();
     },
     carryOver: async () => {
       await setup.carryOver();
-      message = setup.getFoundMessage();
+      ({ message, isEndShown = false } = setup.getFoundScreen());
       applyHoldView();
     },
     finish: async () => {

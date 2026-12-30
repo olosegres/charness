@@ -401,6 +401,49 @@ describe('a message that cannot be drawn', () => {
     assert.equal(harness.replies.length, 3, 'nor after a look at the screen');
   });
 
+  it('deleted once its end was seen: no start posts it again, however long something stays open', async () => {
+    world.saved.formerKeys = [{ account: 'work', provider: 'openai' }];
+    world.downAccounts.add('work');
+    const message = await switchOver();
+    await startBot();
+    assert.match(read(message).text, /The API key could not be brought over/);
+    harness.goneMessageIds.add(message);
+    for (let count = 0; count < 3; count += 1) await startBot();
+    assert.ok(world.saved.file !== null, 'the key is still to be stored');
+    assert.equal(harness.replies.length, 1);
+  });
+
+  it('deleted before its end: one new message tells it, and that one deleted too is not posted again', async () => {
+    world.saved.formerKeys = [{ account: 'work', provider: 'openai' }];
+    world.downAccounts.add('work');
+    harness.goneMessageIds.add(await switchOver());
+    await startBot();
+    assert.equal(harness.replies.length, 2);
+    harness.goneMessageIds.add(harness.replies[1].messageId ?? 0);
+    for (let count = 0; count < 3; count += 1) await startBot();
+    assert.equal(harness.replies.length, 2);
+
+    const asked = await open();
+    harness.goneMessageIds.add(asked);
+    await startBot();
+    assert.equal(harness.replies.length, 3, 'nor one the person had asked for');
+  });
+
+  it('deleted during «Try again»: the new end is told, though the one before was seen', async () => {
+    world.saved.formerKeys = [{ account: 'work', provider: 'openai' }];
+    world.downAccounts.add('work');
+    const message = await switchOver();
+    await startBot();
+    const release = hold('bringServerUp');
+    await tap(message, retry);
+    await world.settle();
+    harness.goneMessageIds.add(message);
+    // Killed there: the next start has to know that nobody has seen how it ended.
+    await beginStart();
+    assert.equal(harness.replies.length, 2);
+    await release();
+  });
+
   it('deleted while agents are waited for: a new one goes on, with the way to cancel', async () => {
     await startBot();
     world.busy.value = { topics: [shop] };
