@@ -11571,8 +11571,13 @@ async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<voi
     await recordWakeAdmissionMove(key, candidates.includes(own) ? own : candidates[0]);
   }
   const move = topicMoves.begin(keyToString(key), { isPick: false });
-  const endWait = (): void => {
+  const endWait = (): (() => void) => {
+    const wait = state.getClaudeAccountWait(key);
     void state.setWaitingForClaudeAccount(key, false).catch((e) => console.warn(`[accounts] ${keyToString(key)}: ending the wait for an account failed:`, e instanceof Error ? e.message : e));
+    return () => {
+      if (wait === undefined || move.conversationEnd !== null) return;
+      void state.setWaitingForClaudeAccount(key, true, wait).catch((e) => console.warn(`[accounts] ${keyToString(key)}: keeping the wait for an account failed:`, e instanceof Error ? e.message : e));
+    };
   };
   let startedOn: string | null = null;
   let isAgentUp = false;
@@ -13749,11 +13754,27 @@ async function switchTopicToFallbackEntryNow(
 
 /**
  * The agent of `move` is up: the wait for the reset is over, and not a moment earlier — with no agent it is all that resumes the work
- * (TGC-149). A wait that came due while the agent started gives way too.
+ * (TGC-149). A wait that came due while the agent started gives way too. It ends right ahead of the first prompt, as an armed wait holds
+ * other prompts back; the function returned arms it again when that prompt reached no agent, unless a command ended the conversation or
+ * something else is waited for by then.
  */
-function endLimitWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): void {
+function endLimitWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): () => void {
+  const k = keyToString(key);
+  const wait = getArmedUsageLimit(key);
+  const notice = state.getLimitWaitNotice(key);
+  const isAutoResumeOffNoticed = autoContinueOffNoticedThreads.has(k);
   move.takeOver();
   cancelApiRetry(key);
+  return () => {
+    if (move.conversationEnd !== null || getArmedApiRetry(key) !== null) return;
+    if (isAutoResumeOffNoticed) autoContinueOffNoticedThreads.add(k);
+    if (wait === null) return;
+    const { attempt, attemptsByKind, fireAt, limitWait, resumeOn } = wait;
+    console.log(`[fallback] ${k}: the first prompt after the move reached no agent — the wait for the reset stands again`);
+    armApiRetryTimer(key, { kind: 'usageLimit', attempt, attemptsByKind, fireAt, delayMs: Math.max(fireAt - Date.now(), 0), limitWait, resumeOn });
+    if (notice === undefined) return;
+    void state.addLimitWaitNotice(key, notice.messageIds, notice.cancelledText).catch((e) => console.error('[apiRetry] keeping the notice of the wait failed:', e));
+  };
 }
 
 /** The rung an OpenCode topic runs after a move onto `to`: another account or model may have been picked meanwhile (`isOvertaken`: an account). */
@@ -13843,7 +13864,8 @@ function buildLimitResumeMessage(key: SessionKey): LimitResumeMessage {
  * @description The second half, after a move (across backends or between accounts): start or resume the topic's
  * session, pin the model the move asks for (`getModelToPin`), and send it the first prompt: the bridge a move left for this backend, else
  * `getFirstPrompt` (`null` sends nothing — a topic with nothing to hand over just starts). Both are read once the session is up.
- * `onAgentUp` runs right before the prompt, once nothing can keep it from going out: what waited for the agent ends there.
+ * `onAgentUp` runs right before the prompt, once nothing can keep it from going out: what waited for the agent ends there. What it returns
+ * puts that wait back, and runs when the prompt reached no agent after all.
  * A session that cannot start posts why and sends nothing. A conversation a command ended meanwhile (`TopicMove.conversationEnd`) gets no
  * prompt, and after a `/quit` no agent either. A newer move of the topic that carries the work on (`move`) sends the prompt itself.
  * `isMessageCarried`: the first prompt is all that is left of a message the agent before had not read (`requests/conversationEnd.ts`), or
@@ -13852,7 +13874,7 @@ function buildLimitResumeMessage(key: SessionKey): LimitResumeMessage {
  */
 async function resumeTopicOnNewSession(
   key: SessionKey,
-  options: { move?: TopicMove<SharedMoveState>; onAgentUp?: () => void; getModelToPin?: () => string | null; isMessageCarried?: boolean; getFirstPrompt: () => LimitResumeMessage | null },
+  options: { move?: TopicMove<SharedMoveState>; onAgentUp?: () => () => void; getModelToPin?: () => string | null; isMessageCarried?: boolean; getFirstPrompt: () => LimitResumeMessage | null },
 ): Promise<boolean> {
   const k = keyToString(key);
   const { move } = options;
@@ -13881,6 +13903,13 @@ async function resumeTopicOnNewSession(
   const trackContinuation = ({ carriedRequestIds }: LimitResumeMessage): Promise<void> => requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds }) ?? Promise.resolve();
   let prompt: LimitResumeMessage | null;
   let delivery: Awaited<ReturnType<typeof deliverPromptOrBuffer>>;
+  let restoreWait: (() => void) | undefined;
+  const stoppedWork = move?.shared.interruption;
+  const handleFirstPromptLost = (): void => {
+    restoreWait?.();
+    if (move) move.shared.interruption ??= stoppedWork;
+    tellCarriedMessageLost();
+  };
   try {
     const ensured = await ensureAgentSession(key);
     if (ensured.message) await replyToThread(key, ensured.message);
@@ -13895,7 +13924,7 @@ async function resumeTopicOnNewSession(
       if (error) console.warn(`[fallback] ${k}: pinning the model ${modelToPin} failed: ${error}`);
       if (await checkIsGivingWay()) return true;
     }
-    options.onAgentUp?.();
+    restoreWait = options.onAgentUp?.();
     const handOver = move?.shared.handOver;
     prompt = handOver ? { text: handOver.text, carriedRequestIds: [] } : options.getFirstPrompt();
     if (move) {
@@ -13914,12 +13943,12 @@ async function resumeTopicOnNewSession(
     });
   } catch (e) {
     // Whatever failed on the way — the start, the model's re-spawn, the delivery.
-    tellCarriedMessageLost();
+    handleFirstPromptLost();
     throw e;
   }
   if (delivery === 'noSession') {
     console.warn(`[fallback] ${k}: the first prompt after the move reached no session; no turn is tracked for it`);
-    tellCarriedMessageLost();
+    handleFirstPromptLost();
     return false;
   }
   // One kept until OpenCode is ready (`held`) too: the turn probe decides nothing about it until it went to the agent, and what a limit
@@ -14065,6 +14094,12 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
     }
     // A model the pick's rung names comes along with the program: the session starts on it.
     if (target.backend === 'claude' && target.model !== null && !move.isModelPicked) await state.setClaudeModelRun(key, target.model);
+    const giveWorkBack = async (error: string): Promise<void> => {
+      if (stopped === undefined) return;
+      stopped.failedPick = { to: getPickedRung(target) ?? getTopicFallbackPosition(key), name: formatBackendSwitchTarget(target), error, isTold: true };
+      move.handBack();
+      await returnToStoppedWork(key, move, stopped);
+    };
     const isAgentUp = await resumeTopicOnNewSession(key, {
       move,
       onAgentUp: () => endLimitWaitOfMove(key, move), // a wait armed for the backend just left is over
@@ -14072,14 +14107,14 @@ async function executeBackendSwitch(key: SessionKey, target: BackendSwitchTarget
       isMessageCarried: endReading?.isMessageCarried === true,
       // Nothing to hand over, but the bot's own move had stopped work to carry on: the conversation the topic comes back to goes on with it.
       getFirstPrompt: () => (move.shared.interruption === undefined ? null : buildLimitResumeMessage(key)),
+    }).catch(async (e) => {
+      await giveWorkBack(e instanceof Error ? e.message : t('backendSwitch.agentNotStarted'));
+      throw e;
     });
     // Every switch made here is a person's; one that names a model picked it for this topic.
     if (isAgentUp && target.backend === 'opencode' && target.model !== null) await keepOpenCodeChoice(key);
     if (isAgentUp) return 'switched';
-    if (stopped === undefined) return 'agentDown';
-    stopped.failedPick = { to: getPickedRung(target) ?? getTopicFallbackPosition(key), name: formatBackendSwitchTarget(target), error: t('backendSwitch.agentNotStarted'), isTold: true };
-    move.handBack();
-    await returnToStoppedWork(key, move, stopped);
+    await giveWorkBack(t('backendSwitch.agentNotStarted'));
     return 'agentDown';
   } finally {
     endLimitMove();

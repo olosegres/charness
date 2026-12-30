@@ -1330,7 +1330,8 @@ The setup of automatic switching on a usage limit, with a short text: a title, w
   says why and goes back to where its work stopped: the wait for the reset
   (when «⏳ Wait for reset» is ON) stands, and the work goes on there at the
   reset. So it is with a pick made later, during that wait, also one made in
-  General for all topics. The «🔁 Auto switch»
+  General for all topics, and with an agent that started there and was gone
+  before it got the work. The «🔁 Auto switch»
   setting (auto switch to a fallback model) applies: OFF puts «🔁 Switch to …» buttons on the
   limit notice, ON (the default) switches by itself. No entry available → the wait
   (when «⏳ Wait for reset» is ON) — **for the entry that

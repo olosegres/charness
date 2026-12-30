@@ -226,7 +226,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic's records. `isWaitArmed`: it waits for the reset; `isLimitStanding`: the limit that stopped it is not settled — the armed wait, or with
    * «wait for the reset» off the limit alone.
    */
-  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean; isAccountAwaited?: boolean }
+  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean; isAccountAwaited?: boolean; rearmed?: object }
 
   /** What stops the work, and what a person does while the bot decides. */
   interface Stop {
@@ -246,15 +246,25 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     isOfferTapped?: boolean;
     /** A `/quitall` comes while the process of a live agent is replaced for the pick. */
     isQuitDuringRestart?: boolean;
+    /** What becomes of the first prompt written at the picked place: the agent is gone again, or its write breaks off. */
+    firstPrompt?: 'noSession' | 'throws';
+    /** The conversation is quit while that prompt is on its way. */
+    isQuitDuringPrompt?: boolean;
   }
 
   const startError = 'exit 1';
+
+  /** The wait for the reset as it is armed: it ends on another account, at its third attempt. */
+  const armedWait = {
+    kind: 'usageLimit', attempt: 3, attemptsByKind: { usageLimit: 3 }, fireAt: 4_000_000_000_000,
+    limitWait: { kind: 'afterReset', resetAt: 3_999_999_000_000, fireAt: 4_000_000_000_000 }, resumeOn: buildRung('home'),
+  };
 
   /**
    * A topic on the account `main` whose work `stoppedBy` stops, in the bot's REAL functions: the pick, the switch, the start of the agent and the
    * bot's own move. Only what they do to the world stands in: the topic's records, the process of its agent, the armed wait, the messages.
    */
-  function createTopic<Entry extends string>(entry: Entry, { choices, picked, broken, isAgentUp = false, isWaitArmed = false, isSwitchConfirmed = false, isOfferTapped = false, isQuitDuringRestart = false }: Omit<Stop, 'isWaitOn'> & { isWaitArmed?: boolean }, otherEntries: string[] = []) {
+  function createTopic<Entry extends string>(entry: Entry, { choices, picked, broken, isAgentUp = false, isWaitArmed = false, isSwitchConfirmed = false, isOfferTapped = false, isQuitDuringRestart = false, firstPrompt, isQuitDuringPrompt = false }: Omit<Stop, 'isWaitOn'> & { isWaitArmed?: boolean }, otherEntries: string[] = []) {
     const steps: string[] = [];
     const topic: Topic = { family: 'claude', claudeRecord: null, generalAccount: 'main', isAgentUp, isWaitArmed, isLimitStanding: true };
     const topicMoves = new TopicMoves<Record<string, unknown>>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs: 60_000 });
@@ -312,8 +322,10 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       limitWaitDecisions: { begin: () => () => {} },
       planFallbackSwitch: async () => { await pick(); return plan; },
       markClaudeAccountRefused: pick,
-      getArmedApiRetry: () => (topic.isWaitArmed ? { kind: 'usageLimit' } : null),
-      getArmedUsageLimit: () => (topic.isWaitArmed ? { kind: 'usageLimit' } : null),
+      getArmedApiRetry: () => (topic.isWaitArmed ? armedWait : null),
+      getArmedUsageLimit: () => (topic.isWaitArmed ? armedWait : null),
+      armApiRetryTimer: (_key: SessionKey, arming: object) => { topic.isWaitArmed = true; topic.isLimitStanding = true; topic.rearmed = arming; },
+      autoContinueOffNoticedThreads: new Set(),
       checkIsLimitWaitStanding: () => topic.isLimitStanding,
       cancelApiRetry: () => { topic.isWaitArmed = false; topic.isLimitStanding = false; },
       fallbackSwitchOffers: new Map(),
@@ -350,6 +362,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         resolveClaudeProfileName: getAccount,
         setClaudeProfileOverride: async (_key: SessionKey, name: string, source: string) => { topic.claudeRecord = { name, source }; },
         liftClaudeProfileCreditExhaustion: () => {},
+        getLimitWaitNotice: () => undefined,
         getClaudeProfileInfo: () => undefined,
         getClaudeModel: () => null,
         checkIsWaitingForClaudeAccount: () => topic.isAccountAwaited === true,
@@ -383,6 +396,13 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       deliverPromptOrBuffer: async (_key: SessionKey, text: string) => {
         const { ok } = await ensureAgent();
         if (!ok) return 'noSession';
+        if (firstPrompt !== undefined && getPlace() === picked) {
+          steps.push(`${text} did not reach ${getPlace()}`);
+          topic.isAgentUp = false;
+          if (isQuitDuringPrompt) topicMoves.endConversation(keyToString(key), 'quit');
+          if (firstPrompt === 'throws') throw new Error(startError);
+          return 'noSession';
+        }
         steps.push(`${text} on ${getPlace()}`);
         return 'forwarded';
       },
@@ -527,6 +547,48 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         assert.deepEqual([topic.family, topic.claudeRecord?.name ?? topic.generalAccount], ['claude', 'main'], name);
         assert.doesNotMatch(steps.join('\n'), /continue on/, name);
       }
+    }
+  });
+
+  /** The picks whose agent is up, with a first prompt that reaches nobody. */
+  const picksWithTheFirstPromptLost = picksWithTheWaitOn.flatMap((pick) => (['noSession', 'throws'] as const).map((firstPrompt) => ({ ...pick, name: `${pick.name}, ${firstPrompt}`, broken: [], firstPrompt })));
+
+  it('the wait ends only once the first prompt arrived: one that reached no agent leaves it armed as it was, where the work stopped', async () => {
+    for (const { name, ...pick } of picksWithTheFirstPromptLost) {
+      const { pick: tap, settle, steps, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, isWaitArmed: true, ...pick });
+      await tap();
+      await settle();
+      assert.match(steps.join('\n'), new RegExp(`(continue|bridge) did not reach ${pick.picked}`), name);
+      assert.equal(topic.isWaitArmed, true, name);
+      const { delayMs, ...rearmed } = Object(topic.rearmed);
+      assert.deepEqual(rearmed, armedWait, `${name}: the same reset, attempt and account`);
+      assert.ok(delayMs > 0, name);
+      assert.deepEqual([topic.family, topic.claudeRecord?.name ?? topic.generalAccount], ['claude', 'main'], name);
+    }
+  });
+
+  it('that wait is not armed again after a `/quit`, nor over the first prompt that arrived', async () => {
+    const quit = createTopic('announceUsageLimitOrSwitch', { choices: null, isWaitArmed: true, picked: 'spare', broken: [], firstPrompt: 'noSession', isQuitDuringPrompt: true });
+    await quit.pick();
+    await quit.settle();
+    assert.equal(quit.topic.isWaitArmed, false);
+    for (const { name, ...pick } of picksWithTheWaitOn) {
+      const { pick: tap, settle, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, broken: [], isWaitArmed: true, ...pick });
+      await tap();
+      await settle();
+      assert.equal(topic.isWaitArmed, false, name);
+      assert.equal(topic.rearmed, undefined, name);
+    }
+  });
+
+  it('the bot decides anew after such a prompt, as after an agent that did not start: its own choice once, or the wait', async () => {
+    for (const { name, ...pick } of picksWithTheFirstPromptLost) {
+      const goesOn = await stop('announceUsageLimitOrSwitch', { choices: [free('work')], isWaitOn: true, ...pick });
+      assert.equal(goesOn.steps.at(-1), 'continue on work', name);
+      assert.equal(goesOn.topic.isWaitArmed, false, name);
+      const waits = await stop('announceUsageLimitOrSwitch', { choices: [], isWaitOn: true, ...pick });
+      assert.equal(waits.steps.at(-1), 'wait', name);
+      assert.equal(waits.topic.isWaitArmed, true, name);
     }
   });
 

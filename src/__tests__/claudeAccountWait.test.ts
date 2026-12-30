@@ -48,6 +48,8 @@ describe('the wait for a Claude account after a pick that did not start', () => 
   let views: Map<string, ClaudeProfileUsageView>;
   /** The accounts on which `claude` does not start. */
   let broken: Set<string>;
+  /** Accounts whose agent is gone again before its first prompt. */
+  let losingPrompts: Set<string>;
   /** Every start, by the account it was made on. */
   let starts: string[];
   /** A person's pick made while the end of the wait is under way. */
@@ -59,6 +61,7 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     await state.init();
     views = new Map(['refused', 'picked', 'other', 'console-paid'].map((name) => [name, createView(name)]));
     broken = new Set();
+    losingPrompts = new Set();
     starts = [];
     pickUnderWay = null;
     for (const name of views.keys()) await state.upsertClaudeProfileRecord(name, { loggedIn: true });
@@ -80,6 +83,7 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     const readAccount = (): string => state.resolveClaudeProfileName(key);
     const move = {
       shared: { interruption: {} as { failedPick?: FailedPick } },
+      conversationEnd: null,
       // A pick under way carries the work on, or hands it back.
       checkIsLeading: async () => pickUnderWay === null,
       takeBack: () => {
@@ -120,11 +124,13 @@ describe('the wait for a Claude account after a pick that did not start', () => 
       readInterruption: () => ({}),
       getTopicFallbackPosition: () => buildRung(readAccount()),
       applyClaudeProfileToThread: async () => 'inactive',
-      resumeTopicOnNewSession: async (_key: SessionKey, { onAgentUp }: { onAgentUp?: () => void }) => {
+      resumeTopicOnNewSession: async (_key: SessionKey, { onAgentUp }: { onAgentUp?: () => () => void }) => {
         starts.push(readAccount());
         if (broken.has(readAccount())) return false;
-        onAgentUp?.();
-        return true;
+        const restoreWait = onAgentUp?.();
+        if (!losingPrompts.has(readAccount())) return true;
+        restoreWait?.();
+        return false;
       },
     });
     return {
@@ -187,6 +193,21 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     assert.deepEqual(starts, ['other']);
     setView('refused', { loggedIn: true });
     await restarted.runRound();
+    assert.deepEqual(starts, ['other', 'refused']);
+    assert.equal(state.checkIsWaitingForClaudeAccount(key), false);
+  });
+
+  it('the agent came up and was gone before its first prompt: the wait goes on, with that account left out', async () => {
+    losingPrompts.add('other');
+    const bot = createBot();
+    await bot.waitAfterFailedPick(failedPick);
+    const sinceMs = state.getClaudeAccountWait(key)?.sinceMs;
+    await bot.runRound();
+    await bot.runRound();
+    assert.deepEqual(starts, ['other']);
+    assert.equal(state.getClaudeAccountWait(key)?.sinceMs, sinceMs, 'the same wait');
+    setView('refused', { loggedIn: true });
+    await bot.runRound();
     assert.deepEqual(starts, ['other', 'refused']);
     assert.equal(state.checkIsWaitingForClaudeAccount(key), false);
   });
