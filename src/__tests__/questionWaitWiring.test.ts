@@ -54,3 +54,7 @@ test('arming the step ends every other typed step, and it gives way to any of th
 test('a waiting step counts as an open wizard: the bot does not update itself under it', () => {
   assert.match(botSource, /checkIsAnySttInputAwaited\(\) \|\|\s*questionWait\.checkIsOwnTimeAwaited\(\),/);
 });
+
+test('only a typed text is read as the time: a voice note and a file never reach the step, so it stays', () => {
+  assert.equal(botSource.match(/questionWait\.takeOwnTimeText\(/g)?.length, 1);
+});
