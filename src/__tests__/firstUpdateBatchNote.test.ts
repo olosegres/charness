@@ -10,7 +10,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CallApiHost } from '../outputTrace';
-import { firstPollHoldMs, installFirstUpdateBatchNote } from '../connectors/telegram/firstUpdateBatchNote';
+import { firstPollHoldMs, installFirstUpdateBatchNote, longestPollSilenceMs } from '../connectors/telegram/firstUpdateBatchNote';
 
 /** A host whose answers the test releases one by one, and a clock the test moves. */
 function createHost(): {
@@ -93,5 +93,41 @@ describe('installFirstUpdateBatchNote', () => {
     assert.equal(await host.callApi('getUpdates', { offset: 5 }, { signal: 'x' }), true);
     assert.equal(await host.callApi('sendMessage', { text: 'x' }, { signal: 'y' }), true);
     assert.deepEqual(calls, [['getUpdates', { offset: 5 }, { signal: 'x' }], ['sendMessage', { text: 'x' }, { signal: 'y' }]]);
+  });
+
+  it('heard since a moment: only by a poll SENT after it and answered, with nothing left to handle; one that stays open says nothing', async () => {
+    const { host, answer, clock } = createHost();
+    const note = installFirstUpdateBatchNote(host, { getNowMs: () => clock.nowMs });
+    const before = host.callApi('getUpdates', {});
+    clock.nowMs += 1_000;
+    const since = clock.nowMs;
+    clock.nowMs += 1_000;
+    answer(0, []);
+    await before;
+    assert.equal(note.checkHasHeardSince(since, 0), false, 'the poll was sent before: it may have hung since then');
+    const after = host.callApi('getUpdates', {});
+    clock.nowMs += 10 * firstPollHoldMs;
+    assert.equal(note.checkHasHeardSince(since, 0), false, 'a network that is not back yet leaves a poll open too');
+    answer(1, [{ update_id: 1 }]);
+    await after;
+    assert.equal(note.checkHasHeardSince(since, 1), false, 'what it brought is not handled yet');
+    assert.equal(note.checkHasHeardSince(since, 0), true);
+  });
+
+  it('it hears Telegram while the last answer is no older than a few minutes, however many polls failed since', async () => {
+    const { host, answer, fail, clock } = createHost();
+    const note = installFirstUpdateBatchNote(host, { getNowMs: () => clock.nowMs });
+    assert.equal(note.checkIsHearing(), false, 'nothing was heard yet');
+    const poll = host.callApi('getUpdates', {});
+    answer(0, []);
+    await poll;
+    assert.equal(note.checkIsHearing(), true);
+    clock.nowMs += longestPollSilenceMs;
+    assert.equal(note.checkIsHearing(), true);
+    const failed = host.callApi('getUpdates', {});
+    fail(1, new Error('socket hang up'));
+    await assert.rejects(failed, /socket hang up/);
+    clock.nowMs += 1;
+    assert.equal(note.checkIsHearing(), false);
   });
 });

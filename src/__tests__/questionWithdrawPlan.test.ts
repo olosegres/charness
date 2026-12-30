@@ -35,7 +35,7 @@ function createRecord(id: string, overrides: Partial<OpenQuestionRecord> = {}): 
 }
 
 function createWithdrawn(id: string, overrides: Partial<WithdrawnQuestionRecord> = {}): WithdrawnQuestionRecord {
-  return { ...createRecord(id), withdrawnAt: askedAt + 24 * hourMs, waitedHours: 24, isAgentTold: false, ...overrides };
+  return { ...createRecord(id), withdrawnAt: askedAt + 24 * hourMs, isAgentTold: false, ...overrides };
 }
 
 const createClock = (afterMs: number, overrides: Partial<QuestionWithdrawClock> = {}): QuestionWithdrawClock =>
@@ -146,7 +146,7 @@ describe('what the agent is told of a withdrawal', () => {
     assert.equal(getOpenFor({}), '24 hr');
     assert.equal(getOpenFor({ countedFrom: askedAt + 20 * hourMs, withdrawnAt: askedAt + 44 * hourMs + minuteMs }), '24 hr');
     assert.equal(getOpenFor({ withdrawnAt: askedAt + 31 * hourMs }), '1 day 7 hr', 'the bot was off when its time ran out');
-    assert.equal(getOpenFor({ waitedHours: 1, withdrawnAt: askedAt + 54 * minuteMs }), '1 hr', 'one that went with the first');
+    assert.equal(getOpenFor({ withdrawnAt: askedAt + 54 * minuteMs }), '1 hr', 'one that went with the first');
   });
 
   it('whether a person wrote since it was asked, for each question by itself; of a time the bot did not watch it says nothing', () => {

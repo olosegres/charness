@@ -92,9 +92,12 @@ describe('the conversations a start left unopened', () => {
     const { world, reopening } = createWorld();
     reopening.leave(topicA, 'ses_a');
     reopening.leave(topicB, 'ses_b');
+    reopening.settleIfGone(topicA);
+    assert.equal(reopening.checkIsLeft(topicA), true, 'it still has its conversation');
     world.gone.add('A');
     assert.equal(reopening.checkIsLeft(topicA), false);
-    reopening.noteOpenedOtherwise(topicA);
+    reopening.settleIfGone(topicA);
+    assert.deepEqual(world.steps, ['settled A ses_a'], 'at once: its server may stay silent');
     await reopening.reopenAccount(null);
     assert.deepEqual(world.steps.filter((step) => /^(open|settled)/.test(step)), ['settled A ses_a', 'open B', 'settled B ses_b']);
   });
@@ -104,7 +107,7 @@ describe('the conversations a start left unopened', () => {
     reopening.leave(topicA, 'ses_a');
     world.reopen = async () => {
       world.gone.add('A');
-      reopening.noteOpenedOtherwise(topicA);
+      reopening.settleIfGone(topicA);
       assert.equal(reopening.checkIsLeft(topicA), true);
     };
     await reopening.reopenAccount(null);

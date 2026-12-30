@@ -47,9 +47,9 @@ describe('the version of the OpenCode 2 in use', () => {
 
   it('says a binary that is not there is missing, and one that fails is there and silent', async () => {
     assert.equal(checkIsOpenCodeV2Installed(folder), false);
-    assert.deepEqual(await readInstalledOpenCodeV2Version(folder), { version: null, failureReason: 'not installed', isBinaryMissing: true });
+    assert.deepEqual(await readInstalledOpenCodeV2Version(folder), { version: null, failureReason: 'not installed', isBinaryMissing: true, isEndedByItself: false });
     installBinary('exit 3');
-    assert.deepEqual(await readInstalledOpenCodeV2Version(folder), { version: null, failureReason: 'exit 3', isBinaryMissing: false });
+    assert.deepEqual(await readInstalledOpenCodeV2Version(folder), { version: null, failureReason: 'exit 3', isBinaryMissing: false, isEndedByItself: true });
   });
 
   it('takes a file that may not be run for no binary: the server cannot start it either', () => {

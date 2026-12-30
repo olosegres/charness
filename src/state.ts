@@ -4541,13 +4541,17 @@ export class StateStore {
     return this.state.setAsideQuestions?.[k] !== undefined || this.state.withdrawnQuestions?.[k] !== undefined;
   }
 
-  /** @description The moment no question's time counts from before, written once: at the first start with the withdrawal it is `nowMs`. */
+  /**
+   * @description The moment no question's time counts from before, written once: at the first start with the withdrawal it is `nowMs`. One
+   * that lies ahead, written while the clock was wrong, is set right.
+   */
   startQuestionWithdrawal(nowMs: number): number {
-    if (this.state.questionWithdrawSince === undefined) {
-      this.state.questionWithdrawSince = nowMs;
+    const since = Math.min(this.state.questionWithdrawSince ?? nowMs, nowMs);
+    if (since !== this.state.questionWithdrawSince) {
+      this.state.questionWithdrawSince = since;
       this.scheduleSave();
     }
-    return this.state.questionWithdrawSince;
+    return since;
   }
 
   /**

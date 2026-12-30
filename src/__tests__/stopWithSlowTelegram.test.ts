@@ -498,7 +498,7 @@ describe('the bot\'s half', () => {
   });
 
   it('a bot that is killed: the text is saved as soon as the topic is on another conversation', () => {
-    assert.match(getFunctionBody('switchThreadAdapter'), /await state\.setAgent\(key, next\);\n\s*noteConversationChanged\(key\);/);
+    assert.match(getFunctionBody('switchThreadAdapter'), /await state\.setAgent\(key, next\);\n\s*noteConversationChanged\(key, options\);/);
     assert.match(getFunctionBody('persistSessionStart'), /await persistAdapterSessionIds\(key, adapter, state\);\n\s*noteConversationChanged\(key\);/, 'a start, a fork');
     assert.match(botSource, /await state\.clearAgentSessionIds\(key\);\n\s*noteConversationChanged\(key\);[^]{0,120}return t\('agent\.stopped'/, '/quit of a running OpenCode');
     assert.match(getFunctionBody('releaseConversationIds'), /await state\.clearAgentSessionIds\(key\);[^]*shownAnswers\.release\(key\);/, '/new, /quitall, leaving the folder');

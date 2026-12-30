@@ -194,14 +194,14 @@ function createHarness(options: HarnessOptions = {}): Harness {
       await options.prepareQuestionPost?.();
       events.push('landed');
     },
-    editQuestionMessageWithNote: async (_key, messageId, _question, note, keyboard) => { edits.push({ messageId, note, keyboard }); return true; },
+    editQuestionMessageWithNote: async (_key, messageId, _question, note, keyboard) => { edits.push({ messageId, note, keyboard }); return 'edited'; },
     redrawQuestionMessage: async (_key, messageId, _question, keyboard): Promise<ThreadMessageEdit> => {
       if (options.goneMessageIds?.includes(messageId)) return 'gone';
       edits.push({ messageId, note: null, keyboard });
       return 'edited';
     },
-    closeQuestionMessage: async (_key, messageId, _question, ending) => { events.push(`close:${messageId}`); closes.push({ messageId, ending }); return true; },
-    unpinMessage: async (_key, messageId) => { unpins.push(messageId); },
+    closeQuestionMessage: async (_key, messageId, _question, ending) => { events.push(`close:${messageId}`); closes.push({ messageId, ending }); return 'edited'; },
+    unpinMessage: async (_key, messageId) => { unpins.push(messageId); return true; },
     pinMessage: async (_key, messageId, { isSilent }) => {
       events.push(`pin:${messageId}`);
       if (options.isPinStuck) return new Promise<boolean>(() => {});
@@ -231,6 +231,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     noteAskedUnderRequest: async (_key, requestId) => { events.push('noteRequest'); requestNotes.push(requestId); },
     checkIsWithdrawnInTime: () => options.isNeverWithdrawn !== true,
     checkIsConversationUnopened: () => options.checkIsUnopened?.() === true,
+    hourMs: 3_600_000,
     retryDelayMs: options.retryDelayMs,
   };
   const settle = async (): Promise<void> => { await queue.run(async () => {}); await sleep(0); };
@@ -1486,7 +1487,7 @@ describe('closeOpenQuestions — the end of a conversation', () => {
     harness.ports.closeQuestionMessage = async (_key, messageId, _question, ending) => {
       listWhenFirstClosed ??= harness.savedRecords.get(keyString)?.length;
       harness.closes.push({ messageId, ending });
-      return true;
+      return 'edited';
     };
     const fresh = createOpenQuestions(harness.ports);
 

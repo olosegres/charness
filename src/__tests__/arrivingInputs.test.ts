@@ -173,7 +173,7 @@ describe('the bot\'s list of what is on its way', () => {
     assert.match(getFunctionBody('deliverPromptByState'), /deliverPersonPromptAtWrite\(key, text, \{[^\n]*\barrival \}\)/);
     const atWrite = getFunctionBody('deliverPersonPromptAtWrite');
     assert.match(atWrite, /forward: \(\) => forwardPromptToAgent\([^\n]*\barrival \}\),/);
-    assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);/);
+    assert.match(getFunctionBody('deliverPromptDuringStartup'), /await deliverPromptByState\(key, text, intake, sentAtMs, messageContext, false, arrival\);/);
     const active = getFunctionBody('deliverActivePrompt');
     assert.match(active, /return deliverPromptByState\(key, text, intake, sentAtMs, messageContext, options\.isTapped, arrival\);/);
     assert.match(getFunctionBody('deliverLateAnswerPrompt'), /return deliverPromptByState\([^\n]*, arrival\);/);
@@ -202,7 +202,7 @@ describe('the bot\'s list of what is on its way', () => {
     assert.ok(firstCheck !== -1 && firstCheck < echo, 'after the recognition, before its text is shown');
     assert.match(voiceJob, /if \(await answerOpenQuestionByReply\([^\n]*, reply\.role, arrival\)\) return;/);
     assert.match(voiceJob, /if \(!arrival\.claimHandOver\(\)\) return;\n\s*await finishReminderWizard\(key, transcript\);/);
-    assert.match(voiceJob, /await deliverPromptDuringStartup\(key, transcript, \{ source: 'voice', requesterId \}, messageContext, arrival\);/);
+    assert.match(voiceJob, /await deliverPromptDuringStartup\(key, transcript, \{ source: 'voice', requesterId \}, sentAtMs, messageContext, arrival\);/);
     assert.match(voiceJob, /await deliverActivePrompt\(key, getThreadAdapter\(key\), transcript, [^]*?\barrival,\n\s*\}\);/);
   });
 

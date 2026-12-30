@@ -22,7 +22,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createOpenQuestions, type OpenQuestionPorts } from '../connectors/telegram/commands/openQuestions';
 import { createQuestionWithdrawal, type WithdrawnNotePost } from '../connectors/telegram/commands/questionWithdrawal';
+import { installFirstUpdateBatchNote, type FirstUpdateBatchNote } from '../connectors/telegram/firstUpdateBatchNote';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
+import type { CallApiHost } from '../outputTrace';
 import type { QuestionEnd } from '../openCodeQuestionFlow';
 import type { PostToSessionResult } from '../postToSession';
 import { keyFromString, keyToString, type SessionKey } from '../sessionKey';
@@ -47,7 +49,10 @@ interface World {
   questions: ReturnType<typeof createOpenQuestions>;
   withdrawal: ReturnType<typeof createQuestionWithdrawal>;
   hours: number;
+  /** What people wrote since the last standstill has been taken in. */
   isReady: boolean;
+  /** Telegram answers. */
+  isHearing: boolean;
   isNoteHeld: boolean;
   isSessionLive: boolean;
   /** What the agent was told in answer to an ask, and every message it got later. */
@@ -60,7 +65,10 @@ interface World {
   /** What the post of a note does; the default writes it. */
   postNote: (notePost: WithdrawnNotePost) => Promise<PostToSessionResult>;
   deliverAnswer: (text: string) => Promise<LatePromptOutcome>;
-  isEditFailing: boolean;
+  /** What an edit of a question's message comes to. */
+  editOutcome: 'edited' | 'gone' | 'failed' | 'failedForNow';
+  /** Telegram does not take the unpin for now. */
+  isUnpinFailing: boolean;
   /** The topic's messages were deleted. */
   isTopicCleared: boolean;
   /** The agent's server refuses every word: the agent stands on its question still. */
@@ -68,6 +76,8 @@ interface World {
   /** Set: the server has not said yet whether it took the word; the test does it. */
   heldTellings: Array<() => void> | null;
   isPinHeld: Promise<void> | null;
+  /** Set: the real note of the long polls says what was heard, in place of the two switches. */
+  updates: FirstUpdateBatchNote | null;
 }
 
 let dataDir: string;
@@ -104,13 +114,16 @@ function createWorld(): World {
     }),
     runQuestionLifecycleOp,
     prepareQuestionPost: async () => {},
-    editQuestionMessageWithNote: async () => true,
+    editQuestionMessageWithNote: async () => 'edited',
     redrawQuestionMessage: async () => (created.isTopicCleared ? 'gone' : 'edited'),
     closeQuestionMessage: async (_key, messageId, _question, ending) => {
       created.closes.push({ messageId, ending });
-      return !created.isEditFailing;
+      return created.editOutcome;
     },
-    unpinMessage: async (_key, messageId) => { created.unpins.push(messageId); },
+    unpinMessage: async (_key, messageId) => {
+      created.unpins.push(messageId);
+      return !created.isUnpinFailing;
+    },
     pinMessage: async () => {
       await created.isPinHeld;
       return true;
@@ -129,6 +142,7 @@ function createWorld(): World {
     noteAskedUnderRequest: async () => {},
     checkIsWithdrawnInTime: () => created.hours !== 0,
     checkIsConversationUnopened: () => false,
+    hourMs,
   };
   const questions = createOpenQuestions(ports);
   const withdrawal = createQuestionWithdrawal({
@@ -136,7 +150,8 @@ function createWorld(): World {
     getState: () => store,
     getServedConversationKey: keyFromString,
     readQuestionWithdrawHours: () => created.hours,
-    checkIsReady: () => created.isReady,
+    checkHasHeardSince: (sinceMs) => created.updates?.checkHasHeardSince(sinceMs, 0) ?? created.isReady,
+    checkIsHearing: () => created.updates?.checkIsHearing() ?? created.isHearing,
     checkIsNoteHeld: () => created.isNoteHeld,
     checkIsSessionLive: () => created.isSessionLive,
     readReplyLanguage: () => 'English',
@@ -145,7 +160,7 @@ function createWorld(): World {
     hourMs,
   });
   const created: World = {
-    questions, withdrawal, hours: 24, isReady: true, isNoteHeld: false, isSessionLive: true, isEditFailing: false, isTopicCleared: false, isTellingRefused: false, heldTellings: null, isPinHeld: null,
+    questions, withdrawal, hours: 24, isReady: true, isHearing: true, updates: null, isNoteHeld: false, isSessionLive: true, editOutcome: 'edited', isUnpinFailing: false, isTopicCleared: false, isTellingRefused: false, heldTellings: null, isPinHeld: null,
     toolResults: [], answers: [], notes: [], closes: [], unpins: [], posts: [],
     postNote: writeNote,
     deliverAnswer: async (text) => { created.answers.push(text); return 'forwarded'; },
@@ -159,7 +174,7 @@ let nextRequestId = 0;
 /** Everything queued about both topics' questions has run, and the notes that follow a sweep. */
 async function settle(): Promise<void> {
   for (let round = 0; round < 5; round += 1) {
-    for (const key of [topic, otherTopic]) await world.questions.withdrawQuestions(key, () => [], 24);
+    for (const key of [topic, otherTopic]) await world.questions.withdrawQuestions(key, () => []);
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 }
@@ -338,19 +353,71 @@ describe('a question nobody answered in time', () => {
     world.hours = 6;
     await tick();
     assert.equal(getOpen().length, 0);
-    assert.deepEqual(world.closes[0].ending, { withdrawnAfterHours: 6 });
   });
 
-  it('a failed edit of its message changes nothing else', async () => {
-    world.isEditFailing = true;
+  it('its message and the note name the same time, the one that passed: not the setting, which may be a shorter one now', async () => {
+    const asked = await ask([database]);
+    await pass(20 * hourMs);
+    world.hours = 1;
+    await tick();
+    assert.deepEqual(getEnding(asked.messageId), { withdrawnAfterHours: 20 });
+    assert.match(world.notes[0].text, /, 20 hr without an answer\./);
+  });
+
+  it('whose message Telegram does not take for now: the agent is told all the same, and the message is tried again until it lands', async () => {
+    world.editOutcome = 'failedForNow';
     await ask([database]);
     await pass(24 * hourMs);
     assert.equal(world.notes.length, 1);
-    assert.equal(getWithdrawn()[0].isMessageDue, undefined);
+    const tries = world.closes.length;
+    await tick();
+    assert.equal(world.closes.length, tries + 1);
+
+    world.editOutcome = 'edited';
+    await tick();
+    assert.equal(world.closes.length, tries + 2);
+    await tick();
+    assert.equal(world.closes.length, tries + 2, 'it says so now: not again');
+    assert.equal(world.notes.length, 1);
   });
+
+  it('whose pin does not come off for now: it is tried again, also by the next bot', async () => {
+    world.isUnpinFailing = true;
+    const asked = await ask([database]);
+    await pass(24 * hourMs);
+    world.withdrawal.stop();
+    await restart();
+    world.withdrawal.start();
+    await settle();
+    assert.deepEqual(world.unpins, [asked.messageId]);
+    await world.withdrawal.sweep();
+    await tick();
+    assert.deepEqual(world.unpins, [asked.messageId], 'it came off');
+  });
+
+  for (const outcome of ['gone', 'failed'] as const) {
+    it(`whose message will never say so (${outcome}): it is not tried again`, async () => {
+      world.editOutcome = outcome;
+      await ask([database]);
+      await pass(24 * hourMs);
+      await tick();
+      assert.equal(world.closes.length, 1);
+    });
+  }
 });
 
 describe('a sweep that must not count', () => {
+  it('one that comes while the last is still at work: one topic a look, whatever its pace', async () => {
+    await ask([database]);
+    await ask([region], otherTopic);
+    mock.timers.setTime(Date.now() + 24 * hourMs);
+    await world.withdrawal.sweep();
+    mock.timers.setTime(Date.now() + sweepMs);
+    await Promise.all([world.withdrawal.sweep(), world.withdrawal.sweep()]);
+    await settle();
+    assert.equal(getOpen().length + getOpen(otherTopic).length, 1);
+  });
+
   it('the one after a long gap: what people wrote meanwhile comes first', async () => {
     const asked = await ask([database]);
     mock.timers.setTime(startAt + 30 * hourMs);
@@ -365,6 +432,52 @@ describe('a sweep that must not count', () => {
     world.isReady = true;
     await tick();
     assert.deepEqual([world.answers.length, world.notes.length, getWithdrawn().length], [1, 0, 0]);
+  });
+
+  it('the ones after a sleep of the server while the network is not back: only a poll sent since then tells that nothing waits', async () => {
+    const pending: Array<(updates: object[]) => void> = [];
+    const host: CallApiHost = { callApi: () => new Promise((resolve) => { pending.push(resolve); }) };
+    world.updates = installFirstUpdateBatchNote(host);
+    /** Telegram answers the open poll, and the bot sends the next one. */
+    const answerPoll = async (): Promise<void> => {
+      pending.at(-1)?.([]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      void host.callApi('getUpdates', {});
+    };
+    void host.callApi('getUpdates', {});
+    await answerPoll();
+    await ask([database]);
+
+    mock.timers.setTime(startAt + 30 * hourMs);
+    for (let look = 0; look < 6; look += 1) await tick();
+    assert.equal(getOpen().length, 1, 'the poll from before the sleep still hangs');
+    await answerPoll();
+    await tick();
+    assert.equal(getOpen().length, 1, 'it was sent before the sleep');
+    await answerPoll();
+    await tick();
+    await answerPoll();
+    await tick();
+    assert.equal(getOpen().length, 0);
+  });
+
+  it('while Telegram is not heard, though the bot never stood still; and then not until what waited is handled', async () => {
+    await ask([database]);
+    await pass(23 * hourMs);
+    world.isHearing = false;
+    for (let minute = 0; minute < 90; minute += 1) {
+      mock.timers.setTime(Date.now() + sweepMs);
+      await world.withdrawal.sweep();
+    }
+    await settle();
+    assert.equal(getOpen().length, 1);
+    world.isHearing = true;
+    world.isReady = false;
+    await tick();
+    assert.equal(getOpen().length, 1);
+    world.isReady = true;
+    await tick();
+    assert.equal(getOpen().length, 0);
   });
 
   it('once caught up, a handler that happens to run does not hold the sweep', async () => {
@@ -622,6 +735,80 @@ describe('the note', () => {
     assert.equal(getWithdrawn()[0].isAgentTold, false);
   });
 
+  it('the failure of one is over with its question: the next question withdrawn wakes a sleeping agent again', async () => {
+    const first = await ask([database]);
+    world.isSessionLive = false;
+    world.postNote = async () => ({ ok: false, reason: 'start-failed' });
+    await pass(24 * hourMs);
+    // The late answer reached the agent; between two looks of the sweep it sleeps again.
+    assert.equal(await reply(first.messageId ?? 0, '1'), true);
+    world.postNote = writeNote;
+    await ask([region]);
+    await pass(24 * hourMs);
+    assert.equal(world.notes.length, 1);
+  });
+
+  it('that got through ends the failure of the one before: a question withdrawn a moment later wakes the agent again', async () => {
+    await ask([database]);
+    world.isSessionLive = false;
+    world.postNote = async () => ({ ok: false, reason: 'start-failed' });
+    await pass(20 * hourMs);
+    await ask([region]);
+    await pass(4 * hourMs);
+    world.postNote = writeNote;
+    world.isSessionLive = true;
+    await pass(20 * hourMs - sweepMs);
+    assert.equal(world.notes.length, 1, 'precondition: the first question was told into the running agent');
+    world.isSessionLive = false;
+    await tick();
+    assert.equal(world.notes.length, 2);
+  });
+
+  it('a stop of the bot before the note is written: the next bot tells the agent, with the answers the call had got', async () => {
+    const asked = await ask([region, database]);
+    await reply(asked.messageId ?? 0, '1');
+    world.postNote = (notePost) => notePost.writeNote(() => new Promise(() => {})).then(() => ({ ok: true, isHeld: false }));
+    await pass(24 * hourMs);
+    world.withdrawal.stop();
+    await restart();
+    world.withdrawal.start();
+    await world.withdrawal.sweep();
+    await tick();
+    assert.equal(world.notes.length, 1);
+    assert.match(world.notes[0].text, /"Which database\?"[^]*Answered before that: "Which region\?" → "eu"/);
+
+    world.withdrawal.stop();
+    await restart();
+    world.withdrawal.start();
+    await world.withdrawal.sweep();
+    await tick();
+    assert.equal(world.notes.length, 0, 'told once');
+  });
+
+  it('leaves out a question whose answer is on its way', async () => {
+    world.isNoteHeld = true;
+    const asked = await ask([database]);
+    await ask([region]);
+    await pass(24 * hourMs);
+    let release: () => void = () => {};
+    world.deliverAnswer = async (text) => {
+      world.answers.push(text);
+      await new Promise<void>((resolve) => { release = resolve; });
+      return 'forwarded';
+    };
+    const answering = reply(asked.messageId ?? 0, '1');
+    while (world.answers.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.match(await world.questions.closeQuestionByAgent(topic, { messageId: asked.messageId ?? 0, reason: 'not_needed' }), /has just answered this question/);
+    world.isNoteHeld = false;
+    await tick();
+    assert.equal(world.notes.length, 1);
+    assert.match(world.notes[0].text, /1\. "Which region\?"/);
+    assert.doesNotMatch(world.notes[0].text, /Which database/);
+    release();
+    await answering;
+    assert.deepEqual(getEnding(asked.messageId), { answer: 'Postgres' });
+  });
+
   it('is not posted twice while the first post waits', async () => {
     let posts = 0;
     world.postNote = () => { posts += 1; return new Promise(() => {}); };
@@ -740,7 +927,7 @@ describe('a bot that stopped halfway', () => {
     const asked = await ask([database]);
     await store.updateQuestions(topic, {
       open: [],
-      withdrawn: [{ ...asked, withdrawnAt: Date.now(), waitedHours: 24, isAgentTold: false, isMessageDue: true }],
+      withdrawn: [{ ...asked, withdrawnAt: asked.askedAt + 24 * hourMs, isAgentTold: false, isMessageDue: true }],
     });
     world.withdrawal.stop();
     await restart();
@@ -765,5 +952,20 @@ describe('a bot that stopped halfway', () => {
     await world.withdrawal.sweep();
     await pass(hourMs);
     assert.equal(getOpen().length, 0, 'a restart does not start it anew');
+  });
+
+  it('whose clock stood far ahead at the first start: once it is right again, the time counts from then on', async () => {
+    world.withdrawal.stop();
+    await removeStoreFolder(dataDir, [store]);
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'question-withdrawal-'));
+    store = new StateStore(dataDir, { saveDebounceMs: 5 });
+    await store.init();
+    store.startQuestionWithdrawal(startAt + 365 * 24 * hourMs);
+    await restart();
+    world.withdrawal.start();
+    await world.withdrawal.sweep();
+    await ask([database]);
+    await pass(24 * hourMs);
+    assert.equal(getOpen().length, 0);
   });
 });

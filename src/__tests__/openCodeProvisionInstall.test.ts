@@ -196,11 +196,48 @@ describe('mending the binary of the OpenCode 2 in use', () => {
     assert.equal(fs.readFileSync(binary, 'utf8'), getFakeBinary(pinnedOpenCodeV2Version));
   });
 
-  test('one that gives no answer is left alone: the server is tried from it', async () => {
+  // Measured on 2.5.1: cut short it ends with code 1 or SIGBUS, emptied it prints nothing, zeroed in the middle it ends with SIGILL.
+  for (const [damage, script, reason] of [
+    ['ends with a code', 'exit 1', 'exit 1'],
+    ['prints nothing', '', 'printed nothing'],
+    ['ends on a fault', 'kill -s BUS $$', 'ended by SIGBUS'],
+  ] as const) {
+    test(`a damaged one that ${damage} is downloaded, and the log says why and which file`, async (context) => {
+      const warn = context.mock.method(console, 'warn', () => {});
+      const dataDirectory = createDataDirectory();
+      const binary = writeBinary(dataDirectory, `#!/bin/sh\n${script}\n`);
+      await getDownloadEnd(mendOpenCodeBinary(dataDirectory, getAsset(serve(goodArchive))));
+      assert.equal(fs.readFileSync(binary, 'utf8'), getFakeBinary(pinnedOpenCodeV2Version));
+      const line = warn.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+      assert.ok(line.includes(reason) && line.includes(binary), line);
+    });
+  }
+
+  test('one that was stopped from outside or could not be started is not judged: the server is tried from it, and the log says why and which file', async (context) => {
+    const warn = context.mock.method(console, 'warn', () => {});
+    for (const [script, reason] of [['#!/bin/sh\nkill -s KILL $$\n', 'ended by SIGKILL'], ['#!/nowhere/sh\n', 'exit ENOENT']] as const) {
+      const dataDirectory = createDataDirectory();
+      const binary = writeBinary(dataDirectory, script);
+      await mendOpenCodeBinary(dataDirectory, getAsset(serve(goodArchive)));
+      const line = warn.mock.calls.at(-1)?.arguments.join(' ') ?? '';
+      assert.ok(line.includes(reason) && line.includes(binary), line);
+    }
+    assert.deepEqual(requested, []);
+  });
+
+  test('where the download does not run either, the file is not downloaded again every few minutes: the server is tried, and a download comes an hour later', async (context) => {
+    context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     const dataDirectory = createDataDirectory();
     writeBinary(dataDirectory, '#!/bin/sh\nexit 1\n');
-    await mendOpenCodeBinary(dataDirectory, getAsset(serve(goodArchive)));
-    assert.deepEqual(requested, []);
+    const unrunnable = packArchive('#!/bin/sh\nexit 1\n');
+    const asset = getAsset(serve(unrunnable), unrunnable);
+    await assert.rejects(getDownloadEnd(mendOpenCodeBinary(dataDirectory, asset)), AgentBackendNoticeError);
+    forgetOpenCodeBinaryFailure();
+    await mendOpenCodeBinary(dataDirectory, asset);
+    assert.equal(requested.length, 1);
+    context.mock.timers.tick(60 * 60_000);
+    await getDownloadEnd(mendOpenCodeBinary(dataDirectory, getAsset(serve(goodArchive))));
+    assert.equal(requested.length, 2);
   });
 
   test('a good one is good also where nothing can be written beside it', async () => {

@@ -170,6 +170,22 @@ test('the note about withdrawn questions is a bot\'s post: held without a copy, 
   assert.match(botSource, /checkIsNoteHeld: checkIsWithdrawnNoteHeld,/);
 });
 
+test('the withdrawal reads the bot as it is: what Telegram brought and the queue still holds, a running agent, the topic\'s language, the setting', () => {
+  const ports = getSourceSlice('const questionWithdrawal = createQuestionWithdrawal({', '/** What a tool server\'s request and the web search question');
+  for (const port of [
+    'checkHasHeardSince: (sinceMs) => firstUpdateBatch.checkHasHeardSince(sinceMs, updateDispatcher.size()),',
+    'checkIsHearing: firstUpdateBatch.checkIsHearing,',
+    'checkIsSessionLive: (key) => getThreadAdapter(key).checkIsActive(key),',
+    'readReplyLanguage: (key) => withThreadLocale(key, () => getLocaleEndonym(getActiveLang())),',
+    "postNote: (notePost) => postToSession(createWithdrawnNotePostDeps(notePost), keyToString(notePost.key), '', undefined, { checkIsStillDue: notePost.checkIsStillDue }),",
+  ]) assert.ok(ports.includes(port), port);
+  const questions = getSourceSlice('} = createOpenQuestions({', 'const questionWithdrawal = createQuestionWithdrawal({');
+  assert.ok(questions.includes('checkIsWithdrawnInTime: (key) => readQuestionWithdrawHours(key) !== neverWithdrawHours,'), 'an agent is promised a withdrawal only where there is one');
+  assert.ok(questions.includes('unpinMessage: tryUnpinMessage,'), 'a pin that did not come off for now is told apart');
+  const hours = 'hourMs: ENV.testTimings.questionHourMs ?? questionHourMs,';
+  assert.ok(ports.includes(hours) && questions.includes(hours), 'the message and the note count the same hours');
+});
+
 test('/question_wait is a registered, listed command wired to the one reader of the setting', () => {
   assert.match(botSource, /createQuestionWait\(\{\s*\.\.\.botCore,\s*readInstanceQuestionWithdrawHours,\s*readQuestionWithdrawHours,\s*getSettingsPath:\s*\(\)\s*=>\s*getInstanceSettingsPath\(\),/);
   assert.equal(botSource.match(/registerQuestionWaitCommands\(\);/g)?.length, 1);

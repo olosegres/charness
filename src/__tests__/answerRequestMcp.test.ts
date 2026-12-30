@@ -61,6 +61,7 @@ let jiraFileSendCalls: Array<{ threadKey: string; request: OutboundFileRequest }
 /** What the Jira file port answers. */
 let jiraFileSendResult: SendFilesToThreadResult;
 let openSessionsGate: () => void;
+let waitForConversation: (threadKey: string) => Promise<void>;
 let clients: Client[];
 
 beforeEach(async () => {
@@ -78,6 +79,7 @@ beforeEach(async () => {
   deliveries = [];
   compactCalls = [];
   closeCalls = [];
+  waitForConversation = () => Promise.resolve();
   attachmentCalls = [];
   isJiraAttachmentOffered = true;
   isJiraFileSendOffered = false;
@@ -105,6 +107,7 @@ beforeEach(async () => {
       closeCalls.push({ threadKey, ...request });
       return 'Closed: "Which docs?".';
     },
+    waitForConversation: (threadKey) => waitForConversation(threadKey),
     compactConversation: (threadKey) => {
       compactCalls.push(threadKey);
       return { ok: true, message: 'compaction armed' };
@@ -239,6 +242,23 @@ describe('the boot gate', () => {
     openSessionsGate();
     const result = CallToolResultSchema.parse(await pending);
     assert.equal(result.isError === true, false);
+    assert.deepEqual(compactCalls, [keyToString(topicKey)]);
+  });
+
+  it('compact_conversation also waits for its own conversation, which may be opened a moment after the boot', async () => {
+    openSessionsGate();
+    let endWait = (): void => {};
+    const waitedFor: string[] = [];
+    waitForConversation = (threadKey) => {
+      waitedFor.push(threadKey);
+      return new Promise((resolve) => { endWait = resolve; });
+    };
+    const client = await connectAgent({ kind: 'thread', threadKey: keyToString(topicKey) });
+    const pending = client.callTool({ name: 'compact_conversation', arguments: {} });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual([waitedFor, compactCalls], [[keyToString(topicKey)], []]);
+    endWait();
+    assert.equal(CallToolResultSchema.parse(await pending).isError === true, false);
     assert.deepEqual(compactCalls, [keyToString(topicKey)]);
   });
 });

@@ -44,12 +44,13 @@ import {
   type PlainWordsAnswer,
   type QuestionOver,
 } from '../../../utils/openQuestionPlan';
-import { listKeptWithdrawnQuestions } from '../../../utils/questionWithdrawPlan';
+import { getWithdrawnWaitHours, listKeptWithdrawnQuestions } from '../../../utils/questionWithdrawPlan';
 import { tellRetryDelayMs } from '../../../utils/questionTiming';
 import { getAnswerWithAttribution } from '../../../utils/authorMark';
 import { getTelegramTalkerContext } from '../inbound';
 import { getCallbackMessageId } from './callbackMessage';
 import { answerCallbackWithFittedText } from './callbackToast';
+import type { ThreadEditOutcome } from '../sendOutcome';
 import { buildQuestionOptionsKeyboard } from '../questionKeyboards';
 import type { BotCore, ThreadMessageEdit, TopicSpeaker } from './botCore';
 
@@ -64,6 +65,12 @@ export const tellRetryLimit = 3;
  * tells which message it is; `failed` — nobody sees it.
  */
 export type QuestionPostOutcome = { kind: 'sent'; messageId: number } | { kind: 'unknown' } | { kind: 'failed' };
+
+/**
+ * What became of an edit of a question's message: `edited`; `gone` — the message is not in the topic; `failed` — it will not take the edit;
+ * `failedForNow` — a later try may land.
+ */
+export type QuestionMessageEdit = Exclude<ThreadEditOutcome, 'unknown'>;
 
 /**
  * What the open questions need from the bot: the shared core, the lifecycle queue everything about a question runs in (the ask, the
@@ -81,13 +88,14 @@ export interface OpenQuestionPorts extends Pick<BotCore, 'withThreadLocale' | 'a
    * done when it returns; resolves once the text has landed (or its time is over).
    */
   prepareQuestionPost: (key: SessionKey) => Promise<void>;
-  /** Put a note under a question's message, and `keyboard` as its buttons (none: the buttons go). Resolves whether the text edit landed. */
-  editQuestionMessageWithNote: (key: SessionKey, messageId: number, question: OpenCodeQuestion, note: string, keyboard?: InlineKeyboardMarkup) => Promise<boolean>;
+  /** Put a note under a question's message, and `keyboard` as its buttons (none: the buttons go). Resolves what became of the text. */
+  editQuestionMessageWithNote: (key: SessionKey, messageId: number, question: OpenCodeQuestion, note: string, keyboard?: InlineKeyboardMarkup) => Promise<QuestionMessageEdit>;
   /** The question's message as it was asked, with `keyboard` as its buttons; `gone`: the message is not in the topic any more. */
   redrawQuestionMessage: (key: SessionKey, messageId: number, question: OpenCodeQuestion, keyboard: InlineKeyboardMarkup | undefined) => Promise<ThreadMessageEdit>;
   /** End a question's message without deleting it (the buttons go, a note says how it ended). */
-  closeQuestionMessage: (key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd) => Promise<boolean>;
-  unpinMessage: (key: SessionKey, messageId: number) => Promise<void>;
+  closeQuestionMessage: (key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd) => Promise<QuestionMessageEdit>;
+  /** Take a question's pin off. Resolves `false` when Telegram did not take that for now and a later try may work. */
+  unpinMessage: (key: SessionKey, messageId: number) => Promise<boolean>;
   /** Pin a question: with its one notification (a pin pierces a muted topic), or silently. Resolves whether it is pinned. */
   pinMessage: (key: SessionKey, messageId: number, options: { isSilent: boolean }) => Promise<boolean>;
   /** Post a question as a new message of the topic with `keyboard` as its buttons. */
@@ -115,6 +123,8 @@ export interface OpenQuestionPorts extends Pick<BotCore, 'withThreadLocale' | 'a
   checkIsWithdrawnInTime: (key: SessionKey) => boolean;
   /** Whether the start of the bot left the conversation unopened (`openCodeReopening.ts`): what its agent stands on is not known yet. */
   checkIsConversationUnopened: (key: SessionKey) => boolean;
+  /** The length of an hour of that time (a test shortens it). */
+  hourMs: number;
   /** The wait between two tries when the server could not be told ({@link tellRetryDelayMs} unless a test shortens it). */
   retryDelayMs?: number;
 }
@@ -173,7 +183,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
   const {
     getState, withThreadLocale, authoriseSpeaker, replyToThread, getThreadAdapter, runQuestionLifecycleOp, prepareQuestionPost, editQuestionMessageWithNote,
     redrawQuestionMessage, closeQuestionMessage, unpinMessage, pinMessage, sendQuestionMessage, deliverLateAnswer, markNeedsNewMessage, notePersonClock,
-    showAgentWorking, noteOpenQuestionsChanged, getRequestWorkedOn, noteAskedUnderRequest, checkIsWithdrawnInTime, checkIsConversationUnopened,
+    showAgentWorking, noteOpenQuestionsChanged, getRequestWorkedOn, noteAskedUnderRequest, checkIsWithdrawnInTime, checkIsConversationUnopened, hourMs,
   } = ports;
   const retryDelayMs = ports.retryDelayMs ?? tellRetryDelayMs;
 
@@ -609,15 +619,16 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /**
    * @description End a record that is no longer open (closed by a sixth question, ended with its conversation): its
-   * message is closed without deleting it, and its pin is released.
+   * message is closed without deleting it, and its pin is released. Resolves `false` when Telegram did not take one of the two for now.
    */
-  async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd, over: QuestionOver = 'closed'): Promise<void> {
+  async function closeOpenRecord(key: SessionKey, record: OpenQuestionRecord, ending: QuestionEnd, over: QuestionOver = 'closed'): Promise<boolean> {
     notTakenNotes.delete(getAttemptKey(key, record.id));
     noteUntoldQuestionOver(key, record, over);
     const question = getOpenAnswerTarget(record)?.question ?? record.questions[0];
-    if (record.messageId === null || !question) return;
-    await closeQuestionMessage(key, record.messageId, question, ending);
-    await unpinMessage(key, record.messageId);
+    if (record.messageId === null || !question) return true;
+    const edit = await closeQuestionMessage(key, record.messageId, question, ending);
+    const isUnpinned = await unpinMessage(key, record.messageId);
+    return edit !== 'failedForNow' && isUnpinned;
   }
 
   /** An open question got another message (`post`): it is the record's now, pinned without a notification. */
@@ -829,9 +840,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       await saveRecords(key, getOpenRecords(key).filter((candidate) => candidate.id !== record.id));
     }
     if (record.messageId === null) return false;
-    const isAnswerShown = await closeQuestionMessage(key, record.messageId, question, { answer: answer.shown.join(', ') });
+    const edit = await closeQuestionMessage(key, record.messageId, question, { answer: answer.shown.join(', ') });
     await unpinMessage(key, record.messageId);
-    return isAnswerShown;
+    return edit === 'edited';
   }
 
   /**
@@ -854,9 +865,9 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     }
     await showInNewMessage(key, { ...kept, answers, countedFrom: Date.now() }, post);
     if (record.messageId === null) return false;
-    const isAnswerShown = await closeQuestionMessage(key, record.messageId, open.question, { answer: answer.join(', ') });
+    const edit = await closeQuestionMessage(key, record.messageId, open.question, { answer: answer.join(', ') });
     await unpinMessage(key, record.messageId);
-    return isAnswerShown;
+    return edit === 'edited';
   }
 
   /** What the topic is told when an answer was not taken: the question is no longer open, or the next question could not be posted. */
@@ -929,7 +940,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       isTapped: true,
     });
     const isCopyTapped = record.messageId !== tappedMessageId && (outcome === 'answered' || outcome === 'collected');
-    const isShownOnCopy = isCopyTapped && await closeQuestionMessage(key, tappedMessageId, open.question, { answer: label });
+    const isShownOnCopy = isCopyTapped && await closeQuestionMessage(key, tappedMessageId, open.question, { answer: label }) === 'edited';
     if (isCopyTapped) await unpinMessage(key, tappedMessageId);
     if (outcome === 'gone' || outcome === 'notPosted') await tellAnswerNotTaken(key, outcome);
     // The closed question carries the whole label; one that could not be edited does not, and a toast cut it.
@@ -1059,14 +1070,14 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
    * withdrawn, then their messages lose the buttons and the pin. Resolves how many. Not one whose answer is on its way, and none while
    * the agent is being told to go on after a question it just asked.
    */
-  function withdrawQuestions(key: SessionKey, listDue: (records: readonly OpenQuestionRecord[]) => OpenQuestionRecord[], waitedHours: number): Promise<number> {
+  function withdrawQuestions(key: SessionKey, listDue: (records: readonly OpenQuestionRecord[]) => OpenQuestionRecord[]): Promise<number> {
     return runQuestionLifecycleOp(key, async () => {
       if (checkIsQuestionInWork(key)) return 0;
       const open = getOpenRecords(key);
       const due = listDue(open).filter((record) => !answeringRecords.has(getAttemptKey(key, record.id)));
       if (due.length === 0) return 0;
       const withdrawnAt = Date.now();
-      const withdrawn = due.map(({ pinDue: _unpinned, ...record }): WithdrawnQuestionRecord => ({ ...record, withdrawnAt, waitedHours, isAgentTold: false, isMessageDue: true }));
+      const withdrawn = due.map(({ pinDue: _unpinned, ...record }): WithdrawnQuestionRecord => ({ ...record, withdrawnAt, isAgentTold: false, isMessageDue: true }));
       await saveQuestions(key, {
         open: open.filter((record) => !due.includes(record)),
         withdrawn: listKeptWithdrawnQuestions([...getWithdrawnRecords(key), ...withdrawn]),
@@ -1076,14 +1087,15 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     });
   }
 
-  /** The message of a question that was just withdrawn says so; a failed edit changes nothing else. */
+  /** The message of a withdrawn question says so, and its pin goes. What Telegram does not take for now stays due and changes nothing else. */
   async function showWithdrawal(key: SessionKey, record: WithdrawnQuestionRecord): Promise<void> {
-    await closeOpenRecord(key, record, { withdrawnAfterHours: record.waitedHours }, 'withdrawn');
+    const isShown = await closeOpenRecord(key, record, { withdrawnAfterHours: getWithdrawnWaitHours(record, hourMs) }, 'withdrawn');
+    if (!isShown) return;
     const { isMessageDue: _shown, ...shown } = record;
     await replaceWithdrawnRecord(key, record.id, shown);
   }
 
-  /** @description Boot: the messages of questions the bot withdrew and stopped before it could say so. */
+  /** @description The messages of withdrawn questions that do not say so yet: the bot stopped before that, or Telegram did not take it. */
   function showDueWithdrawals(key: SessionKey): Promise<void> {
     return runQuestionLifecycleOp(key, async () => {
       for (const record of getWithdrawnRecords(key)) if (record.isMessageDue === true) await showWithdrawal(key, record);
@@ -1097,7 +1109,7 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
 
   /**
    * @description Take the questions the agent has not heard of for the note that is written NOW: they count as told, and the answers the
-   * note carries are not sent again with a later one. Handed back as they were, for {@link returnUntoldWithdrawnQuestions}.
+   * note carries are not sent again with a later one. Handed back as they were. {@link settleWithdrawnNote} says what became of the note.
    */
   function takeUntoldWithdrawnQuestions(key: SessionKey): Promise<WithdrawnQuestionRecord[]> {
     return runQuestionLifecycleOp(key, async () => {
@@ -1105,17 +1117,24 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
       if (taken.length === 0) return [];
       await saveQuestions(key, {
         withdrawn: getWithdrawnRecords(key).map((record) =>
-          (taken.includes(record) ? { ...record, isAgentTold: true, lateFromIndex: getOpenAnswerTarget(record)?.index ?? record.lateFromIndex } : record)),
+          (taken.includes(record) ? { ...record, isAgentTold: true, tellingFromIndex: record.lateFromIndex, lateFromIndex: getOpenAnswerTarget(record)?.index ?? record.lateFromIndex } : record)),
       });
       return taken;
     });
   }
 
-  /** @description The note was not written after all: the questions it named are untold again, unless something ended them meanwhile. */
-  function returnUntoldWithdrawnQuestions(key: SessionKey, taken: readonly WithdrawnQuestionRecord[]): Promise<void> {
-    return runQuestionLifecycleOp(key, () => saveQuestions(key, {
-      withdrawn: getWithdrawnRecords(key).map((record) => taken.find((candidate) => candidate.id === record.id) ?? record),
-    }));
+  /**
+   * @description What became of the note that named the questions taken last: written (`isWritten`), or not, and those of them that nothing
+   * ended meanwhile are untold again. Also asked at the start: a bot that stopped before the write left them taken.
+   */
+  function settleWithdrawnNote(key: SessionKey, isWritten: boolean): Promise<void> {
+    return runQuestionLifecycleOp(key, async () => {
+      if (!getWithdrawnRecords(key).some((record) => record.tellingFromIndex !== undefined)) return;
+      await saveQuestions(key, {
+        withdrawn: getWithdrawnRecords(key).map(({ tellingFromIndex, ...record }) =>
+          (tellingFromIndex === undefined || isWritten ? record : { ...record, isAgentTold: false, lateFromIndex: tellingFromIndex })),
+      });
+    });
   }
 
   // ── the end of a conversation ──
@@ -1160,6 +1179,6 @@ export function createOpenQuestions(ports: OpenQuestionPorts) {
     showDueWithdrawals,
     listUntoldWithdrawnQuestions,
     takeUntoldWithdrawnQuestions,
-    returnUntoldWithdrawnQuestions,
+    settleWithdrawnNote,
   };
 }

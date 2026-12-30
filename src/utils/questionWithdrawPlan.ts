@@ -90,10 +90,14 @@ export interface WithdrawnNoteContext {
   wordsKnownSinceMs: number;
 }
 
+/** @description How long a withdrawn question stood in the topic, in whole hours of the setting: its message and the note to the agent say the same. */
+export function getWithdrawnWaitHours(record: WithdrawnQuestionRecord, hourMs: number): number {
+  return Math.max(1, Math.round((record.withdrawnAt - (record.countedFrom ?? record.askedAt)) / hourMs));
+}
+
 /** How long the question stood in the topic, and whether anybody wrote there: what the agent needs to judge if it still matters. */
 function formatWithdrawnWait(record: WithdrawnQuestionRecord, { hourMs, personWroteAt, wordsKnownSinceMs }: WithdrawnNoteContext): string {
-  const openHours = Math.max(1, Math.round((record.withdrawnAt - (record.countedFrom ?? record.askedAt)) / hourMs));
-  const wait = `${formatHours(openHours, 'en')} without an answer.`;
+  const wait = `${formatHours(getWithdrawnWaitHours(record, hourMs), 'en')} without an answer.`;
   if (personWroteAt !== undefined && personWroteAt > record.askedAt) return `${wait} A person has written in this topic since it was asked (a message or a command).`;
   return record.askedAt < wordsKnownSinceMs ? wait : `${wait} Nobody has written in this topic since it was asked.`;
 }

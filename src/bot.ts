@@ -77,7 +77,7 @@ import {
   type QuestionClosing,
   type QuestionEnd,
 } from './openCodeQuestionFlow';
-import { createOpenQuestions, type OpenQuestionReplyCandidate, type QuestionPostOutcome } from './connectors/telegram/commands/openQuestions';
+import { createOpenQuestions, type OpenQuestionReplyCandidate, type QuestionMessageEdit, type QuestionPostOutcome } from './connectors/telegram/commands/openQuestions';
 import { createQuestionWithdrawal, type WithdrawnNotePost } from './connectors/telegram/commands/questionWithdrawal';
 import { createToolRequests, type ToolRequestTextOutcome } from './connectors/telegram/commands/toolRequests';
 import { createWebSearchConsent } from './connectors/telegram/commands/webSearchConsent';
@@ -600,7 +600,7 @@ import { listOpenCodeSwitchProblems } from './opencodeSwitch/switchChecks';
 import type { OpenCodeSwitchBusy } from './opencodeSwitch/switchTypes';
 import { createKeptPromptDelivery, type KeptPromptStart } from './openCodeKeptPrompts';
 import type { OpenCodeHandoverRecord } from './utils/openCodeCarryOver';
-import { getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
+import { checkIsServerAwaitedByCommand, getHeldButtonReach, getHeldCommandReach, type HeldCommandReach } from './utils/openCodeHeldCommands';
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { deleteOpenCodeV2StoresLeftAside } from './openCodeV2/removeStore';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
@@ -2412,8 +2412,11 @@ function logAnswersLeftToNextBot(): void {
 }
 
 /** @description The topic's agent, or the conversation it is on, is another one now. */
-function noteConversationChanged(key: SessionKey): void {
+function noteConversationChanged(key: SessionKey, options: { isConversationKept?: boolean } = {}): void {
   if (checkIsTelegramKey(key)) shownAnswers.noteConversationChanged(key);
+  // An automatic move keeps the open questions, and until the next agent is up the topic has no conversation they could belong to:
+  // looked at now they would be closed, so what the start put off waits for `persistSessionStart`.
+  if (options.isConversationKept !== true) openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -2539,31 +2542,31 @@ const questionClosingNoteKeys: Record<QuestionClosing, string> = {
  * and its options stay, so what the agent asked can still be read, and `note` says what became of it. Without `keyboard` the
  * buttons are taken off (a question that ended — every way one ends goes through this, a delete would take the record away);
  * with `keyboard` they are replaced by it (an open question keeps its option buttons).
- * Resolves whether the text edit landed.
+ * Resolves what became of the text edit.
  *
  * Telegram that cannot parse the HTML render gets the plain one (no tags shown), and a question too long for
  * the note gets a shortened plain one. An edit that fails (the message gone, say) leaves the old text — and with it the buttons
  * of a question that is NO LONGER the one waiting here, which would answer whatever the agent asks next: they are replaced by
  * `keyboard`, or taken off when there is none or that edit fails too.
  */
-async function editQuestionMessageWithNote(key: SessionKey, messageId: number, question: OpenCodeQuestion, note: string, keyboard?: InlineKeyboardMarkup): Promise<boolean> {
+async function editQuestionMessageWithNote(key: SessionKey, messageId: number, question: OpenCodeQuestion, note: string, keyboard?: InlineKeyboardMarkup): Promise<QuestionMessageEdit> {
   // A question that filled a message when it was asked has no room for the note under it, and Telegram refuses the text:
   // the note is the result, so the body gives way (descriptions first) and goes out as plain text, which cutting cannot break.
   const { html, plain: plainText } = buildClosedQuestionForms(question, note, renderAgentEmphasisHtml, MAX_MESSAGE_LEN);
-  const isEdited = html !== null
-    ? await editThreadMessage(key, messageId, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), plainText)
-    : await editThreadMessage(key, messageId, plainText, buildKeyboardExtra(keyboard));
-  if (isEdited) return true;
+  const outcome = html !== null
+    ? await editThreadMessageWithOutcome(key, messageId, html, buildKeyboardExtra(keyboard, { parse_mode: 'HTML' }), plainText)
+    : await editThreadMessageWithOutcome(key, messageId, plainText, buildKeyboardExtra(keyboard));
+  if (outcome === 'edited' || outcome === 'unknown') return 'edited';
   const isKeyboardReplaced = keyboard !== undefined && await editThreadKeyboard(key, messageId, keyboard, 'questionNote');
   if (!isKeyboardReplaced) await editThreadKeyboard(key, messageId, null, 'questionNote');
-  return false;
+  return outcome;
 }
 
 /**
  * {@link editQuestionMessageWithNote} for a question that ended some way ({@link QuestionEnd}). The note speaks the topic's
  * language whatever called it — a boot or a session teardown runs in no request, so no locale is set by one.
  */
-async function closeQuestionMessage(key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd): Promise<boolean> {
+async function closeQuestionMessage(key: SessionKey, messageId: number, question: OpenCodeQuestion, ending: QuestionEnd): Promise<QuestionMessageEdit> {
   const note = withThreadLocale(key, () => {
     if (typeof ending === 'string') return t(questionClosingNoteKeys[ending]);
     if ('answer' in ending) return t('agent.question_answered_note', { answer: ending.answer });
@@ -5077,15 +5080,23 @@ async function sendUnpin(key: SessionKey, messageId: number): Promise<void> {
 /**
  * @description Unpin `messageId` for `key` through the rate-limit queue,
  * swallowing + logging failures (already-unpinned / deleted / lost permission).
- * Fire-and-forget sibling of {@link pinMessageQuiet}.
+ * Sibling of {@link pinMessageQuiet}. Resolves `false` when a later try may work, `true` when the pin is off or never will be by the bot.
  */
-async function unpinMessageQuiet(key: SessionKey, messageId: number): Promise<void> {
-  if (!checkIsTelegramPrimitiveKey(key, 'unpinMessage')) return;
+async function tryUnpinMessage(key: SessionKey, messageId: number): Promise<boolean> {
+  if (!checkIsTelegramPrimitiveKey(key, 'unpinMessage')) return true;
   try {
     await sendUnpin(key, messageId);
+    return true;
   } catch (e) {
     console.warn(`[question-pin] unpin ${keyToString(key)} msg ${messageId} failed: ${describeSendError(e)}`);
+    // One whose outcome is unknown is made again too: a second unpin changes nothing.
+    return !(checkIsSendNotStartedError(e) || checkIsSendOutcomeUnknownError(e) || checkIsTelegramFailureRetryable(e));
   }
+}
+
+/** {@link tryUnpinMessage} where nobody tries again. */
+async function unpinMessageQuiet(key: SessionKey, messageId: number): Promise<void> {
+  await tryUnpinMessage(key, messageId);
 }
 
 /**
@@ -6817,6 +6828,8 @@ async function releaseConversationIds(key: SessionKey): Promise<void> {
   // of the next agent's questions.
   toolRequests.endRequests(key);
   closeOpenQuestionsInBackground(key);
+  // Its opening may never come: its server is silent, or the start of the next conversation fails.
+  openCodeReopening.settleIfGone(key);
 }
 
 /**
@@ -6950,7 +6963,7 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   // fields we kept.
   await state.removeAgent(key);
   await state.setAgent(key, next);
-  noteConversationChanged(key);
+  noteConversationChanged(key, options);
   // A topic General's OpenCode change still had to reach left OpenCode: it gets General's when it comes back.
   if (newName !== openCodeAdapterName) await openCodeForAllTopics.releaseOwedTopic(key);
   return switchCutOffWork;
@@ -7098,7 +7111,6 @@ async function persistSessionStart(key: SessionKey, adapter: AgentAdapter): Prom
   await persistAdapterSessionIds(key, adapter, state);
   noteConversationChanged(key);
   openCodeTopicsToReopen.delete(keyToString(key));
-  openCodeReopening.noteOpenedOtherwise(key);
   if (checkIsTelegramKey(key)) updatePinnedStatus(key).catch(() => {});
   // The session id is new or changed: the hook's and the plugin's flags for it (`/compact_self_review`) are due.
   syncThreadCompactSelfReviewFlags(key);
@@ -8624,6 +8636,8 @@ function command(
       await replyToThread(event.key, refusal);
       return;
     }
+    // The start of the bot has not reached the topic's server yet, and these wait for it, up to a minute: said at once, not after that.
+    if (checkIsServerAwaitedByCommand(parsed.name) && openCodeReopening.checkIsLeft(event.key)) await replyToThread(event.key, openCodeHold.getNotOpenText());
     await handler(event.raw as CommandContext, event.key, parsed);
   }, options);
 }
@@ -8739,7 +8753,7 @@ const {
   editQuestionMessageWithNote,
   redrawQuestionMessage,
   closeQuestionMessage,
-  unpinMessage: unpinMessageQuiet,
+  unpinMessage: tryUnpinMessage,
   pinMessage: (key, messageId, { isSilent }) => pinMessageQuiet(key, messageId, { disableNotification: isSilent }),
   sendQuestionMessage,
   deliverLateAnswer: (key, text, isTapped, arrival) => withThreadLocale(key, () => deliverLateAnswerPrompt(key, text, isTapped, arrival)),
@@ -8754,6 +8768,7 @@ const {
   noteAskedUnderRequest,
   checkIsWithdrawnInTime: (key) => readQuestionWithdrawHours(key) !== neverWithdrawHours,
   checkIsConversationUnopened: openCodeReopening.checkIsLeft,
+  hourMs: ENV.testTimings.questionHourMs ?? questionHourMs,
   retryDelayMs: ENV.testTimings.questionTellRetryMs,
 });
 
@@ -8762,7 +8777,8 @@ const questionWithdrawal = createQuestionWithdrawal({
   getState: () => state,
   getServedConversationKey,
   readQuestionWithdrawHours,
-  checkIsReady: () => firstUpdateBatch.checkIsBacklogHandled(updateDispatcher.size()),
+  checkHasHeardSince: (sinceMs) => firstUpdateBatch.checkHasHeardSince(sinceMs, updateDispatcher.size()),
+  checkIsHearing: firstUpdateBatch.checkIsHearing,
   checkIsNoteHeld: checkIsWithdrawnNoteHeld,
   checkIsSessionLive: (key) => getThreadAdapter(key).checkIsActive(key),
   readReplyLanguage: (key) => withThreadLocale(key, () => getLocaleEndonym(getActiveLang())),
@@ -9923,7 +9939,7 @@ async function readOpenCodeVersionInUse(): Promise<CliVersionReading> {
   const externalUrl = getOpenCodeV2Activation()?.externalUrl;
   if (externalUrl !== undefined) {
     const { check } = await checkExternalOpenCodeServer(externalUrl);
-    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false };
+    return check.kind === 'ok' || check.kind === 'otherVersion' ? { version: check.version } : { version: null, failureReason: check.kind, isBinaryMissing: false, isEndedByItself: false };
   }
   return getRunningOpenCodeVersion() === 1 ? readOpenCodeVersion() : readInstalledOpenCodeV2Version(resolveDataDir());
 }
@@ -10697,7 +10713,7 @@ async function deliverStartText(key: SessionKey, { text, requesterId, sentAtMs, 
   }
   const intake: TopicRequestIntake = { source: 'text', requesterId };
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   await deliverActivePrompt(key, getThreadAdapter(key), text, intake, sentAtMs, messageContext, { message, isStartText: true, arrival });
@@ -15718,6 +15734,11 @@ command(escapeCommandNames, async (ctx, key) => {
       return;
     }
   }
+  // What the agent does cannot be seen or stopped before its conversation is open again after a start of the bot.
+  if (openCodeReopening.checkIsLeft(key)) {
+    await replyToThread(key, openCodeHold.getNotOpenText());
+    return;
+  }
   const adapter = getThreadAdapter(key);
   if (adapter.sendEscape) {
     // An admin's interrupt also drops the OpenCode login move that waited for this turn's end (D18) — before the turn ends, so the
@@ -16095,7 +16116,7 @@ async function deliverTalkerText(
   const intake: TopicRequestIntake = { source: 'text', requesterId: getTopicRequesterId(ctx.from) };
   const sentAtMs = ctx.message.date * 1000;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, intake, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, intake, sentAtMs, messageContext, arrival);
     return;
   }
   if (adapter.checkIsActive(key)) {
@@ -16388,7 +16409,7 @@ async function deliverOperatorText(
   const messageContext = await getMessageContext(key, ctx.message);
   if (arrival.checkIsLost()) return;
   if (checkIsArrivalRoutedAtWrite(key)) {
-    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, messageContext, arrival);
+    await deliverPromptDuringStartup(key, text, { source: 'text', requesterId: getTopicRequesterId(ctx.from) }, ctx.message.date * 1000, messageContext, arrival);
     return;
   }
 
@@ -16772,7 +16793,7 @@ async function processVoiceJob(
     // Session is mid-startup → buffer the transcript and replay it once ready; a command ends or replaces the conversation → refused at
     // the write (review 25 #1: a transcript is ready seconds after its voice note, often while a move or a release runs).
     if (checkIsArrivalRoutedAtWrite(key)) {
-      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, messageContext, arrival);
+      await deliverPromptDuringStartup(key, transcript, { source: 'voice', requesterId }, sentAtMs, messageContext, arrival);
       return;
     }
 
@@ -18081,13 +18102,14 @@ async function deliverPromptDuringStartup(
   key: SessionKey,
   text: string,
   intake: TopicRequestIntake,
+  sentAtMs?: number,
   messageContext?: MessageContext,
   arrival?: ArrivingInputTicket,
 ): Promise<void> {
   // A person wrote, in a window where the session is starting or being stopped: it counts like a message that reaches
   // `deliverActivePrompt` — the idle countdown restarts.
   notePersonActivity(key);
-  await deliverPromptByState(key, text, intake, undefined, messageContext, false, arrival);
+  await deliverPromptByState(key, text, intake, sentAtMs, messageContext, false, arrival);
 }
 
 /**

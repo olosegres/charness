@@ -725,12 +725,13 @@ export function readProcessErrorStdout(error: unknown): string {
 
 /**
  * @description Why a child process (the CLI's `auth status` probe, its `--version` read) gave no answer, for one log line: killed by the
- * caller's timeout, the exit code, or the spawn error's code — never its output, which may name the account.
+ * caller's timeout, the exit code, the spawn error's code, or the signal it ended by — never its output, which may name the account.
  */
 export function getProcessFailureReason(error: unknown, timeoutMs: number): string {
   if (!error || typeof error !== 'object') return 'unknown failure';
   if ('killed' in error && error.killed === true) return `timed out after ${timeoutMs} ms`;
   if ('code' in error && (typeof error.code === 'number' || typeof error.code === 'string')) return `exit ${error.code}`;
+  if ('signal' in error && typeof error.signal === 'string') return `ended by ${error.signal}`;
   return 'unknown failure';
 }
 

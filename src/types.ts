@@ -390,11 +390,14 @@ export interface OpenQuestionRecord {
  */
 export interface WithdrawnQuestionRecord extends OpenQuestionRecord {
   withdrawnAt: number;
-  /** The hours it had, as the setting stood then: what its message says. */
-  waitedHours: number;
-  /** The agent read the note that names it. From then on `lateFromIndex` leaves out the answers that note carried. */
+  /** The agent read the note that names it, or is being handed it. From then on `lateFromIndex` leaves out the answers that note carried. */
   isAgentTold: boolean;
-  /** Its message still looks like an open question: the bot stopped before the edit. */
+  /**
+   * The note that names it is being handed to the agent: the `lateFromIndex` from before. Gone once the note is written; one a bot finds at
+   * its start is of a note the last bot never wrote.
+   */
+  tellingFromIndex?: number;
+  /** Its message still looks like an open question, or is still pinned: the bot stopped before that, or Telegram did not take it for now. */
   isMessageDue?: boolean;
 }
 

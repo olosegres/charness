@@ -185,16 +185,16 @@ describe('one shared read of the Claude Code version', () => {
   test('a failed read shared by callers at once is dropped, so the next call reads again', async () => {
     const binary = writeClaude('broken-claude', 0.3, '', 3);
     const together = await Promise.all([readClaudeCodeVersion(binary), readClaudeCodeVersion(binary)]);
-    assert.deepEqual(together, [{ version: null, failureReason: 'exit 3', isBinaryMissing: false }, { version: null, failureReason: 'exit 3', isBinaryMissing: false }]);
+    assert.deepEqual(together, [{ version: null, failureReason: 'exit 3', isBinaryMissing: false, isEndedByItself: true }, { version: null, failureReason: 'exit 3', isBinaryMissing: false, isEndedByItself: true }]);
     assert.equal(countRuns(), 1, 'the two callers shared one run');
     await readClaudeCodeVersion(binary);
     assert.equal(countRuns(), 2, 'not kept: read again');
   });
 
   test('a read cut off by its deadline says so — not «printed nothing», not a CLI too old', async () => {
-    assert.deepEqual(await readClaudeCodeVersion(writeClaude('slow-claude', 5, '2.1.310 (Claude Code)'), 200), { version: null, failureReason: 'timed out after 200 ms', isBinaryMissing: false });
-    assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed nothing', isBinaryMissing: false });
-    assert.deepEqual(await readClaudeCodeVersion(path.join(binDir, 'missing-claude')), { version: null, failureReason: 'exit ENOENT', isBinaryMissing: true });
+    assert.deepEqual(await readClaudeCodeVersion(writeClaude('slow-claude', 5, '2.1.310 (Claude Code)'), 200), { version: null, failureReason: 'timed out after 200 ms', isBinaryMissing: false, isEndedByItself: false });
+    assert.deepEqual(await readClaudeCodeVersion(writeClaude('silent-claude', 0, '')), { version: null, failureReason: 'printed nothing', isBinaryMissing: false, isEndedByItself: true });
+    assert.deepEqual(await readClaudeCodeVersion(path.join(binDir, 'missing-claude')), { version: null, failureReason: 'exit ENOENT', isBinaryMissing: true, isEndedByItself: false });
   });
 
   test('/version and /doctor wait for a read under way only briefly, and the read goes on to its end', async () => {
@@ -229,7 +229,7 @@ describe('one shared read of the Claude Code version', () => {
 
     fs.writeFileSync(versionFile, 'fail\n');
     const lines = await withLogLines(async () => {
-      assert.deepEqual(await refreshClaudeCodeVersion(binary), { version: null, failureReason: 'exit 1', isBinaryMissing: false });
+      assert.deepEqual(await refreshClaudeCodeVersion(binary), { version: null, failureReason: 'exit 1', isBinaryMissing: false, isEndedByItself: true });
     });
     assert.deepEqual(lines, [`[agentPlugin] \`${binary} --version\` gave no version: exit 1; the version read before, 2.1.320 (Claude Code), stays`], 'no launch reads again: the kept version stays');
     assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.320 (Claude Code)' }, 'a failed refresh keeps what was read');

@@ -371,7 +371,7 @@ describe('the bot buffers a prompt for a starting session through it, in one pla
     // A prompt that arrived in a window only takes the route that does not look at a pending question; its write is routed later.
     assert.match(botSource, /await deliverPromptDuringStartup\(key, text, \{ source: 'text'/);
     assert.match(botSource, /await deliverPromptDuringStartup\(key, transcript, \{ source: 'voice'/);
-    assert.match(getBody('async function deliverPromptDuringStartup(', 'async function deliverActivePrompt('), /notePersonActivity\(key\);\n\s*await deliverPromptByState\(key, text, intake, undefined, messageContext, false, arrival\);\n\}/);
+    assert.match(getBody('async function deliverPromptDuringStartup(', 'async function deliverActivePrompt('), /notePersonActivity\(key\);\n\s*await deliverPromptByState\(key, text, intake, sentAtMs, messageContext, false, arrival\);\n\}/);
     for (const call of [
       "await deliverPromptByState(key, wrappedPrompt, { source: 'schedule', requesterId: getTopicRequesterId(ctx.from) }, undefined, undefined, false, arrival);",
       "deliverPromptByState(key, promptText, { source: 'album', requesterId, files }, undefined, messageContext, false, arrival));",
