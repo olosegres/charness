@@ -13,6 +13,7 @@ import type {
   EffortState,
   JsonStreamTailOffset,
   JsonStreamTailWriter,
+  KeptModelApplyOptions,
   OpenCodeQuestion,
   RecentTurn,
   ReattachRecap,
@@ -246,7 +247,7 @@ function getTornPromptKey(session: Pick<StreamSession, 'key'>, text: string): st
   return `${keyToString(session.key)}\u0000${requestId ?? createHash('sha256').update(text).digest('hex')}`;
 }
 
-/** How often a user turn held for a CLI that does not read yet looks again (`waitForReadingInput`). */
+/** How often a user turn held for a CLI that does not read yet (`waitForReadingInput`), and a restart held for its work (`applyKeptModel`), looks again. */
 const readingInputPollMs = 100;
 
 /** What {@link StreamSession.fifoFd} holds after the close: a number no open file ever has. */
@@ -3068,13 +3069,35 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     return null;
   }
 
-  /** Starts the process again on the model now kept for the conversation, where it runs another; a stopped one reads it at its next start. */
-  async applyKeptModel(key: SessionKey): Promise<void> {
+  /**
+   * A restart ends the process with whatever it has not read, so it waits for the running turn and for every message on its way
+   * ({@link getUnconsumedInputsOnTheirWay}: right after a refused turn the CLI runs what was queued behind it); each then stands in the
+   * conversation once, in the order it was sent. Only the process that is there now is waited for, not the one this restart brings.
+   */
+  async applyKeptModel(key: SessionKey, { isWorkAwaited, waitForPicks }: KeptModelApplyOptions): Promise<boolean> {
+    let isWaiting = isWorkAwaited;
+    let session = await this.findSessionOffKeptModel(key, waitForPicks);
+    while (session !== null) {
+      const isWorking = isWaiting ? session.isBusy || this.getUnconsumedInputsOnTheirWay(session).length > 0 : this.checkIsWorking(key);
+      if (isWorking && !isWaiting) return false;
+      if (isWorking) {
+        await new Promise((resolve) => setTimeout(resolve, readingInputPollMs));
+      } else {
+        await this.respawnWithChange(session, { model: this.getLaunchOptions(key).model, effort: session.effort });
+        isWaiting = false;
+      }
+      session = await this.findSessionOffKeptModel(key, waitForPicks);
+    }
+    return true;
+  }
+
+  /** The live process that runs another model than the one kept for the conversation, once no re-spawn and no pick is under way. */
+  private async findSessionOffKeptModel(key: SessionKey, waitForPicks: () => Promise<void>): Promise<StreamSession | null> {
+    await waitForPicks();
     await this.waitForRespawn(key);
     const session = this.sessions.get(keyToString(key));
-    if (!session || !this.checkIsLiveForRespawn(session)) return;
-    const { model } = this.getLaunchOptions(key);
-    if (session.model !== model) await this.respawnWithChange(session, { model, effort: session.effort });
+    if (!session || !this.checkIsLiveForRespawn(session)) return null;
+    return session.model === this.getLaunchOptions(key).model ? null : session;
   }
 
   /**
@@ -3232,8 +3255,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
 
   /**
    * @description Bring the live process onto the account profile its conversation resolves to NOW: nothing
-   * when it already runs there; a re-spawn with `--resume` (the `/model` path — same conversation, model and
-   * effort kept) when it is idle; deferred to the end of its turn when it works, since a re-spawn kills the turn
+   * when it already runs there; a re-spawn with `--resume` (the `/model` path — same conversation and effort, the
+   * model kept for the conversation) when it is idle; deferred to the end of its turn when it works, since a re-spawn kills the turn
    * and any background task. A sleeping conversation needs nothing: its next resume reads the reader.
    *
    * `isAfterLimit`: the switch answers a usage limit (the offer button, auto-switch, a pick during the limit
@@ -3286,7 +3309,8 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     }
     session.isConfigDirSwitchPending = false;
     console.log(`[ClaudeJson] ${keyToString(key)}: re-spawning under configDir=${wanted ?? 'default'} (was ${session.configDir ?? 'default'})`);
-    await this.respawnWithChange(session, { model: session.model, effort: session.effort, configDir: wanted });
+    // Not the model it ran: General's may have been refused on the account it leaves (`StateStore.getClaudeModel`).
+    await this.respawnWithChange(session, { model: this.getLaunchOptions(key).model, effort: session.effort, configDir: wanted });
     return 'respawned';
   }
 

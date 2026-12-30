@@ -190,7 +190,10 @@ export class CommandHarness {
       authoriseSpeaker: async () => ({ key: this.foreignChatKey ?? this.key, role: 'admin' }),
       withThreadLocale: (_key, run) => run(),
       checkIsGeneral: () => this.isGeneral,
-      getClaudeModelsView: (account) => buildClaudeModelsView(this.state.getClaudeModels(), account, null),
+      getClaudeModelsView: (account) => ({
+        ...buildClaudeModelsView(this.state.getClaudeModels(), account, { kind: 'notRead' }),
+        modelForAll: this.state.getClaudeModelForAllOn(account),
+      }),
       getFolderLabel: (subdir) => formatFolderLabel(subdir, harnessWorkRoot),
       updatePinnedStatus: async (key) => {
         this.pinnedStatusUpdateKeys.push(key);
@@ -312,7 +315,7 @@ export function createInertBotCore(): BotCore {
     authoriseSpeaker: async () => null,
     withThreadLocale: (_key, run) => run(),
     checkIsGeneral: () => false,
-    getClaudeModelsView: () => ({ versions: {}, exactModels: [] }),
+    getClaudeModelsView: () => ({ versions: {}, exactModels: [], modelForAll: null }),
     getFolderLabel: (subdir) => formatFolderLabel(subdir, harnessWorkRoot),
     updatePinnedStatus: async () => {},
     cancelConversationRequest: () => {},

@@ -127,27 +127,88 @@ describe('json-stream adapter — a turn\'s model answer names the models', () =
 });
 
 describe('json-stream adapter — back to the model kept for the conversation', () => {
+  const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+  /** Longer than several looks at the process: a restart made too early shows within it. */
+  const watchMs = 350;
+  const noPicks = { isWorkAwaited: true, waitForPicks: async (): Promise<void> => {} };
+
   function createWithRespawns(overrides: Partial<StreamSession>, keptModel: string | null) {
-    const { adapter } = createAdapter({ effort: 'high', ...overrides });
-    adapter.setClaudeModelReader(() => keptModel);
+    const { adapter, session, rejections } = createAdapter({ effort: 'high', ...overrides });
+    const kept = { model: keptModel };
+    adapter.setClaudeModelReader(() => kept.model);
     const respawns: Array<{ model: string | null; effort: string | null }> = [];
-    adapter['respawnWithChange'] = async (_session, change) => { respawns.push({ model: change.model, effort: change.effort }); };
-    return { adapter, respawns };
+    adapter['respawnWithChange'] = async (respawned, change) => {
+      respawns.push({ model: change.model, effort: change.effort });
+      respawned.model = change.model;
+    };
+    return { adapter, session, rejections, respawns, kept };
   }
 
   it('restarts a live process on it, «Claude decides» included', async () => {
     for (const keptModel of ['opus', null]) {
       const { adapter, respawns } = createWithRespawns({ model: 'claude-opus-9-9' }, keptModel);
-      await adapter.applyKeptModel(key);
+      assert.equal(await adapter.applyKeptModel(key, noPicks), true);
       assert.deepEqual(respawns, [{ model: keptModel, effort: 'high' }]);
     }
   });
 
   it('leaves a process that already runs it, and a stopped one, alone', async () => {
     const same = createWithRespawns({ model: 'opus' }, 'opus');
-    await same.adapter.applyKeptModel(key);
+    assert.equal(await same.adapter.applyKeptModel(key, noPicks), true);
     const stopped = createWithRespawns({ model: 'claude-opus-9-9', isActive: false }, 'opus');
-    await stopped.adapter.applyKeptModel(key);
+    assert.equal(await stopped.adapter.applyKeptModel(key, noPicks), true);
     assert.deepEqual([...same.respawns, ...stopped.respawns], []);
+  });
+
+  it('a message sent behind the refused turn is not lost: the restart waits until Claude Code ran it too', async () => {
+    const { adapter, session, rejections, respawns } = createWithRespawns({
+      model: 'claude-opus-9-9',
+      isBusy: true,
+      unconsumedInputs: [{ text: 'and the second thing', since: Date.now(), hasUnmatchedEcho: false }],
+    }, 'opus');
+    adapter['onStdout'](session, refusalFrame + refusedResult);
+    const applied = adapter.applyKeptModel(key, noPicks);
+    await pause(watchMs);
+    assert.deepEqual(respawns, [], 'the second message is still on its way to Claude Code');
+    // The CLI runs what was queued as a turn of its own, echoes it at that turn's end and is refused again.
+    adapter['onStdout'](session, buildInit('claude-opus-9-9'));
+    await pause(watchMs);
+    assert.deepEqual(respawns, [], 'its turn runs');
+    const echo = buildLine({ type: 'user', isReplay: true, message: { role: 'user', content: 'and the second thing' }, session_id: 'sess-fixture' });
+    adapter['onStdout'](session, refusalFrame + echo + refusedResult);
+    assert.equal(await applied, true);
+    assert.deepEqual(session.unconsumedInputs, [], 'it stands in the conversation');
+    assert.deepEqual(respawns, [{ model: 'opus', effort: 'high' }]);
+    assert.equal(rejections.length, 2);
+  });
+
+  it('a model a person picks meanwhile is the one it restarts on, once', async () => {
+    const { adapter, respawns, kept } = createWithRespawns({ model: 'claude-opus-9-9' }, 'opus');
+    await adapter.applyKeptModel(key, { isWorkAwaited: true, waitForPicks: async () => { kept.model = 'sonnet'; } });
+    assert.deepEqual(respawns.map(({ model }) => model), ['sonnet']);
+  });
+
+  it('a model picked for all topics during the restart is taken after it', async () => {
+    const { adapter, respawns, kept } = createWithRespawns({ model: 'claude-opus-9-9' }, 'opus');
+    const respawn = adapter['respawnWithChange'].bind(adapter);
+    adapter['respawnWithChange'] = async (session, change) => {
+      await respawn(session, change);
+      kept.model = 'sonnet';
+    };
+    await adapter.applyKeptModel(key, noPicks);
+    assert.deepEqual(respawns.map(({ model }) => model), ['opus', 'sonnet']);
+  });
+
+  it('an agent whose work is not to be waited for is left at it, and said to run the other model', async () => {
+    const { adapter, respawns } = createWithRespawns({ model: 'claude-opus-4-1', isBusy: true }, 'opus');
+    assert.equal(await adapter.applyKeptModel(key, { ...noPicks, isWorkAwaited: false }), false);
+    assert.deepEqual(respawns, []);
+  });
+
+  it('an account switch brings the model kept for the conversation there, not the one the process ran', async () => {
+    const { adapter, respawns } = createWithRespawns({ model: 'opus' }, 'claude-opus-5-5');
+    adapter.setClaudeConfigDirReader(() => '/data/dir/claude-profiles/home');
+    await adapter.applyClaudeConfigDir(key);
+    assert.equal(respawns[0]?.model, 'claude-opus-5-5');
   });
 });

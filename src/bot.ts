@@ -759,7 +759,7 @@ import { claudeApiCreditRecheckIntervalMs, claudeApiCreditRecheckPollMs, probeCl
 import { formatClaudeApiSpendWords, type ClaudeProfileUsageSource } from './utils/claudeProfileUsageLines';
 import { getClaudeBinary } from './utils/resolveBinary';
 import { runClaudeAuthStatus } from './utils/runClaudeAuthStatus';
-import { getClaudeCodeVersionDisplay, getKnownClaudeCodeVersion, readClaudeCodeVersion, refreshClaudeCodeVersion, type ClaudeCodeVersionDisplay } from './utils/agentPlugin';
+import { getClaudeCodeVersionDisplay, getInstalledClaudeCode, readClaudeCodeVersion, refreshClaudeCodeVersion, type ClaudeCodeVersionDisplay } from './utils/agentPlugin';
 import { getRunnerSummaryLines } from './remoteRun/runnerSummary';
 import { dataDirFs } from './dataDirFs';
 
@@ -12309,15 +12309,25 @@ function resolveClaudeProfileNameForDir(configDir: string | null): string | null
 const claudeModels = createClaudeModels({
   getState: () => state,
   resolveAccount: resolveClaudeProfileNameForDir,
-  getInstalledVersion: () => getKnownClaudeCodeVersion(getClaudeBinary()),
-  getGeneralKey: getGroupGeneralKey,
-  checkIsWorking: (key) => getThreadAdapter(key).checkIsWorking?.(key) ?? false,
+  readLogin: (account) => readClaudeLoginStamp(resolveClaudeProfileDir(resolveDataDir(), account)),
+  getInstalledVersion: () => getInstalledClaudeCode(getClaudeBinary()),
   tell: (key, buildText) => withThreadLocale(key, async () => { await replyToThread(key, buildText()); }),
-  applyKeptModel: async (key) => {
-    await getThreadAdapter(key).applyKeptModel?.(key);
+  applyKeptModel: async (key, options) => {
+    const isOnKeptModel = await getThreadAdapter(key).applyKeptModel?.(key, options);
     await updatePinnedStatus(key).catch(() => {});
+    return isOnKeptModel ?? true;
   },
-  continueWork: async (key) => { await resumeTopicOnNewSession(key, { getFirstPrompt: () => buildLimitResumeMessage(key) }); },
+  runMove: async (key, run) => {
+    const move = topicMoves.begin(keyToString(key), { isPick: false });
+    try {
+      await run({
+        waitForPicks: async () => { await move.checkIsLeading(); },
+        continueWork: async () => { await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) }); },
+      });
+    } finally {
+      move.end();
+    }
+  },
 });
 
 /** The turn is ending on it: like an API error, it is no end for the open requests until the way back is made and the work goes on. */
@@ -22377,7 +22387,7 @@ export async function startBot(): Promise<void> {
   //     It starts polling once the sessions are restored.
   // Every Claude spawn from here on reads the conversation's account profile (`/account`).
   registerClaudeConfigDirReader(resolveThreadClaudeConfigDir);
-  registerClaudeModelReader((key) => state.getClaudeModel(key));
+  registerClaudeModelReader((key) => claudeModels.getLaunchModel(key));
   // What a removed OpenCode 2 account could not delete of its store.
   deleteOpenCodeV2StoresLeftAside(resolveDataDir()).catch((e: unknown) => {
     console.warn('[accounts] a removed OpenCode account\'s store could not be deleted:', e instanceof Error ? e.message : e);

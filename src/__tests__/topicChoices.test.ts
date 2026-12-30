@@ -23,6 +23,8 @@ import { buildTopicChoicesFromOldState, openCodeModelPrefsFileName, type TopicDe
 
 const chatId = -1001111111111;
 const generalTopic = makeTelegramKey(chatId, 0);
+/** General of the private chat with the bot. */
+const privateGeneral = makeTelegramKey(424242, 0);
 const topicA = makeTelegramKey(chatId, 11);
 const topicB = makeTelegramKey(chatId, 12);
 const topicC = makeTelegramKey(chatId, 13);
@@ -269,16 +271,70 @@ describe('StateStore: what a topic takes from General', () => {
     assert.equal(readStateFile().claudeModelTrials, undefined);
   });
 
-  it('General\'s Claude model is on trial of its own, and a limit move\'s model is nobody\'s pick', async () => {
+  /** `account` was refused `models`, as `claudeModels.ts` notes it. */
+  const noteRefused = (store: StateStore, account: string, models: string[]): void => {
+    const { accounts, seen } = store.getClaudeModels();
+    store.setClaudeModels({ accounts: { ...accounts, [account]: { claudeCodeVersion: null, isOtherProvider: false, versions: {}, refused: models } }, seen });
+  };
+
+  it('General\'s Claude model stays for all topics: only those on an account that was refused it run the one General had before, else Claude decides', async () => {
+    const store = await openStore();
+    await store.upsertClaudeProfileRecord('work', {});
+    await store.setClaudeProfileOverride(topicB, 'work', 'operator');
+    await store.setClaudeModelForAllTopics(generalTopic, 'opus');
+    await store.setClaudeModelForAllTopics(privateGeneral, 'claude-opus-9-9');
+    noteRefused(store, 'work', ['claude-opus-9-9']);
+    await store.flush();
+    const rebooted = await openStore();
+    assert.equal(rebooted.getClaudeModel(topicA), 'claude-opus-9-9');
+    assert.equal(rebooted.getClaudeModel(topicB), 'opus');
+    assert.deepEqual(rebooted.getClaudeModelForAllPickedIn(), privateGeneral, 'the one General hears of it');
+    noteRefused(rebooted, 'work', ['claude-opus-9-9', 'opus']);
+    assert.equal(rebooted.getClaudeModel(topicB), null);
+    assert.equal(rebooted.getTopicDefaults().claudeModel, 'claude-opus-9-9');
+  });
+
+  it('a pick in General is tried on every account again; the model before it is the last one no account was refused', async () => {
     const store = await openStore();
     await store.setClaudeModelForAllTopics(generalTopic, 'opus');
-    store.endClaudeModelTrial(generalTopic);
     await store.setClaudeModelForAllTopics(generalTopic, 'claude-opus-9-1');
-    await store.setClaudeModelRun(topicA, 'sonnet');
-    assert.deepEqual(store.getClaudeModelTrial(generalTopic), { model: 'claude-opus-9-1', previous: 'opus' });
-    assert.equal(store.getClaudeModelTrial(topicA), null);
+    noteRefused(store, 'default', ['claude-opus-9-1', 'claude-opus-9-2']);
+    await store.setClaudeModelForAllTopics(generalTopic, 'claude-opus-9-2');
+    assert.equal(store.getClaudeModel(topicA), 'claude-opus-9-2', 'picked again, it is tried again');
+    noteRefused(store, 'default', ['claude-opus-9-1', 'claude-opus-9-2']);
+    assert.equal(store.getClaudeModel(topicA), 'opus');
     await store.setClaudeModelForAllTopics(generalTopic, null);
-    assert.equal(store.getClaudeModelTrial(generalTopic), null, '«Claude decides» needs no proof');
+    assert.equal(store.getClaudeModel(topicA), null, '«Claude decides» goes back to nothing');
+    assert.equal(store.getClaudeModelForAllPickedIn(), null);
+  });
+
+  it('a refused model is taken from the topic alone: what a limit move brought, then the topic\'s own pick, for the one before it', async () => {
+    const store = await openStore();
+    await store.setClaudeModelForAllTopics(generalTopic, 'haiku');
+    await store.setClaudeModelChoice(topicA, 'sonnet');
+    await store.setClaudeModelRun(topicA, 'claude-opus-9-9');
+    await store.takeBackClaudeModel(topicA, 'claude-opus-9-9');
+    assert.equal(store.getClaudeModel(topicA), 'sonnet', 'the move\'s model was nobody\'s pick');
+
+    store.endClaudeModelTrial(topicA);
+    await store.setClaudeModelChoice(topicA, 'claude-opus-9-9');
+    await store.takeBackClaudeModel(topicA, 'claude-opus-9-9');
+    assert.equal(store.getClaudeModel(topicA), 'sonnet');
+    await store.takeBackClaudeModel(topicA, 'claude-opus-9-9');
+    assert.equal(store.getClaudeModel(topicA), 'sonnet', 'a model it does not have is not taken from it');
+    await store.takeBackClaudeModel(topicA, 'sonnet');
+    assert.equal(store.getClaudeModel(topicA), 'haiku', 'one that worked for long and is refused now: General\'s');
+    await store.takeBackClaudeModel(topicA, 'haiku');
+    assert.equal(store.getTopicDefaults().claudeModel, 'haiku', 'General\'s is no topic\'s to take back');
+  });
+
+  it('a removed Claude account takes what was known of its models along: one added under its name starts anew', async () => {
+    const store = await openStore();
+    await store.upsertClaudeProfileRecord('work', {});
+    noteRefused(store, 'work', ['claude-opus-9-9']);
+    noteRefused(store, 'default', ['claude-opus-9-1']);
+    await store.removeClaudeProfileRecord('work');
+    assert.deepEqual(Object.keys(store.getClaudeModels().accounts), ['default']);
   });
 
   it('what is known of the Claude models outlives a restart, and a broken record in the file is no model', async () => {

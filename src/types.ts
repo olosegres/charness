@@ -1010,6 +1010,14 @@ export interface ClaudeAccountChange {
  */
 export type AgentPluginState = 'loaded' | 'notLoaded' | 'serverDown' | 'serverSilent' | 'unknown';
 
+/** @name KeptModelApplyOptions @description How `AgentAdapter.applyKeptModel` treats what is going on in the conversation. */
+export interface KeptModelApplyOptions {
+  /** Whether work is waited for (it ends at once on a refused model), or an agent at work is left at it. */
+  isWorkAwaited: boolean;
+  /** Resolves once no pick of a person is under way: it may bring another model. */
+  waitForPicks: () => Promise<void>;
+}
+
 /**
  * @description Unified interface for AI agent backends (Claude CLI, OpenCode, etc.).
  * Each adapter manages sessions keyed by `SessionKey` and communicates via EventEmitter.
@@ -1712,8 +1720,11 @@ export interface AgentAdapter extends EventEmitter {
    */
   setModel?(key: SessionKey, modelId: string): Promise<string | null>;
 
-  /** Json-stream: starts a live process again on the model kept for the conversation, where it runs another (a refused pick taken back). */
-  applyKeptModel?(key: SessionKey): Promise<void>;
+  /**
+   * Json-stream: starts a live process again on the model kept for the conversation, where it runs another (its model was refused).
+   * Resolves whether the agent is on it now, or will be at its next start with no process running; `false`: it was left at its work.
+   */
+  applyKeptModel?(key: SessionKey, options: KeptModelApplyOptions): Promise<boolean>;
   getCurrentModel?(key: SessionKey): string | null;
 
   /**

@@ -441,6 +441,48 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Opus · now 5.6 ✓']);
     });
 
+    it('an older /model message turns off its own numbers alone: those of the newer list still pick, until a model is picked', async () => {
+      const older = await openScreen();
+      const newer = await openScreen();
+      for (const data of ['mdlvers', 'mdlmain']) {
+        await harness.tapButton(older, data);
+        assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), true, data);
+      }
+      await harness.tapButton(older, 'mdl_0_1');
+      assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), false, 'a model is picked: a digit is the agent\'s again');
+      await openScreen();
+      await harness.tapButton(newer, 'mdltype');
+      assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), false, 'the next text is a name');
+    });
+
+    it('General\'s model refused on the topic\'s account: the screens say what runs there, and «As in General» is that', async () => {
+      const refuse = (models: string[]): void => harness.state.setClaudeModels({ accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: false, versions, refused: models } }, seen: [] });
+      await harness.state.setClaudeModelForAllTopics(harness.generalKey, 'sonnet');
+      await harness.state.setClaudeModelForAllTopics(harness.generalKey, 'claude-opus-4-7');
+      refuse(['claude-opus-4-7']);
+      try {
+        await openScreen();
+        const screen = harness.replies.at(-1);
+        assert.match(screen?.text ?? '', /^🧠 Model: Sonnet 5\.6 — as in General\nOpus 4\.7 from General does not work on this account\.\n/);
+        assert.deepEqual(harness.getKeyboardLabels(screen).flat().filter((label) => label.includes('✓')), ['As in General (Sonnet) ✓']);
+        await harness.asGeneral(async () => {
+          await openScreen();
+          assert.match(harness.replies.at(-1)?.text ?? '', /\nClaude: Opus 4\.7\nOn the account Main it does not work\. Topics there: Sonnet\.\n/);
+        });
+        refuse(['claude-opus-4-7', 'sonnet']);
+        await openScreen();
+        assert.deepEqual(harness.getKeyboardLabels(harness.replies.at(-1)).at(-1), ['As in General (Claude decides) ✓']);
+        await harness.state.setClaudeModelChoice(harness.key, 'haiku');
+        refuse(['claude-opus-4-7']);
+        const own = await openScreen();
+        await harness.tapButton(own, 'mdsame');
+        assert.match(harness.replies.at(-1)?.text ?? '', /^Model saved: Sonnet — applies on next agent start/);
+        assert.equal(harness.state.getTopicChoices(harness.key).claudeModel, undefined);
+      } finally {
+        refuse([]);
+      }
+    });
+
     it('«Back» of the versions gives the first screen, its numbers off', async () => {
       const screen = await openScreen();
       await harness.tapButton(screen, 'mdlvers');

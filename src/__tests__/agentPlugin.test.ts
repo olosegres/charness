@@ -16,6 +16,7 @@ import * as path from 'path';
 import {
   getClaudeAgentPluginFlags,
   getClaudeCodeVersionDisplay,
+  getInstalledClaudeCode,
   getUnloadedAgentSkillsDir,
   getOpenCodeAgentSkillsExpectation,
   getOpenCodeAgentConfigDir,
@@ -233,6 +234,25 @@ describe('one shared read of the Claude Code version', () => {
     assert.deepEqual(lines, [`[agentPlugin] \`${binary} --version\` gave no version: exit 1; the version read before, 2.1.320 (Claude Code), stays`], 'no launch reads again: the kept version stays');
     assert.deepEqual(await readClaudeCodeVersion(binary), { version: '2.1.320 (Claude Code)' }, 'a failed refresh keeps what was read');
     assert.equal(countRuns(), 3, 'the first read and two refreshes, nothing more');
+  });
+
+  test('a Claude Code that updated itself under the bot is seen at once, without waiting, and its version is read in the background', async () => {
+    const binary = path.join(binDir, 'claude');
+    // As the installer leaves it: a link to the version's own file, turned to the new one by an update.
+    fs.symlinkSync(writeClaude('2.1.358', 0, '2.1.358 (Claude Code)'), binary);
+    assert.deepEqual(getInstalledClaudeCode(binary), { kind: 'notRead' }, 'a new bot: the read has just begun');
+    await readClaudeCodeVersion(binary);
+    assert.deepEqual(getInstalledClaudeCode(binary), { kind: 'known', version: '2.1.358 (Claude Code)' });
+    assert.equal(countRuns(), 1, 'the same file: not read again');
+
+    fs.rmSync(binary);
+    fs.symlinkSync(writeClaude('2.1.400', 0.3, '2.1.400 (Claude Code)'), binary);
+    assert.deepEqual(getInstalledClaudeCode(binary), { kind: 'changed' });
+    assert.deepEqual(getInstalledClaudeCode(binary), { kind: 'changed' });
+    const deadline = Date.now() + launchReadWaitMs;
+    while (getInstalledClaudeCode(binary).kind === 'changed' && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, launchReadPollMs));
+    assert.deepEqual(getInstalledClaudeCode(binary), { kind: 'known', version: '2.1.400 (Claude Code)' });
+    assert.equal(countRuns(), 2, 'one read for the update');
   });
 
   test('a failed read logs its reason — not a CLI too old — and the next launch, which still takes the flag, reads again', async () => {

@@ -1,11 +1,13 @@
 /**
  * @description What the bot knows of the Claude models, by account, for the model screens: what each short name stands for now, and the
- * exact versions a person can pick. Both come from what really happened here, so no table has to be kept up to date:
+ * exact versions a person can pick. What the short names stand for comes only from what really happened here; so do the newer versions, on
+ * top of the ones the code lists:
  *
  *   - every start of Claude Code answers its `initialize` handshake with what each short name stands for on that account, with no call of a
  *     model ({@link readClaudeHandshakeModels}; measured on 2.1.358);
  *   - a version once named there, or one that answered in a topic, stays in the list after the next one comes out;
- *   - {@link builtInModelIds} is the last source: the versions a new instance offers before it has seen any.
+ *   - {@link builtInModelIds}, a table in the code, holds the older versions: nothing tells the bot of those. It needs no entry for a
+ *     newer one, and one that retires leaves an account's list when it is refused there.
  *
  * A gateway cannot be told from the handshake (it says `firstParty` and the usual versions there too), so the caller says whether the
  * process talks to another address. The store is kept in `state.json` (`claudeModels`); every function here returns a new one, or the very
@@ -37,10 +39,16 @@ export interface ClaudeHandshakeModels {
   versions: ClaudeModelVersions;
 }
 
-/** What is kept of an account: its last start, and the versions it was refused. */
+/** What is kept of an account: its last start, and the models it was refused. */
 export interface ClaudeAccountModels extends ClaudeHandshakeModels {
+  /** As they were asked for, short names and a gateway's own among them. */
   refused?: string[];
+  /** The stamp of the login they were refused to (`readClaudeLoginStamp`); absent when it could not be read. */
+  refusedLogin?: string;
 }
+
+/** @name InstalledClaudeCode @description What the bot knows of the Claude Code its next start runs: its version, not read yet, or changed since it was read. */
+export type InstalledClaudeCode = { kind: 'known'; version: string } | { kind: 'notRead' } | { kind: 'changed' };
 
 export interface ClaudeModelStore {
   accounts: Record<string, ClaudeAccountModels>;
@@ -95,28 +103,50 @@ export function getStoreAfterClaudeStart(store: ClaudeModelStore, account: strin
     && known.isOtherProvider === started.isOtherProvider
     && claudeModelAliases.every((alias) => known.versions[alias] === started.versions[alias]);
   if (isSame && seen === store.seen) return store;
-  return { accounts: { ...store.accounts, [account]: { ...started, ...(known?.refused === undefined ? {} : { refused: known.refused }) } }, seen };
+  const { refused, refusedLogin } = known ?? {};
+  return { accounts: { ...store.accounts, [account]: { ...started, ...(refused === undefined ? {} : { refused }), ...(refusedLogin === undefined ? {} : { refusedLogin }) } }, seen };
 }
 
 /**
- * @description The store after `model` answered on `account`: offered from now on, also where it was refused before. The id another
- * provider answers under is its own, no version to offer elsewhere.
+ * @description The store after `reportedModel` answered on `account`, asked for as `launchedModel`: offered from now on, also where it was
+ * refused before. The id another provider answers under is its own, no version to offer elsewhere.
  */
-export function getStoreAfterClaudeModelAnswer(store: ClaudeModelStore, account: string, model: string): ClaudeModelStore {
+export function getStoreAfterClaudeModelAnswer(store: ClaudeModelStore, account: string, reportedModel: string, launchedModel: string | null = null): ClaudeModelStore {
   const known = store.accounts[account];
-  if (known?.isOtherProvider === true) return store;
-  const seen = getSeenWith(store.seen, [model]);
-  if (known?.refused === undefined || !checkIsListed(known.refused, model)) return seen === store.seen ? store : { ...store, seen };
-  const refused = known.refused.filter((id) => !checkIsSameClaudeModel(id, model));
+  const seen = known?.isOtherProvider === true ? store.seen : getSeenWith(store.seen, [reportedModel]);
+  const refused = known?.refused?.filter((model) => model !== launchedModel && !checkIsSameClaudeModel(model, reportedModel));
+  if (known === undefined || refused?.length === known.refused?.length) return seen === store.seen ? store : { ...store, seen };
   return { accounts: { ...store.accounts, [account]: { ...known, refused } }, seen };
 }
 
-/** @description The store after `account` was refused `model`: that account's list leaves it out until it answers there. */
-export function getStoreAfterClaudeModelRefusal(store: ClaudeModelStore, account: string, model: string): ClaudeModelStore {
-  const known = store.accounts[account] ?? { claudeCodeVersion: null, isOtherProvider: false, versions: {} };
+function getAccountWithoutRefusals({ claudeCodeVersion, isOtherProvider, versions }: ClaudeAccountModels): ClaudeAccountModels {
+  return { claudeCodeVersion, isOtherProvider, versions };
+}
+
+/**
+ * @description The store after `account`, signed in with `login`, was refused `model`: its list leaves the version out, and General's model
+ * is passed over there (`StateStore.getClaudeModelForAllOn`), until it answers, a person picks it for all topics, or the login changes.
+ */
+export function getStoreAfterClaudeModelRefusal(store: ClaudeModelStore, account: string, model: string, login: string | null): ClaudeModelStore {
+  const { accounts, seen } = getStoreOfClaudeLogin(store, account, login);
+  const known = accounts[account] ?? { claudeCodeVersion: null, isOtherProvider: false, versions: {} };
   const refused = known.refused ?? [];
-  if (parseClaudeModelId(model) === null || checkIsListed(refused, model)) return store;
-  return { ...store, accounts: { ...store.accounts, [account]: { ...known, refused: [...refused, model] } } };
+  if (refused.includes(model)) return store;
+  return { accounts: { ...accounts, [account]: { ...known, refused: [...refused, model], ...(login === null ? {} : { refusedLogin: login }) } }, seen };
+}
+
+/** @description The store as it holds for `login` on `account`: another login may have models the one before was refused. `null`: not readable, no news. */
+export function getStoreOfClaudeLogin(store: ClaudeModelStore, account: string, login: string | null): ClaudeModelStore {
+  const known = store.accounts[account];
+  if (known?.refused === undefined || login === null || known.refusedLogin === login) return store;
+  return { ...store, accounts: { ...store.accounts, [account]: getAccountWithoutRefusals(known) } };
+}
+
+/** @description The store after a person picked `model` for all topics: every account tries it (again). */
+export function getStoreAfterClaudeModelPickForAll(store: ClaudeModelStore, model: string): ClaudeModelStore {
+  const accounts = Object.entries(store.accounts).map(([account, known]): [string, ClaudeAccountModels] =>
+    [account, known.refused?.includes(model) ? { ...known, refused: known.refused.filter((refused) => refused !== model) } : known]);
+  return { ...store, accounts: Object.fromEntries(accounts) };
 }
 
 /** Newest first within a family, the families in the order of the short names. */
@@ -130,22 +160,22 @@ function compareModels(first: string, second: string): number {
 }
 
 /** Whether a Claude Code newer than the one that spoke is installed. An older reading is one from before it updated itself under the bot. */
-function checkIsUpdatedSince(spokenVersion: string | null, installedVersion: string | null): boolean {
-  if (installedVersion === null) return false;
-  const comparison = spokenVersion === null ? null : compareClaudeCodeVersions(installedVersion, spokenVersion);
+function checkIsUpdatedSince(spokenVersion: string | null, installed: InstalledClaudeCode): boolean {
+  if (installed.kind !== 'known') return installed.kind === 'changed';
+  const comparison = spokenVersion === null ? null : compareClaudeCodeVersions(installed.version, spokenVersion);
   return comparison === null || comparison > 0;
 }
 
 /**
- * @description What the screens show for `account`. `installedVersion`: the Claude Code its next start runs, as `claude --version` prints it
- * (`null`: not read yet); an updated one may have moved the short names on, so what the one before said is no longer shown.
+ * @description What the screens show for `account`. `installed`: the Claude Code its next start runs, its version as `claude --version`
+ * prints it; an updated one may have moved the short names on, so what the one before said is no longer shown.
  */
-export function buildClaudeModelsView(store: ClaudeModelStore, account: string, installedVersion: string | null): ClaudeModelsView {
+export function buildClaudeModelsView(store: ClaudeModelStore, account: string, installed: InstalledClaudeCode): ClaudeModelsView {
   const known = store.accounts[account];
   if (known?.isOtherProvider === true) return { versions: {}, exactModels: [] };
   const refused = known?.refused ?? [];
   const exactModels = getSeenWith([...builtInModelIds], store.seen).filter((model) => !checkIsListed(refused, model)).sort(compareModels);
-  return { versions: known === undefined || checkIsUpdatedSince(known.claudeCodeVersion, installedVersion) ? {} : known.versions, exactModels };
+  return { versions: known === undefined || checkIsUpdatedSince(known.claudeCodeVersion, installed) ? {} : known.versions, exactModels };
 }
 
 /** @description «Fable 5.2 · Opus 5.6 · …»: what the short names stand for, in one line; `null` when none is known. */
@@ -169,6 +199,7 @@ export function normaliseClaudeModelStore(raw: unknown): ClaudeModelStore {
       isOtherProvider: entry.isOtherProvider === true,
       versions: readVersions(entry.versions),
       ...(refused.length === 0 ? {} : { refused }),
+      ...(refused.length > 0 && typeof entry.refusedLogin === 'string' ? { refusedLogin: entry.refusedLogin } : {}),
     }]];
   });
   return { accounts: Object.fromEntries(accounts), seen: readIds(raw.seen) };

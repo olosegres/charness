@@ -16,7 +16,8 @@ import {
   typeModelNameCallback,
   type ClaudeModelScreenInput,
 } from '../../../utils/claudeModelScreenPlan';
-import type { ClaudeModelsView } from '../../../utils/claudeModelVersions';
+import { defaultClaudeProfileName } from '../../../utils/claudeProfiles';
+import { buildRefusedOnAccountLine, type ClaudeAccountModelsView } from '../../../claudeModels';
 import { readTypedModel } from '../../../utils/readTypedModel';
 import { formatOpenCodeChoiceName } from '../../../utils/openCodeChoiceName';
 import { resolveDataDir } from '../../../state';
@@ -558,6 +559,8 @@ export function createModelProviders(ports: ModelProvidersPorts) {
   /** What each `/model` message was drawn from, and the login of each topic's numbered list. In memory: older ones read the topic as it is now. */
   const drawnPickers = new Map<string, ModelPickerSource>();
   const numberedListLogins = new Map<string, string | undefined>();
+  /** The message whose numbers a bare digit picks from. */
+  const numberedListMessages = new Map<string, number>();
 
   /**
    * @description What the topic is told of a change that an internal error ended: `buildHeadline` names what was not changed and why, and
@@ -776,7 +779,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     return checkIsGeneral(key) || checkIsClaudeBackend(getThreadAdapter(key).name);
   }
 
-  const getClaudeView = (key: SessionKey): ClaudeModelsView => getClaudeModelsView(getState().resolveClaudeProfileName(key));
+  const getClaudeView = (key: SessionKey): ClaudeAccountModelsView => getClaudeModelsView(getState().resolveClaudeProfileName(key));
 
   async function readClaudeChoice(key: SessionKey): Promise<ClaudeModelChoice> {
     return checkIsGeneral(key) ? readGeneralClaudeChoice(key) : readTopicClaudeChoice(key);
@@ -791,9 +794,15 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       : [openCode === undefined
         ? t('model.general.openCodeNotSetLine')
         : t('model.general.openCodeLine', { name: formatOpenCodeChoiceName(resolveDataDir(), getState().getOpenCodeDefaultLabels(), openCode) })];
+    // The topics of an account that was refused it run another one.
+    const refusedLines = model === null ? [] : [defaultClaudeProfileName, ...getState().getClaudeProfileNames()].flatMap((account) => {
+      const { modelForAll } = getClaudeModelsView(account);
+      return modelForAll === model ? [] : [buildRefusedOnAccountLine(account, modelForAll)];
+    });
     const header = [
       t('model.general.title'),
       model === null ? t('model.general.claudeDecidesLine') : t('model.general.claudeLine', { model: getShownClaudeModelName(model, getClaudeView(key).versions) }),
+      ...refusedLines,
       ...openCodeLine,
       t('model.general.keepNote'),
     ].join('\n');
@@ -807,26 +816,28 @@ export function createModelProviders(ports: ModelProvidersPorts) {
    */
   function readTopicClaudeChoice(key: SessionKey): ClaudeModelChoice {
     const adapter = getThreadAdapter(key);
-    const { versions } = getClaudeView(key);
+    const { versions, modelForAll } = getClaudeView(key);
     const running = adapter.checkIsActive(key) ? adapter.getCurrentModel?.(key) ?? null : null;
     const kept = getState().getClaudeModel(key);
     const choice = getState().getTopicChoices(key).claudeModel;
     const generalModel = getState().getTopicDefaults().claudeModel ?? null;
     const isNextDifferent = running !== null && kept !== null && adapter.getLaunchedModel?.(key) !== kept && !checkIsRunningClaudeModel(running, kept, versions);
     const name = getShownClaudeModelName(isNextDifferent ? kept : running ?? kept, versions);
-    const isFollowingGeneral = choice === undefined && kept === generalModel;
+    const isFollowingGeneral = choice === undefined && kept === modelForAll;
     // A model a limit move brought is neither: it is named alone.
     const source = isFollowingGeneral ? 'topicSetting.sourceGeneral' : choice === kept ? 'topicSetting.sourceTopic' : null;
     const value = source === null ? name : t('topicSetting.valueWithSource', { value: name, source: t(source) });
     const sameButton = buildSameAsGeneralButton({
-      value: generalModel === null ? t('model.general.claudeDecidesButton') : formatClaudeModelName(generalModel),
+      value: modelForAll === null ? t('model.general.claudeDecidesButton') : formatClaudeModelName(modelForAll),
       isCurrent: isFollowingGeneral,
     });
     const title = t('model.claudeTitle', {
       model: isNextDifferent ? t('topicSetting.valueNextStart', { value, current: formatClaudeModelName(running) }) : value,
     });
+    // Its account was refused General's: it runs the one General had before.
+    const refusedLine = generalModel === null || generalModel === modelForAll ? '' : `\n${t('model.generalRefusedHere', { model: formatClaudeModelName(generalModel) })}`;
     return {
-      header: appendGeneralValueLine(title, sameButton),
+      header: `${appendGeneralValueLine(title, sameButton)}${refusedLine}`,
       pickedModel: isFollowingGeneral ? null : kept,
       lastButton: { label: sameButton.label, data: claudeModelSameCallback },
     };
@@ -852,9 +863,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     return { text, keyboard: buildButtonKeyboard(rows), pageModels: [], isNumberedPickArmed: false };
   }
 
-  /** Draw a screen into the `/model` message `messageId`, whose buttons and numbers are this one's from then on. */
+  /** Draw a screen into the `/model` message `messageId`, whose buttons are this one's from then on; it turns off its own numbers, not a newer list's. */
   async function drawModelScreen(key: SessionKey, messageId: number, render: ModelPickerRender, source: ModelPickerSource | null): Promise<void> {
-    applyModelPagePickArming(key, render, source?.loginId);
+    if (render.isNumberedPickArmed || (numberedListMessages.get(keyToString(key)) ?? messageId) === messageId) applyModelPagePickArming(key, render, source?.loginId);
     if (source !== null) rememberDrawnPicker(key, messageId, source);
     await editThreadMessage(key, messageId, render.text, render.keyboard);
   }
@@ -1302,6 +1313,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     const kStr = keyToString(key);
     threadModelLists.delete(kStr);
     numberedListLogins.delete(kStr);
+    numberedListMessages.delete(kStr);
     awaitingModelSelection.delete(kStr);
   }
 
@@ -1385,7 +1397,9 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     }
 
     applyModelPagePickArming(key, render, source.loginId);
-    rememberDrawnPicker(key, await replyToThread(key, render.text, render.keyboard), source);
+    const messageId = await replyToThread(key, render.text, render.keyboard);
+    if (messageId !== null && checkIsNumberedModelPickArmed(key)) numberedListMessages.set(keyToString(key), messageId);
+    rememberDrawnPicker(key, messageId, source);
   }
 
   /** Re-render the provider level in place (after a hide/show toggle or «back»): the tap is answered already, so a notice is a message. */
@@ -1664,6 +1678,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       }
       await answerTakenPick(ctx, pick);
       await typedSteps.end(key, messageId);
+      clearModelPagePick(key);
       await redrawMainScreen(key, messageId);
       await sayPick(key, pick);
     });
@@ -1751,6 +1766,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       // In General the pick was for all topics: a page of General's own agent has nothing to show for it.
       const messageId = getCallbackMessageId(ctx);
       if (messageId !== null && !checkIsGeneral(key) && checkIsClaudeBackend(adapter.name)) {
+        clearModelPagePick(key);
         await redrawMainScreen(key, messageId);
         await sayPick(key, pick);
         return;
@@ -1786,7 +1802,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
       await answerCallbackQuerySafely(ctx, t('cb.topic_setting_same'));
       const { message } = await runModelPick(key, async () => {
-        const model = checkIsClaudeBackend(getThreadAdapter(key).name) ? getState().getTopicDefaults().claudeModel ?? null : null;
+        const model = checkIsClaudeBackend(getThreadAdapter(key).name) ? getClaudeView(key).modelForAll : null;
         if (model === null) {
           await getState().setClaudeModelChoice(key, null);
           return { isOk: true, message: null };
@@ -1806,6 +1822,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       if (message !== null) await replyToThread(key, message);
       const messageId = getCallbackMessageId(ctx);
       await typedSteps.end(key, messageId);
+      clearModelPagePick(key);
       if (messageId !== null && checkHasClaudeScreen(key)) await redrawMainScreen(key, messageId);
     });
 

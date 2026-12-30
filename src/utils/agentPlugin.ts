@@ -21,6 +21,7 @@
 import fs from 'fs';
 import path from 'path';
 import { checkIsClaudePluginDirSupported, minPluginDirClaudeCodeVersion } from './claudeCodeVersion';
+import type { InstalledClaudeCode } from './claudeModelVersions';
 import { getCliVersionDisplay, readCliVersionOnce, type CliVersionDisplay, type CliVersionReading } from './cliVersionRead';
 import { dataDirFs } from '../dataDirFs';
 
@@ -74,6 +75,8 @@ export type ClaudeCodeVersionDisplay = CliVersionDisplay;
 /** One binary's version state: the last version it reported, and the one `claude --version` that runs now, if any. */
 interface ClaudeVersionState {
   readVersion: string | null;
+  /** The file {@link readVersion} was read from ({@link readBinaryStamp}, taken as the read began). */
+  readFrom: string | null;
   pendingRead: Promise<ClaudeCodeVersionReading> | null;
 }
 
@@ -88,10 +91,20 @@ const claudeVersionStateByBinary = new Map<string, ClaudeVersionState>();
 function getClaudeVersionState(claudeBinary: string): ClaudeVersionState {
   let state = claudeVersionStateByBinary.get(claudeBinary);
   if (state === undefined) {
-    state = { readVersion: null, pendingRead: null };
+    state = { readVersion: null, readFrom: null, pendingRead: null };
     claudeVersionStateByBinary.set(claudeBinary, state);
   }
   return state;
+}
+
+/** Which file the binary's path leads to now: an update puts another one there. `null`: none that can be looked at. */
+function readBinaryStamp(claudeBinary: string): string | null {
+  try {
+    const { dev, ino, size, mtimeMs } = fs.statSync(claudeBinary);
+    return [dev, ino, size, mtimeMs].join(':');
+  } catch {
+    return null;
+  }
 }
 
 /** @description Run `claude --version` of `claudeBinary` once; never rejects. */
@@ -101,10 +114,15 @@ function runClaudeVersionRead(claudeBinary: string, timeoutMs: number): Promise<
 
 /** @description Start the binary's one read; a success becomes its version, a failure (logged with its reason) keeps whatever version it had. */
 function startClaudeVersionRead(state: ClaudeVersionState, claudeBinary: string, timeoutMs: number): Promise<ClaudeCodeVersionReading> {
+  const readFrom = readBinaryStamp(claudeBinary);
   const read = runClaudeVersionRead(claudeBinary, timeoutMs).then((reading) => {
     if (state.pendingRead === read) state.pendingRead = null;
-    if (reading.version !== null) state.readVersion = reading.version;
-    else console.log(`[agentPlugin] \`${claudeBinary} --version\` gave no version: ${reading.failureReason}; ${state.readVersion === null ? 'the next launch reads it again' : `the version read before, ${state.readVersion}, stays`}`);
+    if (reading.version !== null) {
+      state.readVersion = reading.version;
+      state.readFrom = readFrom;
+      return reading;
+    }
+    console.log(`[agentPlugin] \`${claudeBinary} --version\` gave no version: ${reading.failureReason}; ${state.readVersion === null ? 'the next launch reads it again' : `the version read before, ${state.readVersion}, stays`}`);
     return reading;
   });
   state.pendingRead = read;
@@ -159,6 +177,20 @@ export function getKnownClaudeCodeVersion(claudeBinary: string): string | null {
   const state = getClaudeVersionState(claudeBinary);
   if (state.readVersion === null && state.pendingRead === null) void startClaudeVersionRead(state, claudeBinary, claudeVersionReadTimeoutMs);
   return state.readVersion;
+}
+
+/**
+ * @description What is known now of the Claude Code the next start runs, for a screen that must not wait and must not show what an older one
+ * said. Claude Code updates itself under the running bot: once another file stands at the binary's path, its version is read in the
+ * background and `changed` answers until it is known. A wrapper script at that path hides an update, until `/version` reads it again.
+ */
+export function getInstalledClaudeCode(claudeBinary: string): InstalledClaudeCode {
+  const version = getKnownClaudeCodeVersion(claudeBinary);
+  if (version === null) return { kind: 'notRead' };
+  const state = getClaudeVersionState(claudeBinary);
+  if (state.readFrom === readBinaryStamp(claudeBinary)) return { kind: 'known', version };
+  if (state.pendingRead === null) void startClaudeVersionRead(state, claudeBinary, claudeVersionReadTimeoutMs);
+  return { kind: 'changed' };
 }
 
 let isOldClaudeAnnounced = false;
