@@ -1,7 +1,7 @@
 /**
  * @description The flow `walkthroughRecordE2e.test.ts` records: General is asked a question and the fake agent answers with scripted
- * words. Not a `*.test.ts`: it runs only under the recorder. On a package (`WALKTHROUGH_CLI_PATH`) it checks that the bot it
- * started is that one.
+ * words. Not a `*.test.ts`: it runs only under the recorder, and only on that test's made-up package: it fails unless the bot it
+ * started is the package's.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -22,8 +22,7 @@ import {
   type IsolatedInstanceLayout,
 } from '../e2e/isolatedCharness';
 import { startCharnessOnInstance } from '../e2e/fallbackFlowKit';
-import { walkthroughCliPathEnvName } from '../../walkthrough/walkthroughTypes';
-import { fixturePackageMarker, scriptedAnswer, scriptedQuestion, walkthroughFixtureFailsEnvName } from './walkthroughFixture';
+import { fixtureFailureMessage, fixturePackageMarker, scriptedAnswer, scriptedQuestion, walkthroughFixtureFailsEnvName } from './walkthroughFixture';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -36,10 +35,11 @@ let fakeTelegram: FakeTelegram;
 
 describe('a question in General, answered by script', () => {
   before(async () => {
-    layout = createIsolatedInstanceLayout('walk-answer-', ['api'], getFlowDeadlineMs());
+    layout = createIsolatedInstanceLayout('wa-', ['api'], getFlowDeadlineMs());
     fakeTelegram = new FakeTelegram({ botUser, operator, group });
     const apiRoot = await fakeTelegram.start();
     writeFakeClaudeScriptedAnswers(layout, [{ prompt: scriptedQuestion, answer: scriptedAnswer }]);
+    const schedulerPort = await getFreeFixedPort();
     writeInstanceEnvFile(layout, {
       TELEGRAM_BOT_TOKEN: '1000000001:fake-token-for-the-loopback-bot-api',
       TELEGRAM_API_ROOT: apiRoot,
@@ -49,7 +49,7 @@ describe('a question in General, answered by script', () => {
       WORK_ROOT: layout.workRoot,
       TMUX_TMPDIR: layout.tmuxTmpDir,
       CLAUDE_BIN: writeFakeClaudeLauncher(layout, null),
-      SCHEDULER_MCP_PORT: (await getFreeFixedPort()).toString(),
+      SCHEDULER_MCP_PORT: schedulerPort.toString(),
       ...getTelegramFlowTestTimingsEnv(),
     });
   });
@@ -68,7 +68,7 @@ describe('a question in General, answered by script', () => {
     await general.sendAndAwaitReply('/claude', 'ready in');
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, scriptedQuestion);
     await general.waitForMessage('the scripted answer', (message) => message.text.includes(scriptedAnswer), agentTimeoutMs);
-    assert.equal(running.output.includes(fixturePackageMarker), process.env[walkthroughCliPathEnvName] !== undefined, 'the package\'s bot runs exactly when one was asked for');
-    assert.equal(process.env[walkthroughFixtureFailsEnvName], undefined, 'the flow was told to fail');
+    assert.ok(running.output.includes(fixturePackageMarker), 'the bot that runs is the package\'s');
+    assert.equal(process.env[walkthroughFixtureFailsEnvName], undefined, fixtureFailureMessage);
   });
 });

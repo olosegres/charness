@@ -1,7 +1,8 @@
 /**
  * @description `yarn walkthrough record --package` end to end: a made-up published package served by a loopback registry, its
  * install, the flow recorded on it with a scripted answer, the picture cut to its messages, and nothing left behind by a run that
- * fails. Needs `yarn build`. No request leaves the machine.
+ * fails. Every run has a temp folder of its own inside a made-up npm project, which it must neither change nor obey.
+ * Needs `yarn build`. No request leaves the machine.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -16,7 +17,7 @@ import { getPngSize } from '../site/siteSources';
 import { createInstallEnvironment } from '../walkthrough/installPackage';
 import { skipWithoutBrowser } from './browserForTests';
 import { builtCliPath } from './e2e/isolatedCharness';
-import { fixturePackageMarker, scriptedAnswer, walkthroughFixtureFailsEnvName } from './walkthroughE2e/walkthroughFixture';
+import { fixtureFailureMessage, fixturePackageMarker, scriptedAnswer, walkthroughFixtureFailsEnvName } from './walkthroughE2e/walkthroughFixture';
 
 const repositoryRoot = path.resolve(__dirname, '..', '..');
 const flowPath = path.join(__dirname, 'walkthroughE2e', 'scriptedAnswerFlow.ts');
@@ -26,8 +27,42 @@ const recordTimeoutMs = 5 * 60 * 1000;
 const pictureWidth = 390;
 const pictureDensity = 2;
 
+/**
+ * A project above the run's temp folder, as of a writer whose temp folder lies in a checkout. npm takes the nearest project for
+ * its own unless told otherwise: `dry-run` in this one's settings would then install nothing, and the workspaces pattern claims
+ * any folder an install could make.
+ */
+const parentProjectFiles = {
+  'package.json': `${JSON.stringify({ name: 'writers-checkout', version: '1.0.0', private: true, workspaces: ['t/*'] })}\n`,
+  'package-lock.json': '{ "untouched": true }\n',
+  '.npmrc': 'dry-run=true\n',
+};
+
 let root = '';
 let registry: LocalRegistry;
+const runRoots: string[] = [];
+
+interface RunFolders {
+  /** The made-up project. */
+  project: string;
+  /** The run's `TMPDIR`, inside it: short, since the flow's sockets live under it. */
+  temp: string;
+}
+
+function createRunFolders(): RunFolders {
+  const runRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'w'));
+  runRoots.push(runRoot);
+  const project = path.join(runRoot, 'p');
+  const temp = path.join(project, 't');
+  fs.mkdirSync(temp, { recursive: true });
+  for (const [name, text] of Object.entries(parentProjectFiles)) fs.writeFileSync(path.join(project, name), text);
+  return { project, temp };
+}
+
+function assertProjectUntouched({ project }: RunFolders): void {
+  assert.deepEqual(fs.readdirSync(project).sort(), [...Object.keys(parentProjectFiles), 't'].sort(), 'nothing was added to the project');
+  for (const [name, text] of Object.entries(parentProjectFiles)) assert.equal(fs.readFileSync(path.join(project, name), 'utf8'), text, `${name} is as it was`);
+}
 
 interface RecordRun {
   status: number | null;
@@ -35,12 +70,12 @@ interface RecordRun {
 }
 
 /** The command a writer of guides types, its registry the loopback one. Not `spawnSync`: the registry answers from this process. */
-function record(outputDir: string, extraArgs: readonly string[], environment: Record<string, string> = {}): Promise<RecordRun> {
+function record(folders: RunFolders, outputDir: string, extraArgs: readonly string[], environment: Record<string, string> = {}): Promise<RecordRun> {
   const child = spawn(
     process.execPath,
     ['--import', 'tsx', path.join(repositoryRoot, 'src', 'walkthrough', 'cli.ts'), 'record', flowPath, '--package', packageVersion, '--no-video', '--out', outputDir, ...extraArgs],
     // The test runner's own marker would make the flow's `node --test` report to this run instead of exiting by its result.
-    { cwd: repositoryRoot, env: { ...process.env, NODE_TEST_CONTEXT: undefined, npm_config_registry: registry.url, ...environment }, timeout: recordTimeoutMs },
+    { cwd: repositoryRoot, env: { ...process.env, NODE_TEST_CONTEXT: undefined, TMPDIR: folders.temp, npm_config_registry: registry.url, ...environment }, timeout: recordTimeoutMs },
   );
   let output = '';
   child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
@@ -48,7 +83,7 @@ function record(outputDir: string, extraArgs: readonly string[], environment: Re
   return new Promise((resolve) => child.once('close', (status) => resolve({ status, output })));
 }
 
-const listInstallDirs = (): string[] => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(installDirPrefix)).sort();
+const listInstallDirs = ({ temp }: RunFolders): string[] => fs.readdirSync(temp).filter((name) => name.startsWith(installDirPrefix));
 
 describe('a walkthrough recorded on a published package', () => {
   before(async () => {
@@ -72,25 +107,26 @@ describe('a walkthrough recorded on a published package', () => {
 
   after(async () => {
     await registry?.stop();
-    fs.rmSync(root, { recursive: true, force: true });
+    for (const folder of [root, ...runRoots]) fs.rmSync(folder, { recursive: true, force: true });
   });
 
-  it('runs the package\'s bot, records the scripted answer and removes the install', async () => {
-    const installDirsBefore = listInstallDirs();
+  it('runs the package\'s bot, records the scripted answer, removes the install and leaves the project above alone', async () => {
+    const folders = createRunFolders();
     const outputDir = path.join(root, 'out');
-    const run = await record(outputDir, []);
+    const run = await record(folders, outputDir, []);
     assert.equal(run.status, 0, run.output);
     const recording = fs.readFileSync(path.join(outputDir, 'scriptedAnswerFlow.recording.json'), 'utf8');
     assert.ok(recording.includes(scriptedAnswer));
     assert.doesNotMatch(recording.replace(/"kind":"prompt"[^}]*}/g, ''), /\[fake:/, 'the chat shows no test marks');
-    assert.deepEqual(listInstallDirs(), installDirsBefore);
+    assert.deepEqual(listInstallDirs(folders), []);
+    assertProjectUntouched(folders);
   });
 
   it('cuts the picture to its messages, as wide as asked', { skip: skipWithoutBrowser }, async () => {
     const outputDir = path.join(root, 'shot');
     const shotsPath = path.join(root, 'shots.json');
     fs.writeFileSync(shotsPath, JSON.stringify([{ name: 'answer', thread: 1, match: 'files changed', cutWidth: pictureWidth }]));
-    const run = await record(outputDir, ['--shots', shotsPath]);
+    const run = await record(createRunFolders(), outputDir, ['--shots', shotsPath]);
     assert.equal(run.status, 0, run.output);
     const size = getPngSize(fs.readFileSync(path.join(outputDir, 'screens', 'answer.png')));
     assert.ok(size);
@@ -99,13 +135,15 @@ describe('a walkthrough recorded on a published package', () => {
   });
 
   it('a flow that fails draws nothing and still removes the install', async () => {
-    const installDirsBefore = listInstallDirs();
+    const folders = createRunFolders();
     const outputDir = path.join(root, 'failed');
-    const run = await record(outputDir, [], { [walkthroughFixtureFailsEnvName]: '1' });
+    const run = await record(folders, outputDir, [], { [walkthroughFixtureFailsEnvName]: '1' });
     assert.notEqual(run.status, 0);
+    assert.ok(run.output.includes(fixtureFailureMessage), `it failed for the reason it was given: ${run.output}`);
     assert.match(run.output, /the flow did not pass/);
     assert.ok(!fs.existsSync(path.join(outputDir, 'screens')));
-    assert.deepEqual(listInstallDirs(), installDirsBefore);
+    assert.deepEqual(listInstallDirs(folders), []);
+    assertProjectUntouched(folders);
   });
 });
 
