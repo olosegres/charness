@@ -7,10 +7,11 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import type { OpenCodeSwitchBusy } from '../opencodeSwitch/switchTypes';
 import type { IdleVerdict } from '../selfUpdate/updatePolicy';
 import { keyToString, type SessionKey } from '../sessionKey';
-import { createBotFunctions } from './botSource';
+import { createBotFunctions, getSourceSlice } from './botSource';
 
 const topics: SessionKey[] = ['41', '42', '43', '44', '45', '46'].map((thread) => ({ platform: 'telegram', space: '-1001111111111', thread }));
 const [working, unread, asking, held, requesting] = topics;
@@ -42,5 +43,19 @@ describe('a restart of the bot', () => {
     assert.deepEqual(readBusy({ busy: allBusy.topics }), allBusy);
     assert.deepEqual(readBusy({ verdict: { isIdle: false, reason: 'wizard' } }), { topics: [] }, 'something else keeps the bot');
     assert.equal(readBusy({}), null);
+  });
+
+  it('is not begun once the bot is being stopped: it would come back although it was told to end', async () => {
+    const source = getSourceSlice('  const restartInPlace = ', '  const readUpdateSettings = ');
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+    for (const isShuttingDown of [false, true]) {
+      const shutdowns: string[] = [];
+      const restartInPlace = new Function('isShuttingDown', 'runShutdown', `${outputText}\nreturn restartInPlace;`)(
+        isShuttingDown,
+        async (reason: string) => { shutdowns.push(reason); },
+      );
+      await restartInPlace('update');
+      assert.deepEqual(shutdowns, isShuttingDown ? [] : ['update']);
+    }
   });
 });

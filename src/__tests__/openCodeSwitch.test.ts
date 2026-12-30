@@ -306,6 +306,40 @@ describe('the job', () => {
     assert.deepEqual(bot.getStatus().lastFailure, { kind: 'cancelled' });
   });
 
+  it('a stop of the bot while it waits for the agents: no further step begins, and the next start takes it back', async () => {
+    const world = createWorld({ formerKeys: keys });
+    const bot = await world.start();
+    world.busy.value = { topics: [makeTelegramKey(message.chatId, 3)] };
+    void bot.start({ message });
+    await world.settle();
+    assert.equal(bot.getStatus().job?.step, 'idle');
+    bot.stop();
+    world.busy.value = null;
+    await world.settle(80);
+    assert.deepEqual(world.calls.filter((port) => ['collectConversations', 'activate', 'restart', 'discardCollected'].includes(port)), []);
+    assert.equal(bot.getStatus().job?.step, 'idle', 'it is not over either');
+    world.isBinaryHere.value = true;
+    const next = await world.start();
+    await finishStart(world, next);
+    assertUnchanged(world);
+    assert.deepEqual(next.getStatus().lastFailure, { kind: 'interrupted' });
+  });
+
+  it('a stop of the bot after the commit, before the new worker is there: the topics stay held, and the next start goes on', async () => {
+    const world = createWorld({ formerKeys: keys });
+    const bot = await world.start();
+    world.isWorkerReplaced.value = false;
+    void bot.start({ message });
+    for (let round = 0; round < 200 && !world.calls.includes('restart'); round += 1) await world.settle(1);
+    assert.ok(world.calls.includes('restart'));
+    bot.stop();
+    await world.settle(80);
+    assert.equal(world.views.at(-1)?.view.isSwitching, true, 'nothing kept goes to OpenCode 1 any more');
+    assert.ok(!world.calls.includes('undoActivation'));
+    await finishStart(world, await world.start());
+    assertSwitched(world);
+  });
+
   it('runs once: a second start does nothing, nor does one on OpenCode 2', async () => {
     const world = createWorld();
     const bot = await world.start();
@@ -377,6 +411,21 @@ describe('the start', () => {
     assertSwitched(world);
   });
 
+  it('a bot that cannot restart itself writes it anew all the same, and asks to be restarted by hand', async () => {
+    const world = createWorld({ formerKeys: keys });
+    await runJob(world, await world.start());
+    world.saved.active = 'unreadable';
+    world.problems = [{ kind: 'restart' }];
+    const bot = await world.start();
+    await finishStart(world, bot);
+    void bot.retry();
+    await world.settle();
+    assert.ok(!world.calls.includes('restart'), 'it would end and not come back');
+    assert.equal(bot.getStatus().setup.failure, 'restart the bot by hand');
+    await finishStart(world, await world.start());
+    assertSwitched(world);
+  });
+
   it('lost or damaged once the topics are taken over, it is written anew, and OpenCode 2 runs all along', async () => {
     for (const active of [null, 'unreadable'] as const) {
       const world = createWorld({ formerKeys: keys });
@@ -394,11 +443,13 @@ describe('the start', () => {
     }
   });
 
-  it('a switch.json that cannot be read goes', async () => {
+  it('a switch.json that cannot be read goes, and the screen says that the switch was interrupted', async () => {
     const world = createWorld({ file: 'unreadable' });
-    await finishStart(world, await world.start());
+    const bot = await world.start();
+    await finishStart(world, bot);
     assert.equal(world.saved.file, null);
     assertUnchanged(world);
+    assert.deepEqual(bot.getStatus().lastFailure, { kind: 'interrupted' });
   });
 
   it('switch.json lost right after the commit: accounts, topics and keys are taken over all the same', async () => {

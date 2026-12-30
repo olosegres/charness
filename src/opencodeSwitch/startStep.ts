@@ -96,7 +96,8 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     }
     console.log(`[OpenCode switch] a switch was not finished (${found === 'unreadable' ? 'its file cannot be read' : found.phase}): nothing is changed`);
     abandoned = { file: found === 'unreadable' ? null : found };
-    isInterrupted = found !== 'unreadable';
+    // A process on OpenCode 2 has switched: what it finds then is only a leftover.
+    isInterrupted = runs === 1;
   }
 
   /** Damaged or lost it changes nothing for this version, which goes by `state.json`; an update of the bot may go by the file. */
@@ -321,16 +322,21 @@ export function createOpenCodeSwitchSetup(ports: OpenCodeSwitchPorts, files: Swi
     return finishing;
   }
 
-  /** `ACTIVE.json` could not be read, and what was to be in it is known: the version runs from the next start on. */
+  /** `ACTIVE.json` could not be read, and what was to be in it is known: the version runs from the next start on, by hand if need be. */
   async function mendAndRestart({ id, signInFirst }: OpenCodeSwitchFile): Promise<void> {
     isRetrying = true;
     const shown = onChange();
     try {
       ports.activate({ switchId: id, signInFirst });
-      await Promise.race([shown, ports.sleep(openCodeSwitchLastRedrawLimitMs)]);
-      await ports.restart();
-      await ports.sleep(hotRestartLimitMs);
-      failure = t('openCodeSwitch.screen.notRestartedReason');
+      const problems = await ports.listProblems();
+      if (problems.some(({ kind }) => kind === 'restart')) {
+        failure = t('openCodeSwitch.restartNeededReason');
+      } else {
+        await Promise.race([shown, ports.sleep(openCodeSwitchLastRedrawLimitMs)]);
+        await ports.restart();
+        await ports.sleep(hotRestartLimitMs);
+        failure = t('openCodeSwitch.screen.notRestartedReason');
+      }
     } catch (error) {
       console.error('[OpenCode switch] ACTIVE.json could not be written anew:', error);
       failure = getOpenCodeSetupFailureReason(error, { isReadingAccounts: false });

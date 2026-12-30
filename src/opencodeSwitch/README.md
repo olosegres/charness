@@ -8,7 +8,7 @@ no menu, help or user doc names the command yet. A bot where nobody does works o
 - **It goes through.** An admin starts it in General. OpenCode 2 is downloaded and tried beside the version in use, the agents finish
   what they do, then every OpenCode topic is held for the moment of the restart. Afterwards the topics go on: same folder, same accounts, the
   last turns told to the new conversation, the messages written meanwhile answered. Claude topics notice nothing but the restart.
-- **It does not.** Whatever fails up to the restart, a cancel, or a kill ends with the bot as it was, on OpenCode 1. A hot bot whose
+- **It does not.** Whatever fails up to the restart, a cancel, a stop of the bot, or a kill ends with the bot as it was, on OpenCode 1. A hot bot whose
   worker is not replaced within a minute too.
 - **A conversation cannot be read** (its server does not start, or does not give it on a second, longer try either). Nothing has changed yet: the screen
   names the accounts and the topics that would begin without a summary, and only «Switch anyway» goes on, for those it named.
@@ -24,13 +24,15 @@ no menu, help or user doc names the command yet. A bot where nobody does works o
 that finds the bot idle) → `commit` → `restart`. It can be cancelled up to `collect`. The commit saves `switch.json` as `committed`, then writes
 `ACTIVE.json`: that one renamed file decides. Both are synced to the disk, with their folder. The bot is not updated while a job or a set-up runs.
 
+Once the bot is told to stop, no further step begins, nothing is taken back and the topics stay held: the next start does what it does after a kill.
+
 ## Every start (`startStep.ts`)
 
 `carryOver` before any session is taken up, `finish` with the polling on. What is done is taken off `switch.json`, so a killed start is gone on with.
 
 | Found | The start does |
 |---|---|
-| `ACTIVE.json` cannot be read, no `state.openCodeSwitch` | runs neither version, holds every OpenCode topic. «Try again» writes the file anew from a `committed` `switch.json` and restarts; without one it has to be mended by hand |
+| `ACTIVE.json` cannot be read, no `state.openCodeSwitch` | runs neither version, holds every OpenCode topic. «Try again» writes the file anew from a `committed` `switch.json` and restarts (a bot that cannot restart itself asks for it); without one it has to be mended by hand |
 | `ACTIVE.json` lost or damaged, `state.openCodeSwitch` there | runs OpenCode 2, writes the file anew |
 | `switch.json` is `committed`, OpenCode 2 runs | what its `open` lists: a accounts, b topics (one save of `state.json`), c keys, d OpenCode 1 servers stopped |
 | any other `switch.json` | stops the trial server, deletes what was read and the file; the last try counts as `interrupted` |

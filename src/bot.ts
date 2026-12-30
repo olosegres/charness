@@ -23682,8 +23682,11 @@ export async function startBot(): Promise<void> {
     argv: process.argv,
     isHotMode: checkIsOpenCodeExternalHost(),
   });
-  const restartInPlace = (reason: string): Promise<void> =>
-    runShutdown(reason, () => reexecProcess(updateRuntime.reexecTarget, getLaunchEnvironment(), createDefaultReexecDeps()), true);
+  const restartInPlace = async (reason: string): Promise<void> => {
+    // The bot was told to end: a restart beside that would bring it back.
+    if (isShuttingDown) return;
+    await runShutdown(reason, () => reexecProcess(updateRuntime.reexecTarget, getLaunchEnvironment(), createDefaultReexecDeps()), true);
+  };
   const readUpdateSettings = createUpdateSettingsReader(() => getInstanceSettingsPath(), (line) => console.error(line));
   updateEngine = createUpdateEngine({
     ...updateRuntime,

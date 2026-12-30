@@ -33,7 +33,7 @@ export interface OpenCodeSwitchJob {
   checkIsHolding: () => boolean;
   /** The next start runs OpenCode 2 although the switch failed, and that could not be taken back: only a restart helps. */
   checkIsStuck: () => boolean;
-  /** The process ends: the hot restart has happened. */
+  /** The process ends: no further step begins, and nothing is taken back. The next start does that, or goes on. */
   stop: () => void;
 }
 
@@ -81,13 +81,14 @@ export function createOpenCodeSwitchJob(
 
   /** @returns Resolves once the screen shows the step. */
   function enter(running: RunningJob, step: OpenCodeSwitchStep): Promise<void> {
-    assertNotCancelled(running);
+    assertGoesOn(running);
     running.step = step;
     console.log(`[OpenCode switch] ${step}`);
     return onChange();
   }
 
-  function assertNotCancelled({ cancellation }: RunningJob): void {
+  function assertGoesOn({ cancellation }: RunningJob): void {
+    if (isStopped) throw new Error('the bot is ending');
     if (cancellation.signal.aborted) throw new SwitchStoppedError({ kind: 'cancelled' });
   }
 
@@ -110,7 +111,7 @@ export function createOpenCodeSwitchJob(
   async function collect(running: RunningJob, id: string): Promise<void> {
     const { deadAccounts, cancellation: { signal } } = running;
     const unread = await ports.collectConversations(id, { deadAccounts, signal });
-    assertNotCancelled(running);
+    assertGoesOn(running);
     const topics = unread.filter(({ account }) => !deadAccounts.includes(account)).map(({ key }) => key);
     assertAgreed(running, { accounts: deadAccounts, topics });
   }
@@ -155,7 +156,7 @@ export function createOpenCodeSwitchJob(
       if (topics !== shownTopics) void onChange();
       shownTopics = topics;
       await Promise.race([ports.sleep(idlePollMs), cancelled]);
-      assertNotCancelled(running);
+      assertGoesOn(running);
       running.busy = ports.readBusy();
     }
     void enter(running, 'collect');
@@ -188,9 +189,11 @@ export function createOpenCodeSwitchJob(
     const shown = enter(running, 'restart');
     // Until the bot is back the screen says what it says now: no step that is over, and no button that does nothing any more.
     await Promise.race([shown, ports.sleep(openCodeSwitchLastRedrawLimitMs)]);
+    assertGoesOn(running);
     await ports.restart();
     await ports.sleep(hotRestartLimitMs);
-    if (!isStopped) throw new SwitchStoppedError({ kind: 'restart' });
+    assertGoesOn(running);
+    throw new SwitchStoppedError({ kind: 'restart' });
   }
 
   /** Everything as before the job. A step that fails leaves something the next start takes back; only {@link Traces.isActivated} does not. */
@@ -227,15 +230,17 @@ export function createOpenCodeSwitchJob(
     let traces: Traces | null = null;
     try {
       await check(running);
-      assertNotCancelled(running);
+      assertGoesOn(running);
       traces = { id: createOpenCodeSwitchId(ports.now()), trialServer: null, isActivated: false };
       await run(running, traces);
     } catch (error) {
+      // The job stays where it is, and the topics held: what were let go now would go to a bot that ends.
+      if (isStopped) return;
       const failure = getFailure(error);
       if (traces !== null) await takeBack(traces);
+      if (isStopped) return;
       console.log(`[OpenCode switch] not done (${failure.kind})`);
       lastFailure = failure;
-    } finally {
       job = null;
       void onChange();
     }
