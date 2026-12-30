@@ -25,19 +25,29 @@ export type MarkdownHeading = {
   title: string;
 };
 
-/** @description The headings of `lines`; a `#` line inside a fenced block is none. */
-export function getHeadings(lines: readonly string[]): MarkdownHeading[] {
-  const headings: MarkdownHeading[] = [];
+/** What one line is to the CHANGELOG's readers. A `fence` line opens or closes a block whose lines are `fenced`. */
+type MarkdownLine =
+  | { kind: 'fence' | 'fenced' | 'blank' | 'text' }
+  | { kind: 'heading'; level: number; title: string };
+
+/** Tells every line's kind, in order: the one place that knows where a fenced block begins and ends. */
+function getMarkdownLines(lines: readonly string[]): MarkdownLine[] {
   let isInFence = false;
-  lines.forEach((line, lineIndex) => {
+  return lines.map((line): MarkdownLine => {
     if (fencePattern.test(line)) {
       isInFence = !isInFence;
-      return;
+      return { kind: 'fence' };
     }
-    const heading = isInFence ? null : headingPattern.exec(line);
-    if (heading) headings.push({ lineIndex, level: heading[1].length, title: heading[2].trim() });
+    if (isInFence) return { kind: 'fenced' };
+    if (line.trim() === '') return { kind: 'blank' };
+    const heading = headingPattern.exec(line);
+    return heading ? { kind: 'heading', level: heading[1].length, title: heading[2].trim() } : { kind: 'text' };
   });
-  return headings;
+}
+
+/** @description The headings of `lines`; a `#` line inside a fenced block is none. */
+export function getHeadings(lines: readonly string[]): MarkdownHeading[] {
+  return getMarkdownLines(lines).flatMap((line, lineIndex) => (line.kind === 'heading' ? [{ lineIndex, level: line.level, title: line.title }] : []));
 }
 
 /**
@@ -52,25 +62,21 @@ export function getChangelogEntries(sectionText: string): ChangelogEntry[] {
   const entries: ChangelogEntry[] = [];
   let subsection: string | null = null;
   let current: ChangelogEntry | null = null;
-  let isInFence = false;
+  const lines = sectionText.split('\n');
+  const kinds = getMarkdownLines(lines);
 
-  for (const [lineIndex, line] of sectionText.split('\n').entries()) {
-    if (fencePattern.test(line)) {
-      isInFence = !isInFence;
+  for (const [lineIndex, line] of lines.entries()) {
+    const markdownLine = kinds[lineIndex];
+    if (markdownLine.kind === 'fenced') continue;
+
+    if (markdownLine.kind === 'fence' || markdownLine.kind === 'blank') {
       current = null;
       continue;
     }
-    if (isInFence) continue;
 
-    if (line.trim() === '') {
-      current = null;
-      continue;
-    }
-
-    const heading = headingPattern.exec(line);
-    if (heading) {
+    if (markdownLine.kind === 'heading') {
       // A `###` names the subsection; a `##` (the next version's section) ends it.
-      subsection = heading[1].length >= subsectionHeadingLevel ? heading[2].trim() : null;
+      subsection = markdownLine.level >= subsectionHeadingLevel ? markdownLine.title : null;
       current = null;
       continue;
     }

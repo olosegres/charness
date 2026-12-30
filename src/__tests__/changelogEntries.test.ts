@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { checkHasBoldLead, getChangelogEntries } from '../changelogEntries';
+import { checkHasBoldLead, getChangelogEntries, getHeadings } from '../changelogEntries';
 
 test('a paragraph, wrapped lines included, is one entry', () => {
   const entries = getChangelogEntries(['**Headline.** First line of the', 'wrapped paragraph.', '', '**Second.** Alone.'].join('\n'));
@@ -90,4 +90,10 @@ test('a bold lead is `**…**` opening the text, closing anywhere after, with no
   assert.equal(checkHasBoldLead('**Never closed. The rest.'), false);
   assert.equal(checkHasBoldLead('** spaced **'), false);
   assert.equal(checkHasBoldLead(''), false);
+});
+
+test('a fenced block holds neither entry nor heading, for the entry reader and the heading reader alike', () => {
+  const text = ['### Added', '**One.**', '~~~', '## 9.9.9 — 2026-01-01', '', '- not an entry', '~~~', '**Two.**', '```', '# unclosed: fenced to the end', '**Three.**'].join('\n');
+  assert.deepEqual(getChangelogEntries(text).map((entry) => `${entry.subsection}:${entry.text}`), ['Added:**One.**', 'Added:**Two.**']);
+  assert.deepEqual(getHeadings(text.split('\n')), [{ lineIndex: 0, level: 3, title: 'Added' }]);
 });
