@@ -19,6 +19,8 @@ yarn site check [<slug> …]      # what a release can break: commands and links
 yarn site pending               # versions on npm with no live page, and versions with no summary
 ```
 
+A build replaces its own earlier output only (the manifest `.site-build.json` in it); a folder holding anything else is refused.
+
 `check` reads the commands from `docs/commands.md` at the newest `v*` tag, not from `main`. A build never does either: one stale
 guide must not hold back a new version's page.
 
@@ -76,5 +78,5 @@ The way out, 1–3 sentences.
 
 `cli.ts` (I/O and commands), `siteSources.ts` (reads the repository), `planSite.ts` (the whole site from those sources),
 `releases.ts` and `changelogPages.ts`, `guides.ts` and `guidePages.ts`, `renderPage.ts`, `markdown.ts`, `patchPages.ts` (the menu
-put into the copies of the home and commercial pages), `siteLinks.ts`, `checkSite.ts`, `siteFacts.ts` (name, address, menu, groups,
+put into the copies of the home and commercial pages), `siteLinks.ts`, `checkSite.ts`, `writeSite.ts` (the output folder), `siteFacts.ts` (name, address, menu, groups,
 layout limits).

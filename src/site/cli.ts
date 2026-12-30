@@ -7,19 +7,17 @@
  *   pending               versions on npm with no live page, and versions with no summary
  */
 import { spawnSync } from 'node:child_process';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
-import { dataDirFs } from '../dataDirFs';
 import { findUnknownCommands, findVersionsWithoutPage, findVersionsWithoutSummary, getExternalLinks, getPublishedVersions } from './checkSite';
 import { getVersionPagePath } from './changelogPages';
-import { planSite, type SitePlan } from './planSite';
+import { planSite } from './planSite';
 import { npmPackageName, siteBaseUrl, SiteError } from './siteFacts';
 import { docsDir, readSiteSources, repositoryRoot } from './siteSources';
+import { writeSite } from './writeSite';
 
 const defaultOutputDir = '_site';
-const sitemapFileName = 'sitemap.xml';
 const registryUrl = `https://registry.npmjs.org/${npmPackageName}`;
 const commandsReferencePath = 'docs/commands.md';
 const networkTimeoutMs = 30_000;
@@ -33,28 +31,6 @@ const usage = `usage:
 class UsageError extends Error {}
 
 const registrySchema = z.object({ versions: z.record(z.string(), z.unknown()) });
-
-/** An earlier build is replaced; any other folder with something in it is left alone. */
-function prepareOutputDir(outputDir: string): void {
-  const checkHolds = (folder: string, inner: string): boolean => !path.relative(folder, inner).startsWith('..');
-  if (checkHolds(docsDir, outputDir) || checkHolds(outputDir, repositoryRoot)) throw new UsageError(`${outputDir} is no folder to build into`);
-  if (fs.existsSync(outputDir) && fs.readdirSync(outputDir).length > 0) {
-    if (!fs.existsSync(path.join(outputDir, sitemapFileName))) throw new UsageError(`${outputDir} holds something that is no earlier build: remove it first`);
-    dataDirFs.rmSync(outputDir, { recursive: true, force: true });
-  }
-  dataDirFs.mkdirSync(outputDir, { recursive: true });
-}
-
-function writeSite(plan: SitePlan, outputDir: string): void {
-  prepareOutputDir(outputDir);
-  const getTarget = (sitePath: string): string => {
-    const target = path.join(outputDir, sitePath);
-    dataDirFs.mkdirSync(path.dirname(target), { recursive: true });
-    return target;
-  };
-  for (const sitePath of plan.copiedFiles) dataDirFs.copyFileSync(path.join(docsDir, sitePath), getTarget(sitePath));
-  for (const [sitePath, content] of plan.pages) dataDirFs.writeFileSync(getTarget(sitePath), content);
-}
 
 function runGit(args: readonly string[]): string {
   const result = spawnSync('git', args, { cwd: repositoryRoot, encoding: 'utf8', timeout: gitTimeoutMs });
@@ -127,7 +103,7 @@ async function main(): Promise<void> {
   if (subcommand === 'build' && rest.length === 0) {
     const outputDir = path.resolve(values.out ?? path.join(repositoryRoot, defaultOutputDir));
     const plan = planSite(readSiteSources());
-    writeSite(plan, outputDir);
+    writeSite(plan, { outputDir, repositoryRoot, docsDir });
     process.stdout.write(`${outputDir}: ${plan.releases.length} version pages, ${plan.guides.length} guides, ${plan.pages.size + plan.copiedFiles.length} files\n`);
   } else if (subcommand === 'check') {
     const problems = await check(rest);
