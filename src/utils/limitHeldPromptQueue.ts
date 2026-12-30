@@ -149,7 +149,8 @@ export class LimitHeldPromptQueue {
     let isSettled = false;
     const dropClaim = (): void => {
       for (const identity of identities) claimed.delete(identity);
-      if (claimed.size === 0) this.claimedIdentities.delete(conversationKey);
+      // A claim that held nothing may outlive the set it was made in: the topic's set is a newer message's by then.
+      if (claimed.size === 0 && this.claimedIdentities.get(conversationKey) === claimed) this.claimedIdentities.delete(conversationKey);
     };
     return {
       items,

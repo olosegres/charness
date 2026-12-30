@@ -8245,8 +8245,8 @@ async function forwardPromptToLiveAgent(
   // part of a forwarded message. The folded `body` is what gets cached,
   // preamble-wrapped and timestamped below.
   const ownBody = getPromptWithMessageContext(text, options.messageContext);
-  const riding = isReplayable && adapter.checkIsActive(key) ? limitHeldPrompts.listForForward(key) : [];
-  const quotedBody = getTextWithHeldPrompts(ownBody, riding);
+  const ridingPrompts = isReplayable && adapter.checkIsActive(key) ? limitHeldPrompts.listForForward(key) : [];
+  const quotedBody = getTextWithHeldPrompts(ownBody, ridingPrompts);
   // The request header (S7) leads the per-message body, like the message context and
   // unlike the once-per-change thread preamble: it names THIS message's request.
   const messageBody = options.requestHeader ? `${options.requestHeader}${quotedBody}` : quotedBody;
@@ -8309,7 +8309,7 @@ async function forwardPromptToLiveAgent(
     : null;
   if (accountsNote !== null) promptText = appendLimitNote(promptText, accountsNote.text);
   // The held prompts it carries leave their hold once the backend took it; one it did not take leaves them for the next prompt.
-  const heldClaims = [...(riding.length > 0 ? [limitHeldPrompts.claim(key, riding)] : []), ...(options.heldPrompts ? [options.heldPrompts] : [])];
+  const heldClaims = [...(ridingPrompts.length > 0 ? [limitHeldPrompts.claim(key, ridingPrompts)] : []), ...(options.heldPrompts ? [options.heldPrompts] : [])];
   const settleHeldPrompts = (isTaken: boolean): void => {
     // A recovery that sent this prompt again would bring them in beside the next one.
     if (!isTaken && heldClaims.length > 0 && lastForwardedPrompt.get(keyToString(key)) === body) lastForwardedPrompt.delete(keyToString(key));

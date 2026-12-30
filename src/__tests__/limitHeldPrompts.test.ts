@@ -281,6 +281,25 @@ describe('LimitHeldPromptQueue — a held prompt is never dropped', () => {
     assert.deepEqual(store.getLimitHeldPrompts(topicKey).map(({ heldFor }) => heldFor), ['openCode'], 'what is kept for OpenCode is another’s to take');
   });
 
+  it('a claim that held nothing, settled late, leaves a newer message the only one that carries its run', async () => {
+    const store = await createStore();
+    const queue = createQueue(store);
+    queue.holdPrompt(topicKey, scheduledRun);
+    isLimitWaitArmed = false;
+    const firstClaim = queue.claim(topicKey, queue.listForForward(topicKey));
+    const emptyClaim = queue.claimPauseItems(topicKey);
+    assert.deepEqual(emptyClaim.items, []);
+    firstClaim.commit();
+    isLimitWaitArmed = true;
+    queue.holdPrompt(topicKey, otherScheduledRun);
+    isLimitWaitArmed = false;
+    const newerClaim = queue.claim(topicKey, queue.listForForward(topicKey));
+    emptyClaim.commit();
+    assert.equal(forwardWithHeld(queue, 'x'), 'x', 'the run is on its way with the newer message');
+    newerClaim.release();
+    assert.deepEqual(queue.listForForward(topicKey), prompts(otherScheduledRun), 'the newer message failed: the next one may take the run');
+  });
+
   it('each conversation keeps its own', async () => {
     const store = await createStore();
     const queue = createQueue(store);
@@ -327,7 +346,7 @@ describe('the bot holds and releases them (R23)', () => {
 
   it('they ride the next prompt forwarded to a live session — the operator\'s message, the resume\'s nudge — and a recovery replays them', () => {
     const forward = getFunction('async function forwardPromptToLiveAgent(');
-    assert.match(forward, /const riding = isReplayable && adapter\.checkIsActive\(key\) \? limitHeldPrompts\.listForForward\(key\) : \[\];\n\s*const quotedBody = getTextWithHeldPrompts\(ownBody, riding\);/);
+    assert.match(forward, /const ridingPrompts = isReplayable && adapter\.checkIsActive\(key\) \? limitHeldPrompts\.listForForward\(key\) : \[\];\n\s*const quotedBody = getTextWithHeldPrompts\(ownBody, ridingPrompts\);/);
     // The message's own words take the reply quote / forwarded mark; the held prompts follow the folded text, unmarked.
     assert.ok(forward.indexOf('const ownBody = getPromptWithMessageContext(text,') < forward.indexOf('limitHeldPrompts.listForForward'));
     const fold = forward.indexOf('limitHeldPrompts.listForForward');
