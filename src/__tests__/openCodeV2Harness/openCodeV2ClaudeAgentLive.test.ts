@@ -423,7 +423,7 @@ describe('OpenCode 2 accounts on Claude accounts, on the real binary', { skip: b
     const failureCount = getFailures(workKey).length;
     adapter.sendInput(workKey, 'WORK-7 nobody can answer');
     await waitUntil(() => getFailures(workKey).length > failureCount, 'it is told');
-    assert.deepEqual(getFailures(workKey).slice(failureCount), [{ kind: 'auth', signedOutProvider: claudeAgentProviderId }]);
+    assert.deepEqual(getFailures(workKey).slice(failureCount), [{ kind: 'auth', signedOutProvider: claudeAgentProviderId, isNothingSent: true }]);
     assert.equal(fakeClaude.readStarts().length, startCount, 'Claude Code is not started without an account of its own');
   });
 });

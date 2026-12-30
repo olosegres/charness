@@ -1227,7 +1227,9 @@ export const jaDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: 認証情報が無効です — opencode サーバーを再起動してください。',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ {account} にもう一度サインインしてください: /login',
+    '⚠️ {account} にもう一度サインインしてください。',
+  'apiRetry.goesOnAfterSignIn': 'サインインすると、このトピックは自動で再開します。',
+  'apiRetry.signInButtonOutdated': 'このボタンは古くなっています。/login を送ってください',
   'apiRetry.modelLeftBehind':
     '⚠️ モデル {model} は使えなくなりました。モデルを選び直してください: /model',
   'apiRetry.messagesKept': 'それまでに送ったメッセージは保存されます。その後もう一通送ると、エージェントがすべて読みます。',

@@ -812,7 +812,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
     const unbind = getBody('async function unbindThread(', "command('ls', async");
     assert.ok(unbind.indexOf('cancelEndingConversationRequests(key);') >= 0 && unbind.indexOf('cancelEndingConversationRequests(key);') < unbind.indexOf('await clearPinnedStatus(key);'), 'leaving the folder, at its top');
     const pick = getBody('async function resumePickedSession(', "command(['sessions', 'resume']");
-    assert.ok(indexIn(pick, 'const picked = takeBackMessagesForPick(key, getResumableSessionId(key) === sessionId);') < pick.indexOf('adapter.resumeSession('), 'the /resume pick reads the old process before the resume replaces it');
+    assert.ok(indexIn(pick, 'const picked = takeBackMessagesForPick(key, isSameConversation);') < pick.indexOf('adapter.resumeSession('), 'the /resume pick reads the old process before the resume replaces it');
     assert.ok(pick.indexOf('cancelEndingConversationRequests(key, picked?.reading);') > pick.indexOf('adapter.resumeSession('), 'and closes the requests only once the pick came up (decision 70)');
     const sleep = getBody('async function putTopicToSleep(', '/** @description What the sweeps of one `/sleep` did');
     assert.ok(indexIn(sleep, 'cancelEndingConversationRequests(key, takeBackRequestMessagesForSleep(key));') < sleep.indexOf('await suspendThreadSession(key, { isForced: true, isPromptWindowHeld });'), '/sleep, ahead of its stop (it keeps the conversation, but nothing may wake the agent to answer)');

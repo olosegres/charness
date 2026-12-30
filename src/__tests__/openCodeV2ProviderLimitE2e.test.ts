@@ -47,7 +47,7 @@ const throttle: FakeTurnError = { type: 'provider.rate-limit', message: 'Rate li
 const usedUpQuota: FakeTurnError = { type: 'provider.quota', message: 'You exceeded your current quota.', status: 429 };
 const refusedSignIn: FakeTurnError = { type: 'provider.auth', message: 'Request failed: 400' };
 const serverFault: FakeTurnError = { type: 'provider.internal', message: 'Internal server error', status: 500 };
-const signInNotice = enDict['apiRetry.loggedOutOpenCode'];
+const signInNotice = enDict['apiRetry.signInNeededOpenCode'].replace('⚠️ {account} ', '');
 let topic: TopicDriver;
 let sessionId = '';
 

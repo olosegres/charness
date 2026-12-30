@@ -136,7 +136,8 @@ test('the question goes out as a message of an answer does, tried again only aft
 });
 
 test('the logged-out and limit-resumed notices go through the one-notice slot', () => {
-  assert.match(getFunctionBody('surfaceLoggedOutNotice'), /await surfacePinnedNotice\(authNoticePinnedMessageId, keyToString\(key\), getPinnedNoticePorts\(/);
+  assert.match(getFunctionBody('surfaceAuthNotice'), /await surfacePinnedNotice\(authNoticePinnedMessageId, keyToString\(key\), getPinnedNoticePorts\(/);
+  assert.match(getFunctionBody('surfaceLoggedOutNotice'), /return surfaceAuthNotice\(key, firstLine \?\? t\(messageKey\)\);/);
   assert.match(getFunctionBody('surfaceLimitResumedNotice'), /await surfacePinnedNotice\(limitResumeNoticePinnedMessageId, keyToString\(key\), getPinnedNoticePorts\(/);
   assert.match(getFunctionBody('getPinnedNoticePorts'), /send: \(\) => replyToThreadDetailed\(key, text\),/);
 });

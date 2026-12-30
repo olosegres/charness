@@ -1234,7 +1234,9 @@ export const ptDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: credenciais inválidas — reinicia o servidor opencode.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ É preciso voltar a iniciar sessão em {account}: /login',
+    '⚠️ É preciso voltar a iniciar sessão em {account}.',
+  'apiRetry.goesOnAfterSignIn': 'Depois disso, este tópico continua sozinho.',
+  'apiRetry.signInButtonOutdated': 'Este botão está desatualizado — envia /login',
   'apiRetry.modelLeftBehind':
     '⚠️ O teu modelo {model} já não está disponível — escolhe um modelo de novo: /model',
   'apiRetry.messagesKept': 'As mensagens que enviares até lá ficam guardadas: depois envia mais uma e o agente lê-as todas.',

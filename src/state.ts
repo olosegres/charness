@@ -287,6 +287,25 @@ export interface AgentData {
   startedAt?: string;
 }
 
+/**
+ * One conversation stopped because a sign-in of its OpenCode 2 account was lost (`StateV1.openCodeSignInWaits`,
+ * `openCodeSignInWaits.ts`): what it waits to have signed in, and the notice that asks for it.
+ */
+export interface OpenCodeSignInWaitRecord {
+  key: string;
+  /** The model's provider the sign-in is for. */
+  provider: string;
+  /** The account's id; absent: OpenCode's own store login. */
+  account?: string;
+  sinceMs: number;
+  /** The pinned notice; absent while its post is under way, and after a post of unknown outcome. */
+  noticeMessageId?: number;
+  /** The notice without its promise to go on: what it reads once the wait ends some other way. */
+  noticeLine: string;
+  /** A turn that ran was refused, so the agent is told to continue; `false`: the message is still with the bot and goes alone. */
+  isTurnRefused: boolean;
+}
+
 /** One conversation waiting for a Claude account that can work (`StateV1.claudeAccountWaits`): its key and when the wait began. */
 export interface ClaudeAccountWaitRecord {
   key: string;
@@ -763,6 +782,11 @@ export interface StateV1 {
    * admits it. A bare key (written before the moment was kept) reads as a wait begun at the boot.
    */
   claudeAccountWaits?: Array<ClaudeAccountWaitRecord | string>;
+  /**
+   * The conversations (keyed by {@link SessionKey} string) a lost OpenCode 2 sign-in stopped: kept so that the sign-in makes them go
+   * on, after a restart too. Ended in one place (`openCodeSignInWaits.ts`).
+   */
+  openCodeSignInWaits?: OpenCodeSignInWaitRecord[];
   /**
    * Auto-switch of the Claude account on a usage limit (`/account`, `utils/claudeLimitSwitch.ts`): whether a
    * topic whose profile hits a limit is moved to the next entry of the fallback list with room by itself (another signed-in
@@ -3434,6 +3458,34 @@ export class StateStore {
     const next = isWaiting ? [...waits, { key: k, sinceMs: Date.now() }] : waits.filter((wait) => wait.key !== k);
     if (next.length === 0) delete this.state.claudeAccountWaits;
     else this.state.claudeAccountWaits = next;
+    await this.flush();
+  }
+
+  /** The conversations a lost OpenCode 2 sign-in stopped, each with its key read. */
+  listOpenCodeSignInWaits(): Array<{ key: SessionKey; wait: OpenCodeSignInWaitRecord }> {
+    return (this.state.openCodeSignInWaits ?? []).flatMap((wait) => {
+      const key = tryKeyFromString(wait.key);
+      return key === null ? [] : [{ key, wait }];
+    });
+  }
+
+  /** The sign-in wait of the conversation, `null` when it waits for none. */
+  getOpenCodeSignInWait(key: SessionKey): OpenCodeSignInWaitRecord | null {
+    const k = keyToString(key);
+    return this.state.openCodeSignInWaits?.find((wait) => wait.key === k) ?? null;
+  }
+
+  /**
+   * Set the conversation's sign-in wait, or end it (`null`). What is read right after sees it; flushed at once: a restart must still
+   * go on after the sign-in.
+   */
+  async setOpenCodeSignInWait(key: SessionKey, wait: Omit<OpenCodeSignInWaitRecord, 'key'> | null): Promise<void> {
+    const k = keyToString(key);
+    const waits = this.state.openCodeSignInWaits ?? [];
+    if (wait === null && !waits.some((other) => other.key === k)) return;
+    const next = [...waits.filter((other) => other.key !== k), ...(wait === null ? [] : [{ ...wait, key: k }])];
+    if (next.length === 0) delete this.state.openCodeSignInWaits;
+    else this.state.openCodeSignInWaits = next;
     await this.flush();
   }
 

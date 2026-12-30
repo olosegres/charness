@@ -877,7 +877,11 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
   async function prepareRungWithModel(label: string): Promise<string> {
     // A working agent would be moved only when its turn ends, and the restart below may come first.
     await getCharness().waitFor('the topic\'s agent to end its last turn', replyTimeoutMs, () => checkIsAgentIdle(sixthTopicThreadId));
+    const launchesBefore = getSessionLaunches(getLayout()).length;
     await sixthTopic.sendAndAwaitReply(`/accounts use ${soonestResetAccount}`, `Claude account for this topic: ${soonestResetAccount}`);
+    // The reply is ahead of the new process: a restart before it takes the old one over, on the old account.
+    await getCharness().waitFor('the picked account\'s process', agentStartTimeoutMs, () =>
+      getSessionLaunches(getLayout()).slice(launchesBefore).some((launch) => launch.claudeConfigDir === getAccountConfigDir(getLayout(), soonestResetAccount)));
     await restartWithState((persisted) => {
       persisted.fallbackChain = [{ backend: 'claude', profile: takeoverAccount, model: 'sonnet' }];
       for (const profile of Object.values(persisted.claudeProfiles ?? {})) delete profile.limitedUntil;

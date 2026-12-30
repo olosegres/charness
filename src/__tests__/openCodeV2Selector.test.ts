@@ -99,7 +99,7 @@ describe('an instance moved to OpenCode 2', () => {
     setThreadAdapter(harness.key, openCodeAdapterName);
     modelProviders = createModelProviders({
       ...harness.core,
-      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, onOpenCodeAccountSignedIn: async ({ provider, account }) => void signedIn.push(`${provider} ${account ?? 'store'}`), checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => folder,
+      keepOpenCodeChoice: async () => {}, followGeneralOpenCode: async () => {}, forgetOpenCodeStoreLogin: async () => {}, adoptInheritedOpenCode: async () => {}, getTopicOpenCodeLoginId: () => undefined, moveOpenCodeAccount: async () => ({ status: 'refused', text: '' }), runPersonPick: (_key, pick) => pick(), runModelPick: (_key, pick) => pick(), noteClaudeModelForAll: () => {}, noteOpenCodeModelPicked: () => {}, onOpenCodeAccountSignedIn: async ({ provider, account }) => void signedIn.push(`${provider} ${account ?? 'store'}`), checkHasOpenCodeAccount: async () => false, getTopicWorkDir: () => folder,
       awaitingModelSelection,
       awaitingSessionSelection: new Set(),
       awaitingFolderName: new Set(),

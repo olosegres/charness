@@ -1236,7 +1236,9 @@ export const ruDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: неверные учётные данные — перезапусти opencode-сервер.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ В {account} нужно войти заново: /login',
+    '⚠️ В {account} нужно войти заново.',
+  'apiRetry.goesOnAfterSignIn': 'После входа этот топик продолжит сам.',
+  'apiRetry.signInButtonOutdated': 'Кнопка устарела — запусти /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Твоя модель {model} больше недоступна — выбери модель заново: /model',
   'apiRetry.messagesKept': 'Сообщения, которые ты отправишь до этого, сохранятся: потом отправь ещё одно, и агент прочитает их все.',

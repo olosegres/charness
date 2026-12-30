@@ -19,12 +19,18 @@
 
 import { t } from '../i18n';
 import { getClaudeProfileLabel } from './claudeProfileLabels';
-import { getOpenCodeAccountLabel } from './openCodeProfiles';
+import { getOpenCodeAccountLabel, getOpenCodeStoreAccountName } from './openCodeProfiles';
 import { buildOpenCodeModelLabel, checkIsSameFallbackEntry, getFallbackModelToPin, type FallbackChainEntry } from './fallbackChain';
 
 /** An account as the notices show it: its display name (`utils/claudeProfileLabels.ts`) between guillemets, so `Main` or `work` reads as a name. */
 function quoteName(name: string): string {
   return `«${getClaudeProfileLabel(name)}»`;
+}
+
+/** The account of a rung, by its name: the side of a notice whose sign-in was lost. */
+function quoteAccount(entry: FallbackChainEntry): string {
+  if (entry.backend === 'claude') return quoteName(entry.profile);
+  return `«${entry.account === undefined ? getOpenCodeStoreAccountName(entry.providerId) : getOpenCodeAccountLabel(entry.account)}»`;
 }
 
 /**
@@ -72,8 +78,8 @@ export function buildFallbackSwitchedNotice(input: {
 }): string {
   const { from, to, resetTime, runningModel } = input;
   const target = formatSwitchTarget(from, to, runningModel);
-  if (input.reason === 'signIn' && from?.backend === 'claude') {
-    return t('fallback.switchedSignedOut', { from: quoteName(from.profile), to: target, tail: buildSwitchTail(null) });
+  if (input.reason === 'signIn' && from !== null) {
+    return t('fallback.switchedSignedOut', { from: quoteAccount(from), to: target, tail: buildSwitchTail(null) });
   }
   const tail = buildSwitchTail(resetTime);
   if (from === null) return t('fallback.switchedUnknownSource', { to: target, tail });

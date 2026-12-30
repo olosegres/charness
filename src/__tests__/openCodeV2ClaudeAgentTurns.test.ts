@@ -169,7 +169,7 @@ describe('a turn of an account on a Claude subscription', () => {
     adapter.sendInput(key, 'while signed out');
     await waitUntil(() => failures.apiErrors.length === 1, 'the sign-in to be told');
     await sleep(quietMs);
-    assert.deepEqual([failures.apiErrors, fake.inbox], [[{ kind: 'auth', signedOutProvider: claudeAgentProviderId }], []]);
+    assert.deepEqual([failures.apiErrors, fake.inbox], [[{ kind: 'auth', signedOutProvider: claudeAgentProviderId, isNothingSent: true }], []]);
     records.work = { ...records.work, loggedIn: true };
     adapter.sendInput(key, 'after it');
     await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');

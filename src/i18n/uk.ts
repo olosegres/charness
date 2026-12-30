@@ -1238,7 +1238,9 @@ export const ukDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: неправильні облікові дані — перезапусти opencode-сервер.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ У {account} треба увійти знову: /login',
+    '⚠️ У {account} треба увійти знову.',
+  'apiRetry.goesOnAfterSignIn': 'Після входу цей топік продовжить сам.',
+  'apiRetry.signInButtonOutdated': 'Кнопка застаріла — запусти /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Твоя модель {model} більше недоступна — обери модель знову: /model',
   'apiRetry.messagesKept': 'Повідомлення, які ти надішлеш до цього, збережуться: потім надішли ще одне, і агент прочитає їх усі.',

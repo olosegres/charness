@@ -1227,7 +1227,9 @@ export const zhDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: 凭据无效 — 重启 opencode 服务器。',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ 需要重新登录 {account}: /login',
+    '⚠️ 需要重新登录 {account}。',
+  'apiRetry.goesOnAfterSignIn': '登录后，本话题会自动继续。',
+  'apiRetry.signInButtonOutdated': '此按钮已过期，请发送 /login',
   'apiRetry.modelLeftBehind':
     '⚠️ 你的模型 {model} 已不可用，请重新选择模型：/model',
   'apiRetry.messagesKept': '在此之前你发送的消息都会保留：之后再发一条，代理就会全部读取。',

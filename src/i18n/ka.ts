@@ -1233,7 +1233,9 @@ export const kaDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: არასწორი ავტორიზაციის მონაცემები — გადატვირთეთ opencode სერვერი.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ {account}-ში თავიდან შესვლაა საჭირო: /login',
+    '⚠️ {account}-ში თავიდან შესვლაა საჭირო.',
+  'apiRetry.goesOnAfterSignIn': 'ამის შემდეგ ეს თემა თავად გააგრძელებს.',
+  'apiRetry.signInButtonOutdated': 'ეს ღილაკი მოძველებულია — გაგზავნეთ /login',
   'apiRetry.modelLeftBehind':
     '⚠️ თქვენი მოდელი {model} აღარ არის ხელმისაწვდომი — ხელახლა აირჩიეთ მოდელი: /model',
   'apiRetry.messagesKept': 'მანამდე გაგზავნილი შეტყობინებები შეინახება: ამის შემდეგ გაგზავნეთ კიდევ ერთი და აგენტი ყველას წაიკითხავს.',

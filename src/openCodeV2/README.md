@@ -143,6 +143,16 @@ Built, on an instance with the activation file:
   limit the bot passes such an account by. A model of another provider does not come along to a named account: that one chooses its own after
   the sign-in. A model picked with `/model` on the account itself stays, another provider's too, and `/login` opens the ways of the
   provider the pinned notice names.
+- **The topic goes on by itself after the sign-in.** It was stopped in the middle of work, or a message was written meanwhile: the
+  person taps «🔑 Sign in again» on the pinned notice (or signs the account in from `/accounts`, `/login`), and every topic that
+  waited for that account goes on once, with «↻ Resuming…»: after a refused turn the agent is told to continue where it stopped;
+  where nothing ran, it gets the written messages alone. The wait holds over a bot restart, and the old notice's button still works.
+  A cancelled or failed sign-in changes nothing.
+  - Moved to another account or provider, to Claude or to another conversation, put to sleep, quit or started anew: the notice
+    loses its button and its promise, and nothing is sent after the sign-in. Another model of the same provider keeps waiting.
+  - General's choice moves a waiting topic that follows it: it goes on there at once when that account can answer.
+  - While it waits, the reminder of an open request and of the to-do list stay silent; a scheduled job still runs.
+  - A tap on the button of a wait that is over answers «This button is out of date — run /login».
 - Two topics on one conversation: it goes to the account of the one that wakes, and the other finds it there. A turn of the other is
   stopped for it; when the move fails after that, the other takes its work up again by itself.
 - A turn runs on over a bot restart and the topic's account is another one by now: nothing moves until the next message, which brings
@@ -153,7 +163,7 @@ Built, on an instance with the activation file:
   button); other providers' ways by the server's own names.
   A way that asks a question first takes its default, else its first choice (GitHub Copilot: github.com). A wrong code, `/esc`,
   an attempt left for 10 minutes and a server that stops end the sign-in with its line; a server silent for a moment does not. A sign-in works from the next message
-  with no restart and clears the pinned notice. Signing in as another person keeps the login before it in the store, inactive, and the
+  with no restart, clears the pinned notice and sends on the topics that waited for it. Signing in as another person keeps the login before it in the store, inactive, and the
   account's conversations go on (`../opencodePlugin/README.md` § The answers of a former login);
   `/disconnect` and removing the account delete every login of the provider.
 - `/disconnect` while something runs on that provider's login: the work is stopped first, sub-agents and background commands included,
@@ -164,14 +174,15 @@ Built, on an instance with the activation file:
   whose model it does not name. The login goes for them too, and nobody tells them.
 - A message for an account that has nothing to pay with (signed out, never signed in; for the default login, a provider listed in
   `signInFirst` or with no login, key or model) reaches no model and no other model is chosen: the topic gets one pinned
-  «📌 «Work» (OpenAI) needs signing in again: /login» per outage, and the message is kept, over bot restarts too, to be read once
-  with the first message after the sign-in; the notice says both, for the sign-in itself starts no turn. A store that cannot be read and cannot be asked holds nothing back. The same when the topic's
+  «📌 «Work» (OpenAI) needs signing in again.» per outage, with the button and «After that this topic goes on by itself.», and the
+  message is kept, over bot restarts too, to be read once after the sign-in. A store that cannot be read and cannot be asked holds nothing back. The same when the topic's
   pick of another provider is gone, so that the account's own model would run: «Model "…" not found», then the sign-in notice.
   With a provider in `signInFirst` this holds for the first message of a new conversation too, whose model the server would choose:
   the bot reads what that is, in the server's order (the agent's model, the last one run, the default; `serverModelChoice.ts`),
   and sets it before the turn.
 - Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
   the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
+  The sign-in after a refused compaction alone sends nothing: no turn was stopped.
 - A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
   the bot's default for that provider (`../utils/pickDefaultOpenCodeModel.ts`): `gpt-6.2-sol` for OpenAI, else the newest general one
   (not one for a field of work, as `gpt-6.2-sol-healthcare`); never another provider's, whatever another topic of the account ran last. An account whose provider offers no model gets the sign-in notice.
@@ -201,12 +212,12 @@ Built, on an instance with the activation file:
   A pause of Claude's servers, which OpenCode reports as a used-up limit too, is a short retry on the same account and marks nobody; so is a limit that ends within five minutes.
   A limit the bot has no word for («your org's monthly spend limit») and that names no reset holds the OpenCode account alone for an hour, not the Claude account.
 - The Claude account is signed out in the middle of the work: the topic gets the pinned sign-in notice, not Claude Code's own advice to type a command in
-  a terminal. From then on no conversation of the bot starts on that Claude account. The notice goes, and what waited is read with the next
-  message, once the Claude account is signed in again, from `/accounts` or from the account's own menu.
+  a terminal. From then on no conversation of the bot starts on that Claude account. Once it is signed in again, from `/accounts` or from
+  the account's own menu, the notice goes and the topic goes on as above.
 - The account is removed, or the topic goes to another one: the conversation comes along. A named account of another provider goes on with a model of its own,
   as at any change. On the default login, or with a Claude Agent model picked with `/model`, the next message is kept with a pinned «Your model
-  claude-agent/… is not available any more — pick a model again», as no sign-in could bring that model there; the first message after a new pick
-  takes it along.
+  claude-agent/… is not available any more — pick a model again» — no button and no going on, as no sign-in could bring that model there;
+  the first message after a new pick takes the kept one along.
 - What OpenCode ran on a Claude subscription is no conversation of the Claude backend: a Claude topic's `/sessions` does not list it.
 - A tool server's request and the web search question belong to the server of the topic's account. Each account's server asks
   its web search question once.
@@ -455,6 +466,10 @@ Built, on an instance with the activation file:
   read it, the check is made again later. Coming back to a conversation with such a message lasts until the folder is loaded, at most as long
   as one call may take; a starting bot does not wait for it (`resyncAtTakeUp`), or each such topic would hold up those behind it. A message of a signed-out provider is first kept with the bot, then taken off the server: a
   deletion that fails leaves it kept, and it is read once with the next prompt after the sign-in.
+- **Going on after a sign-in** (`../openCodeSignInWaits.ts`, wired in `bot.ts`). A stopped topic's wait is a record in `state.json`
+  (`openCodeSignInWaits`: provider, account, the notice's message, whether a turn was refused), ended in one function. The adapter
+  tells a refused turn from a message held before anything was sent (`isNothingSent`): the first gets the «continue» nudge, the second
+  only what is held (`sendHeldInputs`). A notice about a model left behind by a removed account is no wait and is kept in memory only.
 - **A sign-out** (`signOut`). A running turn makes its next calls without asking the bot, and with the login gone would take a key of the
   project's own config. So the calls of every awake conversation are held (`sessionCalls`), what runs on the provider is stopped, the
   logins are deleted, topics that came up meanwhile get the same, and only then are the calls let go: a message sent during it meets

@@ -428,6 +428,8 @@ export interface AgentApiErrorClass {
   authDetail?: string;
   /** An `auth` error only: the provider to sign in to (OpenCode 2), told before anything was sent to it, or with {@link refusedClaudeAccount}. */
   signedOutProvider?: string;
+  /** With `signedOutProvider`: nothing was sent to the provider, the message is kept for after the sign-in. */
+  isNothingSent?: boolean;
   /** With `signedOutProvider`: the bot's Claude account (its id) the turn ran on and was refused for ({@link authReason}). */
   refusedClaudeAccount?: string;
   /** A `usageLimit` error only: the bot's Claude account (its id) whose limit an OpenCode turn used up, as Claude Code said. */
@@ -1482,6 +1484,10 @@ export interface AgentAdapter extends EventEmitter {
    */
   checkIsInputKept?(key: SessionKey, fragment: string): boolean;
 
+  /** Whether a message is kept back that only the next prompt, or {@link sendHeldInputs}, sends on. */
+  checkHasHeldPrompt?(key: SessionKey): boolean;
+  /** Send the kept messages with no new prompt, as after the sign-in they waited for; the last one starts the turn. */
+  sendHeldInputs?(key: SessionKey): void;
   /**
    * Whether a person's message is with the backend and no turn has read it, also one an interrupt or a limit left waiting, and
    * also while the conversation is asleep. Asked where the conversation ends: the person is told that it did not reach the agent.

@@ -170,9 +170,10 @@ export function createClaudeAgentPicker(ports: ClaudeAgentPickerPorts) {
       return;
     }
     console.log(`[connect] the OpenCode account ${profile.id} runs on the Claude account ${claudeAccount}`);
-    await onOpenCodeAccountSignedIn({ provider: claudeAgentProviderId, account: profile.id });
     const confirmation = t('connect.claudeAccount_ready', { name: profile.label, claudeAccount: title });
     await replyToThread(key, appendLimitsListNote(confirmation, profile.label, checkIsOpenCodeAccountMissingFromLimitsList(claudeAgentProviderId, profile.id)));
+    // After the confirmation: what goes on by itself is said under it.
+    await onOpenCodeAccountSignedIn({ provider: claudeAgentProviderId, account: profile.id });
   }
 
   /** @description A change that waited for the work on the account to end is over, however long ago it was picked. */

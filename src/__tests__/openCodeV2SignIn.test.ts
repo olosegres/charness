@@ -159,6 +159,9 @@ describe('the sign-in of an OpenCode 2 account', () => {
     fake.plugin.calls.length = 0;
   });
 
+  /** What a topic is told of a message held for a sign-in: nothing of it was sent. */
+  const heldOutLine = { kind: 'auth', signedOutProvider: 'openai', isNothingSent: true };
+
   function createWatchedAdapter(options: OpenCodeV2AdapterOptions = {}): { adapter: OpenCodeV2Adapter; told: unknown[] } {
     const adapter = createAdapter({ resyncRetryDelayMs, ...options });
     const told: unknown[] = [];
@@ -204,14 +207,14 @@ describe('the sign-in of an OpenCode 2 account', () => {
     adapter.sendInput(key, 'sent while signed out');
     await waitUntil(() => told.length > 0, 'the sign-in to be told');
     await waitUntil(() => fake.inbox.length === 0, 'the message to be taken off the server');
-    assert.deepEqual(told, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+    assert.deepEqual(told, [heldOutLine]);
   });
 
   /** After the sign-in the next message takes the kept one along: each is at the server once, and one turn is asked for. */
   async function checkIsReadOnceAfterSignIn(adapter: OpenCodeV2Adapter, told: unknown[]): Promise<void> {
     await sleep(settleMs);
     assert.deepEqual(fake.inbox.filter((item) => item.resume), [], 'no turn was asked for');
-    assert.deepEqual(told, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+    assert.deepEqual(told, [heldOutLine]);
     fake.signIns.addLogin('', 'openai');
     adapter.sendInput(key, 'after the sign-in');
     await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
@@ -477,15 +480,13 @@ describe('the sign-in of an OpenCode 2 account', () => {
       fake.setModels(models);
       adapter.sendInput(unpickedKey, 'after the sign-in');
       await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
-      assert.deepEqual([getServerModel(), fake.inbox.map((item) => item.text), told], ['openai/gpt-5.4', ['nothing to run on', 'after the sign-in'], [{ kind: 'auth', signedOutProvider: 'openai' }]]);
+      assert.deepEqual([getServerModel(), fake.inbox.map((item) => item.text), told], ['openai/gpt-5.4', ['nothing to run on', 'after the sign-in'], [heldOutLine]]);
     } finally {
       fake.setModels(models);
     }
   });
 
   describe('the pick of another provider is gone, so the turn would run on the account\'s own model', () => {
-    const signedOutLine = { kind: 'auth', signedOutProvider: 'openai' };
-
     /** The account is signed out, and its server lists OpenAI all the same: the project has a key for it. */
     async function comeBackWithoutPick(): Promise<{ adapter: OpenCodeV2Adapter; told: unknown[] }> {
       fake.signIns.addLogin('', 'openai');
@@ -508,7 +509,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
         await waitUntil(() => told.length > index || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
       }
       await sleep(settleMs);
-      assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[signedOutLine, signedOutLine], []]);
+      assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[heldOutLine, heldOutLine], []]);
       fake.signIns.addLogin(getDataHome('work'), 'openai');
       adapter.sendInput(gonePickKey, 'after the sign-in');
       await waitUntil(() => fake.inbox.some((item) => item.resume), 'the turn to be asked for');
@@ -523,7 +524,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
       await waitUntil(() => told.length > 0 || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
       void adapter.compactContext(gonePickKey).then((result) => told.push(result));
       await waitUntil(() => told.length > 1 || getCompactCalls().length > 0, 'the compaction to be dealt with');
-      assert.deepEqual([told, getCompactCalls()], [[signedOutLine, { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }], []]);
+      assert.deepEqual([told, getCompactCalls()], [[heldOutLine, { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }], []]);
     });
 
     test('a `/model` pick of the signed-out provider made between the check and the turn is asked about too', async () => {
@@ -538,7 +539,7 @@ describe('the sign-in of an OpenCode 2 account', () => {
       session.isModelOpen = false;
       release();
       await waitUntil(() => told.length > 0 || fake.inbox.some((item) => item.resume), 'the message to be dealt with');
-      assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[signedOutLine], []]);
+      assert.deepEqual([told, fake.inbox.filter((item) => item.resume)], [[heldOutLine], []]);
     });
   });
 
@@ -712,7 +713,9 @@ describe('the sign-in of an OpenCode 2 account', () => {
       await waitUntil(() => told.length > 0, 'the sign-in to be told');
       await sleep(settleMs);
       assert.deepEqual(fake.inbox.filter((item) => item.resume), []);
-      assert.ok(told.every((error) => JSON.stringify(error) === JSON.stringify({ kind: 'auth', signedOutProvider: 'openai' })), JSON.stringify(told));
+      // The stopped turn was refused; the message held since carried nothing to the server.
+      const lines = [{ kind: 'auth', signedOutProvider: 'openai' }, heldOutLine].map((line) => JSON.stringify(line));
+      assert.ok(told.every((error) => lines.includes(JSON.stringify(error))), JSON.stringify(told));
     });
 
     test('a provider with no login in the store loses no work: nothing changes for it', async () => {

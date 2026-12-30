@@ -39,11 +39,15 @@ const awayTopic: MoveTopic = { threadId: 326, folder: 'ocv2-follow-away' };
 const oldModelTopic: MoveTopic = { threadId: 327, folder: 'ocv2-follow-old-model' };
 const firstTopic: MoveTopic = { threadId: 328, folder: 'ocv2-follow-shared' };
 const secondTopic: MoveTopic = { threadId: 329, folder: 'ocv2-follow-shared' };
+// The sign-in waits have topics of their own: an earlier case leaves others with a line of the bot's still unread, so they count as working.
+const refusedTopic: MoveTopic = { threadId: 330, folder: 'ocv2-follow-refused' };
+const heldTopic: MoveTopic = { threadId: 331, folder: 'ocv2-follow-held' };
+const choosingTopic: MoveTopic = { threadId: 332, folder: 'ocv2-follow-choosing' };
 const continueNudge = enDict['apiRetry.continueNudge'];
 const fakeKey = 'sk-fake-key-of-the-flow-0123456789';
 const goneModel = { providerID: 'openai', id: 'gpt-4-old', name: 'GPT-4 old' };
 const signInWords = 'needs signing in again';
-const flow = new OpenCodeV2MoveFlow('charness-ocv2follow-', [asleepTopic, idleTopic, busyTopic, waitTopic, ownTopic, awayTopic, oldModelTopic, firstTopic]);
+const flow = new OpenCodeV2MoveFlow('charness-ocv2follow-', [asleepTopic, idleTopic, busyTopic, waitTopic, ownTopic, awayTopic, oldModelTopic, firstTopic, refusedTopic, heldTopic, choosingTopic]);
 let general: TopicDriver;
 const sessionIds = new Map<MoveTopic, string>();
 
@@ -286,6 +290,42 @@ describe('OpenCode 2 conversations follow General, wait for a sign-in and are sh
     flow.assertLivesIn(sessionId, 'default', ['RESTART-1 hello"', 'RESTART-2 a long one"', 'The long one is done.']);
     await flow.ask(secondTopic, 'RESTART-3 and there', 'second');
     flow.assertLivesIn(sessionId, 'second', ['The long one is done.', 'RESTART-3 and there"']);
+  });
+
+  it('General changes while topics wait for a sign-in: those that follow it go on at once where it can answer, one with its own choice waits on', async () => {
+    const getKeys = (...topics: MoveTopic[]) => topics.map(getTopicKey).sort();
+    const ownKeys = getKeys(refusedTopic, heldTopic, choosingTopic);
+    const waitingKeys = () => (flow.readState().openCodeSignInWaits ?? []).map((wait) => wait.key).filter((key) => ownKeys.includes(key)).sort();
+    flow.fake.signIns.addLogin(flow.getDataHome('idle'), 'openai');
+    const choosingDriver = await flow.openTopic(choosingTopic);
+    await choosingDriver.sendAndAwaitReply('/accounts use Idle', 'OpenCode account for this topic: Idle');
+    await pickForAllTopics('OpenCode · Idle', 'idle');
+    for (const topic of [refusedTopic, heldTopic]) await flow.openTopic(topic);
+    const refusedId = await flow.ask(refusedTopic, 'V16-1 hello', 'idle');
+    const heldId = await flow.ask(heldTopic, 'V16-2 hello', 'idle');
+    await flow.ask(choosingTopic, 'V16-3 hello', 'idle');
+    assert.equal(await flow.beginTurn(refusedTopic.threadId, 'REFUSED-1 go on'), refusedId);
+
+    flow.fake.signIns.removeLogins(flow.getDataHome('idle'), 'openai');
+    const newest = Math.max(0, ...flow.createDriver(refusedTopic.threadId).listMessages().map((message) => message.message_id));
+    await flow.endTurn(refusedId, 'failed', { type: 'provider.auth', message: 'Request failed: 401' });
+    const refusedNotice = await flow.createDriver(refusedTopic.threadId).waitForMessage('the notice of the refused turn', (message) => message.message_id > newest && message.text.includes(signInWords));
+    const heldNotice = await writeUnsent(heldTopic, 'HELD-1 and this', '«Idle»');
+    await writeUnsent(choosingTopic, 'HELD-2 mine', '«Idle»');
+    await flow.waitFor('three waits', () => waitingKeys().length === 3);
+
+    const nudgesBefore = flow.listArrivals(continueNudge).length;
+    await pickForAllTopics('OpenCode · Work', 'work');
+    await flow.waitFor('both to go on', () => flow.listArrivals(continueNudge).length > nudgesBefore && flow.listArrivals('HELD-1').some((arrival) => arrival.store === 'work'));
+    assert.deepEqual(flow.listArrivals(continueNudge).slice(nudgesBefore), [{ store: 'work', sessionId: refusedId }], 'the refused turn alone is continued');
+    assert.deepEqual(flow.listArrivals('HELD-1'), [{ store: 'work', sessionId: heldId }], 'the held message alone, once');
+    for (const notice of [refusedNotice, heldNotice]) {
+      await flow.waitFor('its button to be taken away', () => (flow.fakeTelegram.getMessage(notice.message_id)?.reply_markup?.inline_keyboard ?? []).length === 0);
+    }
+    assert.deepEqual(waitingKeys(), getKeys(choosingTopic));
+    assert.deepEqual(flow.listArrivals('HELD-2'), []);
+    await flow.answer(refusedTopic, refusedId, [continueNudge]);
+    await flow.answer(heldTopic, heldId, ['HELD-1']);
   });
 });
 

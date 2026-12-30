@@ -1233,7 +1233,9 @@ export const uzDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: yaroqsiz e\'tilbar ma\'lumotlar — opencode serverini qayta ishga tushiring.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ {account} hisobiga qayta kirish kerak: /login',
+    '⚠️ {account} hisobiga qayta kirish kerak.',
+  'apiRetry.goesOnAfterSignIn': 'Shundan keyin bu mavzu o‘zi davom etadi.',
+  'apiRetry.signInButtonOutdated': 'Bu tugma eskirgan — /login yuboring',
   'apiRetry.modelLeftBehind':
     '⚠️ {model} modelingiz endi mavjud emas — modelni qayta tanlang: /model',
   'apiRetry.messagesKept': 'Ungacha yuborgan xabarlaringiz saqlanadi: shundan keyin yana bitta yuboring, agent hammasini o‘qiydi.',

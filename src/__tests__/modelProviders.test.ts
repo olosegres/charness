@@ -166,7 +166,7 @@ describe('modelProviders: the model, effort and provider flows over their ports'
         return result;
       },
       noteClaudeModelForAll: () => { modelPicks.push(`for all, over ${harness.core.getState().getClaudeModel(harness.key) ?? 'none'}`); },
-      onOpenCodeAccountSignedIn: async ({ provider, account }) => { openCodeCalls.push(`signed in ${provider} ${account ?? 'store'}`); },
+      noteOpenCodeModelPicked: () => {}, onOpenCodeAccountSignedIn: async ({ provider, account }) => { openCodeCalls.push(`signed in ${provider} ${account ?? 'store'}`); },
       followGeneralOpenCode: async () => { openCodeCalls.push('follow'); },
       forgetOpenCodeStoreLogin: async (providerId) => { openCodeCalls.push(`forget ${providerId}`); },
       checkHasOpenCodeAccount: async () => hasOpenCodeAccount,

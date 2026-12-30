@@ -272,6 +272,7 @@ per-backend controls are optional methods the bot checks before calling.
 | `state.ts` | `state.json` persistence (bindings, sessions, prefs, schedules, open requests); `resolveDataDir()` |
 | `topicChoices.ts` | What a topic takes from General until a person chooses its own value there: the settings, and the one-time reading of an older state |
 | `openCodeForAllTopics.ts` | General's OpenCode account and model reaching the topics without a choice of their own: which move at their next message, which continue a limit wait at once, «As in General» |
+| `openCodeSignInWaits.ts` | A topic stopped by a lost OpenCode 2 sign-in: the wait in `state.json`, its pinned notice with the sign-in button, and going on after the sign-in |
 | `openCodeAccountRemoval.ts` | Removing an OpenCode 2 account: its conversations go to the default login's store first, starts wait meanwhile, then nothing names it any more; a failure leaves it as it was |
 | `sessionKey.ts`, `types.ts` | `SessionKey` + codec registry; shared types incl. the `AgentAdapter` contract |
 | `threadRouting.ts`, `accessControl.ts`, `validation.ts`, `folderName.ts` | Topic → folder binding; who may use the bot (`AdminCache` is the single authority; `getSenderRole`: admin / talker / none); `/bind` validation (path-traversal/symlink safe, canonical `resolveBoundWorkDir`); new-folder-name gate |

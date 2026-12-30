@@ -56,6 +56,8 @@ No second harness: a piece of work that needs more extends this one.
 - `slowPlugin/` — a plugin that takes 3 s to start: it makes a reload of the folder long enough to act in.
 - `fakeAccountPlugin/` — a plugin with the provider `fakeai`, signed in by OAuth at the loopback token endpoint named by
   `FAKE_TOKEN_URL`: a test plants an expired sign-in (`POST /api/credential`) and has its renewal answered or refused.
+- `fakeAccountRig.ts` — a conversation on that provider for the sign-in files: the server, the scripted model, the adapter and the
+  token endpoint, which a test takes down, makes refuse a renewal or makes short-lived (`renewal`).
 - `harnessLive.test.ts` — the harness's own proof: pin, text turn, tool turn, retried provider error, interrupt, restart, compaction,
   no call to a remote model, no process left, a `claude-agent` turn on the stand-in.
 - `serverLifecycle.test.ts`, `eventStream.test.ts`, `pluginSessions.test.ts` — failed starts, killed runs, broken connections, whose

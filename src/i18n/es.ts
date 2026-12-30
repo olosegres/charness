@@ -1233,7 +1233,9 @@ export const esDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: credenciales inválidas — reinicia el servidor opencode.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ Hay que volver a iniciar sesión en {account}: /login',
+    '⚠️ Hay que volver a iniciar sesión en {account}.',
+  'apiRetry.goesOnAfterSignIn': 'Después, este tema continúa solo.',
+  'apiRetry.signInButtonOutdated': 'Este botón está desactualizado — envía /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Tu modelo {model} ya no está disponible — elige un modelo de nuevo: /model',
   'apiRetry.messagesKept': 'Los mensajes que envíes hasta entonces se guardan: después envía uno más y el agente los leerá todos.',

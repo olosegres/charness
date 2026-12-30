@@ -13,7 +13,7 @@ import { enDict } from '../../i18n/en';
 import { IsolatedCharness, readJsonLines, type IsolatedCharnessOptions, type IsolatedInstanceLayout } from './isolatedCharness';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
-import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeProfileRecord, CompactIdleTrackingEntry, ParkedSession } from '../../state';
+import type { AgentData, BindingData, ClaudeAccountWaitRecord, ClaudeProfileRecord, CompactIdleTrackingEntry, OpenCodeSignInWaitRecord, ParkedSession } from '../../state';
 import type { ClaudeProfileOverrideSource } from '../../accountLoad/wakeAdmission';
 import type { OpenRequestState } from '../../requests/types';
 import type { ScheduleRecord } from '../../scheduler/types';
@@ -49,6 +49,8 @@ export interface PersistedState {
   claudeModelRuns?: Record<string, string>;
   /** The topics General's last OpenCode change has still to reach. */
   openCodeOwed?: string[];
+  /** The topics a lost OpenCode 2 sign-in stopped. */
+  openCodeSignInWaits?: OpenCodeSignInWaitRecord[];
   /** What the operator was told of the accounts' sign-ins (`utils/claudeAccountAlert.ts`). */
   claudeAccountAlerts?: ClaudeAccountAlertState;
   /** The per-topic account picks, keyed by the topic. */

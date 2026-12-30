@@ -54,6 +54,8 @@ const namedCallers: Record<string, string> = {
   'resumeForHeldPrompts: const ensured = await ensureAgentSessionNow(key, {}).catch((e) => {': 'the prompts a stop held, right after that stop: warm',
   'createCompaction: resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),': 'the idle compaction of a per-turn session while its cache is warm (L-D7)',
   'createTaskPause: ensureSession: async (key, isPersonWake) => (await ensureAgentSession(key, { fallbackAdapterName: getAdapterName(key), ...(isPersonWake ? { accountChoice: \'person\' as const } : {}) })).ok,': 'a task pause\'s continue prompt (S4b) — its `awaitBotWakeSlot` (`awaitColdWakeSlot`) before it, unless a person\'s word rides it (S3\'s person account choice then)',
+  'openCodeSignInWaits: await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'a topic on OpenCode whose account was signed in: the queue spares the Claude accounts',
+  'openCodeSignInWaits: const isUp = await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => null });': 'the same for the messages held for that sign-in',
   'carryInterruptedWorkOn: await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });': 'a topic on OpenCode, stays on OpenCode: the queue spares the Claude accounts',
   'switchTopicToFallbackEntryNow: const isAgentUp = await resumeTopicOnNewSession(key, {': 'a limit or sign-in move of the conversation its turn just stopped (warm), an operator\'s pick during a wait, or the retry kick\'s move after its slot',
 };

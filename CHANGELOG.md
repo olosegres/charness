@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**After you sign an OpenCode account in again, the topics that stopped on it go on by themselves.** When the sign-in ran out in the middle of work, you were told to sign in, did, and then nothing happened until you wrote something, without knowing what was done and what was not. Now the pinned notice has a «🔑 Sign in again» button, and once you are signed in, every topic that waited for the account goes on: the agent is told to continue where it was stopped, or gets the messages you sent meanwhile. A topic you moved elsewhere, quit or put to sleep in between is left alone, and while a topic waits, the bot's reminders do not write to it. This is for OpenCode 2.
+
 **In Russian the bot calls a topic «топик» everywhere, and an account without a sign-in is worded the same in every list.** Until now some messages said «тема» and others «топик», and one screen had both «вход не выполнен» and «не выполнен вход».
 
 **A topic that moved from OpenCode to Claude no longer names OpenCode's model as Claude's.** After a usage limit, or your own switch, the ready line could read «Claude Code ready … Model: openai/gpt-5.4», and `/status` the same, until Claude named its own. Now the model stays out until Claude names it.

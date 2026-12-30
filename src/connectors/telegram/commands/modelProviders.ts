@@ -488,6 +488,8 @@ export interface ModelProvidersPorts
   noteClaudeModelForAll: () => void;
   /** An OpenCode account was signed in by an API key (`account` absent = OpenCode's own store): the one call every sign-in ends in. */
   onOpenCodeAccountSignedIn: (signedIn: { provider: string; account?: string }) => Promise<void>;
+  /** A model was picked for an OpenCode topic (`provider/model`): a wait for a sign-in to another provider is over. */
+  noteOpenCodeModelPicked: (key: SessionKey, modelLabel: string) => void;
   /** Keep the OpenCode account and model a person just put the topic on as its own. */
   keepOpenCodeChoice: (key: SessionKey) => Promise<void>;
   /** Whether any OpenCode account is connected: General's `/model` names what OpenCode runs only then. */
@@ -528,7 +530,7 @@ type EffortPickOutcome = EffortSetOutcome | { status: 'brokenOff'; notice: strin
  * bot makes at the positions its neighbouring commands and buttons are registered.
  */
 export function createModelProviders(ports: ModelProvidersPorts) {
-  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, showClaudeAccountPicker, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
+  const { getTopicWorkDir, awaitingModelSelection, awaitingSessionSelection, awaitingFolderName, threadModelLists, pendingProviderConnects, connectMethodLists, disconnectProviderLists, showClaudeAccountPicker, startOpenCodeOAuthLogin, endPendingSignIns, getOpenCodeAccountTitle, checkIsNewOpenCodeLogin, checkIsOpenCodeAccountMissingFromLimitsList, getInstanceSettingsPath, adoptInheritedOpenCode, getTopicOpenCodeLoginId, moveOpenCodeAccount, runPersonPick, runModelPick, noteClaudeModelForAll, onOpenCodeAccountSignedIn, noteOpenCodeModelPicked, keepOpenCodeChoice, followGeneralOpenCode, forgetOpenCodeStoreLogin, checkHasOpenCodeAccount, bot, command, getState, replyToThread, editThreadMessage, deleteThreadMessage, authoriseContext, updatePinnedStatus, wakeSleepingSession, checkIsGeneral } = ports;
 
   const answerWithWholeText = createWholeTextAnswerer(replyToThread);
   /** What each `/model` message was drawn from, and the login of each topic's numbered list. In memory: older ones read the topic as it is now. */
@@ -642,6 +644,7 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       // between); a Claude alias has none. `displayLabel` is the adapter's
       // resolved `provider/model`, not whatever shorthand the user typed.
       if (adapter.name === openCodeAdapterName && displayLabel.includes('/')) {
+        noteOpenCodeModelPicked(key, displayLabel);
         await getState().addRecentModel(displayLabel);
       }
     }
@@ -875,9 +878,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       return;
     }
     console.log(`[connect] an API key was stored for the OpenCode login ${profile.id}`);
-    await onOpenCodeAccountSignedIn({ provider: providerId, account: profile.id });
     const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(profile.provider, profile.id)));
+    // After the confirmation: what goes on by itself is said under it.
+    await onOpenCodeAccountSignedIn({ provider: providerId, account: profile.id });
   }
 
   async function handleProviderConnectKey(
@@ -924,10 +928,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
       await replyToThread(key, getProviderConnectFailureReply(result, { account: formatOpenCodeAccountTitle(account), providerId }));
       return;
     }
-    await onOpenCodeAccountSignedIn({ provider: providerId });
     const confirmation = t('connect.apiKey_success_account', { name: account.name, provider: account.providerName });
     // As for a named login: the hint to add it to the `/limits_autoswitch` list when the list holds OpenCode rungs but none for it.
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, checkIsOpenCodeAccountMissingFromLimitsList(providerId, undefined)));
+    await onOpenCodeAccountSignedIn({ provider: providerId });
   }
 
   /**

@@ -1233,7 +1233,9 @@ export const deDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: ungültige Anmeldedaten — starte den opencode-Server neu.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ Bei {account} ist eine neue Anmeldung nötig: /login',
+    '⚠️ Bei {account} ist eine neue Anmeldung nötig.',
+  'apiRetry.goesOnAfterSignIn': 'Danach macht dieses Thema von selbst weiter.',
+  'apiRetry.signInButtonOutdated': 'Diese Schaltfläche ist veraltet — sende /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Dein Modell {model} ist nicht mehr verfügbar — wähle wieder ein Modell: /model',
   'apiRetry.messagesKept': 'Nachrichten, die du bis dahin sendest, bleiben erhalten: Sende danach noch eine, dann liest der Agent alle.',

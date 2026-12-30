@@ -21,7 +21,6 @@ import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { OpenCodeV2Adapter } from '../../openCodeV2/openCodeV2Adapter';
-import type { OutboundHints } from '../../platform/outbound';
 import type { SessionKey } from '../../sessionKey';
 import type { AgentApiErrorClass } from '../../types';
 import { createOpenCodeV2Server } from '../../openCodeV2/openCodeV2Server';
@@ -32,8 +31,9 @@ import { readOpenCodeLogins } from '../../utils/openCodeStoreCredentials';
 import { getTestDataDir } from '../testOwnedDirectory';
 import { resolveOpenCodeV2Binary } from './binary';
 import { activateOpenCodeV2, installBotServerBinary } from './botServerBinary';
+import { fakeAccountAccessLifetimeMs, startFakeAccountRig } from './fakeAccountRig';
 import { getInputTexts, startScriptedModel, type ScriptedModelOptions, type ScriptedModelServer } from './scriptedModel';
-import { killUntilGone, listProcessesWithEnvironmentEntry, startOpenCodeV2Server, writeConfig, type OpenCodeV2Server } from './server';
+import { killUntilGone, listProcessesWithEnvironmentEntry, writeConfig } from './server';
 
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 180_000;
@@ -42,89 +42,43 @@ const waitStepMs = 50;
 const quietMs = 1_000;
 /** How long the command runs during which a person signs out. */
 const commandMs = 3_000;
-const accessLifetimeMs = 60 * 60_000;
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '7' };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('the sign-in of an OpenCode 2 provider on the real binary', { skip: binary.skipReason, timeout: 10 * 60_000 }, () => {
-  let server: OpenCodeV2Server;
-  let model: ScriptedModelServer;
-  let adapter: OpenCodeV2Adapter;
-  let tokenServer: http.Server;
-  let isEndpointDown = true;
-  let renewals = 0;
-  let accessToken = '';
-  const outputs: Array<{ text: string; meta: OutboundHints }> = [];
-  const failures: AgentApiErrorClass[] = [];
-
-  async function waitForTurnEnd(expected: () => boolean, label: string): Promise<void> {
-    const deadline = Date.now() + turnTimeoutMs;
-    while (!expected() || adapter.checkIsBusy(key)) {
-      if (Date.now() > deadline) assert.fail(`did not happen: ${label}; outputs ${JSON.stringify(outputs.map((output) => output.text))}\n${server.log().slice(-2000)}`);
-      await sleep(waitStepMs);
-    }
-    await sleep(quietMs);
-  }
+  let rig: Awaited<ReturnType<typeof startFakeAccountRig>>;
 
   before(async () => {
-    tokenServer = http.createServer((request, response) => {
-      request.resume();
-      request.on('end', () => {
-        const isRenewal = request.url === '/refresh';
-        if (isRenewal) renewals += 1;
-        const isRefused = isRenewal && isEndpointDown;
-        if (!isRefused) accessToken = `access-${renewals}`;
-        response.writeHead(isRefused ? 503 : 200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(isRefused ? { error: 'unavailable' } : { access: accessToken, refresh: `refresh-${renewals}`, expires: Date.now() + accessLifetimeMs }));
-      });
-    });
-    await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
-    model = await startScriptedModel();
-    server = await startOpenCodeV2Server({
-      binaryPath: binary.binaryPath ?? '',
-      model,
-      plugins: [path.join(__dirname, 'fakeAccountPlugin')],
-      environment: { FAKE_TOKEN_URL: `http://127.0.0.1:${(tokenServer.address() as AddressInfo).port}` },
-      config: {
-        model: 'fakeai/fake-model',
-        providers: { fakeai: { name: 'Fake AI', package: '@ai-sdk/openai', settings: { baseURL: model.baseUrl }, models: { 'fake-model': { name: 'Fake', limit: { context: 200_000, output: 32_000 } } } } },
-      },
-    });
+    rig = await startFakeAccountRig(binary.binaryPath ?? '', key);
+    rig.renewal.isDown = true;
     // A sign-in whose access token has run out: the first call to the model renews it.
-    const planted = await server.request('POST', '/api/credential', { integrationID: 'fakeai', label: 'planted', value: { type: 'oauth', methodID: 'fake-oauth', access: 'access-0', refresh: 'refresh-0', expires: 1, metadata: { account: 'one' } } });
-    assert.equal(planted.status, 200, planted.text);
-    adapter = new OpenCodeV2Adapter({ externalUrl: server.baseUrl, env: { OPENCODE_PASSWORD: server.password } });
-    adapter.on('output', (_of: SessionKey, text: string, meta: OutboundHints) => outputs.push({ text, meta }));
-    adapter.on('apiError', (_of: SessionKey, error: AgentApiErrorClass) => failures.push(error));
+    await rig.plantExpiredSignIn('planted');
   });
 
   after(async () => {
-    await adapter?.stopSessionAndWait(key);
-    adapter?.['server'].close();
-    await server?.stop();
-    await model?.close();
-    tokenServer?.close();
+    await rig?.stop();
   });
 
   test('a renewal that fails with 503 is not a lost sign-in: the next "continue" works with no sign-in', async () => {
+    const { adapter, model, server, outputs, failures, renewal } = rig;
     await adapter.startSession(key, server.projects[0]);
     outputs.length = 0;
     adapter.sendInput(key, 'the first task');
-    await waitForTurnEnd(() => failures.length > 0, 'the turn fails');
+    await rig.waitForTurnEnd(() => failures.length > 0, 'the turn fails');
     assert.deepEqual(failures, [{ kind: 'transient' }]);
     assert.deepEqual(outputs.map((output) => [output.text.includes('503'), output.meta.isBackendNotice]), [[true, true]], 'one error line, the backend\'s own');
     assert.equal(model.requests.filter((request) => request.kind === 'primary').length, 0, 'nothing reached the model');
 
-    isEndpointDown = false;
+    renewal.isDown = false;
     outputs.length = 0;
     model.enqueue({ kind: 'text', text: 'Went on.' });
     adapter.sendInput(key, 'continue');
-    await waitForTurnEnd(() => outputs.some((output) => output.text.includes('Went on.')), 'the answer');
+    await rig.waitForTurnEnd(() => outputs.some((output) => output.text.includes('Went on.')), 'the answer');
     assert.deepEqual(failures, [{ kind: 'transient' }], 'no new failure');
     assert.equal(outputs.map((output) => output.text).join(''), 'Went on.');
     const call = model.requests.filter((request) => request.kind === 'primary').at(-1);
-    assert.equal(call?.headers.authorization, `Bearer ${accessToken}`, 'the renewed token, of the same sign-in');
+    assert.equal(call?.headers.authorization, `Bearer ${rig.getAccessToken()}`, 'the renewed token, of the same sign-in');
     assert.ok((call?.body.input ?? []).flatMap((item) => getInputTexts(item)).some((text) => text.includes('the first task')), 'the first task is still in the conversation');
   });
 });
@@ -185,7 +139,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
       request.on('end', () => {
         const isRefused = request.url === '/exchange' && isExchangeRefused;
         response.writeHead(isRefused ? 400 : 200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(isRefused ? { error: 'invalid_grant' } : { access: 'fixture-access', refresh: 'fixture-refresh', expires: Date.now() + accessLifetimeMs }));
+        response.end(JSON.stringify(isRefused ? { error: 'invalid_grant' } : { access: 'fixture-access', refresh: 'fixture-refresh', expires: Date.now() + fakeAccountAccessLifetimeMs }));
       });
     });
     await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
@@ -243,7 +197,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
     onOutside.sendInput(accountKey, 'count the files');
     await waitFor(() => failures.length > 0, 'the sign-in is asked for');
     await sleep(quietMs);
-    assert.deepEqual(failures, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+    assert.deepEqual(failures, [{ kind: 'auth', signedOutProvider: 'openai', isNothingSent: true }]);
     assert.equal(model.requests.filter((request) => request.kind === 'primary').length, 0);
   });
 
@@ -333,7 +287,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
       const compaction = await onOutside.compactContext(accountKey);
       await sleep(quietMs);
       assert.deepEqual(askedSince(from), []);
-      assert.deepEqual([failures, compaction], [[{ kind: 'auth', signedOutProvider: 'openai' }], { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }]);
+      assert.deepEqual([failures, compaction], [[{ kind: 'auth', signedOutProvider: 'openai', isNothingSent: true }], { ok: false, error: 'openai is not signed in', signedOutProvider: 'openai' }]);
       assert.deepEqual(await onOutside.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
       respond = ({ kind }) => (kind === 'primary' ? { kind: 'text', text: 'answered' } : undefined);
       onOutside.sendInput(accountKey, 'after the sign-in');
@@ -367,7 +321,7 @@ describe('a named account\'s sign-in on the bot\'s own OpenCode 2 server, on the
         await waitFor(() => failures.length > 0 || listPaid().length > 0, 'the message to be dealt with');
         await sleep(quietMs);
         assert.deepEqual(model.requests.slice(from).map((request) => [request.kind, request.headers.authorization]), [], 'nothing is asked');
-        assert.deepEqual(failures, [{ kind: 'auth', signedOutProvider: 'openai' }]);
+        assert.deepEqual(failures, [{ kind: 'auth', signedOutProvider: 'openai', isNothingSent: true }]);
 
         assert.deepEqual(await onDefault.connectProvider(accountKey, 'openai', 'sk-made-up-key-of-the-account'), { kind: 'connected' });
         onDefault.sendInput(accountKey, 'after the sign-in');

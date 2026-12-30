@@ -1233,7 +1233,9 @@ export const frDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode : identifiants invalides — redémarrez le serveur opencode.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ Il faut se reconnecter à {account} : /login',
+    '⚠️ Il faut se reconnecter à {account}.',
+  'apiRetry.goesOnAfterSignIn': 'Ensuite, ce sujet reprend tout seul.',
+  'apiRetry.signInButtonOutdated': 'Ce bouton n\'est plus à jour — envoyez /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Votre modèle {model} n\'est plus disponible — choisissez de nouveau un modèle : /model',
   'apiRetry.messagesKept': 'Les messages envoyés d\'ici là sont conservés : envoyez-en ensuite un de plus, et l\'agent les lira tous.',

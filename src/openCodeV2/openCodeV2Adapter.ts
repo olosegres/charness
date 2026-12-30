@@ -1482,6 +1482,10 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     return this.listUnreadRecords(key).some((record) => record.isFromPerson);
   }
 
+  checkHasHeldPrompt(key: SessionKey): boolean {
+    return this.listUnreadRecords(key).some((record) => !record.isNote);
+  }
+
   dropUnreadInputs(key: SessionKey, fragment = ''): boolean {
     return this.dropInputs(key, this.listUnreadRecords(key).filter((record) => record.text.includes(fragment)));
   }
@@ -1542,23 +1546,40 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     session.delays.watch(sent);
     noteConversationFollowed(this.shownAnswers, key, session.sessionId, messageId);
     this.scheduleFallbackRename(session, input);
+    this.postKeptAndPrompt(session, sent);
+  }
+
+  sendHeldInputs(key: SessionKey): void {
+    const session = this.sessions.get(keyToString(key));
+    if (!session) return;
+    session.renderer.flushTails();
+    if (!session.isExecutionRunning) session.renderer.startResponse();
+    session.inputs.unparkPrompts();
+    this.postKeptAndPrompt(session, null);
+  }
+
+  /**
+   * Post what the bot kept back, then `prompt`. What goes in starts nothing but the last: `prompt`, with none the newest kept
+   * message, whose turn reads all of it.
+   */
+  private postKeptAndPrompt(session: OpenCodeV2Session, prompt: OpenCodeV2SessionInput | null): void {
     this.queueCall(session, async (client) => {
       await this.resyncAheadOfPrompt(client, session);
-      // What the bot kept back goes in first, starting nothing: the new prompt's turn reads all of it.
       const heldBack = session.inputs.takeHeldBack();
-      for (const earlier of heldBack) await this.postSavedInput(client, session, earlier, false);
-      await this.postSavedInput(client, session, sent);
-      // Refused or given up meanwhile: what went in ahead of it is started without it.
-      if (heldBack.length > 0 && session.inputs.get(sent.messageId) !== sent) this.startWaitingPrompts(session);
+      const starting = prompt ?? heldBack.filter((input) => !input.isNote).at(-1) ?? null;
+      for (const earlier of heldBack.filter((input) => input !== starting)) await this.postSavedInput(client, session, earlier, false);
+      if (starting !== null) await this.postSavedInput(client, session, starting);
+      // Refused or given up meanwhile: what went in ahead of it is started without it. With nothing held back, what waits on the server.
+      if (starting === null || (heldBack.length > 0 && session.inputs.get(starting.messageId) !== starting)) this.startWaitingPrompts(session);
     }).catch((error: unknown) => {
       // Whether the server has them is not known: from now on the check of the saved inputs decides about them.
       session.inputs.takeHeldBack();
-      sent.isPosted = true;
+      if (prompt !== null) prompt.isPosted = true;
       // A server that is not there has its own line, at once.
       const isServerAway = error instanceof AgentBackendUnavailableError;
-      if (isServerAway) session.delays.noteTold(sent);
+      if (isServerAway && prompt !== null) session.delays.noteTold(prompt);
       this.retryResync(session, error);
-      if (session.isActive && isServerAway) this.emit('error', key, error);
+      if (session.isActive && isServerAway) this.emit('error', session.key, error);
     });
   }
 
@@ -1740,7 +1761,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
     session.midTurnWatch.disarm(input.messageId);
     session.delays.noteTold(input);
     session.inputs.keepForNextPrompt(input);
-    if (isStarting) this.emit('apiError', session.key, { kind: 'auth', signedOutProvider: provider });
+    if (isStarting) this.emit('apiError', session.key, { kind: 'auth', signedOutProvider: provider, isNothingSent: true });
   }
 
   /** Whether what the turn needs of the folder is not there yet, as while the server loads it: the topic's model, or its effort. */

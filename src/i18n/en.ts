@@ -1275,7 +1275,9 @@ export const enDict: Record<string, string> = {
   'apiRetry.loggedOutOpenCode':
     '⚠️ OpenCode: invalid credentials — restart the opencode server.',
   'apiRetry.signInNeededOpenCode':
-    '⚠️ {account} needs signing in again: /login',
+    '⚠️ {account} needs signing in again.',
+  'apiRetry.goesOnAfterSignIn': 'After that this topic goes on by itself.',
+  'apiRetry.signInButtonOutdated': 'This button is out of date — run /login',
   'apiRetry.modelLeftBehind':
     '⚠️ Your model {model} is not available any more — pick a model again: /model',
   'apiRetry.messagesKept': 'Messages you send until then are kept: after that send one more, and the agent reads them all.',

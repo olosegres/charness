@@ -844,10 +844,11 @@ export function createAgentLogin(ports: AgentLoginPorts) {
 
   /** Success names the account and, for a ChatGPT subscription, its email and plan, plus the `/limits_autoswitch` note. */
   async function reportOpenCodeSignInSuccess(key: SessionKey, { account, providerId, profile }: PendingOpenCodeOAuth, dataHome: string): Promise<void> {
-    await ports.onOpenCodeAccountSignedIn?.({ provider: providerId, account: profile?.id });
     const details = formatChatGptIdentity(readOpenCodeAccountIdentity(dataHome, providerId));
     const confirmation = t('connect.oauth_success', { name: account.name, provider: details === '' ? account.providerName : `${account.providerName} · ${details}` });
     await replyToThread(key, appendLimitsListNote(confirmation, account.name, ports.checkIsOpenCodeAccountMissingFromLimitsList?.(providerId, profile?.id) === true));
+    // After the confirmation: what goes on by itself is said under it.
+    await ports.onOpenCodeAccountSignedIn?.({ provider: providerId, account: profile?.id });
   }
 
   /**

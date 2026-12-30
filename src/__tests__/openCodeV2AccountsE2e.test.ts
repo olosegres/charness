@@ -5,22 +5,25 @@
  *
  *   boot → topic A answers on the default login; topic B, with no conversation, moves to «Work»: a server of its own starts for it
  *     (a conversation that goes along to another account: `openCodeV2MoveE2e.test.ts`)
- *   → «Work» is signed out: B's messages are not sent anywhere, no other model is chosen, one pinned notice;
- *     `/compact` is answered with the same sentence, not pinned
- *   → the bot restarts: the messages are still kept
+ *   → «Work» is signed out: B's messages are not sent anywhere, no other model is chosen, one pinned notice with a
+ *     sign-in button; `/compact` is answered with the same sentence, not pinned
+ *   → the bot restarts: the messages are still kept, the notice's button still works and no second notice comes
  *   → `/login`: the menu comes from the account's own server; a device code, left with `/esc`; the browser way, its callback
  *     address pasted → signed in
- *   → the next message runs, after the kept ones, each once
- *   → signed out again with the bot running: a device code signs it in, the pinned notice comes down
+ *   → the kept messages go by themselves, each once, with no «continue»
+ *   → a turn is refused by the provider with the bot running: the notice's button, a device code → the agent is told to
+ *     continue once; the button, tapped again, is out of date
  *   → «Paste»: a wrong code, the right one, then an API key, whose message is deleted; the earlier login stays stored
  *   → an attempt that expires, and one whose server stops
  *   → `/disconnect openai` deletes every login of the default store: A's next message is kept until a sign-in by key, which
- *     takes the pinned notice down (a notice pinned before a bot restart stays pinned: the bot keeps it in memory only)
+ *     takes the pinned notice down and sends it
  *   → «Paste», signed in twice, is removed: no login is left in its store, its server stops
  *   → ➕ an account that runs Claude Code: its name, then which of the bot's Claude accounts pays; B's conversation goes on there
- *   → Claude Code says in the middle that this Claude account is signed out: one pinned notice, down once it is signed in again
+ *   → Claude Code says in the middle that this Claude account is signed out: one pinned notice; once it is signed in
+ *     again the notice comes down and the topic goes on
  *   → its limit is used up: the Claude account is marked, and the OpenCode account's models show it
  *   → that account is removed: B's conversation is kept, its next message waits until a model is picked again
+ *   → a topic quit while it waits for a sign-in: the notice loses its button and its promise, and nothing is sent after
  *
  * The same calls on the real binary: `openCodeV2Harness/openCodeV2SignInLive.test.ts`, `openCodeV2Harness/openCodeV2ClaudeAgentLive.test.ts`.
  * Nothing leaves the machine.
@@ -78,6 +81,9 @@ const getAttempt = (methodId: string, provider = 'openai'): FakeSignInAttempt =>
 const listNotices = (topic: TopicDriver) => topic.listMessages().filter((message) => message.text.includes('needs signing in again'));
 const listPinnedIds = (method: 'pinChatMessage' | 'unpinChatMessage') => flow.fakeTelegram.calls.filter((call) => call.method === method).map((call) => call.payload.message_id);
 const listPromptTexts = () => flow.listPrompts().map((prompt) => prompt.text);
+const signInButton = enDict['accounts.signInAgainButton'];
+const promiseLine = enDict['apiRetry.goesOnAfterSignIn'];
+const continueNudge = enDict['apiRetry.continueNudge'];
 /** How many messages carry `fragment`: one posted again under its id is the same message to the server. */
 const countPrompts = (fragment: string) => new Set(flow.listPrompts().filter((prompt) => prompt.text.includes(fragment)).map((prompt) => prompt.id)).size;
 /** The posts of `fragment` that asked the server for a turn. */
@@ -105,6 +111,19 @@ async function waitForNewMessage(topic: TopicDriver, fragment: string, act: () =
   const newest = Math.max(0, ...topic.listMessages().map((message) => message.message_id));
   act();
   return topic.waitForMessage(`«${fragment}»`, (message) => message.message_id > newest && message.text.includes(fragment));
+}
+
+/** Tap the notice's sign-in button: the menu of the account it asks for. */
+async function tapSignInButton(topic: TopicDriver, notice: FakeTelegramMessage): Promise<FakeTelegramMessage> {
+  const newest = Math.max(0, ...topic.listMessages().map((message) => message.message_id));
+  await topic.tapAndAwaitAnswer(notice, topic.getButtonData(notice, signInButton));
+  return topic.waitForMessage('the method menu', (message) => message.message_id > newest && topic.getKeyboardLabels(message).flat().some((label) => label.startsWith('🔑')));
+}
+
+/** The notice has lost its button and is unpinned. */
+async function assertNoticeRetired(noticeId: number): Promise<void> {
+  await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(noticeId));
+  await flow.waitFor('its button to be taken away', () => (flow.fakeTelegram.getMessage(noticeId)?.reply_markup?.inline_keyboard ?? []).length === 0);
 }
 
 /** `claude auth login` of the Claude account: `auth status` answers by the one file, whether it is a new sign-in is told by the other. */
@@ -184,8 +203,8 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     typeOnWork('HELD-1 count the files');
     const notice = await onWork.waitForMessage('the notice', (message) => message.text.includes('needs signing in again'));
     noticeMessageId = notice.message_id;
-    assert.match(notice.text, /«Work» \(OpenAI\) needs signing in again: \/login/);
-    assert.ok(notice.text.endsWith(`\n${enDict['apiRetry.messagesKept']}`), notice.text);
+    assert.equal(notice.text, `⚠️ «Work» (OpenAI) needs signing in again.\n${promiseLine}`);
+    assert.deepEqual(onWork.getKeyboardLabels(notice), [[signInButton]]);
     await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(noticeMessageId));
     typeOnWork('HELD-2 and sort them');
     await flow.waitFor('the second message to be kept', () => checkIsKept('HELD-2'));
@@ -198,11 +217,16 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     assert.deepEqual([listNotices(onWork).length, listNotices(onWork).filter((message) => listPinnedIds('pinChatMessage').includes(message.message_id)).length], [2, 1]);
   });
 
-  it('the kept messages survive a restart of the bot', async () => {
+  it('the kept messages and the wait survive a restart of the bot: the old notice\'s button still works', async () => {
     flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
     await openLimitsBoard(flow.fakeTelegram, onWork, workThreadId);
     assert.ok(checkIsKept('HELD-1') && checkIsKept('HELD-2'));
     assert.equal(countPrompts('HELD-'), 0);
+    const notice = flow.fakeTelegram.getMessage(noticeMessageId);
+    assert.ok(notice);
+    const menu = await tapSignInButton(onWork, notice);
+    assert.ok(menu.text.includes('«Work» (OpenAI)'), menu.text);
+    assert.deepEqual(listNotices(onWork).filter((message) => message.message_id > lastSignInLineId), [], 'no second notice');
   });
 
   it('/login asks the account\'s own server: a device code left with /esc, then the browser way by its pasted address', async () => {
@@ -223,33 +247,46 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     await waitForNewMessage(onWork, 'localhost', () => void pickMethod(onWork, again, enDict['connect.method_chatGptBrowser']));
     const attempt = getAttempt('chatgpt-token-sharing');
     const address = `${flow.fake.url}/auth/callback?code=fake-code-from-the-browser&state=${attempt.id}`;
-    await onWork.sendAndAwaitReply(address, 'OpenCode account «Work» signed in');
+    const confirmation = await onWork.sendAndAwaitReply(address, 'OpenCode account «Work» signed in');
     assert.equal(attempt.status, 'complete');
+    const resuming = await onWork.waitForMessage('«Resuming»', (message) => message.text === enDict['apiRetry.resuming']);
+    assert.ok(resuming.message_id > confirmation.message_id, 'said under the confirmation');
+    await assertNoticeRetired(noticeMessageId);
   });
 
-  it('the next message runs after the kept ones, each once', async () => {
-    workSessionId = await flow.sendPrompt(workThreadId, 'NEW-3 report');
+  it('the kept messages go by themselves after the sign-in, each once and with nothing of the bot\'s own', async () => {
+    await flow.waitFor('the last kept message to ask for a turn', () => listTurnAsks('HELD-2').length === 1);
+    workSessionId = flow.listPrompts().find((prompt) => prompt.text.includes('HELD-1'))?.sessionId ?? '';
     const texts = listPromptTexts();
-    const order = ['HELD-1', 'HELD-2', 'NEW-3'].map((fragment) => texts.findIndex((text) => text.includes(fragment)));
-    assert.deepEqual(order, [...order].sort((one, other) => one - other), 'in the order they were written');
-    assert.deepEqual(['HELD-1', 'HELD-2', 'NEW-3'].map(countPrompts), [1, 1, 1]);
-    await answerTurn(onWork, workSessionId, ['HELD-1', 'HELD-2', 'NEW-3'], 'msg_w1', 'Twelve files.');
+    assert.ok(texts.findIndex((text) => text.includes('HELD-1')) < texts.findIndex((text) => text.includes('HELD-2')), 'in the order they were written');
+    assert.deepEqual(['HELD-1', 'HELD-2'].map(countPrompts), [1, 1]);
+    assert.deepEqual(listTurnAsks('HELD-1'), [], 'the last one alone starts the turn');
+    assert.equal(countPrompts(continueNudge), 0);
+    await answerTurn(onWork, workSessionId, ['HELD-1', 'HELD-2'], 'msg_w1', 'Twelve files.');
     const checkIsIn = (storeName?: string) => flow.fake.getStoreData(getStore(storeName)).sessions.some((session) => session.id === workSessionId);
     assert.deepEqual([checkIsIn('work'), checkIsIn()], [true, false], 'the conversation is in the account\'s own store');
   });
 
-  it('signed out again while the bot runs: a device code signs the account in and takes the notice down', async () => {
+  it('a turn refused while the bot runs: the notice\'s button signs the account in, and the agent is told to continue once', async () => {
+    const sessionId = await flow.beginTurn(workThreadId, 'TURN-6 one more thing');
+    const newest = Math.max(0, ...onWork.listMessages().map((message) => message.message_id));
     flow.fake.signIns.removeLogins(getStore('work'), 'openai');
-    typeOnWork('HELD-6 one more thing');
-    const notice = await onWork.waitForMessage('the notice of this outage', (message) => message.message_id > lastSignInLineId && message.text.includes('needs signing in again'));
+    await flow.endTurn(sessionId, 'failed', { type: 'provider.auth', message: 'Request failed: 400' });
+    const notice = await onWork.waitForMessage('the notice of this outage', (message) => message.message_id > newest && message.text.includes('needs signing in again'));
     await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
-    const menu = await openSignInMenu(onWork, '/login');
+    assert.equal(notice.text, `⚠️ «Work» (OpenAI) needs signing in again.\n${promiseLine}`);
+    const buttonData = onWork.getButtonData(notice, signInButton);
+
+    const menu = await tapSignInButton(onWork, notice);
     await waitForNewMessage(onWork, fakeDeviceCode, () => void pickMethod(onWork, menu, enDict['connect.method_chatGptDevice']));
-    await waitForNewMessage(onWork, 'OpenCode account «Work» signed in', () => flow.fake.signIns.approve(getAttempt('chatgpt-headless').id));
-    await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(notice.message_id));
-    const sessionId = await flow.sendPrompt(workThreadId, 'NEW-7 again');
-    assert.deepEqual(['HELD-6', 'NEW-7'].map(countPrompts), [1, 1]);
-    await answerTurn(onWork, sessionId, ['HELD-6', 'NEW-7'], 'msg_w2', 'Done.');
+    assert.equal(countPrompts(continueNudge), 0, 'nothing goes on before the sign-in');
+    await waitForNewMessage(onWork, enDict['apiRetry.resuming'], () => flow.fake.signIns.approve(getAttempt('chatgpt-headless').id));
+    await assertNoticeRetired(notice.message_id);
+    assert.ok(flow.fakeTelegram.getMessage(notice.message_id)?.text.endsWith(promiseLine), 'the topic did what the notice promised');
+    await flow.waitFor('the agent to be told to continue', () => countPrompts(continueNudge) === 1);
+    assert.equal(await onWork.tapAndAwaitAnswer(notice, buttonData), enDict['apiRetry.signInButtonOutdated']);
+    await answerTurn(onWork, sessionId, [continueNudge], 'msg_w2', 'Done.');
+    assert.equal(countPrompts(continueNudge), 1);
   });
 
   it('a pasted code: a wrong one ends the sign-in, the right one signs in; an API key leaves the older login stored', async () => {
@@ -302,10 +339,11 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     const menu = await openSignInMenu(onDefault, '/login');
     await waitForNewMessage(onDefault, 'API key', () => void pickMethod(onDefault, menu, enDict['connect.method_apiKey']));
     await onDefault.sendAndAwaitReply(fakeKey, '· API key');
-    await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(notice.message_id));
-    const sessionId = await flow.sendPrompt(defaultThreadId, 'NEW-5 now');
-    assert.deepEqual(['HELD-4', 'NEW-5'].map(countPrompts), [1, 1]);
-    await answerTurn(onDefault, sessionId, ['HELD-4', 'NEW-5'], 'msg_d1', 'All green.');
+    await assertNoticeRetired(notice.message_id);
+    await flow.waitFor('the kept message to ask for a turn', () => listTurnAsks('HELD-4').length === 1);
+    const sessionId = flow.listPrompts().find((prompt) => prompt.text.includes('HELD-4'))?.sessionId ?? '';
+    assert.equal(countPrompts('HELD-4'), 1);
+    await answerTurn(onDefault, sessionId, ['HELD-4'], 'msg_d1', 'All green.');
   });
 
   it('removing an account signs every login of its provider out of its store and stops its server', async () => {
@@ -337,7 +375,7 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     await answerTurn(onWork, sessionId, ['CLAUDE-1'], 'msg_c1', 'On Claude now.');
   });
 
-  it('Claude Code says that the Claude account is signed out: one pinned notice, down once it is signed in again', async () => {
+  it('Claude Code says that the Claude account is signed out: one pinned notice, and the topic goes on once it is signed in again', async () => {
     const sessionId = await flow.beginTurn(workThreadId, 'CLAUDE-2 and more');
     const notice = await waitForNewMessage(onWork, 'needs signing in again', () => void flow.endTurn(sessionId, 'failed', {
       type: 'provider.unknown', message: 'Claude Code is not logged in. Run `CLAUDE_CONFIG_DIR="/srv/claude/work" claude auth login` in a terminal.',
@@ -346,13 +384,14 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     assert.ok(!onWork.listMessages().some((message) => message.text.includes('claude auth login')), 'no command for a terminal');
     typeOnWork('CLAUDE-3 meanwhile');
     await flow.waitFor('the message to be kept', () => checkIsKept('CLAUDE-3'));
+    const nudgesBefore = countPrompts(continueNudge);
     signInClaudeAccount('fake-refresh-token-of-a-new-sign-in');
     // The screen asks every Claude account whether it is signed in.
     await openAccountsScreen();
-    await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(notice.message_id));
-    await flow.sendPrompt(workThreadId, 'CLAUDE-4 again');
-    assert.deepEqual(['CLAUDE-3', 'CLAUDE-4'].map(countPrompts), [1, 1]);
-    await answerTurn(onWork, sessionId, ['CLAUDE-3', 'CLAUDE-4'], 'msg_c2', 'Back.');
+    await assertNoticeRetired(notice.message_id);
+    await flow.waitFor('the agent to be told to continue', () => countPrompts(continueNudge) === nudgesBefore + 1);
+    assert.equal(countPrompts('CLAUDE-3'), 1, 'the kept message goes with it');
+    await answerTurn(onWork, sessionId, ['CLAUDE-3', continueNudge], 'msg_c2', 'Back.');
   });
 
   it('the subscription is used up through OpenCode: the Claude account itself is limited, and the OpenCode account shows it for every model', async () => {
@@ -393,5 +432,26 @@ describe('OpenCode 2 accounts end to end: built charness, fake Bot API, a stand-
     assert.deepEqual(['CLAUDE-5', 'CLAUDE-6'].map(countPrompts), [1, 1]);
     await answerTurn(onWork, sessionId, ['CLAUDE-5', 'CLAUDE-6'], 'msg_c3', 'Here I am.');
     await flow.waitFor('the notice to be unpinned', () => listPinnedIds('unpinChatMessage').includes(notice.message_id));
+  });
+
+  it('a topic quit while it waits for a sign-in loses the button and the promise, and nothing is sent after the sign-in', async () => {
+    flow.fake.signIns.removeLogins(getStore(), 'openai');
+    const newest = Math.max(0, ...onWork.listMessages().map((message) => message.message_id));
+    typeOnWork('HELD-9 never mind');
+    const notice = await onWork.waitForMessage('the notice', (message) => message.message_id > newest && message.text.includes('needs signing in again'));
+    await flow.waitFor('the notice to be pinned', () => listPinnedIds('pinChatMessage').includes(notice.message_id));
+    const firstLine = notice.text.split('\n')[0];
+    await onWork.sendAndAwaitReply('/quit', 'OpenCode');
+    await assertNoticeRetired(notice.message_id);
+    assert.equal(flow.fakeTelegram.getMessage(notice.message_id)?.text, firstLine);
+
+    const menu = await openSignInMenu(onDefault, '/login');
+    await waitForNewMessage(onDefault, 'API key', () => void pickMethod(onDefault, menu, enDict['connect.method_apiKey']));
+    const promptsBefore = flow.listPrompts().length;
+    await onDefault.sendAndAwaitReply(fakeKey, '· API key');
+    // A barrier: what the sign-in would send is out ahead of a later command's answer.
+    await openLimitsBoard(flow.fakeTelegram, onWork, workThreadId);
+    assert.equal(flow.listPrompts().length, promptsBefore);
+    assert.ok(!onWork.listMessages().some((message) => message.message_id > notice.message_id && message.text === enDict['apiRetry.resuming']));
   });
 });

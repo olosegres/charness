@@ -579,6 +579,7 @@ import { formatRunningWork } from './utils/runningWorkText';
 import { createPendingOpenCodeMoves, getRungOfAccountTarget, type OpenCodeAccountTarget, type OpenCodeMoveTarget } from './utils/openCodePendingMoves';
 import { clearModelPref, loadRecordedModel, registerInheritedOpenCodeModelReader, saveModelPref } from './utils/openCodePrefs';
 import { createOpenCodeAccountRemovals, type OpenCodeLoginRemoval } from './openCodeAccountRemoval';
+import { createOpenCodeSignInWaits } from './openCodeSignInWaits';
 import { checkIsSameOpenCodeChoice, createOpenCodeForAllTopics, type OpenCodeWaitingMove } from './openCodeForAllTopics';
 import { deleteOpenCodeV2StoresLeftAside } from './openCodeV2/removeStore';
 import { formatOpenCodeChoiceName } from './utils/openCodeChoiceName';
@@ -2182,6 +2183,58 @@ const questionPinnedMessageId = new Map<string, number>();
  * re-notify (see the NOTE in {@link cancelApiRetry}).
  */
 const authNoticePinnedMessageId: PinnedNoticeSlots = new Map();
+/** The button of a sign-in notice. It names no account (64 bytes): its handler finds the wait by the topic and the message. */
+const openCodeSignInAction = 'oc_signin';
+/** The topics a lost OpenCode 2 sign-in stopped, their notices, and their going on after it (`openCodeSignInWaits.ts`). */
+const openCodeSignInWaits = createOpenCodeSignInWaits({
+  // Read at the call: the store is created at start.
+  state: {
+    getOpenCodeSignInWait: (key) => state.getOpenCodeSignInWait(key),
+    listOpenCodeSignInWaits: () => state.listOpenCodeSignInWaits(),
+    setOpenCodeSignInWait: (key, wait) => state.setOpenCodeSignInWait(key, wait),
+  },
+  slots: authNoticePinnedMessageId,
+  send: (key, text) => replyToThreadDetailed(key, text, {
+    reply_markup: { inline_keyboard: [[{ text: t('accounts.signInAgainButton'), callback_data: openCodeSignInAction }]] },
+  }),
+  // The pin of the episode's one notice notifies.
+  pin: async (key, messageId) => { await pinMessageQuiet(key, messageId, { disableNotification: false }); },
+  unpin: (key, messageId) => unpinMessageQuiet(key, messageId),
+  retireNotice: async (key, messageId, text) => {
+    // An edit of the text with no keyboard takes the button too.
+    if (text === null) await editThreadKeyboard(key, messageId, null, 'sign-in notice');
+    else await editThreadMessage(key, messageId, text);
+  },
+  // Each of the bot's own reminders would only meet the same refusal.
+  stopReminders: (key) => { void requestWakeUpEngine?.stopWakingForLimitWait(key); },
+  refreshIndicator: (key) => topicIndicator.requestRefresh(key),
+  checkCanGoOn: (key, wait) => checkIsTopicServed(key)
+    && getTopicBackendFamily(key) === 'opencode'
+    && state.getAgent(key)?.openCodeProfileId === wait.account
+    && !startupPromptBuffer.checkIsStarting(keyToString(key))
+    && !checkIsTurnOrWorkRunning(getThreadAdapter(key), key),
+  checkHasHeldMessage: (key) => getThreadAdapter(key).checkHasHeldPrompt?.(key) === true,
+  resumeRefusedTurn: (key) => withThreadLocale(key, async () => {
+    const move = topicMoves.begin(keyToString(key), { isPick: false });
+    try {
+      await replyToThread(key, t('apiRetry.resuming'));
+      await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => buildLimitResumeMessage(key) });
+    } finally {
+      move.end();
+    }
+  }),
+  sendHeldMessages: (key) => withThreadLocale(key, async () => {
+    const move = topicMoves.begin(keyToString(key), { isPick: false });
+    try {
+      await replyToThread(key, t('apiRetry.resuming'));
+      // Brings the session up; the messages are the adapter's to send.
+      const isUp = await resumeTopicOnNewSession(key, { move, getFirstPrompt: () => null });
+      if (isUp && await move.checkIsLeading()) await sendHeldOpenCodeMessages(key);
+    } finally {
+      move.end();
+    }
+  }),
+});
 /**
  * @description Per-thread id of the PINNED "the limit reset, work resumed" notice
  * (in-memory). A limit wait can run for hours in a MUTED topic, so the one message
@@ -2852,7 +2905,7 @@ function handleApiError(key: SessionKey, cls: AgentApiErrorClass, options: Handl
       void markClaudeAccountRefused(cls.refusedClaudeAccount, buildClaudeAuthRefusal(cls.refusedClaudeAccount, cls.authReason ?? 'signedOut', cls.authDetail))
         .catch((e) => console.warn(`[accounts] ${k}: keeping the refusal failed:`, e instanceof Error ? e.message : e));
     }
-    holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeSignInNeeded(key, cls.signedOutProvider));
+    holdTurnEndWhileHandlingApiError(key, surfaceOpenCodeSignInNeeded(key, cls.signedOutProvider, { isTurnRefused: cls.isNothingSent !== true }));
     return;
   }
 
@@ -3692,49 +3745,105 @@ function handleMessagesLost(key: SessionKey, lostTexts: readonly string[]): void
  * user-takeover {@link cancelApiRetry} sites; see its NOTE).
  */
 async function surfaceLoggedOutNotice(key: SessionKey, firstLine?: string): Promise<boolean> {
+  // An OpenCode 2 topic waits for its account, whoever found the sign-in lost; a reason of the caller's own means nothing was sent.
+  const provider = getOpenCodeSignInProvider(key);
+  if (provider !== undefined) {
+    const notice = await surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused: firstLine === undefined, firstLine });
+    return notice.isPosted;
+  }
   const messageKey =
     getThreadAdapterNameRaw(key) === openCodeAdapterName ? 'apiRetry.loggedOutOpenCode' : 'apiRetry.loggedOutClaude';
-  const isPosted = await surfacePinnedNotice(authNoticePinnedMessageId, keyToString(key), getPinnedNoticePorts(key, firstLine ?? t(messageKey)));
+  return surfaceAuthNotice(key, firstLine ?? t(messageKey));
+}
+
+/** @description Post and pin `text` as the topic's one logged-out notice of this episode; whether this call posted it. */
+async function surfaceAuthNotice(key: SessionKey, text: string): Promise<boolean> {
+  const isPosted = await surfacePinnedNotice(authNoticePinnedMessageId, keyToString(key), getPinnedNoticePorts(key, text));
   topicIndicator.requestRefresh(key);
   return isPosted;
 }
 
-/** What each topic's OpenCode 2 sign-in notice is about — a provider, in the store of an account —, so that signing in there takes it down. */
-const openCodeSignInNotices = new Map<string, { provider: string; account: string | undefined }>();
-
-/** @description The notice of an OpenCode 2 topic whose prompt was kept back: the account to sign in, by name, or the model to pick another for. */
-async function surfaceOpenCodeSignInNeeded(key: SessionKey, provider: string): Promise<SignInNoticeOutcome> {
+/** @description The provider an OpenCode 2 topic's model is signed in to; `undefined`: not such a topic, or none is known. */
+function getOpenCodeSignInProvider(key: SessionKey): string | undefined {
+  const adapter = getThreadAdapter(key);
+  if (adapter.startProviderSignIn === undefined) return undefined;
   const accountId = state.getAgent(key)?.openCodeProfileId;
-  const profile = accountId === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), accountId);
-  const isModelLeftBehind = checkIsModelLeftBehind(provider, profile?.provider);
-  const account = isModelLeftBehind ? null : await getOpenCodeAccountTitle(provider, profile);
-  // The topic was moved, or another model picked, since the notice that is up: that one asks for a sign-in the messages do not wait for.
-  const shown = openCodeSignInNotices.get(keyToString(key));
-  if (shown !== undefined && (shown.provider !== provider || shown.account !== accountId)) clearAuthNotice(key);
-  openCodeSignInNotices.set(keyToString(key), { provider, account: accountId });
-  const whatToDo = account === null
-    ? t('apiRetry.modelLeftBehind', { model: getThreadAdapter(key).getCurrentModel?.(key) ?? provider })
-    : t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(account) });
-  // Neither a sign-in nor a new model starts a turn, so a person who waits for the answer would take their messages for lost.
-  const text = `${whatToDo}\n${t('apiRetry.messagesKept')}`;
-  const isPosted = await surfaceLoggedOutNotice(key, text);
-  return { isPosted, text };
+  return adapter.getCurrentModel?.(key)?.split('/')[0]
+    ?? (accountId === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), accountId)?.provider);
 }
 
 /**
- * @description An OpenCode account was signed in (a way completed, or a key was stored): the sign-in notices it answers go (on
- * OpenCode 1 the next answer takes a notice down, as before), and the topics it could not take when General chose it try again.
+ * @description The notices of the topics whose model went with its account: a sign-in answers nothing there, only another model
+ * does. A topic that waits for a sign-in is in `state.json` instead (`openCodeSignInWaits.ts`).
+ */
+const openCodeLeftBehindNotices = new Map<string, { provider: string; account: string | undefined }>();
+
+/** @description The sign-in the topic's notice is about — a provider, in the store of an account —, `null` with no such notice. */
+function getAwaitedOpenCodeSignIn(key: SessionKey): { provider: string; account?: string } | null {
+  return state.getOpenCodeSignInWait(key) ?? openCodeLeftBehindNotices.get(keyToString(key)) ?? null;
+}
+
+/**
+ * @description An OpenCode 2 account cannot answer in this topic: its notice names the account and waits for the sign-in, with a
+ * button; or names the model to pick another for. `isTurnRefused`: a turn ran and was refused, so the topic is told to continue
+ * after the sign-in; `firstLine`: why, when it is not that the account needs signing in again. The text is also given back for a
+ * caller who has a person waiting for an answer.
+ */
+async function surfaceOpenCodeSignInNeeded(
+  key: SessionKey,
+  provider: string,
+  { isTurnRefused, firstLine }: { isTurnRefused: boolean; firstLine?: string },
+): Promise<SignInNoticeOutcome> {
+  const k = keyToString(key);
+  const accountId = state.getAgent(key)?.openCodeProfileId;
+  const profile = accountId === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), accountId);
+  if (checkIsModelLeftBehind(provider, profile?.provider)) {
+    openCodeSignInWaits.end(key);
+    // The topic was moved, or another model picked, since the notice that is up.
+    const shown = openCodeLeftBehindNotices.get(k);
+    if (shown !== undefined && (shown.provider !== provider || shown.account !== accountId)) clearAuthNotice(key);
+    openCodeLeftBehindNotices.set(k, { provider, account: accountId });
+    // A new model starts no turn, so a person who waits for the answer would take their messages for lost.
+    const text = `${t('apiRetry.modelLeftBehind', { model: getThreadAdapter(key).getCurrentModel?.(key) ?? provider })}\n${t('apiRetry.messagesKept')}`;
+    const isPosted = await surfaceAuthNotice(key, text);
+    return { isPosted, text };
+  }
+  openCodeLeftBehindNotices.delete(k);
+  const promiseLine = t('apiRetry.goesOnAfterSignIn');
+  const { isPosted, noticeLine } = await openCodeSignInWaits.surface(key, {
+    provider,
+    account: accountId,
+    isTurnRefused,
+    getNoticeLine: async () => firstLine
+      ?? t('apiRetry.signInNeededOpenCode', { account: formatOpenCodeAccountTitle(await getOpenCodeAccountTitle(provider, profile)) }),
+    promiseLine,
+  });
+  return { isPosted, text: `${noticeLine}\n${promiseLine}` };
+}
+
+/** @description Send the messages kept for a sign-in, with nothing of the bot's own, and follow the turn they start. */
+async function sendHeldOpenCodeMessages(key: SessionKey): Promise<void> {
+  const adapter = getThreadAdapter(key);
+  if (adapter.checkHasHeldPrompt?.(key) !== true) return;
+  const openRequests = requestLimitWaitAnswerDeps?.ledger.listOpenRequestsOf(key) ?? [];
+  // Read ahead of the send: the requests whose own messages these are.
+  const carriedRequestIds = openRequests.filter((request) => adapter.checkIsInputKept?.(key, request.id) === true).map((request) => request.id);
+  noteThreadActivity(key);
+  markNeedsNewMessage(key);
+  noteInputReachesAgent(key);
+  getOutboundFor(key).setActivity(key, 'working');
+  adapter.sendHeldInputs?.(key);
+  await requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds });
+}
+
+/**
+ * @description An OpenCode account was signed in (a way completed, or a key was stored), and the topic was told: the topics that
+ * waited for it go on, and those it could not take when General chose it try again. On OpenCode 1 the next answer takes a notice
+ * down, as before.
  */
 async function onOpenCodeAccountSignedIn({ provider, account }: { provider: string; account?: string }): Promise<void> {
-  for (const { key } of state.listBindings()) {
-    const k = keyToString(key);
-    if (!authNoticePinnedMessageId.has(k) || getTopicBackendFamily(key) !== 'opencode') continue;
-    const adapter = getThreadAdapter(key);
-    if (adapter.startProviderSignIn === undefined) continue;
-    const needed = openCodeSignInNotices.get(k) ?? { provider: adapter.getCurrentModel?.(key)?.split('/')[0], account: state.getAgent(key)?.openCodeProfileId };
-    if (needed.account !== account || (needed.provider !== undefined && needed.provider !== provider)) continue;
-    clearAuthNotice(key);
-  }
+  // Not awaited: the waits end at once, and each topic's session then starts in its own time.
+  void openCodeSignInWaits.goOnAfterSignIn(provider, account);
   await openCodeForAllTopics.retryAfterSignIn(provider, account);
 }
 
@@ -3757,10 +3866,21 @@ function getPinnedNoticePorts(key: SessionKey, text: string): PinnedNoticePorts 
  * {@link cancelApiRetry} — see its NOTE). No-op when none is active.
  */
 function clearAuthNotice(key: SessionKey): void {
-  openCodeSignInNotices.delete(keyToString(key));
+  // The notice of a sign-in wait goes with the wait alone ({@link endAuthNotices}).
+  if (openCodeSignInWaits.checkIsWaiting(key)) return;
+  openCodeLeftBehindNotices.delete(keyToString(key));
   const pinnedId = releasePinnedNoticeSlot(authNoticePinnedMessageId, keyToString(key));
   if (pinnedId !== null) void unpinMessageQuiet(key, pinnedId);
   topicIndicator.requestRefresh(key);
+}
+
+/**
+ * @description The topic's logged-out episode is over for good — its agent answered, or it was released or put away: the sign-in
+ * wait ends too, with its notice.
+ */
+function endAuthNotices(key: SessionKey): void {
+  openCodeSignInWaits.end(key);
+  clearAuthNotice(key);
 }
 
 /**
@@ -4656,7 +4776,7 @@ function clearInMemoryThreadState(key: SessionKey): void {
   cancelApiRetry(key);
   cancelClaudeAuthLogin(key); // teardown → kill any in-flight /login pty
   cancelOpenCodeOAuthLogin(key); // teardown → kill any in-flight /connect oauth pty
-  clearAuthNotice(key); // teardown → retire any pinned logged-out notice
+  endAuthNotices(key); // teardown → retire any pinned logged-out notice
   threadModelLists.delete(k);
   awaitingModelSelection.delete(k);
   threadSessionLists.delete(k);
@@ -4837,6 +4957,7 @@ function checkIsTopicStuck(key: SessionKey): boolean {
   const k = keyToString(key);
   return (
     authNoticePinnedMessageId.has(k) ||
+    openCodeSignInWaits.checkIsWaiting(key) ||
     getArmedApiRetry(key)?.kind === 'usageLimit' ||
     autoContinueOffNoticedThreads.has(k) ||
     balanceExhaustedNoticedThreads.has(k) ||
@@ -6478,7 +6599,7 @@ async function releaseThreadSession(key: SessionKey): Promise<ReturnType<typeof 
   cancelApiRetry(key);
   cancelClaudeAuthLogin(key); // session released → kill any in-flight /login pty
   cancelOpenCodeOAuthLogin(key); // session released → kill any in-flight /connect oauth pty
-  clearAuthNotice(key); // session released → retire any pinned logged-out notice
+  endAuthNotices(key); // session released → retire any pinned logged-out notice
   // Session is going away → no output is coming, so stop the "working" loader
   // (covers the release half of /new before its fresh start re-arms it).
   getOutboundFor(key).setActivity(key, 'idle');
@@ -6549,6 +6670,8 @@ function closeSetAsideQuestionsInBackground(key: SessionKey): void {
  */
 async function switchThreadAdapter(key: SessionKey, newName: string, options: { isConversationKept?: boolean; endReading?: ConversationEndReading; openCodeAccount?: string | null } = {}): Promise<LostWork | null> {
   const prevName = getThreadAdapterNameRaw(key);
+  // Not on a wake or a start on OpenCode, which pass through here too.
+  if (newName !== openCodeAdapterName) openCodeSignInWaits.end(key);
   // Another agent or a shell takes the topic over: the open request belonged to
   // the old conversation, so it closes instead of a later wake-up reminding (or,
   // in a terminal, TYPING into) a session that never saw it — and a person whose
@@ -8271,7 +8394,8 @@ const {
   checkIsLimitWaitArmed: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
   checkIsTopicServed,
   suspendThreadSession,
-  surfaceOpenCodeSignInNeeded,
+  // A compaction that met a signed-out account: no turn was refused.
+  surfaceOpenCodeSignInNeeded: (key, provider) => surfaceOpenCodeSignInNeeded(key, provider, { isTurnRefused: false }),
   // L-D7: a sleeping per-turn session is woken for its idle compaction — a resume only, never a fresh start.
   resumeSleepingSessionForCompaction: async (key) => (await ensureAgentSession(key, { isResumeOnly: true })).ok && getThreadAdapter(key).checkIsActive(key),
   checkIsPutToSleep: (key) => state.getSleepNote(key) !== undefined,
@@ -10282,6 +10406,7 @@ const {
   registerModelCallbacks,
 } = createModelProviders({
   onOpenCodeAccountSignedIn,
+  noteOpenCodeModelPicked: (key, modelLabel) => openCodeSignInWaits.endIfMovedAway(key, { provider: modelLabel.split('/')[0], account: state.getAgent(key)?.openCodeProfileId }),
   ...botCore,
   getTopicWorkDir: getBoundWorkDir,
   checkIsNewOpenCodeLogin: (profileId) => newOpenCodeLogins.checkIsNew(profileId),
@@ -12115,6 +12240,8 @@ function getTopicOpenCodeLoginId(key: SessionKey): string | undefined {
  * credits — what the todo list's standalone reminder never fires into (D12).
  */
 function getConversationAccountState(key: SessionKey): { isLimited: boolean; isApiBilled: boolean } {
+  // A topic that waits for a sign-in cannot be answered either.
+  if (openCodeSignInWaits.checkIsWaiting(key)) return { isLimited: true, isApiBilled: false };
   const position = getTopicFallbackPosition(key);
   if (position === null) return { isLimited: false, isApiBilled: false };
   const nowMs = Date.now();
@@ -12839,6 +12966,9 @@ async function switchTopicToFallbackEntryNow(
     // An account picked during this move stands, its model too. The pick sends no prompt: the work is carried on from here, on that account.
     if (end.isOvertaken) console.log(`[fallback] ${k}: another account was picked during the move to ${formatFallbackEntryById(to)}`);
     cancelApiRetry(key); // retires the offer too: the switch consumed it
+    // A wait for a sign-in is over too. With no turn refused there, the held messages go on alone.
+    const signInWait = openCodeSignInWaits.end(key, 'goingOn');
+    const isHeldOnly = signInWait?.isTurnRefused === false && to.backend === 'opencode' && move.shared.handOver === undefined;
     const isBackgroundStopped = move.shared.isBackgroundStopUntold;
     move.shared.isBackgroundStopUntold = false;
     const endOfNotice: FallbackChainEntry = end.to.backend === 'claude' && move.isModelPicked ? { ...end.to, model: null } : end.to;
@@ -12859,8 +12989,9 @@ async function switchTopicToFallbackEntryNow(
       move,
       getModelToPin: () => (checkIsRungModelDue() ? getFallbackModelToPin(to, runningModel) : null),
       // Read after the session is up: the open requests may have changed while it started.
-      getFirstPrompt: () => buildLimitResumeMessage(key),
+      getFirstPrompt: () => (isHeldOnly ? null : buildLimitResumeMessage(key)),
     });
+    if (isHeldOnly && isAgentUp && await move.checkIsLeading()) await sendHeldOpenCodeMessages(key);
     return { isSwitched: true, notice, isAgentDown: !isAgentUp, ...(end.isOvertaken ? { runsOn: end.to } : {}) };
   } finally {
     if (isHoldingTurnEnd) apiRetryKicksInFlight.delete(k);
@@ -13296,11 +13427,13 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
   },
   checkIsWaitingForLimit: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
   checkIsWaitingClearOf: async (key, choice) => {
-    if (getArmedApiRetry(key)?.kind !== 'usageLimit') return false;
+    if (!openCodeSignInWaits.checkIsWaiting(key) && getArmedApiRetry(key)?.kind !== 'usageLimit') return false;
     // An account nobody is signed in to carries no work on: the topic goes on waiting, and moves there with its next message.
     const target = await resolveOpenCodeMoveTarget(key, choice.account, choice.model ?? null, { isSignInRequired: true });
     const to = getRungOfAccountTarget(target);
     if (to === undefined) return false;
+    // Another model of the account whose sign-in is awaited is no way out.
+    if (openCodeSignInWaits.checkIsWaiting(key) && !openCodeSignInWaits.checkIsLeftBehind(key, { provider: to.providerId, account: to.account })) return false;
     const limitedUntil = getOpenCodeLimitedUntil(readOpenCodeLimits(), to);
     return limitedUntil === undefined || Date.parse(limitedUntil) <= Date.now();
   },
@@ -13312,7 +13445,8 @@ const openCodeForAllTopics = createOpenCodeForAllTopics({
       const moved = await moveWaitingOntoSignedOutAccount(key, to, move);
       return moved.status === 'moved' ? { status: 'moved' } : { status: 'refused', reason: moved.notMovedReason ?? moved.text };
     }
-    const { isFailed } = await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true, move });
+    const reason = openCodeSignInWaits.checkIsWaiting(key) ? 'signIn' : undefined;
+    const { isFailed } = await switchTopicToFallbackEntry(key, getTopicFallbackPosition(key), to, { isAnnounced: true, move, reason });
     return isFailed === true ? { status: 'refused', reason: null } : { status: 'moved' };
   })),
   checkIsPickWaiting: (key) => pendingOpenCodeMoves.peek(key) !== undefined,
@@ -13364,7 +13498,7 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
   checkIsCutByStop: (key, profile) => {
     const adapter = getOpenCodeProfileAdapter(profile);
     if (checkIsTurnOrWorkRunning(adapter, key)) return true;
-    return openCodeSignInNotices.get(keyToString(key))?.account === profile.id && adapter.checkHasUnreadMessage?.(key) === true;
+    return getAwaitedOpenCodeSignIn(key)?.account === profile.id && adapter.checkHasUnreadMessage?.(key) === true;
   },
   checkIsWaitingForLimit: (key) => getArmedApiRetry(key)?.kind === 'usageLimit',
   listWaitsAimedAt: (accountId) => [...apiRetryTimers.keys()].flatMap((k) => {
@@ -13381,7 +13515,7 @@ const openCodeAccountRemovals = createOpenCodeAccountRemovals({
   stopForMove: (key, profile) => stopForOpenCodeAccountMove(key, getOpenCodeProfileAdapter(profile)),
   clearRecordedModel: clearModelPref,
   clearSignInNotice: (key) => {
-    if (openCodeSignInNotices.has(keyToString(key))) clearAuthNotice(key);
+    if (getAwaitedOpenCodeSignIn(key) !== null) endAuthNotices(key);
   },
   tellWorkGoesOn: (key, names) => withThreadLocale(key, async () => {
     await replyToThread(key, t('accounts.openCodeRemovedGoesOn', names));
@@ -13531,7 +13665,7 @@ async function showOpenCodeTopicSignIn(key: SessionKey): Promise<void> {
     // A sleeping topic runs no model yet: the one it will run tells the provider.
     if (modelLabel === null) modelLabel = (await adapter.getProspectiveModelLabel?.(key).catch(() => null)) ?? null;
   }
-  const notice = openCodeSignInNotices.get(keyToString(key));
+  const notice = getAwaitedOpenCodeSignIn(key);
   const target = getOpenCodeSignInTarget({ modelLabel, login, noticeProviderId: notice?.account === login?.id ? notice?.provider : undefined });
   await showConnectMethodPicker(key, target?.providerId ?? defaultConnectProviderId, target?.profile);
 }
@@ -13804,6 +13938,8 @@ async function moveOpenCodeAccountInTransition(key: SessionKey, to: OpenCodeAcco
       if (failure === null && profile !== undefined && checkIsAccountGone(profile.id)) return refusedAsUnavailable();
       if (failure === null) {
         if (options.isAfterLimit !== true && options.isBusyIgnored !== true) cancelApiRetry(key);
+        // A move after a limit goes on by itself and ends the wait there (`switchTopicToFallbackEntry`).
+        if (options.isAfterLimit !== true) openCodeSignInWaits.endIfMovedAway(key, { provider: to.providerId, account: profile?.id });
         await updatePinnedStatus(key).catch(() => {});
         const name = formatOpenCodeMoveTargetName(to);
         return { status: 'moved', text: stoppedWork === null ? t('accounts.openCodeProfilePicked', { name }) : t('accounts.openCodeProfilePickedWorkStopped', { name, work: stoppedWork }) };
@@ -14461,7 +14597,8 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
   // What the conversation being left took in, read off its process before the resume replaces it: the requests close only once the pick
   // came up (a failed pick keeps the conversation it meant to leave), and by then the probe reads the picked one (review 26 #1). A message
   // the resume would lose is taken back here: a failed pick has lost it too.
-  const picked = takeBackMessagesForPick(key, getResumableSessionId(key) === sessionId);
+  const isSameConversation = getResumableSessionId(key) === sessionId;
+  const picked = takeBackMessagesForPick(key, isSameConversation);
   // A session that is up ends its tool servers' requests itself as the resume replaces it; those of one that is not end here, ahead of
   // the picked one's own.
   if (!adapter.checkIsActive(key)) toolRequests.endRequests(key);
@@ -14480,6 +14617,8 @@ async function resumePickedSession(key: SessionKey, sessionId: string): Promise<
     cancelEndingConversationRequests(key, picked?.reading);
     closeReAskedQuestion(key);
     closeSetAsideQuestionsInBackground(key);
+    // The conversation a sign-in was awaited in is not the topic's any more.
+    if (!isSameConversation) openCodeSignInWaits.end(key);
     // Persist the PICKED id — without this the next restart re-attaches to
     // whatever id the last fresh start wrote, silently dropping the user's
     // pick (live incident 2026-06-10).
@@ -14587,7 +14726,7 @@ command(['quit', 'q'], async (_ctx, key) => {
   cancelEndingConversationRequests(key);
   cancelClaudeAuthLogin(key); // /quit teardown → kill any in-flight /login pty
   cancelOpenCodeOAuthLogin(key); // /quit teardown → kill any in-flight /connect oauth pty
-  clearAuthNotice(key); // /quit teardown → retire any pinned logged-out notice
+  endAuthNotices(key); // /quit teardown → retire any pinned logged-out notice
   // As the conversation's one transition (it waits for a json-stream re-spawn first): a start, a resume or a re-spawn in flight is
   // over before /quit reads what runs, so none brings a process back for a conversation /quit released (review 22, own pass), and a
   // start or resume that comes after waits behind it. Marked as ending the conversation: a stop queued ahead drops what it held instead
@@ -14867,6 +15006,7 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   if (isLimitWaitCancelled) limitWaitsCancelledBySleep.add(kStr);
   openCodeAccountRemovals.forgetCutWork(key);
   cancelApiRetry(key);
+  openCodeSignInWaits.end(key);
   // What told of the wait no longer promises a resume: the plain notice (its switch buttons go with the edit) and a request's answer.
   for (const messageId of limitWaitNotice?.messageIds ?? []) await editThreadMessage(key, messageId, limitWaitNotice?.cancelledText ?? '');
   // Read now, while the process is still the one that took the requests' words in or not.
@@ -14905,6 +15045,7 @@ async function runTopicSleep(key: SessionKey, isPromptWindowHeld: boolean): Prom
   clearThreadIdleWork(key);
   // A retry the interrupted turn's error armed meanwhile would resume the agent all the same.
   cancelApiRetry(key);
+  openCodeSignInWaits.end(key);
   const secondSweep = await sweepSchedulesForSleep(key);
   await addSweepsToSleepNote(key, [secondSweep]);
   const outcome = getSleepOutcome([firstSweep, secondSweep], { lostWork: lostWork !== null && checkHasLostWork(lostWork) ? lostWork : null, stoppedTasks, isLimitWaitCancelled, failure: null, isMessageWaiting: false });
@@ -17328,6 +17469,22 @@ bot.action(/^resume_(\d+)$/, async (ctx) => {
   }
 });
 
+// The button of a sign-in notice opens the sign-in of the account the topic waits for; it returns nothing but that menu.
+bot.action(openCodeSignInAction, async (ctx) => {
+  const key = await authoriseContext(ctx);
+  if (!key) { await ctx.answerCbQuery(t('cb.access_denied')); return; }
+  const messageId = ctx.callbackQuery.message?.message_id;
+  const wait = messageId === undefined ? null : openCodeSignInWaits.getNoticedWait(key, messageId);
+  if (wait === null) {
+    await ctx.answerCbQuery(t('apiRetry.signInButtonOutdated'), { show_alert: true });
+    return;
+  }
+  await ctx.answerCbQuery();
+  const profile = wait.account === undefined ? undefined : getOpenCodeProfile(resolveDataDir(), wait.account);
+  if (profile !== undefined) await showOpenCodeLoginSignInMethods(key, profile);
+  else await showConnectMethodPicker(key, wait.provider);
+});
+
 // The agent's own question buttons (`qa_`, and `reask_` in the compaction module) are the taps a talker may make: they answer the
 // agent, so they ask the speaker gate; every other button — `opt_`, which types a digit into whatever a Claude TUI shows, included —
 // keeps asking the admin gate.
@@ -17993,7 +18150,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // (same guards as the clearing below — not an error surface, not a sub-agent
   // chunk, not a spinner burst).
   if (!checkIsAgentEventShownInTopic(key, meta?.isQuestion ? 'question' : 'output')) {
-    if (!meta?.isSubagent && !meta?.isBackendNotice && !checkIsProgressChunk(output) && classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
+    if (!meta?.isSubagent && !meta?.isBackendNotice && !checkIsProgressChunk(output) && classifyAgentApiError(output, Date.now()) === null) endAuthNotices(key);
     noteAgentTextPassedOver(key, meta);
     return;
   }
@@ -18058,7 +18215,7 @@ function deliverAgentOutput(key: SessionKey, output: string, meta?: OutboundHint
   // error: …` line): those flow as `output` too, and clearing on them would let a
   // repeated `session.error` clear-then-repin-and-RE-NOTIFY — the very
   // double-notification the one-per-episode guard exists to prevent.
-  if (!meta?.isBackendNotice && classifyAgentApiError(output, Date.now()) === null) clearAuthNotice(key);
+  if (!meta?.isBackendNotice && classifyAgentApiError(output, Date.now()) === null) endAuthNotices(key);
 
   // The real answer is starting → resolve the thinking message per mode. Only
   // `minimal` removes its live indicator now (nothing should remain); `full` /
@@ -22037,6 +22194,8 @@ export async function startBot(): Promise<void> {
     console.error(`[startup] ${unservedStateError}`);
     process.exit(1);
   }
+  // Ahead of any agent: the notices of the topics that wait for a sign-in are up already.
+  openCodeSignInWaits.restore();
 
   // The topic isolation, before anything acts: a broken `settings.json` keeps the one the last process had; with none known and the
   // file naming one, the start is refused — it would answer in every topic, which is what the setting is there to prevent.

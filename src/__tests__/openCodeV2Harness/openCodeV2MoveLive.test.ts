@@ -616,7 +616,7 @@ describe('an OpenCode 2 conversation moved between accounts, on the real binary'
     const compaction = await to.compactContext(key);
     await sleep(1_000);
     assert.deepEqual(model.requests.slice(asked).map(askedWith), [], 'nothing is asked');
-    assert.deepEqual([failures.filter(({ thread }) => thread === key.thread).map(({ error }) => error), compaction.ok], [[{ kind: 'auth', signedOutProvider: providerId }], false]);
+    assert.deepEqual([failures.filter(({ thread }) => thread === key.thread).map(({ error }) => error), compaction.ok], [[{ kind: 'auth', signedOutProvider: providerId, isNothingSent: true }], false]);
 
     assert.deepEqual(await to.connectProvider(key, providerId, getAccountKey(signedOutStoreName)), { kind: 'connected' });
     respond = (request) => (request.kind === 'primary' ? { kind: 'text', text: 'ANSWER-PAYER-3' } : undefined);
