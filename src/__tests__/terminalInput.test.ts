@@ -50,6 +50,7 @@ function createWorld() {
   const told: string[] = [];
   const openedRequests: string[] = [];
   const startupPromptBuffer = new StartupPromptBuffer();
+  const topicsAwaitingAnswer = new Set<string>();
   const adapter = {
     name: terminalAdapterName,
     isActive: true,
@@ -75,6 +76,7 @@ function createWorld() {
     keyToString,
     terminalAdapterName,
     startupPromptBuffer,
+    topicsAwaitingAnswer,
     console: { log: () => {}, warn: () => {}, error: (...parts: unknown[]) => { told.push(`error: ${parts.join(' ')}`); } },
     // The topic: its shell, or an agent.
     getThreadAdapter: () => adapter,
@@ -165,7 +167,7 @@ function createWorld() {
     for (const messageId of [1, 2]) await bot.handleAlbumFile({ message: { message_id: messageId }, from: operator }, key, { kind: 'photo', fileSize: 1024, caption: messageId === 2 ? caption : undefined }, 'album', false);
     await new Promise((resolve) => setTimeout(resolve, 100));
   };
-  return { adapter, arrival, bot, held, openedRequests, sayByVoice, scope, sendAlbum, sendFile, startupPromptBuffer, told, typed };
+  return { adapter, arrival, bot, held, openedRequests, sayByVoice, scope, sendAlbum, sendFile, startupPromptBuffer, told, topicsAwaitingAnswer, typed };
 }
 
 describe('a terminal is typed what the person said, and nothing of the bot\'s own (TGC-167)', () => {
@@ -288,6 +290,29 @@ describe('a terminal is typed what the person said, and nothing of the bot\'s ow
     assert.ok(world.typed[0].includes('hunter2') && world.typed[1].includes(savedPath) && world.typed[1].includes('what is this?'), world.typed.join('\n---\n'));
     assert.ok(world.typed[0].includes(openQuestionsNote) && !world.typed[1].includes(openQuestionsNote), 'what was said may answer an open question, a file does not');
     assert.ok(!world.told.some((text) => text.includes(savedPath)), 'the agent is told where a file is, not the topic');
+  });
+});
+
+describe('a message handed over is noted until something comes back: a switch right behind it cuts it off (TGC-170)', () => {
+  let world: ReturnType<typeof createWorld>;
+  beforeEach(() => { world = createWorld(); });
+  const checkIsNoted = (): boolean => world.topicsAwaitingAnswer.has(keyToString(key));
+
+  it('words typed into a shell are, a file saved with no caption is not', async () => {
+    await world.sendFile();
+    assert.equal(checkIsNoted(), false, 'nothing runs that could be cut off');
+    await world.sendFile('ls -l');
+    assert.equal(checkIsNoted(), true);
+  });
+
+  it('a person\'s message to an agent is, a prompt of the bot is not', async () => {
+    world.adapter.name = agentName;
+    world.arrival.isForShell = false;
+    await world.bot.forwardPromptToAgent(key, world.adapter, 'Run the nightly report.', undefined, {});
+    assert.equal(world.typed.length, 1);
+    assert.equal(checkIsNoted(), false, 'nobody waits for it');
+    await world.sendFile('what is this?');
+    assert.equal(checkIsNoted(), true);
   });
 });
 

@@ -20,6 +20,8 @@
 
 **A double tap on the time of a new reminder no longer loses its text.** The bot went on asking for the text but did not wait for it any more, so what you typed went to the agent.
 
+**The topic now says when a switch cut off the message you sent right before it.** Sent just ahead of `/terminal`, `/claude` or `/opencode`, a message could stay unanswered without a word: the switch stopped the agent, or closed the terminal, before anything came back. Now one line tells you, and you can send it again.
+
 **`/compact` says that it starts only when it does.** Until now a topic whose agent was at work, or had nothing to compact, first read «Compacting…» and then that it was not possible, and the end of the agent's answer could come below that line.
 
 **A topic you quit or gave `/new` no longer goes on by itself after a usage limit or an account switch.** When you ended the conversation while the bot was moving it to another account or bringing it back after the limit, the agent could still start and be told to go on with the work you had just put away.

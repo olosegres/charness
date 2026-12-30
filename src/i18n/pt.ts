@@ -492,6 +492,7 @@ export const ptDict: Record<string, string> = {
   'agent.queued_starting': '⏳ {label} ainda está a iniciar — a tua mensagem está na fila e será enviada quando estiver pronto.',
   'agent.queued_prompt_dropped': '⚠️ Uma mensagem que enviaste enquanto {label} estava a iniciar não lhe chegou. Envia-a de novo.',
   'agent.queued_prompt_dropped_by_command': '⚠️ Uma mensagem que enviaste não chegou ao agente: foi parada, ou a conversa foi terminada ou trocada, antes de o agente a ler. Envia-a de novo se ainda precisares dela.',
+  'agent.message_cut_off_by_switch': '⚠️ A mudança interrompeu a tua última mensagem: ainda não tinha chegado resposta. Se a enviares de novo, vai para o que está aberto agora.',
   'agent.question_hint': 'ℹ️ Responde com o número da opção (ex. 1) ou y/n. Também: /up /down para mover, /enter para confirmar, /c para cancelar.',
   'agent.start_failed': 'Falha ao iniciar {label}: {error}',
   'agent.no_response': '⚠️ O agente aceitou seu pedido mas não começou a responder — a sessão pode estar travada. Envie novamente ou use /new para uma sessão nova.',

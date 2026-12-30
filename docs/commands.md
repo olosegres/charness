@@ -122,8 +122,8 @@ voice message is still being recognized or an album is still coming in, it is no
 handed over, and the topic asks you to send it again. A text or a single file is
 handed over before the switch, which then stops the agent or closes the terminal:
 sent right before `/terminal`, `/claude` or `/opencode`, it can stay unanswered, or
-its caption not run, and the topic usually does not tell you. Send it again after
-switching back. There is no agent here, so
+its caption not run. If nothing had come back for it by then, the topic says that
+the switch cut it off, so that you can send it again. There is no agent here, so
 `/schedule` answers that the topic has none; a schedule set while the topic had
 an agent is not typed into the shell either (`/reminders` works, the bot posts
 those itself). Raw keys reuse the TUI commands:

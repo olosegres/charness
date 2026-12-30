@@ -492,6 +492,7 @@ export const zhDict: Record<string, string> = {
   'agent.queued_starting': '⏳ {label} 仍在启动中 — 你的消息已排队，就绪后发送。',
   'agent.queued_prompt_dropped': '⚠️ 你在 {label} 启动期间发送的一条消息没有送达。请重新发送。',
   'agent.queued_prompt_dropped_by_command': '⚠️ 你发送的一条消息没有送达代理：在代理读取之前，它已被停止，或会话已结束或切换。如仍需要，请重新发送。',
+  'agent.message_cut_off_by_switch': '⚠️ 切换中断了你的上一条消息：它还没有得到任何回应。如果重新发送，它会发给当前打开的一方。',
   'agent.question_hint': 'ℹ️ 回复选项编号（如 1）或 y/n。还有：/up /down 移动，/enter 确认，/c 取消。',
   'agent.start_failed': '启动 {label} 失败：{error}',
   'agent.no_response': '⚠️ 智能体已接收你的请求但一直没有开始回复——会话可能已卡住。请重新发送，或用 /new 开启新会话。',

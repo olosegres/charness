@@ -6882,7 +6882,10 @@ async function switchThreadAdapter(key: SessionKey, newName: string, options: { 
   if (prevName && !checkIsSameConversationSwitch(prevName, newName)) {
     // A bridged move hands in what it read ahead of its bridge, so the reading and the bridge describe the same moment (review 27 nit 5).
     // What is kept for OpenCode goes to the agent that takes over, and nowhere from a shell.
-    cancelEndingConversationRequests(key, options.endReading, { isKeptForNextAgent: newName !== terminalAdapterName });
+    // A bridge takes an unanswered message along; with none, whoever sent it a moment ago has to hear that nobody answers it.
+    const isMessageCutOff = options.endReading === undefined && checkIsMessageUnanswered(key);
+    topicsAwaitingAnswer.delete(keyToString(key));
+    cancelEndingConversationRequests(key, options.endReading, { isKeptForNextAgent: newName !== terminalAdapterName, isMessageCutOff });
     // What a tool server asked in it goes too: the stop below reaches only a session that is up.
     toolRequests.endRequests(key);
     // The same for its open questions — unless the bot moved the conversation itself (an automatic usage-limit
@@ -7757,6 +7760,7 @@ function noteSkillsGivenTwiceOf(key: SessionKey, skills: SkillGivenTwice[]): voi
 function handleAgentTurnEnded(key: SessionKey, turnEnd: TurnEndedEvent): void {
   // A real model answer proves its account's login works: a refusal of it the process started after ends here, and the wake queue looks again.
   if (turnEnd.modelAnswer) settleClaudeAuthRefusalOfAnswer(turnEnd.modelAnswer);
+  noteTopicAnswered(key);
   // The turn's closing text is whole now: a held `Answered via MCP.` is hidden, any other held text posted.
   answeredPhraseFilter.settle(key);
   midTurnPlainText.noteTurnEnded(key);
@@ -8104,6 +8108,22 @@ interface PromptForwardOptions {
   heldPrompts?: HeldPromptsClaim;
 }
 
+/** The topics whose last message of a person, handed to the agent or the shell, nothing has come back for yet ({@link checkIsMessageUnanswered}). */
+const topicsAwaitingAnswer = new Set<string>();
+
+/** @description Something came back in the topic, or its turn is over. A message the agent has not read yet waits on: that was for what stood before it. */
+function noteTopicAnswered(key: SessionKey): void {
+  if (getThreadAdapter(key).checkHasUnconsumedInput?.(key) !== true) topicsAwaitingAnswer.delete(keyToString(key));
+}
+
+/** @description Whether a stop of what runs in the topic now cuts off a person's message before anything of an answer to it was seen. */
+function checkIsMessageUnanswered(key: SessionKey): boolean {
+  if (!topicsAwaitingAnswer.has(keyToString(key))) return false;
+  const adapter = getThreadAdapter(key);
+  if (!adapter.checkIsActive(key)) return false;
+  return adapter.name === terminalAdapterName || adapter.checkIsBusy?.(key) === true || adapter.checkHasUnconsumedInput?.(key) === true;
+}
+
 /** @description Whether the topic is a terminal: what is written there goes into a shell, and no agent reads it. */
 function checkIsTerminalTopic(key: SessionKey): boolean {
   return getThreadAdapterNameRaw(key) === terminalAdapterName;
@@ -8145,6 +8165,7 @@ function typeIntoShell(key: SessionKey, adapter: AgentAdapter, { shellInput, isP
   ];
   if (lines.length > 0) void replyToThread(key, lines.join('\n\n'), { parse_mode: 'Markdown' });
   if (words !== undefined) {
+    topicsAwaitingAnswer.add(keyToString(key));
     noteInputReachesAgent(key);
     adapter.sendInput(key, words);
   }
@@ -8215,6 +8236,7 @@ async function forwardPromptToLiveAgent(
   // Claimed after everything that is waited for, and written in the same tick (no await may come in between): a stop of the bot during
   // those waits tells the person, and what the prompt would have carried below is still there for the next one.
   if (options.arrival?.claimHandOver() === false) return 'noSession';
+  if (options.isPersonInput === true) topicsAwaitingAnswer.add(keyToString(key));
   // A slash command typed by the operator is a control token; the same words FORWARDED from elsewhere are
   // content (the mark ahead of them says so) and are decorated and replayed like any prompt.
   const isSlashCommand = checkIsSlashCommandPrompt(text, options.messageContext);
@@ -18546,6 +18568,7 @@ function handleAgentOutput(key: SessionKey, output: string, meta?: OutboundHints
   // skip while THIS thread's own compaction streams (loop guard).
   markThreadTurnProducedOutput(key);
   noteThreadActivity(key);
+  noteTopicAnswered(key);
 
   // A backend's own streamed compaction summary (OpenCode) obeys `/compact_summary`, like the summary the bot posts for the
   // other backends: off → the compaction ends in its short notices, plus the summary's self-review section, which is
@@ -21437,11 +21460,14 @@ function takeBackRequestMessagesForSleep(key: SessionKey): ConversationEndReadin
   return requests && takeBackSleepingRequestMessages(key, getThreadAdapter(key), requests.promptsReachedOrHeld, requests.openRequestIds);
 }
 
-/** Tell the topic that a message a person sent reached no agent. Not awaited: the line waits its turn in the send pacer. */
-function tellMessageNotRead(key: SessionKey): void {
+/**
+ * Tell the topic that a message a person sent reached no agent, or was cut off by the switch away from the one it reached. Not awaited:
+ * the line waits its turn in the send pacer.
+ */
+function tellMessageNotRead(key: SessionKey, lineKey: 'agent.queued_prompt_dropped_by_command' | 'agent.message_cut_off_by_switch' = 'agent.queued_prompt_dropped_by_command'): void {
   // A tracker conversation has no topic to say it in.
   if (!checkIsTelegramKey(key)) return;
-  withThreadLocale(key, () => replyToThread(key, t('agent.queued_prompt_dropped_by_command'))).catch((e) =>
+  withThreadLocale(key, () => replyToThread(key, t(lineKey))).catch((e) =>
     console.warn(`[requests] telling ${keyToString(key)} about a lost message failed:`, e instanceof Error ? e.message : e),
   );
 }
@@ -21464,17 +21490,21 @@ function tellMessageNotRead(key: SessionKey): void {
  *
  * `isKeptForNextAgent`: people's messages kept while OpenCode was not ready ({@link openCodeHold}) go to the agent that takes the topic
  * over, their requests stay open; else they end with the conversation, and their people are told like the others.
+ *
+ * `isMessageCutOff`: the switch also stops the answer to a message sent right before it ({@link checkIsMessageUnanswered}). One line tells of
+ * it and of what no agent read.
  */
 function cancelEndingConversationRequests(
   key: SessionKey,
   reading: ConversationEndReading | undefined = readEndedConversation(key),
-  { isKeptForNextAgent = false }: { isKeptForNextAgent?: boolean } = {},
+  { isKeptForNextAgent = false, isMessageCutOff = false }: { isKeptForNextAgent?: boolean; isMessageCutOff?: boolean } = {},
 ): void {
   const engine = requestWakeUpEngine;
+  const lineKey = isMessageCutOff ? 'agent.message_cut_off_by_switch' : 'agent.queued_prompt_dropped_by_command';
   const isKeptMessageLost = !isKeptForNextAgent && openCodeHold.dropPersonPrompts(key);
   if (!engine || !reading) {
     // The bot is still starting: no agent reads or answers anything yet, but what was kept before the start can be lost.
-    if (isKeptMessageLost) tellMessageNotRead(key);
+    if (isKeptMessageLost || isMessageCutOff) tellMessageNotRead(key, lineKey);
     return;
   }
   const keptOpen = new Set(isKeptForNextAgent ? openCodeHold.listKeptRequestIds(key) : []);
@@ -21487,9 +21517,9 @@ function cancelEndingConversationRequests(
   void (async () => {
     const unreadRequestIds = (await engine.cancelConversation(key, promptsReachedOrHeld, keptOpen)).filter((requestId) => !personDropsBeingTold.has(requestId));
     // A topic line: a tracker conversation never moves to another agent (its fallback stays within Claude).
-    if ((unreadRequestIds.length === 0 && !reading.isMessageLost && !isKeptMessageLost) || !checkIsTelegramKey(key)) return;
-    console.warn(`[requests] ${keyToString(key)}: the conversation ended before its agent read ${unreadRequestIds.join(', ') || 'a message'}; the requests are closed and the topic told`);
-    tellMessageNotRead(key);
+    if ((unreadRequestIds.length === 0 && !reading.isMessageLost && !isKeptMessageLost && !isMessageCutOff) || !checkIsTelegramKey(key)) return;
+    console.warn(`[requests] ${keyToString(key)}: the conversation ended before its agent read or answered ${unreadRequestIds.join(', ') || 'a message'}; the requests are closed and the topic told`);
+    tellMessageNotRead(key, lineKey);
   })().catch((e) =>
     console.warn(`[requests] cancelling the requests of ${keyToString(key)} as its conversation ends failed:`, e instanceof Error ? e.message : e),
   );
