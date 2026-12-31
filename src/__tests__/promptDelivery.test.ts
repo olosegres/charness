@@ -711,9 +711,11 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
   it('a move\'s first prompt that reached no session tracks no continuation: nothing is reset, lifted or watched for a turn that never starts (review 19 nit 4)', () => {
     const resume = getBody('async function resumeTopicOnNewSession(', 'function getTopicBackendFamily(');
     assert.match(resume, /delivery = await deliverPromptOrBuffer\(key, firstPrompt\.text, \(outcome\) => \{\n\s*if \(outcome === 'replayed'\) \{\n\s*trackContinuation\(firstPrompt\)\.catch\(/, 'a buffered first prompt is tracked at its replay, and only then (review 20 #1)');
-    assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 5, 'a message only the first prompt carried is told lost on each way it reaches no session: a command that ended the conversation, no start, a dropped window, a failure on the way, no session');
-    assert.match(resume, /\n  try \{\n\s*const ensured = await ensureAgentSession\(key\);[^]*?await getThreadAdapter\(key\)\.setModel\?\.\([^]*?delivery = await deliverPromptOrBuffer\([^]*?\n  \} catch \(e\) \{\n[^\n]*\n\s*tellCarriedMessageLost\(\);\n\s*throw e;\n  \}/, 'also when the model\'s re-spawn throws, between the start and the delivery');
-    assert.match(resume, /if \(delivery === 'noSession'\) \{\n[^]*?return false;\n\s*\}\n(?:\s*\/\/[^\n]*\n)*\s*if \(delivery !== 'buffered'\) await trackContinuation\(prompt\);\n\s*return true;\n\}/, 'one forwarded at once, or kept for OpenCode, is tracked at once; one that reached no session, never');
+    assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 4, 'a message only the first prompt carried is told lost on each way it reaches no session: a command that ended the conversation, no start, a dropped window, and the two ways below');
+    assert.match(resume, /const handleFirstPromptLost = \(\): void => \{\n[^}]*?\n\s*tellCarriedMessageLost\(\);\n\s*\};/);
+    assert.equal(resume.match(/handleFirstPromptLost\(\);/g)?.length, 2, 'a failure on the way, no session');
+    assert.match(resume, /\n  try \{\n\s*const ensured = await ensureAgentSession\(key\);[^]*?await getThreadAdapter\(key\)\.setModel\?\.\([^]*?delivery = await deliverPromptOrBuffer\([^]*?\n  \} catch \(e\) \{\n[^\n]*\n\s*handleFirstPromptLost\(\);\n\s*throw e;\n  \}/, 'also when the model\'s re-spawn throws, between the start and the delivery');
+    assert.match(resume, /if \(delivery === 'noSession'\) \{\n[^]*?handleFirstPromptLost\(\);\n\s*return false;\n\s*\}\n(?:\s*\/\/[^\n]*\n)*\s*if \(delivery !== 'buffered'\) await trackContinuation\(prompt\);\n\s*return true;\n\}/, 'one forwarded at once, or kept for OpenCode, is tracked at once; one that reached no session, never');
     assert.ok(resume.includes('requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds })'), 'the requests it carries, named as it was built (review 21 nit 3)');
   });
 
