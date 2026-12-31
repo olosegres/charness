@@ -81,6 +81,19 @@ describe('TopicMoves: one of several overlapping moves of a topic carries the wo
     assert.equal(await older.checkIsLeading(), false);
   });
 
+  it('a move is overtaken once a newer one has the work, not while that one only starts, and not any more after it was handed back', () => {
+    const moves = createMoves();
+    const bot = moves.begin(topic, byBot);
+    const pick = moves.begin(topic, byPerson);
+    assert.deepEqual([bot.checkIsAlone(), bot.isOvertaken], [false, false], 'it starts');
+    pick.takeOver();
+    assert.deepEqual([bot.isOvertaken, pick.isOvertaken], [true, false]);
+    pick.handBack();
+    pick.end();
+    assert.equal(bot.takeBack(), true);
+    assert.equal(bot.isOvertaken, false);
+  });
+
   it('a newer move waits out a switch under way, a failed one too, and is told that there was one', async () => {
     const moves = createMoves();
     const older = moves.begin(topic, byPerson);

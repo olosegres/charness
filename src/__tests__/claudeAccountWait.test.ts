@@ -54,6 +54,9 @@ describe('the wait for a Claude account after a pick that did not start', () => 
   let starts: string[];
   /** A person's pick made while the end of the wait is under way. */
   let pickUnderWay: 'fails' | 'carriesOn' | null;
+  /** A person's pick takes the work while the first prompt of the end of the wait is on its way. */
+  let isPickedDuringPrompt: boolean;
+  let isOvertakenDuringPrompt: boolean;
 
   beforeEach(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-account-wait-'));
@@ -64,6 +67,8 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     losingPrompts = new Set();
     starts = [];
     pickUnderWay = null;
+    isPickedDuringPrompt = false;
+    isOvertakenDuringPrompt = false;
     for (const name of views.keys()) await state.upsertClaudeProfileRecord(name, { loggedIn: true });
     await state.setFallbackChain([buildRung('console-paid'), buildRung('picked'), buildRung('other')]);
     await state.setClaudeProfileOverride(key, 'picked', 'operator');
@@ -84,6 +89,7 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     const move = {
       shared: { interruption: {} as { failedPick?: FailedPick } },
       conversationEnd: null,
+      get isOvertaken() { return isOvertakenDuringPrompt; },
       // A pick under way carries the work on, or hands it back.
       checkIsLeading: async () => pickUnderWay === null,
       takeBack: () => {
@@ -129,6 +135,7 @@ describe('the wait for a Claude account after a pick that did not start', () => 
         if (broken.has(readAccount())) return false;
         const restoreWait = onAgentUp?.();
         if (!losingPrompts.has(readAccount())) return true;
+        isOvertakenDuringPrompt = isPickedDuringPrompt;
         restoreWait?.();
         return false;
       },
@@ -209,6 +216,16 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     setView('refused', { loggedIn: true });
     await bot.runRound();
     assert.deepEqual(starts, ['other', 'refused']);
+    assert.equal(state.checkIsWaitingForClaudeAccount(key), false);
+  });
+
+  it('that wait does not go on when a pick took the work meanwhile: the agent of the pick has it', async () => {
+    losingPrompts.add('other');
+    isPickedDuringPrompt = true;
+    const bot = createBot();
+    await bot.waitAfterFailedPick(failedPick);
+    await bot.runRound();
+    assert.deepEqual(starts, ['other']);
     assert.equal(state.checkIsWaitingForClaudeAccount(key), false);
   });
 

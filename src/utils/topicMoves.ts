@@ -65,6 +65,11 @@ export interface TopicMove<TShared extends object> {
   readonly isModelPicked: boolean;
   /** Whether a pick that outranks this one brought the topic to another place of the same backend ({@link notePlacePicked}). */
   readonly isPlacePicked: boolean;
+  /**
+   * Whether a move that outranks this one has the work now, or a command ended the conversation. Unlike {@link checkIsAlone} it says nothing of
+   * one that is only starting: that one may still fail, and leave the work here.
+   */
+  readonly isOvertaken: boolean;
   /** How a command ended the conversation since this move began ({@link TopicMoves.endConversation}): the move sends no prompt then. */
   readonly conversationEnd: ConversationEnd | null;
   /** Whether nothing that outranks this move is under way and none took the work over; read again after every await. */
@@ -144,6 +149,7 @@ export class TopicMoves<TShared extends object> {
       shared: topic.shared,
       get isModelPicked() { return record.isModelPicked; },
       get isPlacePicked() { return record.isPlacePicked; },
+      get isOvertaken() { return record.isOvertaken; },
       get conversationEnd() { return record.conversationEnd; },
       checkIsAlone: () => !record.isOvertaken && findOutranking() === undefined,
       checkIsLeading: async () => {

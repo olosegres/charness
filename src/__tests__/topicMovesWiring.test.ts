@@ -250,6 +250,12 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     firstPrompt?: 'noSession' | 'throws';
     /** The conversation is quit while that prompt is on its way. */
     isQuitDuringPrompt?: boolean;
+    /** A second pick, made while that prompt is on its way: a Claude account, or `opencode` by its command. */
+    pickedDuringPrompt?: string;
+    /** That prompt fails while the second pick is still starting; otherwise once it is over. */
+    isSecondPickSlow?: boolean;
+    /** The first prompt arrived, and noting its turn fails: the state file cannot be written. */
+    isTrackingBroken?: boolean;
     /** The account picked in General while the process of a live agent is replaced for the pick. */
     generalPickedDuringRestart?: string;
     /** The account a person had picked in the topic before; without one it follows General. */
@@ -268,7 +274,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic on the account `main` whose work `stoppedBy` stops, in the bot's REAL functions: the pick, the switch, the start of the agent and the
    * bot's own move. Only what they do to the world stands in: the topic's records, the process of its agent, the armed wait, the messages.
    */
-  function createTopic<Entry extends string>(entry: Entry, { choices, picked, broken, isAgentUp = false, isWaitArmed = false, isSwitchConfirmed = false, isOfferTapped = false, isQuitDuringRestart = false, firstPrompt, isQuitDuringPrompt = false, accountBefore, generalPickedDuringRestart }: Omit<Stop, 'isWaitOn'> & { isWaitArmed?: boolean }, otherEntries: string[] = []) {
+  function createTopic<Entry extends string>(entry: Entry, { choices, picked, broken, isAgentUp = false, isWaitArmed = false, isSwitchConfirmed = false, isOfferTapped = false, isQuitDuringRestart = false, firstPrompt, isQuitDuringPrompt = false, pickedDuringPrompt, isSecondPickSlow = false, isTrackingBroken = false, accountBefore, generalPickedDuringRestart }: Omit<Stop, 'isWaitOn'> & { isWaitArmed?: boolean }, otherEntries: string[] = []) {
     const steps: string[] = [];
     const topic: Topic = { family: 'claude', claudeRecord: accountBefore === undefined ? null : { name: accountBefore, source: 'operator' }, generalAccount: 'main', isAgentUp, isWaitArmed, isLimitStanding: true, openCodeModel: null };
     const topicMoves = new TopicMoves<Record<string, unknown>>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs: 60_000 });
@@ -298,6 +304,13 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         else harnessError = e;
       }
     };
+    let secondPick: Promise<unknown> = Promise.resolve();
+    const pickDuringPrompt = async (second: string): Promise<void> => {
+      if (second === 'opencode') topic.isAgentUp = false;
+      secondPick = Promise.resolve(second === 'opencode' ? bot.executeBackendSwitch(key, openCodeRung, { isBridged: true }) : bot.makeOperatorSwitch(key, buildRung(second)))
+        .catch((e) => { harnessError = e; });
+      if (!isSecondPickSlow) await secondPick;
+    };
     /** The stop of the agent the topic leaves ends later than the switch, and says so (`handleAgentStopped`). */
     let stopUnderWay: Promise<void> | null = null;
     const adapter = { setModel: async () => { topic.openCodeModel = 'openai/gpt'; return null; }, checkIsActive: () => topic.isAgentUp, stopSessionAndWait: async () => { await stopUnderWay; } };
@@ -322,7 +335,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       holdForLastPick,
       getFallbackEntryRunning,
       buildBackendSwitchNotStartedNotice: (target: { profile?: string }) => `not started ${target.profile ?? 'opencode'}`,
-      console: { log: () => {}, warn: () => {} },
+      console: { log: () => {}, warn: () => {}, error: () => {} },
       limitWaitDecisions: { begin: () => () => {} },
       planFallbackSwitch: async () => { await pick(); return plan; },
       markClaudeAccountRefused: pick,
@@ -412,13 +425,14 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
           steps.push(`${text} did not reach ${getPlace()}`);
           topic.isAgentUp = false;
           if (isQuitDuringPrompt) topicMoves.endConversation(keyToString(key), 'quit');
+          if (pickedDuringPrompt !== undefined) await pickDuringPrompt(pickedDuringPrompt);
           if (firstPrompt === 'throws') throw new Error(startError);
           return 'noSession';
         }
         steps.push(`${text} on ${getPlace()}`);
         return 'forwarded';
       },
-      requestWakeUpEngine: undefined,
+      requestWakeUpEngine: { trackContinuationTurn: async () => { if (isTrackingBroken) throw new Error('no space left on device'); } },
       buildLimitResumeMessage: () => ({ text: 'continue', carriedRequestIds: [] }),
       formatFallbackEntry: getName,
       formatFallbackEntryById: getName,
@@ -438,6 +452,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     });
     /** Once the agent the topic left has stopped too. */
     const settle = async (): Promise<void> => {
+      await secondPick;
       await stopUnderWay;
       if (harnessError !== undefined) throw harnessError;
     };
@@ -590,6 +605,48 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       await settle();
       assert.equal(topic.isWaitArmed, false, name);
       assert.equal(topic.rearmed, undefined, name);
+    }
+  });
+
+  it('that wait is not armed again once a second pick has the work: its agent is up, and goes on with it', async () => {
+    for (const firstPrompt of ['noSession', 'throws'] as const) {
+      const { pick, settle, steps, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, picked: 'spare', broken: [], isWaitArmed: true, firstPrompt, pickedDuringPrompt: 'opencode' });
+      await pick();
+      await settle();
+      assert.equal(steps.at(steps.indexOf('continue did not reach spare') + 2), 'bridge on opencode', firstPrompt);
+      assert.deepEqual([topic.family, topic.isAgentUp], ['opencode', true], firstPrompt);
+      assert.equal(topic.isWaitArmed, false, `${firstPrompt}: nothing else resumes the work at the reset`);
+      assert.equal(topic.rearmed, undefined, firstPrompt);
+    }
+  });
+
+  it('it is while the second pick only starts its agent: that one does not come up either, and the reset resumes the work', async () => {
+    for (const firstPrompt of ['noSession', 'throws'] as const) {
+      const { pick, settle, steps, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, picked: 'spare', broken: ['opencode'], isWaitArmed: true, firstPrompt, pickedDuringPrompt: 'opencode', isSecondPickSlow: true });
+      await pick();
+      await settle();
+      assert.ok(steps.indexOf('continue did not reach spare') < steps.indexOf('start on opencode failed'), `${firstPrompt}: ${steps.join()}`);
+      assert.equal(topic.isWaitArmed, true, firstPrompt);
+    }
+  });
+
+  it('an account picked while that prompt was on its way stays: the return to the stopped work does not write the old one over it', async () => {
+    for (const firstPrompt of ['noSession', 'throws'] as const) {
+      const { pick, settle, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, picked: 'spare', broken: [], isWaitArmed: true, firstPrompt, pickedDuringPrompt: 'home' });
+      await pick();
+      await settle();
+      assert.deepEqual(topic.claudeRecord, { name: 'home', source: 'operator' }, firstPrompt);
+      assert.equal(topic.isWaitArmed, true, firstPrompt);
+    }
+  });
+
+  it('a first prompt that arrived is not taken back when noting its turn fails: the topic stays with the agent that works on it', async () => {
+    for (const isSwitchConfirmed of [false, true]) {
+      const { pick, settle, steps, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, picked: 'opencode', broken: [], isWaitArmed: true, isSwitchConfirmed, isTrackingBroken: true });
+      await pick();
+      await settle();
+      assert.equal(steps.at(-1), 'bridge on opencode', `confirmed: ${isSwitchConfirmed}`);
+      assert.deepEqual([topic.family, topic.isAgentUp, topic.isWaitArmed], ['opencode', true, false], `confirmed: ${isSwitchConfirmed}`);
     }
   });
 

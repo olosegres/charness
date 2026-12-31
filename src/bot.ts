@@ -11578,7 +11578,7 @@ async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<voi
     const wait = state.getClaudeAccountWait(key);
     void state.setWaitingForClaudeAccount(key, false).catch((e) => console.warn(`[accounts] ${keyToString(key)}: ending the wait for an account failed:`, e instanceof Error ? e.message : e));
     return () => {
-      if (wait === undefined || move.conversationEnd !== null) return;
+      if (wait === undefined || move.conversationEnd !== null || move.isOvertaken) return;
       void state.setWaitingForClaudeAccount(key, true, wait).catch((e) => console.warn(`[accounts] ${keyToString(key)}: keeping the wait for an account failed:`, e instanceof Error ? e.message : e));
     };
   };
@@ -13496,6 +13496,8 @@ async function returnToStoppedWork(key: SessionKey, move: TopicMove<SharedMoveSt
   }
   const isWaiting = getArmedUsageLimit(key) !== null || apiRetryKicksInFlight.has(k);
   if (!isWaiting && !isProgramLeft) return;
+  // Another account of the same program picked meanwhile stands.
+  if (move.isPlacePicked && !isProgramLeft) return;
   // An account picked in the Claude conversation itself since its work stopped, with nothing to wait for, stands.
   if (isWaiting || family !== 'claude') await state.restoreClaudePlace(key, interruption.claudePlace, { isModelKept: move.isModelPicked });
   if (from?.backend === 'claude') {
@@ -13782,8 +13784,8 @@ async function switchTopicToFallbackEntryNow(
 /**
  * The agent of `move` is up: the wait for the reset is over, and not a moment earlier — with no agent it is all that resumes the work
  * (TGC-149). A wait that came due while the agent started gives way too. It ends right ahead of the first prompt, as an armed wait holds
- * other prompts back; the function returned arms it again when that prompt reached no agent, unless a command ended the conversation or
- * something else is waited for by then.
+ * other prompts back; the function returned arms it again when that prompt reached no agent, unless a command ended the conversation, a newer
+ * move has the work, or something else is waited for by then.
  */
 function endLimitWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): () => void {
   const k = keyToString(key);
@@ -13798,7 +13800,7 @@ function endLimitWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): 
     closeOpenQuestionsInBackground(key);
   }
   return () => {
-    if (move.conversationEnd !== null || getArmedApiRetry(key) !== null) return;
+    if (move.conversationEnd !== null || move.isOvertaken || getArmedApiRetry(key) !== null) return;
     if (isAutoResumeOffNoticed) autoContinueOffNoticedThreads.add(k);
     if (wait === null) return;
     const { attempt, attemptsByKind, fireAt, limitWait, resumeOn } = wait;
@@ -13932,7 +13934,14 @@ async function resumeTopicOnNewSession(
   // session: at once when forwarded, at its replay when it waited in a startup window. One that reached none (no session left, or a
   // window that dropped it) starts no turn, and a watch tracked for it would wait for good (review 20 #1).
   // The requests whose prompts it carries are named as it was built, never read again at its replay (review 21 nit 3).
-  const trackContinuation = ({ carriedRequestIds }: LimitResumeMessage): Promise<void> => requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds }) ?? Promise.resolve();
+  // A tracking that fails is only logged: the agent has the prompt, and a caller told of a failure would take the topic away from it.
+  const trackContinuation = async ({ carriedRequestIds }: LimitResumeMessage): Promise<void> => {
+    try {
+      await requestWakeUpEngine?.trackContinuationTurn(key, { isCountersReset: true, carriedRequestIds });
+    } catch (e) {
+      console.error(`[fallback] ${k}: tracking the move's first prompt failed:`, e instanceof Error ? e.message : e);
+    }
+  };
   let prompt: LimitResumeMessage | null;
   let delivery: Awaited<ReturnType<typeof deliverPromptOrBuffer>>;
   let restoreWait: (() => void) | undefined;
@@ -13967,7 +13976,7 @@ async function resumeTopicOnNewSession(
     const firstPrompt = prompt;
     delivery = await deliverPromptOrBuffer(key, firstPrompt.text, (outcome) => {
       if (outcome === 'replayed') {
-        trackContinuation(firstPrompt).catch((e) => console.error(`[fallback] ${k}: tracking the move's replayed first prompt failed:`, e instanceof Error ? e.message : e));
+        void trackContinuation(firstPrompt);
         return;
       }
       console.warn(`[fallback] ${k}: the first prompt after the move waited for a session start that dropped it; no turn is tracked for it`);
