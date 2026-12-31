@@ -1,3 +1,20 @@
 {
-  "3.1.0": { "released": "2026-10-15" }
+  "4.17.0": {
+    "summary": "General is now a chat with an agent that can read and change all your projects. The model, mode and display settings you choose there become defaults for topics without their own choices; answers survive bot restarts, and if a file or voice note does not reach the agent because the bot stopped, the bot tells you to send it again.",
+    "new": [
+      "general-is-now-a-chat-with-an-agent",
+      "a-topic-can-now-work-in-the-folder",
+      "the-claude-model-you-pick-with-model-in",
+      "the-claude-code-mode-you-pick-with-claude-mode",
+      "the-opencode-account-and-model-you-pick-with",
+      "what-you-choose-in-general-with-verbosity-thinking",
+      "login-now-works-in-a-topic-on-opencode",
+      "an-agents-reminder-of-its-earlier-question-now"
+    ]
+  },
+  "3.1.0": {
+    "released": "2026-10-15",
+    "summary": "You can keep several Claude accounts signed in side by side and move a conversation to another account or model when it hits a usage limit. In Jira you can name a trusted group: only its members, apps and automations can start the agent, and messages from anyone outside that group are not passed to it.",
+    "new": []
+  }
 }
