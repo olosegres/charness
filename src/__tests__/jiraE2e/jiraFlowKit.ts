@@ -274,7 +274,8 @@ export function countRequestPollsOf(issueKey: string): number {
 
 /**
  * Hand the issue over as `person` and wait until the agent got the prompt, answered, the request closed and the
- * issue is back with `person` (the sink comments, closes, then hands back — a next hand-over must not race it).
+ * issue is back with `person` (the sink comments and hands back, then the ledger closes the request — a next hand-over must not
+ * race either).
  * Resolves the text of the prompt this hand-over brought.
  */
 export async function handOverAndAwaitAnswer(issueKey: string, person: typeof requester = requester): Promise<string> {
