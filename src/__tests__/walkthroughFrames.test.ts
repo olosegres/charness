@@ -154,6 +154,16 @@ describe('the chat columns and the recording file', () => {
     assert.equal(getBotMessageDisplayText('plain <not a tag> text'), 'plain <not a tag> text');
   });
 
+  it('a bot message sent as Markdown is shown without its marks, a plain one with every character it has', () => {
+    const welcome = '📁 Bound to `bakery-site`\n• git: branch `my_branch`, *clean*\n[Commands](https://example.com/c) and a \\_mark\\_';
+    assert.equal(getBotMessageDisplayText(welcome, 'Markdown'), '📁 Bound to bakery-site\n• git: branch my_branch, clean\nCommands and a _mark_');
+    assert.equal(getBotMessageDisplayText('```bash\nnpm test\n```', 'Markdown'), 'npm test\n');
+    assert.equal(getBotMessageDisplayText('/claude_mode and `x` in /tool_results'), '/claude_mode and `x` in /tool_results');
+    const shot: WalkthroughShot = { name: 'a', thread: 111, match: 'x', cutWidth: 390 };
+    assert.match(buildShotPageHtml({ shot, messages: [message(1, 111, 'Bound to `bakery-site`', { parseMode: 'Markdown' })] }), /class="bubble">Bound to bakery-site</);
+    assert.match(buildShotPageHtml({ shot, messages: [message(1, 111, 'Send `x`', { isBot: false })] }), /class="bubble">Send `x`</);
+  });
+
   it('a recording file with a wrong event is refused naming the field, a good one parses', () => {
     assert.equal(walkthroughRecordingSchema.safeParse(recordingOf([{ kind: 'tap', atMs: 1, messageId: 2, data: 'x' }])).success, true);
     assert.equal(walkthroughRecordingSchema.safeParse({ startedAtMs: 0, events: [{ kind: 'tap', atMs: 1, messageId: 'two', data: 'x' }] }).success, false);

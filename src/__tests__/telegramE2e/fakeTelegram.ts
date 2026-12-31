@@ -122,7 +122,7 @@ export interface FakeTelegramMessage {
   reply_markup?: { inline_keyboard: Array<Array<FakeTelegramInlineButton>> };
   /** The `disable_notification` the send carried (bot messages only). */
   isSilent?: boolean;
-  /** The `parse_mode` the send carried (bot messages only): the stored `text` is the raw markup, the fake renders none of it. */
+  /** The `parse_mode` the send or the last edit of the text carried (bot messages only): the stored `text` is the raw markup, the fake renders none of it. */
   parseMode?: string;
   /** The message a bot send was linked to (`reply_parameters`): what the topic shows as the reply header. Absent for a plain post. */
   replyToMessageId?: number;
@@ -1146,6 +1146,9 @@ export class FakeTelegram {
         if ('ok' in message) return message;
         if (String(payload.text).length > telegramTextMaxLength) return { ok: false, error_code: 400, description: 'Bad Request: message is too long' };
         message.text = String(payload.text);
+        // The new text is read by the edit's own mode, whatever the send had.
+        if (typeof payload.parse_mode === 'string') message.parseMode = payload.parse_mode;
+        else delete message.parseMode;
         // The real Bot API drops the inline keyboard of a message edited without one: that is how a one-shot picker is consumed.
         if (payload.reply_markup === undefined) delete message.reply_markup;
         else message.reply_markup = payload.reply_markup as FakeTelegramMessage['reply_markup'];

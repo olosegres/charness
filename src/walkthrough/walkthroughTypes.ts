@@ -19,6 +19,8 @@ const recordedMessageSchema = z.object({
   thread: z.number(),
   isBot: z.boolean(),
   text: z.string(),
+  /** How the bot asked Telegram to read `text` (`HTML`, `Markdown`); absent for plain text and for the operator's messages. */
+  parseMode: z.string().optional(),
   keyboard: z.array(z.array(recordedButtonSchema)),
 });
 

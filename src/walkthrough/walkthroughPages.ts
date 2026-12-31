@@ -35,8 +35,21 @@ export interface TopicColumn {
 /** The tags of Telegram's HTML subset the bot sends: the fake Bot API keeps them as typed, Telegram renders them. */
 const telegramMarkupTagPattern = /<\/?(?:pre|code|blockquote|b|strong|i|em|u|s|a|tg-spoiler)(?:\s[^>]*)?>/g;
 
-/** @description What a person reads of a message the bot sent: its Telegram HTML without the tags, its entities as the characters they stand for. */
-export function getBotMessageDisplayText(text: string): string {
+const legacyMarkdownParseMode = 'Markdown';
+/** Telegram's first Markdown, whose marks never nest: an escaped mark, a code block, a command, bold, italic, a link; each group is what is shown. */
+const legacyMarkdownPattern = /\\([_*`[])|`{3}(?:[\w-]*\n)?([\s\S]*?)`{3}|`([^`]*)`|\*([^*]*)\*|_([^_]*)_|\[([^\]]*)\]\([^)]*\)/g;
+const legacyMarkdownGroupCount = 6;
+
+function removeLegacyMarkdownMarks(text: string): string {
+  return text.replace(legacyMarkdownPattern, (_match, ...groups: (string | undefined)[]) => groups.slice(0, legacyMarkdownGroupCount).find((shown) => shown !== undefined) ?? '');
+}
+
+/**
+ * @description What a person reads of a message the bot sent: its Markdown without the marks when it was sent as such, else its Telegram
+ * HTML without the tags, its entities as the characters they stand for.
+ */
+export function getBotMessageDisplayText(text: string, parseMode?: string): string {
+  if (parseMode === legacyMarkdownParseMode) return removeLegacyMarkdownMarks(text);
   return text.replace(telegramMarkupTagPattern, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 }
 
@@ -52,7 +65,7 @@ function renderBubble(message: RecordedMessage, tappedData: string | null, isLar
     .map((row) => `<div class="row">${row.map((button) => `<div class="button${tappedData !== null && button.data === tappedData ? ' tapped' : ''}">${escapeHtmlText(button.text)}</div>`).join('')}</div>`)
     .join('');
   const keyboard = rows === '' ? '' : `<div class="keyboard">${rows}</div>`;
-  const text = escapeHtmlText(message.isBot ? getBotMessageDisplayText(message.text) : message.text);
+  const text = escapeHtmlText(message.isBot ? getBotMessageDisplayText(message.text, message.parseMode) : message.text);
   return `<div class="message ${message.isBot ? 'bot' : 'operator'}${isLarge ? ' large' : ''}"><div class="bubble">${text}</div>${keyboard}</div>`;
 }
 

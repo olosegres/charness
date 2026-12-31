@@ -133,6 +133,7 @@ function toRecordedMessage(message: FakeTelegramMessage): RecordedMessage {
     thread: message.message_thread_id ?? 0,
     isBot: message.from.is_bot,
     text: message.text,
+    parseMode: message.parseMode,
     keyboard: (message.reply_markup?.inline_keyboard ?? []).map((row) => row.map((button) => ({ text: button.text, data: 'callback_data' in button ? button.callback_data : undefined }))),
   };
 }

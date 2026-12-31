@@ -250,7 +250,8 @@ executable named by `--browser`); keep `TMPDIR` short, as for any flow.
 
 **The video** is 1280×720, one picture per change of the screen, held as long as the real time to the next one (between 0.7 and
 3.2 s; a longer wait is shortened and said on screen). **The left columns are the operator's chat**: one column per topic, each message
-as the fake Bot API holds it (the bot's on the left, the operator's on the right, with the inline buttons; a tapped one is outlined),
+as the fake Bot API holds it (the bot's on the left, without the marks of its Markdown or HTML, the operator's on the right, with the
+inline buttons; a tapped one is outlined),
 so what the topic shows or never shows is on screen. **The right column is what the agent read** and the user never sees: the
 prompts it was sent (with the text the bot glued on), the results of its tool calls, what its hooks handed it and its answers. A
 block that starts with `highlightMarker` (a note the bot hands the agent) is highlighted there, a card without one says so. The bar
