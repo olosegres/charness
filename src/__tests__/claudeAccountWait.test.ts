@@ -54,9 +54,9 @@ describe('the wait for a Claude account after a pick that did not start', () => 
   let starts: string[];
   /** A person's pick made while the end of the wait is under way. */
   let pickUnderWay: 'fails' | 'carriesOn' | null;
-  /** A person's pick takes the work while the first prompt of the end of the wait is on its way. */
-  let isPickedDuringPrompt: boolean;
-  let isOvertakenDuringPrompt: boolean;
+  /** The agent of a person's pick is up, and has the work, by the time the first prompt of the end of the wait is found lost. */
+  let isPickUpDuringPrompt: boolean;
+  let isWorkCarriedElsewhere: boolean;
 
   beforeEach(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-account-wait-'));
@@ -67,8 +67,8 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     losingPrompts = new Set();
     starts = [];
     pickUnderWay = null;
-    isPickedDuringPrompt = false;
-    isOvertakenDuringPrompt = false;
+    isPickUpDuringPrompt = false;
+    isWorkCarriedElsewhere = false;
     for (const name of views.keys()) await state.upsertClaudeProfileRecord(name, { loggedIn: true });
     await state.setFallbackChain([buildRung('console-paid'), buildRung('picked'), buildRung('other')]);
     await state.setClaudeProfileOverride(key, 'picked', 'operator');
@@ -84,12 +84,14 @@ describe('the wait for a Claude account after a pick that did not start', () => 
   const signedOut = { loggedIn: false };
   const limited = { limitedUntil: new Date(Date.now() + 60 * 60_000).toISOString() };
 
-  function createBot(): { waitAfterFailedPick: (failed: FailedPick) => Promise<void>; runRound: () => Promise<void> } {
+  function createBot(): { waitAfterFailedPick: (failed: FailedPick) => Promise<void>; runRound: () => Promise<void>; noteAgentOfPickUp: () => () => void } {
     const readAccount = (): string => state.resolveClaudeProfileName(key);
     const move = {
       shared: { interruption: {} as { failedPick?: FailedPick } },
       conversationEnd: null,
-      get isOvertaken() { return isOvertakenDuringPrompt; },
+      get isWorkCarriedElsewhere() { return isWorkCarriedElsewhere; },
+      takeOver: () => undefined,
+      noteWorkCarried: () => undefined,
       // A pick under way carries the work on, or hands it back.
       checkIsLeading: async () => pickUnderWay === null,
       takeBack: () => {
@@ -99,7 +101,7 @@ describe('the wait for a Claude account after a pick that did not start', () => 
       },
       end: () => undefined,
     };
-    const functions = createBotFunctions<string, unknown[]>(['moveOffRefusedClaudeAccount', 'waitForClaudeAccount', 'releaseAccountWait', 'getWakeCandidatesOf', 'recordWakeAdmissionMove', 'getWakeAccountView', 'resolveWakeAccount'], {
+    const functions = createBotFunctions<string, unknown[]>(['moveOffRefusedClaudeAccount', 'waitForClaudeAccount', 'releaseAccountWait', 'endAccountWaitOfMove', 'endLimitWaitOfMove', 'getWakeCandidatesOf', 'recordWakeAdmissionMove', 'getWakeAccountView', 'resolveWakeAccount'], {
       ...wakeAdmission,
       getClaudeLaunchChainScope,
       keyToString,
@@ -127,6 +129,10 @@ describe('the wait for a Claude account after a pick that did not start', () => 
         return { kind: 'admitted', account };
       },
       topicMoves: { begin: () => move },
+      getArmedUsageLimit: () => null,
+      getArmedApiRetry: () => null,
+      cancelApiRetry: () => undefined,
+      autoContinueOffNoticedThreads: new Set(),
       readInterruption: () => ({}),
       getTopicFallbackPosition: () => buildRung(readAccount()),
       applyClaudeProfileToThread: async () => 'inactive',
@@ -135,7 +141,7 @@ describe('the wait for a Claude account after a pick that did not start', () => 
         if (broken.has(readAccount())) return false;
         const restoreWait = onAgentUp?.();
         if (!losingPrompts.has(readAccount())) return true;
-        isOvertakenDuringPrompt = isPickedDuringPrompt;
+        isWorkCarriedElsewhere = isPickUpDuringPrompt;
         restoreWait?.();
         return false;
       },
@@ -147,6 +153,11 @@ describe('the wait for a Claude account after a pick that did not start', () => 
       },
       runRound: async () => {
         for (const wait of state.listClaudeAccountWaits()) await functions.releaseAccountWait(wait.key, wait.sinceMs);
+      },
+      noteAgentOfPickUp: () => {
+        const restoreWait: unknown = functions.endLimitWaitOfMove(key, { ...move, isWorkCarriedElsewhere: false });
+        assert.ok(typeof restoreWait === 'function');
+        return () => { restoreWait(); };
       },
     };
   }
@@ -219,14 +230,27 @@ describe('the wait for a Claude account after a pick that did not start', () => 
     assert.equal(state.checkIsWaitingForClaudeAccount(key), false);
   });
 
-  it('that wait does not go on when a pick took the work meanwhile: the agent of the pick has it', async () => {
+  it('that wait does not go on when the agent of a pick has the work by then', async () => {
     losingPrompts.add('other');
-    isPickedDuringPrompt = true;
+    isPickUpDuringPrompt = true;
     const bot = createBot();
     await bot.waitAfterFailedPick(failedPick);
     await bot.runRound();
     assert.deepEqual(starts, ['other']);
     assert.equal(state.checkIsWaitingForClaudeAccount(key), false);
+  });
+
+  it('it goes on while the agent of the pick only starts, ends once that one is up, and is back when its own first prompt is lost', async () => {
+    losingPrompts.add('other');
+    const bot = createBot();
+    await bot.waitAfterFailedPick(failedPick);
+    await bot.runRound();
+    const wait = state.getClaudeAccountWait(key);
+    assert.ok(wait, 'the agent of the pick may still not start');
+    const restoreWait = bot.noteAgentOfPickUp();
+    assert.equal(state.checkIsWaitingForClaudeAccount(key), false, 'or the next round would send a second «continue»');
+    restoreWait();
+    assert.deepEqual(state.getClaudeAccountWait(key), wait, 'the same wait');
   });
 
   it('an account picked during the wait is taken as picked', async () => {

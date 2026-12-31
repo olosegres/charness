@@ -41,6 +41,7 @@ interface MoveRecord {
   isOvertaken: boolean;
   /** The move that took the work over last; `null`: none did, or a command ended the conversation. */
   overtakenBy: MoveRecord | null;
+  isWorkCarried: boolean;
   isHandedBack: boolean;
   isModelPicked: boolean;
   isPlacePicked: boolean;
@@ -66,10 +67,10 @@ export interface TopicMove<TShared extends object> {
   /** Whether a pick that outranks this one brought the topic to another place of the same backend ({@link notePlacePicked}). */
   readonly isPlacePicked: boolean;
   /**
-   * Whether a move that outranks this one has the work now, or a command ended the conversation. Unlike {@link checkIsAlone} it says nothing of
-   * one that is only starting: that one may still fail, and leave the work here.
+   * Whether the move that took the work from this one carries it on ({@link noteWorkCarried}). Not yet while that one, which has the work
+   * already, only starts its agent: it may not come up, and a wait this move ended is then all that resumes the work.
    */
-  readonly isOvertaken: boolean;
+  readonly isWorkCarriedElsewhere: boolean;
   /** How a command ended the conversation since this move began ({@link TopicMoves.endConversation}): the move sends no prompt then. */
   readonly conversationEnd: ConversationEnd | null;
   /** Whether nothing that outranks this move is under way and none took the work over; read again after every await. */
@@ -78,6 +79,11 @@ export interface TopicMove<TShared extends object> {
   checkIsLeading(): Promise<boolean>;
   /** From here on the work is this move's: every one it outranks gives way. */
   takeOver(): void;
+  /**
+   * Whether the work this move took over needs no wait any more: its agent is up, or the conversation was left for another one. False again
+   * when the first prompt reached no agent.
+   */
+  noteWorkCarried(isCarried: boolean): void;
   /**
    * The agent of this move did not start, so it cannot carry the work on: the move of the bot it took the work from takes it again. Whether
    * a move of the bot goes on with the work once this one ended, also one that nothing was taken from yet. An older pick stays replaced.
@@ -136,7 +142,7 @@ export class TopicMoves<TShared extends object> {
     let handleEnd = (): void => {};
     const ended = new Promise<void>((resolve) => { handleEnd = resolve; });
     const record: MoveRecord = {
-      isPick, sinceMs: this.getNowMs(), isEnded: false, isOvertaken: false, overtakenBy: null, isHandedBack: false, isModelPicked: false, isPlacePicked: false, conversationEnd: null, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
+      isPick, sinceMs: this.getNowMs(), isEnded: false, isOvertaken: false, overtakenBy: null, isWorkCarried: false, isHandedBack: false, isModelPicked: false, isPlacePicked: false, conversationEnd: null, handleOvertaken: [], switchUnderWay: null, end: handleEnd, ended,
     };
     topic.records.push(record);
 
@@ -149,7 +155,7 @@ export class TopicMoves<TShared extends object> {
       shared: topic.shared,
       get isModelPicked() { return record.isModelPicked; },
       get isPlacePicked() { return record.isPlacePicked; },
-      get isOvertaken() { return record.isOvertaken; },
+      get isWorkCarriedElsewhere() { return record.overtakenBy?.isWorkCarried === true; },
       get conversationEnd() { return record.conversationEnd; },
       checkIsAlone: () => !record.isOvertaken && findOutranking() === undefined,
       checkIsLeading: async () => {
@@ -159,6 +165,7 @@ export class TopicMoves<TShared extends object> {
       takeOver: () => {
         for (const other of listOutranked()) overtake(other, record);
       },
+      noteWorkCarried: (isCarried) => { record.isWorkCarried = isCarried; },
       handBack: () => {
         const ofBot = listOutranked().filter((other) => !other.isPick && other.conversationEnd === null);
         for (const other of ofBot) if (other.overtakenBy === record) other.isHandedBack = true;

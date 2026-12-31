@@ -2299,6 +2299,7 @@ const openCodeSignInWaits = createOpenCodeSignInWaits({
           // Not waited for: a send takes seconds in the queue, and what a person does meanwhile would come between the claim and the prompt.
           replyToThread(key, t('apiRetry.resuming')).catch((e) => console.warn(`[OpenCode sign-in] ${keyToString(key)}: the topic was not told that it goes on:`, e instanceof Error ? e.message : e));
           move.takeOver();
+          move.noteWorkCarried(true);
           return getPromptAfterSignIn(key, wait);
         },
       });
@@ -10681,6 +10682,8 @@ async function startAgentByCommand(
         await lastPickEnding.run(switchAdapter);
         leaveHandOver(key, move.shared, undefined);
         move.takeOver();
+        // The conversation is left, whether the new agent starts or not: no wait of an older move resumes it.
+        move.noteWorkCarried(true);
       });
     } else {
       ending?.release();
@@ -11555,6 +11558,20 @@ function resumeConversationsWaitingForAccount(): void {
   }
 }
 
+/**
+ * The agent of `move` is up: the topic waits for a Claude account no longer. The function returned puts that wait back when the first prompt
+ * reached no agent, unless a command ended the conversation or a newer move carries the work on.
+ */
+function endAccountWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): () => void {
+  const wait = state.getClaudeAccountWait(key);
+  if (wait === undefined) return () => {};
+  void state.setWaitingForClaudeAccount(key, false).catch((e) => console.warn(`[accounts] ${keyToString(key)}: ending the wait for an account failed:`, e instanceof Error ? e.message : e));
+  return () => {
+    if (move.conversationEnd !== null || move.isWorkCarriedElsewhere) return;
+    void state.setWaitingForClaudeAccount(key, true, wait).catch((e) => console.warn(`[accounts] ${keyToString(key)}: keeping the wait for an account failed:`, e instanceof Error ? e.message : e));
+  };
+}
+
 /** One conversation's release of {@link resumeConversationsWaitingForAccount}: the slot, then the record, the move and the resume. */
 async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<void> {
   if (!checkIsServedConversation(key, ENV.servedPlatforms) || !checkIsClaudeProfileBackend(key)) {
@@ -11574,14 +11591,7 @@ async function releaseAccountWait(key: SessionKey, sinceMs: number): Promise<voi
     await recordWakeAdmissionMove(key, candidates.includes(own) ? own : candidates[0]);
   }
   const move = topicMoves.begin(keyToString(key), { isPick: false });
-  const endWait = (): (() => void) => {
-    const wait = state.getClaudeAccountWait(key);
-    void state.setWaitingForClaudeAccount(key, false).catch((e) => console.warn(`[accounts] ${keyToString(key)}: ending the wait for an account failed:`, e instanceof Error ? e.message : e));
-    return () => {
-      if (wait === undefined || move.conversationEnd !== null || move.isOvertaken) return;
-      void state.setWaitingForClaudeAccount(key, true, wait).catch((e) => console.warn(`[accounts] ${keyToString(key)}: keeping the wait for an account failed:`, e instanceof Error ? e.message : e));
-    };
-  };
+  const endWait = (): (() => void) => endAccountWaitOfMove(key, move);
   let startedOn: string | null = null;
   let isAgentUp = false;
   try {
@@ -13782,10 +13792,11 @@ async function switchTopicToFallbackEntryNow(
 }
 
 /**
- * The agent of `move` is up: the wait for the reset is over, and not a moment earlier — with no agent it is all that resumes the work
- * (TGC-149). A wait that came due while the agent started gives way too. It ends right ahead of the first prompt, as an armed wait holds
- * other prompts back; the function returned arms it again when that prompt reached no agent, unless a command ended the conversation, a newer
- * move has the work, or something else is waited for by then.
+ * The agent of `move` is up: the wait for the reset is over, and one for a Claude account with it ({@link endAccountWaitOfMove}); not a moment
+ * earlier — with no agent they are all that resumes the work (TGC-149). A wait that came due while the agent started gives way too. It ends
+ * right ahead of the first prompt, as an armed wait holds other prompts back; the function returned arms it again when that prompt reached no
+ * agent, unless a command ended the conversation, a newer move carries the work on — one whose agent is only starting does not yet —, or
+ * something else is waited for by then.
  */
 function endLimitWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): () => void {
   const k = keyToString(key);
@@ -13793,14 +13804,18 @@ function endLimitWaitOfMove(key: SessionKey, move: TopicMove<SharedMoveState>): 
   const notice = state.getLimitWaitNotice(key);
   const isAutoResumeOffNoticed = autoContinueOffNoticedThreads.has(k);
   move.takeOver();
+  move.noteWorkCarried(true);
   cancelApiRetry(key);
+  const restoreAccountWait = endAccountWaitOfMove(key, move);
   if (move.shared.areQuestionsLeftBehind === true) {
     move.shared.areQuestionsLeftBehind = false;
     // Ahead of the first prompt: the agent there has asked nothing yet.
     closeOpenQuestionsInBackground(key);
   }
   return () => {
-    if (move.conversationEnd !== null || move.isOvertaken || getArmedApiRetry(key) !== null) return;
+    move.noteWorkCarried(false);
+    restoreAccountWait();
+    if (move.conversationEnd !== null || move.isWorkCarriedElsewhere || getArmedApiRetry(key) !== null) return;
     if (isAutoResumeOffNoticed) autoContinueOffNoticedThreads.add(k);
     if (wait === null) return;
     const { attempt, attemptsByKind, fireAt, limitWait, resumeOn } = wait;
