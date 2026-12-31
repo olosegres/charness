@@ -1,8 +1,8 @@
 /** The Changelog list and a page per version. Pure. */
-import { createMarkdownRenderer, escapeHtml, getLinkKind, type MarkdownRenderer } from './markdown';
+import { createMarkdownRenderer, escapeHtml, getLinkKind, shortenMarkdownLine, type MarkdownRenderer } from './markdown';
 import { checkIsTaggedVersion, createEntryGroups, type Release, type ReleaseEntry, type ReleaseRecords } from './releases';
 import { formatDate, renderPage, type PagePath } from './renderPage';
-import { longestHeadlineList, longestOpenEntryGroup, npmPackageUrl, productName, repositoryUrl } from './siteFacts';
+import { longestHeadlineList, longestOldHeadline, longestOpenEntryGroup, npmPackageUrl, productName, repositoryUrl } from './siteFacts';
 
 /** A guide that links to a version, or to one entry of it. */
 export interface GuideLink {
@@ -61,21 +61,17 @@ function getVersionGuides(release: Release, entryGuides: EntryGuides): GuideLink
   return [...new Map(guides.map((guide) => [guide.slug, guide])).values()];
 }
 
-function renderHeadline(entry: ReleaseEntry, markdown: MarkdownRenderer): string {
-  return entry.lead === null ? escapeHtml(entry.headline) : markdown.renderInline(entry.lead);
-}
-
 function renderOpenEntry(entry: ReleaseEntry, markdown: MarkdownRenderer, headingLevel: number, guides: string): string {
   if (entry.lead === null) return `<div class="entry-plain" id="${entry.address}">${markdown.renderBlocks(entry.body)}${guides}</div>`;
   const tag = `h${headingLevel}`;
   return `<${tag} class="entry" id="${entry.address}">${markdown.renderInline(entry.lead)}</${tag}>${markdown.renderBlocks(entry.body)}${guides}`;
 }
 
+/** The headline; a tap opens the rest, when there is any. */
 function renderFoldedEntry(entry: ReleaseEntry, markdown: MarkdownRenderer, guides: string): string {
-  const isHeadlineOnly = entry.lead === null ? entry.body === entry.headline : entry.body === '';
-  const headline = renderHeadline(entry, markdown);
-  if (isHeadlineOnly && guides === '') return `<p class="fold" id="${entry.address}">${headline}</p>`;
-  return `<details class="fold" id="${entry.address}"><summary>${headline}</summary>${markdown.renderBlocks(entry.body)}${guides}</details>`;
+  const headline = markdown.renderInline(entry.firstSentence);
+  if (entry.rest.trim() === '' && guides === '') return `<p class="fold" id="${entry.address}">${headline}</p>`;
+  return `<details class="fold" id="${entry.address}"><summary>${headline}</summary>${markdown.renderBlocks(entry.rest)}${guides}</details>`;
 }
 
 function renderEntryGroups(release: Release, sources: ChangelogSources, rootPrefix: string): string {
@@ -156,7 +152,9 @@ function renderRowHeadlines(release: Release): string {
   if (entries.length === 0) return `<p>${noSectionText}</p>`;
   const shownCount = entries.length <= longestHeadlineList ? entries.length : longestHeadlineList - 1;
   const markdown = createMarkdownRenderer({ resolveLink: () => null });
-  const headlines = entries.slice(0, shownCount).map((entry) => renderHeadline(entry, markdown));
+  const headlines = entries
+    .slice(0, shownCount)
+    .map((entry) => markdown.renderInline(entry.lead ?? shortenMarkdownLine(entry.firstSentence, longestOldHeadline)));
   if (headlines.length === 1) return `<p>${headlines[0]}</p>`;
   const more = entries.length - shownCount;
   return `<ul>${headlines.map((headline) => `<li>${headline}</li>`).join('')}</ul>${more > 0 ? `<p class="meta">and ${more} more</p>` : ''}`;

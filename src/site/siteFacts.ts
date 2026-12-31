@@ -67,6 +67,8 @@ export const longestGuideListWithoutGroupLinks = 15;
 export const longestOpenEntryGroup = 10;
 /** A version with no summary shows up to this many headlines in the list, or one fewer and «and N more». */
 export const longestHeadlineList = 4;
+/** A headline of an old entry, which has no bold sentence, is cut to this many characters in the list. */
+export const longestOldHeadline = 200;
 /** A command with its argument (`/bind .`) up to this length never breaks across lines, nor does one word of a longer command. */
 export const longestUnbrokenCode = 24;
 

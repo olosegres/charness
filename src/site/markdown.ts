@@ -28,6 +28,11 @@ const mailAddressPattern = /^mailto:/i;
 const schemePattern = /^[a-z][a-z0-9+.-]*:/i;
 /** Where a browser breaks a command across lines: at a space and after a hyphen. */
 const lineBreakPattern = /[\s-]/;
+/** The words of a line; a command and a link are one word, whatever spaces they hold. */
+const markdownWordPattern = /(?:`[^`]*`|\[[^\]]*\]\([^)]*\)|\S)+/g;
+const linkMarkupPattern = /\[([^\]]*)\]\([^)]*\)/g;
+/** What must not stand right before «…». */
+const danglingPunctuationPattern = /[\s,;:(–—-]+$/;
 
 /** `href` as a browser reads it: without tabs and line ends, and without spaces and control characters ahead of it. */
 function getBrowserAddress(href: string): string {
@@ -57,6 +62,18 @@ function getLinkedAddress(href: string): string {
 
 export function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+/**
+ * @description One line of markdown cut at a word to at most `maxLength` shown characters, «…» included; a command or a link is kept
+ * whole or left out. A line that fits is given back as it is.
+ */
+export function shortenMarkdownLine(line: string, maxLength: number): string {
+  const words = (line.match(markdownWordPattern) ?? []).map((text) => ({ text, length: text.replace(linkMarkupPattern, '$1').replaceAll('`', '').length }));
+  const getLength = (shown: typeof words): number => shown.reduce((sum, word) => sum + word.length, 0) + shown.length - 1;
+  if (getLength(words) <= maxLength) return line;
+  const kept = words.filter((_word, index) => getLength(words.slice(0, index + 1)) < maxLength);
+  return `${kept.map((word) => word.text).join(' ').replace(danglingPunctuationPattern, '')}…`;
 }
 
 /** @description A command on one line when it is short; a longer one breaks at its spaces only, never after the hyphens of `--user`. */

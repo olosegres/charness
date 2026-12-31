@@ -186,6 +186,48 @@ code as written
   });
 });
 
+describe('old entries with no bold sentence, folded and in the list', () => {
+  const longSentence = `**Persistent state** (\`src/state.ts\`) — ${'atomic writes and '.repeat(12)}\`corrupted file archival\` to a folder of its own.`;
+  const entries = [
+    '- `/new` routes through `applyBinding`, so\n  warnings reach the thread.',
+    '- **`/verbosity` views**: Stream only, Answers only. In Answers only the agent is reminded.',
+    '- Checked names (`/bind .` too):\n  - nested one',
+    `- ${longSentence}`,
+    '- See [the notes. All](https://example.com/notes) of them. More.',
+  ];
+  const changelog = `## 2.1.0 — 2026-05-13\n\n### Bugs\n${[...entries, ...Array.from({ length: 6 }, (_, index) => `- Small fix ${index}.`)].join('\n')}`;
+  const plan = planSite(createSources({ changelog }));
+  const page = plan.pages.get('changelog/2.1.0/index.html') ?? '';
+  const list = (entriesOfVersion: string[]): string =>
+    planSite(createSources({ changelog: `## 2.1.0 — 2026-05-13\n\n${entriesOfVersion.join('\n')}` })).pages.get('changelog/index.html') ?? '';
+
+  test('one that is a single sentence has nothing to open, and keeps the look of its commands', () => {
+    assert.match(page, /<p class="fold" id="new-routes-through-applybinding-so-warnings-reach-the"><code>\/new<\/code> routes through <code>applyBinding<\/code>, so\s+warnings reach the thread\.<\/p>/);
+    assert.equal(page.split('<details').length - 1, 3, 'only the three with more to say open');
+  });
+
+  test('one with more to say opens the rest of it, never its first sentence again', () => {
+    assert.match(page, /<summary><code>\/verbosity<\/code> views: Stream only, Answers only\.<\/summary><p>In Answers only the agent is reminded\.<\/p>/);
+    assert.match(page, /<summary>Checked names \(<code class="unbroken">\/bind \.<\/code> too\):<\/summary><ul>\s*<li>nested one<\/li>/);
+    assert.match(page, /<summary>See <a href="https:\/\/example\.com\/notes">the notes\. All<\/a> of them\.<\/summary><p>More\.<\/p>/);
+  });
+
+  test('a long first sentence stands whole on the page and is cut at a word in the list, never inside a command', () => {
+    assert.match(page, /<p class="fold"[^>]*>Persistent state \(<code>src\/state\.ts<\/code>\) — .*<code[^>]*>corrupted file archival<\/code> to a folder of its own\.<\/p>/);
+    assert.match(list([entries[3]]), /<p>Persistent state \(<code>src\/state\.ts<\/code>\) — (?:atomic writes and )*atomic writes and…<\/p>/);
+    const commandAtTheCut = `- ${'word '.repeat(37)}\`a command of words\` and more.`;
+    assert.match(list([commandAtTheCut]), /<p>(?:word )+word…<\/p>/);
+    assert.match(list([entries[0], '- Another.']), /<li><code>\/new<\/code> routes through/);
+  });
+});
+
+test('a word or a sum the CHANGELOG breaks at the end of a line is whole on the page; a code block and a hanging hyphen stay as written', () => {
+  const page = getVersionPage('## 2.1.0 — 2026-05-13\n\n- The two-\n  instance example; one-\n  and two-line notes.\n- Two instances: pet\n  + work, apart.\n\n**Block.**\n  ```\n  a-\n  b\n  ```', '2.1.0');
+  assert.match(page, /The two-instance example; one-\s+and two-line notes\./);
+  assert.match(page, /Two instances: pet \+ work, apart\./);
+  assert.match(page, /<code> *a-\n *b/);
+});
+
 test('a pointer at an internal plan is left out of the page, the rest of the entry kept', () => {
   const changelog = '## 2.1.0 — 2026-05-13\n\n**Audit fixes release.** Closed in 20 commits. See `agent/tasks/actual/audit.md` for\nthe full plan; highlights below.\n\nSee `docs/commands.md` for the commands.';
   const page = getVersionPage(changelog, '2.1.0');

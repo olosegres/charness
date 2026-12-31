@@ -9,18 +9,23 @@ import { z } from 'zod';
 import { getChangelogEntries, getHeadings, listMarkerPattern, type ChangelogEntry } from '../changelogEntries';
 import { getEntryHeadline } from '../selfUpdate/releaseNotes';
 import { compareVersionTexts } from '../selfUpdate/semver';
+import { getMarkdownBlocks } from './markdown';
 import { SiteError } from './siteFacts';
 
 export interface ReleaseEntry {
   /** The anchor on the version page: the first eight words of the headline, `-2`, `-3` for a repeat, in CHANGELOG order. */
   address: string;
-  /** The first sentence in plain text: the line a folded entry and a list show. */
+  /** The first sentence in plain text: the description of a page that has no summary. */
   headline: string;
   subsection: string | null;
   /** The bold first sentence as written, without its marks; `null` for an old entry that opens with none, or with a bold phrase that is no sentence. */
   lead: string | null;
   /** The markdown after the lead, or the whole entry when it has none. */
   body: string;
+  /** The first sentence in markdown, with no bold marks: the line a folded entry and a list show. */
+  firstSentence: string;
+  /** The markdown after `firstSentence`, what a tap opens; `''` when that sentence is the whole entry. */
+  rest: string;
 }
 
 export interface Release {
@@ -64,6 +69,15 @@ const stepLabelledVersion = '2.1.0';
 const stepLabelPattern = /\s*\(S\d+(?:\/#\d+)?\)/g;
 const boldLeadPattern = /^\*\*(?=\S)([\s\S]*?\S)\*\*\s*/;
 const sentenceClosePattern = /[.!?…]["»)`]*$/;
+/** Up to the first sentence end that is not inside a bold phrase, a command or a link. */
+const firstSentencePattern = /^(?:\*\*(?=\S)[\s\S]*?\S\*\*|`[^`]*`|\[[^\]]*\]\([^)]*\)|[^`[]|\[(?![^\]]*\]\())*?[.!?](?=\s|$)/;
+/** Bold marks, and commands ahead of them in the pattern: `**` inside a command is part of it. */
+const boldMarkPattern = /(`[^`]*`)|\*\*/g;
+/**
+ * Where markdown misreads a wrapped line: the hyphen of a compound word at the end of a line (before «and» or «or» it is a hanging one),
+ * and a line that goes on with «+ », which it takes for a list item (the CHANGELOG's lists use `-`). A code block is kept as it is.
+ */
+const wrappedLinePattern = /(?<codeBlock>`{3}[\s\S]*?`{3})|(?<compound>(?<=\w)-\n\s*(?=\w)(?!(?:and|or)\b))|(?<=\S)\n\s*\+ (?=\S)/g;
 
 const releaseRecordSchema = z.strictObject({
   summary: z.string().min(1).optional(),
@@ -120,6 +134,21 @@ function removePlanReferences(text: string, version: string | null): string {
   return version === stepLabelledVersion ? shown.replace(stepLabelPattern, '') : shown;
 }
 
+/** @description `two-⏎instance` → `two-instance` and `pet⏎+ work` → `pet + work`, as the entry was meant to be read. */
+function joinWrappedLines(text: string): string {
+  return text.replace(wrappedLinePattern, (match, codeBlock: string | undefined, compound: string | undefined) => {
+    if (codeBlock !== undefined) return match;
+    return compound === undefined ? ' + ' : '-';
+  });
+}
+
+/** @description An entry with no bold sentence as its first sentence (its whole first paragraph when that has no end) and what follows. */
+function splitFirstSentence(source: string): Pick<ReleaseEntry, 'firstSentence' | 'rest'> {
+  const paragraph = getMarkdownBlocks(source, 1)[0].token.raw.trimEnd();
+  const sentence = firstSentencePattern.exec(paragraph)?.[0] ?? paragraph;
+  return { firstSentence: sentence.replace(boldMarkPattern, '$1'), rest: source.slice(sentence.length).replace(/^ +/, '') };
+}
+
 /**
  * @description The entries of a section's body (the lines below its `##` heading), with their addresses. An address comes from the
  * CHANGELOG's own words, so what a page leaves out never moves one.
@@ -134,18 +163,22 @@ export function getReleaseEntries(sectionBody: string, version: string | null = 
     // Entries come in the order of their lines, so the next boundary is never behind the one before.
     while (boundaries[boundaryIndex] <= entry.leadLineIndex) boundaryIndex += 1;
     const end = boundaries[boundaryIndex];
-    const source = removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version);
+    const source = joinWrappedLines(removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version));
     const bold = boldLeadPattern.exec(source);
     // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.
     const lead = bold && (bold[0].length === source.length || sentenceClosePattern.test(bold[1])) ? bold : null;
     const address = getFreeAddress(getEntryAddress(getEntryHeadline(entry.text)), taken);
     taken.add(address);
+    const body = lead ? source.slice(lead[0].length) : source;
+    const { firstSentence, rest } = lead ? { firstSentence: lead[1], rest: body } : splitFirstSentence(source);
     return {
       address,
       headline: getEntryHeadline(removePlanReferences(lead ? entry.text : entry.text.replaceAll('**', ''), version)),
       subsection: entry.subsection,
       lead: lead?.[1] ?? null,
-      body: lead ? source.slice(lead[0].length) : source,
+      body,
+      firstSentence,
+      rest,
     };
   });
 }
