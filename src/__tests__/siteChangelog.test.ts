@@ -278,16 +278,34 @@ test('an entry that is only such a pointer is not on the page, and the others ke
   assert.match(plan.pages.get('changelog/index.html') ?? '', /<ul><li>First fix\.<\/li><li>The rest stays\.<\/li><li>Last fix\.<\/li><\/ul>/);
 });
 
-test('a pointer at an internal plan is left out however it ends, and takes nothing else with it', () => {
+describe('a pointer at an internal plan', () => {
   const plan = '`agent/tasks/x.md`';
-  const pointers = [`**See ${plan} for the plan**.`, `**See ${plan} for the plan**`, `**See ${plan}** for the plan.`, `See ${plan}`, `See ${plan} for the **full** plan 2.1.`, `See ${plan} and \`agent/tasks/y.md\` for the plans.`, `(See ${plan} for the plan.)`, `(See ${plan})`];
-  assert.deepEqual(getReleaseEntries(pointers.map((pointer) => `- ${pointer}`).join('\n')), []);
+  const pointers = [`**See ${plan} for the plan**.`, `**See ${plan} for the plan**`, `**See ${plan}** for the plan.`, `See ${plan}`, `See ${plan} for the **full** plan 2.1.`, `See ${plan} and \`agent/tasks/y.md\` for the plans.`, `(See ${plan} for the plan.)`, `(See ${plan} for the plan).`, `(See ${plan})`];
   const getBody = (entry: string): string => getReleaseEntries(entry)[0].body;
-  for (const pointer of pointers) assert.equal(getBody(`- Fixed the build. ${pointer}`), 'Fixed the build.');
-  for (const pointer of pointers.filter((text) => /[.)]$/.test(text))) assert.equal(getBody(`- Fixed the build. ${pointer} The rest.`), 'Fixed the build. The rest.');
-  for (const end of ['.', '']) assert.equal(getReleaseEntries(`- **Closed in May. See ${plan} for the plan${end}**`)[0].lead, 'Closed in May.');
-  assert.equal(getReleaseEntries(`- See ${plan}. **Big change.** More.`)[0].headline, 'Big change.');
-  assert.equal(getBody(`- See ${plan} for the steps of 2.1:\n  - one\n  - two.`), `See ${plan} for the steps of 2.1:\n- one\n- two.`, 'a list below it is not part of it');
+
+  test('is left out, bold or in brackets, with its full stop inside the marks, outside them or missing', () => {
+    for (const pointer of pointers) assert.equal(getBody(`- Fixed the build. ${pointer}`), 'Fixed the build.');
+    for (const pointer of pointers.filter((text) => /[.)]$/.test(text))) assert.equal(getBody(`- Fixed the build. ${pointer} The rest.`), 'Fixed the build. The rest.');
+    assert.equal(getBody(`**Fixed the build.** (See ${plan} for the plan).`), '');
+    for (const end of ['.', '']) assert.equal(getReleaseEntries(`- **Closed in May. See ${plan} for the plan${end}**`)[0].lead, 'Closed in May.');
+    assert.equal(getReleaseEntries(`- See ${plan}. **Big change.** More.`)[0].headline, 'Big change.');
+  });
+
+  test('that ends a sentence of the entry leaves it its full stop', () => {
+    assert.equal(getBody(`- Fixed the build (See ${plan} for the plan). The rest.`), 'Fixed the build. The rest.');
+  });
+
+  test('is no entry of its own, whatever marks are left of it', () => {
+    assert.deepEqual(getReleaseEntries([...pointers, `**(See ${plan} for the plan.)**`].map((pointer) => `- ${pointer}`).join('\n')), []);
+  });
+
+  test('without a full stop ends with its paragraph, and stays when a list or a code block goes on with it', () => {
+    assert.equal(getBody(`- Fixed the build. See ${plan} for the plan\n\n  A second paragraph.`), 'Fixed the build.\n\nA second paragraph.');
+    for (const below of ['- one\n- two.', '* one\n* two.', '1. one\n2. two.', '1) one\n2) two.', '```\nyarn build.\n```']) {
+      const text = `Fixed the build. See ${plan} for the steps of 2.1:\n${below}`;
+      assert.equal(getBody(`- ${text.replaceAll('\n', '\n  ')}`), text);
+    }
+  });
 });
 
 test('the step numbers of 2.1.0 are left out of its page and list, and no address moves', () => {

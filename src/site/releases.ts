@@ -55,6 +55,7 @@ export const otherChangesGroupTitle = 'Improved and fixed';
 export const firstTaggedVersion = '3.0.0';
 
 const addressWordCount = 8;
+const letterOrDigitPattern = /[\p{L}\p{N}]/u;
 /** A version written as a key; inside a summary its quote would be escaped. */
 const versionKeyPattern = /(?<!\\)"(\d+\.\d+\.(?:\d+|x))"\s*:/g;
 const versionPattern = /^\d+\.\d+\.\d+$/;
@@ -64,14 +65,19 @@ const sectionLevel = 2;
 const sectionPrefix = '## ';
 /** The dot of `2.1` is none. */
 const fullStopSource = /[.!?](?!\w)/.source;
-/** The words of a pointer behind its file: up to its full stop, bold marks, the bracket around it, the end of its paragraph or a list below it. */
-const pointerWordsSource = /(?:`[^`]*`|\([^()]*\)|(?!\*\*|\n\s*(?:[-*+]\s|\n))(?:[^`.!?()]|[.!?](?=\w)))*/.source;
+/** The words of a pointer behind its file: up to its full stop, bold marks, the bracket around it, an empty line, or a list or code block below it. */
+const pointerWordsSource = /(?:`[^`]*`|\([^()]*\)|(?!\*\*|\n\s*(?:(?:[-*+]|\d+[.)])\s|`{3}|\n))(?:[^`.!?()]|[.!?](?=\w)))*/.source;
+const paragraphEndSource = /(?=\n\s*\n|$)/.source;
 const pointerStartSource = /See\s+`agent\/[^`\n]*`/.source + pointerWordsSource;
-/** Its first words or the whole of it in bold, the full stop inside the marks, outside them or missing at the end of the entry. */
-const boldPointerSource = String.raw`\*\*${pointerStartSource}(?:${fullStopSource}\*\*|\*\*${pointerWordsSource}(?:${fullStopSource}|$))`;
-const plainPointerSource = String.raw`\b${pointerStartSource}(?:\*\*${pointerWordsSource}\*\*${pointerWordsSource})*(?:${fullStopSource}|(?=(?:\*\*)?$))`;
+/** Its first words or the whole of it in bold, the full stop inside the marks, outside them or missing at the end of its paragraph. */
+const boldPointerSource = String.raw`\*\*${pointerStartSource}(?:${fullStopSource}\*\*|\*\*${pointerWordsSource}(?:${fullStopSource}|${paragraphEndSource}))`;
+const plainPointerSource = String.raw`\b${pointerStartSource}(?:\*\*${pointerWordsSource}\*\*${pointerWordsSource})*(?:${fullStopSource}|(?=(?:\*\*)?${paragraphEndSource}))`;
+/** In brackets after a finished sentence, its own full stop behind them. What comes before is looked at ahead of the spaces: behind them it would be sought anew from each one. */
+const pointerSentenceInBracketsSource = String.raw`(?<=^|[.!?](?:\*\*)?)\s*\(${pointerStartSource}\)${fullStopSource}`;
+/** In brackets that end a sentence of the entry: its full stop behind them stays. */
+const pointerInBracketsSource = String.raw`\(${pointerStartSource}(?:${fullStopSource})?\)`;
 /** «See `agent/…` for the full plan.»: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
-const internalPointerPattern = new RegExp(String.raw`\s*(?:${boldPointerSource}|\(${pointerStartSource}(?:${fullStopSource})?\)|${plainPointerSource})`, 'g');
+const internalPointerPattern = new RegExp(String.raw`${pointerSentenceInBracketsSource}|\s*(?:${boldPointerSource}|${pointerInBracketsSource}|${plainPointerSource})`, 'g');
 /** The entries of this release end with the step numbers of that same plan, `(S4)` or `(S19/#50)`. */
 const stepLabelledVersion = '2.1.0';
 const stepLabelPattern = /\s*\(S\d+(?:\/#\d+)?\)/g;
@@ -134,7 +140,7 @@ function getEntrySource(lines: readonly string[]): string {
 
 /** @description `general-is-now-a-chat-with-an-agent` for a headline: the address guides link to. */
 export function getEntryAddress(headline: string): string {
-  const words = headline.toLowerCase().replace(/['’]/g, '').split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
+  const words = headline.toLowerCase().replace(/['’]/g, '').split(/\s+/).filter((word) => letterOrDigitPattern.test(word));
   const address = words.slice(0, addressWordCount).join('-').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
   return address === '' ? 'entry' : address;
 }
@@ -173,7 +179,7 @@ function splitFirstSentence(source: string): Pick<ReleaseEntry, 'firstSentence' 
 
 /**
  * @description The entries of a section's body (the lines below its `##` heading), with their addresses. An address comes from the
- * CHANGELOG's own words, so what a page leaves out never moves one; an entry of which nothing is left has no place on a page.
+ * CHANGELOG's own words, so what a page leaves out never moves one; an entry with no words left has no place on a page.
  */
 export function getReleaseEntries(sectionBody: string, version: string | null = null): ReleaseEntry[] {
   const lines = sectionBody.split('\n');
@@ -188,7 +194,8 @@ export function getReleaseEntries(sectionBody: string, version: string | null = 
     const address = getFreeAddress(getEntryAddress(getEntryHeadline(entry.text)), taken);
     taken.add(address);
     const source = joinWrappedLines(removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version));
-    if (source === '') return [];
+    // Bold marks around a pointer may be all that is left of an entry.
+    if (!letterOrDigitPattern.test(source)) return [];
     const bold = boldLeadPattern.exec(source);
     // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.
     const lead = bold && (bold[0].length === source.length || sentenceClosePattern.test(bold[1])) ? bold : null;
