@@ -1,8 +1,8 @@
 /**
  * @description `yarn walkthrough record --package` end to end: a made-up published package served by a loopback registry, its
- * install, the flow recorded on it with a scripted answer, the picture cut to its messages, and nothing left behind by a run that
- * fails. Every run has a temp folder of its own inside a made-up npm project, which it must neither change nor obey.
- * Needs `yarn build`. No request leaves the machine.
+ * install, the flow recorded on it with a scripted answer and how the bot sent each message, the picture cut to its messages, and
+ * nothing left behind by a run that fails. Every run has a temp folder of its own inside a made-up npm project, which it must
+ * neither change nor obey. Needs `yarn build`. No request leaves the machine.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -15,9 +15,10 @@ import * as path from 'node:path';
 import { startLocalRegistry, type LocalRegistry } from '../release/localRegistry';
 import { getPngSize } from '../site/siteSources';
 import { createInstallEnvironment } from '../walkthrough/installPackage';
+import { walkthroughRecordingSchema, type RecordedMessage } from '../walkthrough/walkthroughTypes';
 import { skipWithoutBrowser } from './browserForTests';
 import { builtCliPath } from './e2e/isolatedCharness';
-import { fixtureFailureMessage, fixturePackageMarker, scriptedAnswer, walkthroughFixtureFailsEnvName } from './walkthroughE2e/walkthroughFixture';
+import { fixtureFailureMessage, fixturePackageMarker, markdownHelpTitle, scriptedAnswer, scriptedQuestion, walkthroughFixtureFailsEnvName } from './walkthroughE2e/walkthroughFixture';
 
 const repositoryRoot = path.resolve(__dirname, '..', '..');
 const flowPath = path.join(__dirname, 'walkthroughE2e', 'scriptedAnswerFlow.ts');
@@ -83,6 +84,12 @@ function record(folders: RunFolders, outputDir: string, extraArgs: readonly stri
   return new Promise((resolve) => child.once('close', (status) => resolve({ status, output })));
 }
 
+/** The chat as it stood at the end of the run. */
+function getLastMessages(recordingText: string): RecordedMessage[] {
+  const { events } = walkthroughRecordingSchema.parse(JSON.parse(recordingText));
+  return events.flatMap((event) => (event.kind === 'chat' ? [event.messages] : [])).at(-1) ?? [];
+}
+
 const listInstallDirs = ({ temp }: RunFolders): string[] => fs.readdirSync(temp).filter((name) => name.startsWith(installDirPrefix));
 
 describe('a walkthrough recorded on a published package', () => {
@@ -118,6 +125,14 @@ describe('a walkthrough recorded on a published package', () => {
     const recording = fs.readFileSync(path.join(outputDir, 'scriptedAnswerFlow.recording.json'), 'utf8');
     assert.ok(recording.includes(scriptedAnswer));
     assert.doesNotMatch(recording.replace(/"kind":"prompt"[^}]*}/g, ''), /\[fake:/, 'the chat shows no test marks');
+    // A picture is drawn by it: without the mode a Markdown message shows its marks.
+    const messages = getLastMessages(recording);
+    const getParseMode = (words: string): string | undefined => {
+      const message = messages.find((candidate) => candidate.text.includes(words));
+      assert.ok(message, `the chat holds «${words}»`);
+      return message.parseMode;
+    };
+    assert.deepEqual([markdownHelpTitle, 'ready in', scriptedQuestion].map(getParseMode), ['Markdown', undefined, undefined], 'how the bot sent each message is kept');
     assert.deepEqual(listInstallDirs(folders), []);
     assertProjectUntouched(folders);
   });

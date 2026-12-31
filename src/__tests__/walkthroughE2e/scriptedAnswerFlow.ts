@@ -1,7 +1,7 @@
 /**
- * @description The flow `walkthroughRecordE2e.test.ts` records: General is asked a question and the fake agent answers with scripted
- * words. Not a `*.test.ts`: it runs only under the recorder, and only on that test's made-up package: it fails unless the bot it
- * started is the package's.
+ * @description The flow `walkthroughRecordE2e.test.ts` records: General is asked for help, which the bot sends as Markdown, then a
+ * question, and the fake agent answers with scripted words. Not a `*.test.ts`: it runs only under the recorder, and only on that
+ * test's made-up package: it fails unless the bot it started is the package's.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -22,7 +22,7 @@ import {
   type IsolatedInstanceLayout,
 } from '../e2e/isolatedCharness';
 import { startCharnessOnInstance } from '../e2e/fallbackFlowKit';
-import { fixtureFailureMessage, fixturePackageMarker, scriptedAnswer, scriptedQuestion, walkthroughFixtureFailsEnvName } from './walkthroughFixture';
+import { fixtureFailureMessage, fixturePackageMarker, markdownHelpTitle, scriptedAnswer, scriptedQuestion, walkthroughFixtureFailsEnvName } from './walkthroughFixture';
 
 const group = { id: -1001111111111, title: 'ExampleGroup' };
 const operator = { id: 424242, is_bot: false, first_name: 'Operator' };
@@ -65,6 +65,7 @@ describe('a question in General, answered by script', () => {
     charness = await startCharnessOnInstance(layout, fakeTelegram);
     const running = charness;
     const general = new TopicDriver(fakeTelegram, () => running, generalTopicThreadId, agentTimeoutMs);
+    await general.sendAndAwaitReply('/help', markdownHelpTitle);
     await general.sendAndAwaitReply('/claude', 'ready in');
     fakeTelegram.pushOperatorMessage(generalTopicThreadId, scriptedQuestion);
     await general.waitForMessage('the scripted answer', (message) => message.text.includes(scriptedAnswer), agentTimeoutMs);
