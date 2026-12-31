@@ -78,6 +78,9 @@ The front matter takes one `key: value` a line, without quotes or comments:
 
 «Read next» and the install line are written by the generator. A picture is a PNG of the guide's folder, shot at two pixels to a point.
 
+A block of commands or a file's text names its language (` ```bash `, ` ```ini `): on a phone it scrolls, so that no line looks like two. A
+prompt to copy has none, and wraps.
+
 ## Publishing
 
 The site is at `https://charness.app/`, a custom domain of GitHub Pages. The domain is a setting of Pages (a deploy from Actions

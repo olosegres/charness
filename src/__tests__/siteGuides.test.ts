@@ -82,6 +82,12 @@ describe('a guide on the built site', () => {
   });
 });
 
+test('a command in a sentence breaks across lines at its spaces only', () => {
+  const page = build(replaced('send `/claude`.', 'send `journalctl --user -u charness -f`, `charness-orchestration`, `/bind .` or `/claude`.')).pages.get('guides/ask-general/index.html') ?? '';
+  assert.match(page, /<code>journalctl <span class="unbroken">--user<\/span> <span class="unbroken">-u<\/span> charness <span class="unbroken">-f<\/span><\/code>/);
+  assert.match(page, /<code class="unbroken">charness-orchestration<\/code>, <code class="unbroken">\/bind \.<\/code> or <code>\/claude<\/code>/);
+});
+
 test('«since» is the version the guide says, whatever versions its entries come from', () => {
   const guide = parse(replaced('  - 4.2.0#general-is-now-a-chat-with-an-agent', '  - 4.2.0#general-is-now-a-chat-with-an-agent\n  - 4.0.0#first'));
   assert.equal(guide.since, '4.2.0');

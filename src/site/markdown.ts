@@ -26,6 +26,8 @@ const webAddressPattern = /^https?:/i;
 const webAddressWithSlashesPattern = /^https?:\/\//i;
 const mailAddressPattern = /^mailto:/i;
 const schemePattern = /^[a-z][a-z0-9+.-]*:/i;
+/** Where a browser breaks a command across lines: at a space and after a hyphen. */
+const lineBreakPattern = /[\s-]/;
 
 /** `href` as a browser reads it: without tabs and line ends, and without spaces and control characters ahead of it. */
 function getBrowserAddress(href: string): string {
@@ -55,6 +57,14 @@ function getLinkedAddress(href: string): string {
 
 export function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+/** @description A command on one line when it is short; a longer one breaks at its spaces only, never after the hyphens of `--user`. */
+function renderCommand(text: string): string {
+  const renderUnbroken = (tag: string, part: string): string => `<${tag} class="unbroken">${escapeHtml(part)}</${tag}>`;
+  const checkIsKept = (part: string): boolean => part.length <= longestUnbrokenCode && lineBreakPattern.test(part);
+  if (checkIsKept(text)) return renderUnbroken('code', text);
+  return `<code>${text.split(' ').map((word) => (checkIsKept(word) ? renderUnbroken('span', word) : escapeHtml(word))).join(' ')}</code>`;
 }
 
 /** A top-level block of a text and the line it starts on. */
@@ -141,10 +151,7 @@ export function createMarkdownRenderer(rules: MarkdownRules): MarkdownRenderer {
     gfm: true,
     renderer: {
       html: ({ text }: Tokens.HTML | Tokens.Tag) => escapeHtml(text),
-      codespan({ text }: Tokens.Codespan) {
-        const isUnbroken = text.includes(' ') && text.length <= longestUnbrokenCode;
-        return `<code${isUnbroken ? ' class="unbroken"' : ''}>${escapeHtml(text)}</code>`;
-      },
+      codespan: ({ text }: Tokens.Codespan) => renderCommand(text),
       link({ href, tokens }: Tokens.Link) {
         const text = this.parser.parseInline(tokens);
         const address = rules.resolveLink(href);

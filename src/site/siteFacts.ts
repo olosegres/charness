@@ -67,7 +67,7 @@ export const longestGuideListWithoutGroupLinks = 15;
 export const longestOpenEntryGroup = 10;
 /** A version with no summary shows up to this many headlines in the list, or one fewer and «and N more». */
 export const longestHeadlineList = 4;
-/** A command with its argument (`/bind .`) up to this length never breaks across lines. */
+/** A command with its argument (`/bind .`) up to this length never breaks across lines, nor does one word of a longer command. */
 export const longestUnbrokenCode = 24;
 
 /** A build stopped by what the repository itself holds; `message` names the file (and the line, where there is one). */

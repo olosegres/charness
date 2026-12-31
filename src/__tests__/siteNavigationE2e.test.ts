@@ -1,6 +1,7 @@
 /**
  * @description The built site walked in a browser, served under the path it has on GitHub Pages: a guide → the version it needs →
- * back to the guide → the version's list, and a folded entry opened by a tap. Made-up content; nothing leaves the machine.
+ * back to the guide → the version's list, and a folded entry opened by a tap; then how the pages are laid out on a phone with the
+ * site's own styles. Made-up content; nothing leaves the machine.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -13,12 +14,51 @@ import * as path from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { planSite } from '../site/planSite';
 import { siteBaseUrl } from '../site/siteFacts';
+import { docsDir as realDocsDir } from '../site/siteSources';
 import { writeSite } from '../site/writeSite';
 import { skipWithoutBrowser } from './browserForTests';
 import { createSources, createGuideText, sampleChangelog } from './siteKit';
 
 const basePath = new URL(siteBaseUrl).pathname;
 const foldedEntries = Array.from({ length: 11 }, (_, index) => `**Change number ${index}.** Body of change ${index}.`).join('\n\n');
+const plainEntries = `### Upgrading
+
+**Do this first.** Text.
+
+- An old entry. More of it.
+- Another old entry.
+
+### Fixed
+
+- A fix with no bold sentence.`;
+const guideWithCommands = createGuideText().replace('send `/claude`.', `send \`npm install -g charness\`:
+
+   \`\`\`bash
+   mkdir -p ~/.config/systemd/user
+   nano ~/.config/systemd/user/charness-of-a-long-name.service
+   \`\`\`
+
+   \`\`\`
+   Where do the website and the mobile app handle the sign-in callback? Don't edit anything.
+   \`\`\``);
+/** The site's two stylesheets, as they are published. */
+const styles = Object.fromEntries(['site.css', 'commercial/commercial.css'].map((file) => [file, fs.readFileSync(path.join(realDocsDir, file), 'utf8')]));
+const phone = { width: 390, height: 844 };
+const doubledTextPx = 32;
+
+interface CodeBlockLayout {
+  /** How many lines the text takes on the screen. */
+  lineCount: number;
+  isScrolled: boolean;
+}
+
+// Run in the page, so written as text: the project is compiled without the browser's types.
+const measureCodeBlocks = `[...document.querySelectorAll('main pre')].map((block) => ({
+  lineCount: Math.round(block.querySelector('code').getBoundingClientRect().height / parseFloat(getComputedStyle(block).lineHeight)),
+  isScrolled: block.scrollWidth > block.clientWidth,
+}))`;
+const measureSidewaysOverflow = 'document.documentElement.scrollWidth - window.innerWidth';
+const readTextSize = 'getComputedStyle(document.body).fontSize';
 const contentTypes: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
 
 let root = '';
@@ -48,8 +88,9 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'site-walk-'));
     const docsDir = path.join(root, 'repo', 'docs');
     const siteDir = path.join(root, 'site');
-    const changelog = sampleChangelog.replace('## 4.0.0', `## 4.1.0 — 2026-11-18\n\n${foldedEntries}\n\n## 4.0.0`);
-    const sources = createSources({ changelog, docs: { 'guides/ask-general/index.md': createGuideText(), 'guides/ask-general/general.png': '' } });
+    const changelog = sampleChangelog.replace('## 4.0.0', `## 4.1.0 — 2026-11-18\n\n${foldedEntries}\n\n${plainEntries}\n\n## 4.0.0`);
+    const guide = guideWithCommands.replace('  - 4.2.0#general', '  - 4.1.0#change-number-3\n  - 4.2.0#general');
+    const sources = createSources({ changelog, docs: { ...styles, 'guides/ask-general/index.md': guide, 'guides/ask-general/general.png': '' } });
     const plan = planSite(sources);
     for (const file of plan.copiedFiles) {
       fs.mkdirSync(path.dirname(path.join(docsDir, file)), { recursive: true });
@@ -101,5 +142,38 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
     await page.getByText('Change number 3.').click();
     const isVisibleOpened = await body.isVisible();
     assert.equal(isVisibleOpened, true);
+  });
+
+  describe('on a phone', () => {
+    before(async () => {
+      await page.setViewportSize(phone);
+    });
+
+    it('a block of commands scrolls inside its box, a line for each command; a prompt wraps', async () => {
+      await page.goto(`${origin}${basePath}guides/ask-general/`);
+      const [commands, prompt] = await page.evaluate<CodeBlockLayout[]>(measureCodeBlocks);
+      assert.equal(commands.isScrolled, true);
+      assert.ok(commands.lineCount <= 2, `two commands stand on ${commands.lineCount} lines`);
+      assert.equal(prompt.isScrolled, false);
+    });
+
+    it('no page scrolls sideways, with the text at its size or twice as large', async () => {
+      const largeText = await chromium.launch({ headless: true, chromiumSandbox: false, args: [`--blink-settings=defaultFontSize=${doubledTextPx}`] });
+      try {
+        const largePage = await largeText.newPage({ viewport: phone });
+        await largePage.route((url) => url.origin !== origin, (route) => route.abort());
+        for (const target of [page, largePage]) {
+          for (const address of ['changelog/', 'changelog/4.1.0/', 'guides/', 'guides/ask-general/']) {
+            await target.goto(`${origin}${basePath}${address}`);
+            const overflow = await target.evaluate<number>(measureSidewaysOverflow);
+            assert.equal(overflow, 0, `${address} ${target === largePage ? 'with doubled text' : ''}`);
+          }
+        }
+        const textSize = await largePage.evaluate<string>(readTextSize);
+        assert.equal(textSize, `${doubledTextPx}px`, 'the text really was doubled');
+      } finally {
+        await largeText.close();
+      }
+    });
   });
 });

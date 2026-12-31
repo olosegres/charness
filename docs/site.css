@@ -2,9 +2,13 @@
 /* A size of its own, not a share of the text around it: a command reads 14.4 px in a heading, a line or a note. */
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9rem; line-height: 1; }
 main { overflow-wrap: break-word; }
-code.unbroken { white-space: nowrap; }
+.unbroken { white-space: nowrap; }
+/* Text so large that a short command could be wider than the screen (a phone's text size doubled): there it may break. */
+@media (max-width: 19em) { .unbroken { white-space: normal; } }
 pre { margin: 0.75rem 0; padding: 0.75rem 1rem; border-radius: 6px; background: #f2f4f7; overflow-x: auto; }
 pre code { padding: 0; background: none; white-space: pre-wrap; }
+/* A block with a language holds commands or a file: a wrapped line would read as two, so it scrolls. One without is a prompt, and wraps. */
+pre code[class^="language-"] { white-space: pre; }
 .site-nav a[aria-current="true"] { font-weight: 700; }
 .lead { font-size: 1.05rem; }
 .meta { font-size: 0.9rem; font-weight: 400; color: #54575b; }
