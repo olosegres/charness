@@ -525,7 +525,7 @@ export const deDict: Record<string, string> = {
   'login.cancelled': '✖ Anmeldung abgebrochen. Nachrichten gehen wieder an den Agenten.',
   'login.replaced': '✖ Die Anmeldung, die hier gewartet hat, wurde abgebrochen: Eine neue hat begonnen.',
   'login.endedByQuestion': '✖ Die Anmeldung, die hier wartete, wurde abgebrochen: Der Bot wartet immer nur auf eine getippte Antwort.',
-  'typedText.replaced': '✖ Die Frage, die hier wartete, wurde abgebrochen: Der Bot wartet immer nur auf eine getippte Antwort.',
+  'typedText.replaced': '✖ Die Eingabe, auf die hier gewartet wurde, wurde abgebrochen: Der Bot wartet immer nur auf eine getippte Antwort.',
   'agent.workingIndicator': '{glyph} arbeite…',
   'terminal.ready': '🖥 Terminal bereit in {subdir}{argsSuffix}\nJeder Text, den du sendest, wird als Befehl ausgeführt, ebenso deine eigenen Sprachnachrichten und Dateibeschriftungen. /c — Ctrl+C, /up /down — Verlauf, /tab — Vervollständigung, /quit — schließen.',
   'terminal.forwardedNotRun': '↩️ Die weitergeleiteten Worte wurden nicht ausgeführt: Sie können von jemand anderem stammen. Um sie auszuführen, sende sie als Text.',

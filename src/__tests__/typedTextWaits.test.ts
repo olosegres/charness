@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createTypedTextWaits, type TypedTextWait, type TypedTextWaitName } from '../connectors/telegram/commands/typedTextWaits';
-import { t } from '../i18n';
+import { getKeyInLang, localeCodes, t, type Locale } from '../i18n';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 
@@ -57,6 +57,13 @@ describe('one typed text at a time', () => {
     endWaits(key);
     assert.equal(awaited.size, 0, 'over on return: the next text is not theirs');
     assert.deepEqual(events, ['ended accountName', 'ended sttInput', t('typedText.replaced')]);
+  });
+
+  it('the line is about what was to be typed: in no language does it read as the end of the agent\'s question', () => {
+    const questionWords: Record<Locale, RegExp> = {
+      en: /question/i, ru: /вопрос/i, uk: /запитанн|питанн/i, de: /frage/i, es: /pregunta/i, fr: /question/i, pt: /pergunta/i, hi: /सवाल|प्रश्न/, ja: /質問/, ka: /კითხვ/, uz: /savol/i, zh: /问题|提问/,
+    };
+    for (const locale of localeCodes) assert.doesNotMatch(getKeyInLang(locale, 'typedText.replaced') ?? '', questionWords[locale], locale);
   });
 
   it('nothing waits, or only in another topic: nothing ends and nothing is said', () => {
