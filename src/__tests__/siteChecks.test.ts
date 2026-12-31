@@ -171,6 +171,14 @@ describe('a link is resolved at the address the site has', () => {
     assert.throws(() => build(described('- no-such-guide').replace('  - [All commands](https://example.com/commands)', '  - no-such-guide')), /index\.md:11: no guide/);
   });
 
+  test('an anchor inside a <template> is no target, on the same page or another', () => {
+    const pages = new Map([
+      ['index.html', '<a href="#inert">a</a> <a href="other.html#inert">b</a> <a href="other.html#live">c</a> <a href="other.html#nested">d</a>'],
+      ['other.html', '<template><p id="inert"></p><template></template><p id="nested"></p></template><p id="live"></p>'],
+    ]);
+    assert.deepEqual(findBrokenLinks(pages, new Set(pages.keys())).map((broken) => broken.href), ['#inert', 'other.html#inert', 'other.html#nested']);
+  });
+
   test('each broken link of a release is named at its own line, inside its own section', () => {
     const changelog = `## 4.2.0 — 2026-11-20
 

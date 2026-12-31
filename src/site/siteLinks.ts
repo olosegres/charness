@@ -2,7 +2,7 @@
  * Every link inside the site's HTML leads to a file of the site, and every anchor to an element of its page; and the address a page
  * names as its own. Both read the page's tags (`htmlTags.ts`), never its text. Pure.
  */
-import { getHtmlTags } from './htmlTags';
+import { getHtmlTags, type HtmlTag } from './htmlTags';
 import { checkIsWebAddress } from './markdown';
 import { siteBaseUrl } from './siteFacts';
 
@@ -26,10 +26,14 @@ const siteBase = new URL(siteBaseUrl);
 const sourceCandidatePattern = /[\s,]*([^\s]*[^\s,]),*(?:(?<!,)\s+[^,]*)?/g;
 const relationSeparator = /[\t\n\f\r ]+/;
 
+/** The tags a browser makes part of the page: what a `<template>` holds is neither a link nor a target of one. */
+function getActiveTags(html: string): HtmlTag[] {
+  return getHtmlTags(html).filter((tag) => !tag.isInTemplate);
+}
+
 /** @description The links of a page's tags, in their order: `href`, `src` and every address of a `srcset`. */
 export function getHtmlLinks(html: string): LinkPlace[] {
-  return getHtmlTags(html)
-    .filter((tag) => !tag.isInTemplate)
+  return getActiveTags(html)
     .flatMap(({ attributes, line }) => {
       const sources = [...(attributes.get('srcset') ?? '').matchAll(sourceCandidatePattern)].map(([, address]) => address);
       const single = [attributes.get('href'), attributes.get('src')];
@@ -83,7 +87,7 @@ function getTargetPath(page: string, address: string): string | null | 'broken' 
  * page's order. `files` names every file of the site, the pages included.
  */
 export function findBrokenLinks(pages: ReadonlyMap<string, string>, files: ReadonlySet<string>): BrokenLink[] {
-  const ids = new Map([...pages].map(([page, html]) => [page, new Set(getHtmlTags(html).map((tag) => tag.attributes.get('id')))]));
+  const ids = new Map([...pages].map(([page, html]) => [page, new Set(getActiveTags(html).map((tag) => tag.attributes.get('id')))]));
   return [...pages].flatMap(([page, html]) =>
     getHtmlLinks(html).flatMap(({ href }): BrokenLink[] => {
       const [address, anchor] = href.split('#', 2);
