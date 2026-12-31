@@ -88,8 +88,8 @@ interface PendingSttInput {
   target?: SttKeyTarget;
   /** `keyChoice` step: the address waiting for "does it need a key?". */
   url?: string;
-  /** The screen message the prompt sits in (edited into the result, or retired on timeout). */
-  promptMessageId: number;
+  /** The screen message the prompt sits in (edited into the result, or retired on timeout); `null` until it is sent, when there was none. */
+  promptMessageId: number | null;
   timer: NodeJS.Timeout;
 }
 
@@ -165,31 +165,38 @@ export function createStt(ports: SttPorts) {
     return pending;
   }
 
-  function armInput(key: SessionKey, spec: Omit<PendingSttInput, 'timer'>): void {
+  function armInput(key: SessionKey, spec: Omit<PendingSttInput, 'timer'>): PendingSttInput {
     const threadKey = keyToString(key);
     clearPending(threadKey);
     const timer = setTimeout(() => {
-      const pending = pendingInputs.get(threadKey);
-      if (!pending || pending.promptMessageId !== spec.promptMessageId) return;
+      if (pendingInputs.get(threadKey) !== pending) return;
       pendingInputs.delete(threadKey);
-      void withThreadLocale(key, () => editThreadMessage(key, pending.promptMessageId, t('stt.input.expired'))).catch(() => {});
+      void retirePrompt(key, pending, 'stt.input.expired').catch(() => {});
     }, sttInputTimeoutMs);
     timer.unref();
-    pendingInputs.set(threadKey, { ...spec, timer });
+    const pending: PendingSttInput = { ...spec, timer };
+    pendingInputs.set(threadKey, pending);
+    return pending;
   }
 
-  /** Edit the screen message into a prompt with a cancel button and arm the step. */
+  /** The prompt of a step that ended without an answer says so. */
+  async function retirePrompt(key: SessionKey, pending: PendingSttInput, code: 'stt.input.expired' | 'stt.input.cancelled'): Promise<void> {
+    const { promptMessageId } = pending;
+    if (promptMessageId !== null) await withThreadLocale(key, () => editThreadMessage(key, promptMessageId, t(code)));
+  }
+
+  /** Arm the step and edit the screen message into its prompt with a cancel button. */
   async function armPrompt(key: SessionKey, messageId: number | null, spec: Omit<PendingSttInput, 'timer' | 'promptMessageId'>, promptText: string): Promise<void> {
     // A second tap on the same button asks the same question again: it replaces nothing.
     if (pendingInputs.get(keyToString(key))?.promptMessageId === messageId) clearPending(keyToString(key));
     endOtherTextWaits(key);
     const revision = computeSttRevision(getResolvedSettings().settings);
     const markup = toMarkup(buildSttCancelRow(t, revision));
-    let promptMessageId = messageId;
-    if (promptMessageId === null || !(await editThreadMessage(key, promptMessageId, promptText, markup))) {
-      promptMessageId = await replyToThread(key, promptText, markup);
-    }
-    if (promptMessageId !== null) armInput(key, { ...spec, promptMessageId });
+    // Armed before the prompt is out, as in `typedStep.ts`: a question the topic opens meanwhile ends this step like any other.
+    const pending = armInput(key, { ...spec, promptMessageId: messageId });
+    if (messageId !== null && (await editThreadMessage(key, messageId, promptText, markup))) return;
+    pending.promptMessageId = await replyToThread(key, promptText, markup);
+    if (pending.promptMessageId === null && pendingInputs.get(keyToString(key)) === pending) clearPending(keyToString(key));
   }
 
   /** The typed step the next plain message of the topic answers; the output trace must not record that message. */
@@ -207,7 +214,7 @@ export function createStt(ports: SttPorts) {
   async function cancelInput(key: SessionKey, options: { isSilent?: boolean } = {}): Promise<void> {
     const pending = clearPending(keyToString(key));
     if (!pending || options.isSilent) return;
-    await withThreadLocale(key, () => editThreadMessage(key, pending.promptMessageId, t('stt.input.cancelled')));
+    await retirePrompt(key, pending, 'stt.input.cancelled');
   }
 
   async function saveNewKey(previous: SttConfigFile, target: SttKeyTarget, apiKey: string): Promise<{ ok: true; next: SttConfigFile; engineId: string } | { ok: false }> {

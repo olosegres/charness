@@ -328,6 +328,41 @@ test('a custom server with a key: yes arms the paste for the new engine and the 
   assert.ok(!JSON.stringify([...sent, ...edits]).includes(sampleKey));
 });
 
+test('the step is armed before its prompt is out: what ends it meanwhile really ends it', async () => {
+  writeConfig({});
+  let feature: ReturnType<typeof createFeature> | null = null;
+  const seen: Array<string | null> = [];
+  feature = createFeature({
+    // The edit fails, so the prompt is a new message; another question of the topic opens while it is on its way.
+    editThreadMessage: async () => false,
+    replyToThread: async (_key, text) => {
+      seen.push(feature?.getAwaitedSttStep(key) ?? null);
+      await feature?.cancelSttInput(key, { isSilent: true });
+      sent.push({ id: nextMessageId, text, buttons: [] });
+      return nextMessageId++;
+    },
+  });
+  await tap('an', ['gq']);
+  assert.deepEqual(seen, ['key']);
+  assert.equal(feature.getAwaitedSttStep(key), null, 'the newer question stands alone');
+});
+
+test('the prompt that came as a new message is the one that is edited', async () => {
+  writeConfig({});
+  const editedIds: number[] = [];
+  const feature = createFeature({ editThreadMessage: async (_key, id) => { editedIds.push(id); return id !== messageId; } });
+  await tap('an', ['gq']);
+  await feature.cancelSttInput(key);
+  assert.deepEqual(editedIds, [messageId, sent.at(-1)?.id]);
+});
+
+test('a prompt that could not be sent leaves no step behind', async () => {
+  writeConfig({});
+  const feature = createFeature({ editThreadMessage: async () => false, replyToThread: async () => null });
+  await tap('an', ['gq']);
+  assert.equal(feature.getAwaitedSttStep(key), null);
+});
+
 test('a command, the cancel button and a silent teardown each end an armed step; a plain message is then no longer swallowed', async () => {
   writeConfig({});
   const feature = createFeature();

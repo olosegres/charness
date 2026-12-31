@@ -84,6 +84,9 @@ folder is told where to leave it now. Capital letters do not matter: `/Status` i
 or new, addressed to another bot of the group (`/start@other_bot`) is not answered; any other one (`/play@music_bot`) goes to the
 topic's agent as `/play`, or gets the hint how to start one.
 
+**A topic waits for one typed answer at a time.** Some screens ask you to type something: a sign-in code, a name, a time of your own.
+Your next message answers the question the bot asked last; a new question cancels the older one, and the topic says so.
+
 **General is a chat with an agent too.** It needs no `/bind`: it works in the folder that holds all projects, so
 `/claude` or `/opencode` there starts an agent that can read and change every one of them. From then on General is used
 as a topic is (messages, voice, files, questions, `/new`, `/sessions`, `/claude_mode`, `/sleep`), and admins and the
