@@ -62,8 +62,16 @@ const versionSectionPattern = /^## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})\s*$/;
 const earlierSectionPattern = /^## Earlier changes, shipped in the (\d+\.\d+\.x) packages\s*$/;
 const sectionLevel = 2;
 const sectionPrefix = '## ';
-/** «See `agent/…` for the full plan.», bold or not: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
-const internalPointerPattern = /\s*(\*\*|)\bSee\s+`agent\/[^`\n]*`[^.!?]*[.!?]\1/g;
+/** The dot of `2.1` is none. */
+const fullStopSource = /[.!?](?!\w)/.source;
+/** The words of a pointer behind its file: up to its full stop, bold marks, the bracket around it, the end of its paragraph or a list below it. */
+const pointerWordsSource = /(?:`[^`]*`|\([^()]*\)|(?!\*\*|\n\s*(?:[-*+]\s|\n))(?:[^`.!?()]|[.!?](?=\w)))*/.source;
+const pointerStartSource = /See\s+`agent\/[^`\n]*`/.source + pointerWordsSource;
+/** Its first words or the whole of it in bold, the full stop inside the marks, outside them or missing at the end of the entry. */
+const boldPointerSource = String.raw`\*\*${pointerStartSource}(?:${fullStopSource}\*\*|\*\*${pointerWordsSource}(?:${fullStopSource}|$))`;
+const plainPointerSource = String.raw`\b${pointerStartSource}(?:\*\*${pointerWordsSource}\*\*${pointerWordsSource})*(?:${fullStopSource}|(?=(?:\*\*)?$))`;
+/** «See `agent/…` for the full plan.»: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
+const internalPointerPattern = new RegExp(String.raw`\s*(?:${boldPointerSource}|\(${pointerStartSource}(?:${fullStopSource})?\)|${plainPointerSource})`, 'g');
 /** The entries of this release end with the step numbers of that same plan, `(S4)` or `(S19/#50)`. */
 const stepLabelledVersion = '2.1.0';
 const stepLabelPattern = /\s*\(S\d+(?:\/#\d+)?\)/g;
@@ -145,7 +153,7 @@ function removeBoldMarks(text: string): string {
 /** @description What a page shows of an entry's text: without the references to plans that are not published. */
 function removePlanReferences(text: string, version: string | null): string {
   const shown = text.replace(internalPointerPattern, '');
-  return version === stepLabelledVersion ? shown.replace(stepLabelPattern, '') : shown;
+  return (version === stepLabelledVersion ? shown.replace(stepLabelPattern, '') : shown).trimStart();
 }
 
 /** @description `two-⏎instance` → `two-instance` and `pet⏎+ work` → `pet + work`, as the entry was meant to be read. */
@@ -179,7 +187,7 @@ export function getReleaseEntries(sectionBody: string, version: string | null = 
     const end = boundaries[boundaryIndex];
     const address = getFreeAddress(getEntryAddress(getEntryHeadline(entry.text)), taken);
     taken.add(address);
-    const source = joinWrappedLines(removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version)).trimStart();
+    const source = joinWrappedLines(removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version));
     if (source === '') return [];
     const bold = boldLeadPattern.exec(source);
     // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.

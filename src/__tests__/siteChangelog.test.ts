@@ -278,6 +278,18 @@ test('an entry that is only such a pointer is not on the page, and the others ke
   assert.match(plan.pages.get('changelog/index.html') ?? '', /<ul><li>First fix\.<\/li><li>The rest stays\.<\/li><li>Last fix\.<\/li><\/ul>/);
 });
 
+test('a pointer at an internal plan is left out however it ends, and takes nothing else with it', () => {
+  const plan = '`agent/tasks/x.md`';
+  const pointers = [`**See ${plan} for the plan**.`, `**See ${plan} for the plan**`, `**See ${plan}** for the plan.`, `See ${plan}`, `See ${plan} for the **full** plan 2.1.`, `See ${plan} and \`agent/tasks/y.md\` for the plans.`, `(See ${plan} for the plan.)`, `(See ${plan})`];
+  assert.deepEqual(getReleaseEntries(pointers.map((pointer) => `- ${pointer}`).join('\n')), []);
+  const getBody = (entry: string): string => getReleaseEntries(entry)[0].body;
+  for (const pointer of pointers) assert.equal(getBody(`- Fixed the build. ${pointer}`), 'Fixed the build.');
+  for (const pointer of pointers.filter((text) => /[.)]$/.test(text))) assert.equal(getBody(`- Fixed the build. ${pointer} The rest.`), 'Fixed the build. The rest.');
+  for (const end of ['.', '']) assert.equal(getReleaseEntries(`- **Closed in May. See ${plan} for the plan${end}**`)[0].lead, 'Closed in May.');
+  assert.equal(getReleaseEntries(`- See ${plan}. **Big change.** More.`)[0].headline, 'Big change.');
+  assert.equal(getBody(`- See ${plan} for the steps of 2.1:\n  - one\n  - two.`), `See ${plan} for the steps of 2.1:\n- one\n- two.`, 'a list below it is not part of it');
+});
+
 test('the step numbers of 2.1.0 are left out of its page and list, and no address moves', () => {
   const section = `**Audit fixes release.**
 
