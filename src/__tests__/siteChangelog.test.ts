@@ -237,6 +237,20 @@ test('the row of an old entry never ends inside its bold words, and many of them
   assert.deepEqual([manyBold.firstSentence, manyBold.rest], [manyBoldWords.replaceAll('**', ''), '']);
 });
 
+test('two stars that open no bold phrase are text of an old entry: they stay, and its row still ends at the first sentence', () => {
+  const rows: [entry: string, row: string, opened: string][] = [
+    ['Paths src/** and dist/* too. More text here. And more.', 'Paths src/** and dist/* too.', 'More text here. And more.'],
+    ['Paths src/** are ignored. Also dist/** now. Rest.', 'Paths src/** are ignored.', 'Also dist/** now. Rest.'],
+    ['Stars ** alone ** and **bold ** too. Rest.', 'Stars ** alone ** and **bold ** too.', 'Rest.'],
+    ['Paths src/** and **bold. words** here. Rest.', 'Paths src/** and bold. words here.', 'Rest.'],
+    ['**Voice** reads src/** too. Rest.', 'Voice reads src/** too.', 'Rest.'],
+    ['An open ` mark and [no link] stay. Rest.', 'An open ` mark and [no link] stay.', 'Rest.'],
+  ];
+  const entries = getReleaseEntries(rows.map(([entry]) => `- ${entry}`).join('\n'));
+  assert.deepEqual(entries.map(({ firstSentence, rest }) => [firstSentence, rest]), rows.map(([, row, opened]) => [row, opened]));
+  assert.equal(entries[1].headline, 'Paths src/** are ignored.', 'the description of the page too');
+});
+
 test('a word or a sum the CHANGELOG breaks at the end of a line is whole on the page; a code block and a hanging hyphen stay as written', () => {
   const page = getVersionPage('## 2.1.0 — 2026-05-13\n\n- The two-\n  instance example; one-\n  and two-line notes.\n- Two instances: pet\n  + work, apart.\n\n**Block.**\n  ```\n  a-\n  b\n  ```', '2.1.0');
   assert.match(page, /The two-instance example; one-\s+and two-line notes\./);

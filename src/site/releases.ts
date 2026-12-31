@@ -69,13 +69,19 @@ const stepLabelledVersion = '2.1.0';
 const stepLabelPattern = /\s*\(S\d+(?:\/#\d+)?\)/g;
 const boldLeadPattern = /^\*\*(?=\S)([\s\S]*?\S)\*\*\s*/;
 const sentenceClosePattern = /[.!?…]["»)`]*$/;
+const commandPattern = /`[^`]*`/;
+const linkPattern = /\[[^\]]*\]\([^)]*\)/;
+/** As markdown reads bold: no space right inside the marks, and `**` inside a command is part of the command. The group is what the marks enclose. */
+const boldPhrasePattern = /\*\*(?!\s)((?:`[^`]*`|(?!\*\*)[^`])+)(?<!\s)\*\*/;
+const unsplitPartSource = [boldPhrasePattern, commandPattern, linkPattern].map((pattern) => pattern.source).join('|');
 /**
- * Up to the first sentence end that is not inside a bold phrase, a command or a link. Each of those is matched whole or not at all: with a
- * choice the pattern would end a sentence inside bold words, and try every pairing of the marks of a text that has no sentence end.
+ * Up to the first sentence end that is not inside a bold phrase, a command or a link. Each of those is matched whole or not at all, and a
+ * mark that opens none is plain text: with a choice the pattern would end a sentence inside bold words, and try every pairing of the marks
+ * of a text that has no sentence end.
  */
-const firstSentencePattern = /^(?:\*\*(?:`[^`]*`|(?!\*\*)[^`])+\*\*|`[^`]*`|\[[^\]]*\]\([^)]*\)|\*(?!\*)|[^`[*]|\[(?![^\]]*\]\())*?[.!?](?=\s|$)/;
-/** A command, kept as it is (`**` inside one is part of it), or a bold phrase; the groups are what stays of each. */
-const boldPhrasePattern = /(`[^`]*`)|\*\*((?:`[^`]*`|(?!\*\*)[^`])+)\*\*/g;
+const firstSentencePattern = new RegExp(`^(?:${unsplitPartSource}|(?!${unsplitPartSource})[\\s\\S])*?[.!?](?=\\s|$)`);
+/** A command, kept as it is, or a bold phrase; the groups are what stays of each. */
+const boldMarkPattern = new RegExp(`(${commandPattern.source})|${boldPhrasePattern.source}`, 'g');
 /**
  * Where markdown misreads a wrapped line: the hyphen of a compound word at the end of a line (before «and» or «or» it is a hanging one),
  * and a line that goes on with «+ », which it takes for a list item (the CHANGELOG's lists use `-`). A code block is kept as it is.
@@ -131,6 +137,11 @@ function getFreeAddress(address: string, taken: ReadonlySet<string>): string {
   return candidate;
 }
 
+/** @description `**Voice**: retried` → `Voice: retried`. */
+function removeBoldMarks(text: string): string {
+  return text.replace(boldMarkPattern, '$1$2');
+}
+
 /** @description What a page shows of an entry's text: without the references to plans that are not published. */
 function removePlanReferences(text: string, version: string | null): string {
   const shown = text.replace(internalPointerPattern, '');
@@ -149,7 +160,7 @@ function joinWrappedLines(text: string): string {
 function splitFirstSentence(source: string): Pick<ReleaseEntry, 'firstSentence' | 'rest'> {
   const paragraph = getMarkdownBlocks(source, 1)[0].token.raw.trimEnd();
   const sentence = firstSentencePattern.exec(paragraph)?.[0] ?? paragraph;
-  return { firstSentence: sentence.replace(boldPhrasePattern, '$1$2'), rest: source.slice(sentence.length).replace(/^ +/, '') };
+  return { firstSentence: removeBoldMarks(sentence), rest: source.slice(sentence.length).replace(/^ +/, '') };
 }
 
 /**
@@ -177,7 +188,7 @@ export function getReleaseEntries(sectionBody: string, version: string | null = 
     const { firstSentence, rest } = lead ? { firstSentence: lead[1], rest: body } : splitFirstSentence(source);
     return [{
       address,
-      headline: getEntryHeadline(removePlanReferences(lead ? entry.text : entry.text.replaceAll('**', ''), version)),
+      headline: getEntryHeadline(removePlanReferences(lead ? entry.text : removeBoldMarks(entry.text), version)),
       subsection: entry.subsection,
       lead: lead?.[1] ?? null,
       body,
