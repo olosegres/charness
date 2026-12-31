@@ -401,7 +401,14 @@ describe('/interrupt on an OpenCode topic end to end: built charness, fake Bot A
     assert.equal(await topic.tapAndAwaitAnswer(bubble, firstOption), questionOptionLabels[0]);
     await getCharness().waitFor('the answer to reach the session', replyTimeoutMs, () => fakeOpenCode.prompts.length > promptsBefore);
     assert.ok(fakeOpenCode.prompts[promptsBefore].text.includes(`Question: ${questionText}\nAnswer: ${questionOptionLabels[0]}\n`), fakeOpenCode.prompts[promptsBefore].text);
+    // The late answer starts a new turn. An idle without assistant activity asks the bot to recover a wedged session.
+    const idlesBefore = countLogLines(sessionIdleLogLine);
+    fakeOpenCode.emitSessionBusy(sessionId);
+    fakeOpenCode.emitAssistantText(sessionId, 'msg_a5_choice', 'I will write the hand-written lexer.');
     fakeOpenCode.emitSessionIdle(sessionId);
+    await topic.waitForMessage('the reply to the choice', (message) => message.text.includes('I will write the hand-written lexer.'));
+    await getCharness().waitFor('the choice turn to finish before /sleep', replyTimeoutMs, () => countLogLines(sessionIdleLogLine) > idlesBefore);
+    assert.equal(fakeOpenCode.prompts.length, promptsBefore + 1, 'the choice did not trigger a replay');
   });
 
   it('a message to a sleeping topic stopped before it was posted: the topic says once that it did not reach the agent (TGC-115)', async () => {
