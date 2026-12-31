@@ -38,10 +38,13 @@
       font-size: 0.9rem;
       line-height: 1;
     }
-    /* Allow room for /bind with its argument (17 characters) before the shell lines (up to 25). */
+    /* Allow room for /bind with its argument (17 characters) before the shell lines (up to 25). A box, not nowrap: it wraps inside when only the text is enlarged and rem is not. A line may break right after a box, so a full stop goes inside it. */
     #quick-start + ol { container-type: inline-size; }
-    @container (min-width: 10rem) { code.short-command { white-space: nowrap; } }
-    @container (min-width: 15rem) { code.shell-command { white-space: nowrap; } }
+    @container (min-width: 10rem) { .short-command { display: inline-block; box-sizing: border-box; max-width: 100%; } }
+    @container (min-width: 15rem) { .shell-command { display: inline-block; box-sizing: border-box; max-width: 100%; } }
+    /* The margins of a container's items no longer collapse with its own: without these the list stands further from its neighbours than the others. */
+    #quick-start + ol > :first-child { margin-top: 0; }
+    #quick-start + ol > :last-child { margin-bottom: 0; }
     ul, ol { padding-left: 1.2rem; }
     li { margin: 0.35rem 0; }
 
@@ -140,7 +143,7 @@ So you use a familiar interface, but underneath are agents instead of humans.</p
   <ol>
     <li><code class="shell-command">npm install -g charness</code> (needs Node ≥ 22.12).</li>
     <li>Put your bot token (from <a href="https://t.me/BotFather">@BotFather</a>) into <code>~/.config/charness/.env</code> as <code>TELEGRAM_BOT_TOKEN=…</code>.</li>
-    <li>Run <code>charness</code> from the folder that holds your projects: <code class="shell-command">cd ~/projects &amp;&amp; charness</code>.</li>
+    <li>Run <code>charness</code> from the folder that holds your projects: <span class="shell-command"><code>cd ~/projects &amp;&amp; charness</code>.</span></li>
     <li>In your Telegram group (or the bot's DM): <code class="short-command">/bind &lt;subfolder&gt;</code> in a topic, then <code>/claude</code> or <code>/opencode</code> and talk to the agent — text or voice.</li>
   </ol>
   <p>Full setup — Telegram, Jira, environment, updating: <a href="https://github.com/olosegres/charness/blob/main/SETUP.md">SETUP.md</a></p>

@@ -48,6 +48,8 @@ const generatedAddresses = ['changelog/', 'changelog/4.1.0/', 'guides/', 'guides
 const phone = { width: 390, height: 844 };
 const computer = { width: 1280, height: 900 };
 const doubledTextPx = 32;
+/** Where a line breaks depends on the machine's fonts: over these widths each command meets the end of a line with any of them. */
+const quickStartWidths = Array.from({ length: 9 }, (_, index) => 360 + index * 10);
 
 interface CodeBlockLayout {
   /** How many lines the text takes on the screen. */
@@ -62,6 +64,7 @@ const measureCodeBlocks = `[...document.querySelectorAll('main pre')].map((block
 }))`;
 const measureSidewaysOverflow = 'document.documentElement.scrollWidth - window.innerWidth';
 const readTextSize = 'getComputedStyle(document.body).fontSize';
+const measureShortCommand = `document.querySelector('#quick-start + ol li:last-child code:last-of-type').getBoundingClientRect().width`;
 const readFrame = `(() => {
   const footer = document.querySelector('.site-footer');
   const main = document.querySelector('main');
@@ -189,11 +192,14 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
     const readSplitCommands = `[...document.querySelectorAll('#quick-start + ol code')].filter(code => {
       const range = document.createRange();
       range.selectNodeContents(code);
-      return new Set([...range.getClientRects()].map(rect => rect.top)).size !== 1;
+      // The full stop of the sentence stays with the command.
+      if (code.nextSibling?.textContent.startsWith('.')) range.setEnd(code.nextSibling, 1);
+      const tops = [...range.getClientRects()].map(rect => rect.top);
+      return !tops.length || Math.max(...tops) - Math.min(...tops) > parseFloat(getComputedStyle(code.closest('li')).lineHeight) / 2;
     }).map(code => code.textContent)`;
     const commands = await page.locator('#quick-start + ol code').allTextContents();
     assert.ok(commands.includes('/bind <subfolder>') && commands.includes('cd ~/projects && charness'));
-    for (const width of [440, phone.width]) {
+    for (const width of quickStartWidths) {
       await page.setViewportSize({ ...phone, width });
       const splitCommands = await page.evaluate<string[]>(readSplitCommands);
       assert.deepEqual(splitCommands, [], `Quick start at ${width}px: ${splitCommands.join(', ')}`);
@@ -250,6 +256,33 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
       const groups = page.locator('.group');
       const belowTitle = await Promise.all([getGap(groups.nth(0), page.locator('.group + .entry')), getGap(groups.nth(1), plain.nth(2))]);
       assert.deepEqual(belowTitle, [12, 12]);
+    });
+
+    it('the Quick start list stands as far from the text around it as the other lists', async () => {
+      await page.goto(`${origin}${basePath}`);
+      const belowHeading = await getGap(page.locator('#quick-start'), page.locator('#quick-start + ol > li').first());
+      const belowOtherHeading = await getGap(page.locator('h2:has(+ ul)'), page.locator('h2 + ul > li').first());
+      const aboveText = await getGap(page.locator('#quick-start + ol > li').last(), page.locator('#quick-start + ol + p'));
+      const aboveOtherText = await getGap(page.locator('.lead + ul > li').last(), page.locator('.lead + ul + p'));
+      assert.deepEqual([belowHeading, aboveText], [belowOtherHeading, aboveOtherText]);
+    });
+
+    it('Home does not scroll sideways when only its text is enlarged', async () => {
+      // `text-size-adjust`, which works on a phone only, enlarges the text and leaves the page's own units (rem) as they are.
+      const mobilePage = await browser.newPage({ viewport: phone, isMobile: true });
+      try {
+        await mobilePage.route((url) => url.origin !== origin, (route) => route.abort());
+        await mobilePage.goto(`${origin}${basePath}`);
+        const usualWidth = await mobilePage.evaluate<number>(measureShortCommand);
+        await mobilePage.addStyleTag({ content: 'body { text-size-adjust: 200%; }' });
+        const enlargedWidth = await mobilePage.evaluate<number>(measureShortCommand);
+        assert.ok(enlargedWidth > usualWidth * 1.5, `the text really was enlarged: ${usualWidth} → ${enlargedWidth}`);
+        // The mobile viewport grows with a page that is too wide, so it is measured against the screen.
+        const pageWidth = await mobilePage.evaluate<number>('document.documentElement.scrollWidth');
+        assert.equal(pageWidth, phone.width);
+      } finally {
+        await mobilePage.close();
+      }
     });
 
     it('no page scrolls sideways, with the text at its size or twice as large', async () => {
