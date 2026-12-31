@@ -356,6 +356,9 @@ export class FakeOpenCodeServer {
   /** The requests a flow holds: each is let go (or refused) by the first request that matches it, once. */
   private readonly requestHolds: Array<{ method: string; pathPattern: RegExp; outcome: Promise<number | null> }> = [];
 
+  /** What the server refuses until the flow mends it ({@link failRequests}). */
+  private readonly requestFailures = new Set<{ method: string; pathPattern: RegExp; status: number }>();
+
   constructor(private readonly options: FakeOpenCodeOptions) {
     this.server = http.createServer((request, response) => {
       this.handle(request, response).catch((error: Error) => {
@@ -392,6 +395,16 @@ export class FakeOpenCodeServer {
    */
   holdNextRequest(method: string, pathPattern: RegExp, outcome: Promise<number | null>): void {
     this.requestHolds.push({ method, pathPattern, outcome });
+  }
+
+  /**
+   * @description Refuse EVERY request with this method whose path matches `pathPattern`, whoever in the bot asks, until the returned
+   * function is called. For a state of the server; {@link holdNextRequest} is for one certain request.
+   */
+  failRequests(method: string, pathPattern: RegExp, status: number): () => void {
+    const failure = { method, pathPattern, status };
+    this.requestFailures.add(failure);
+    return () => { this.requestFailures.delete(failure); };
   }
 
   /**
@@ -856,20 +869,18 @@ export class FakeOpenCodeServer {
     const method = request.method ?? 'GET';
     const record: FakeOpenCodeRequest = { method, path: url.pathname, directory: url.searchParams.get('directory'), body: await readJsonBody(request) };
     this.requests.push(record);
-    const holdIndex = this.requestHolds.findIndex((hold) => hold.method === method && hold.pathPattern.test(record.path));
-    if (holdIndex !== -1) {
-      const [hold] = this.requestHolds.splice(holdIndex, 1);
-      const refusalStatus = await hold.outcome;
-      if (refusalStatus !== null) {
-        response.writeHead(refusalStatus, { 'content-type': jsonContentType });
-        response.end(JSON.stringify({ error: `the fake OpenCode refused ${method} ${record.path} (a flow held it and failed it)` }));
-        return;
-      }
-    }
     const reply = (body: unknown, status = okStatus): void => {
       response.writeHead(status, { 'content-type': jsonContentType });
       response.end(JSON.stringify(body));
     };
+    const failure = [...this.requestFailures].find((candidate) => candidate.method === method && candidate.pathPattern.test(record.path));
+    if (failure !== undefined) return reply({ error: `the fake OpenCode refuses ${method} ${record.path} (a flow broke it)` }, failure.status);
+    const holdIndex = this.requestHolds.findIndex((hold) => hold.method === method && hold.pathPattern.test(record.path));
+    if (holdIndex !== -1) {
+      const [hold] = this.requestHolds.splice(holdIndex, 1);
+      const refusalStatus = await hold.outcome;
+      if (refusalStatus !== null) return reply({ error: `the fake OpenCode refused ${method} ${record.path} (a flow held it and failed it)` }, refusalStatus);
+    }
     const sessionMatch = /^\/session\/([^/]+)(\/[a-z_]+)?$/.exec(record.path);
 
     if (method === 'GET' && record.path === '/global/health') return reply({ healthy: true, version: this.options.version });
