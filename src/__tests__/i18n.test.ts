@@ -53,7 +53,7 @@ test('runWithLocale scopes t across async work and restores the previous locale'
     return t('status.global_empty');
   });
 
-  assert.equal(out, '📊 Тредов пока нет.');
+  assert.equal(out, '📊 Топиков пока нет.');
   assert.equal(getActiveLang(), 'en');
 });
 
@@ -1765,12 +1765,12 @@ test('Russian and Ukrainian speak to the user informally («ты» / «ти») e
 
 /** The second word for a topic and for an account, which the texts do not use beside «топик» / «топік» and «аккаунт» / «акаунт». */
 const secondWordPatterns = {
-  topic: /(?<!\p{L})(?:тем(?:а|ы|и|і|е|у|ой|ою|ам|ах|ами)?|тематич\p{L}*)(?!\p{L})/giu,
+  topic: /(?<!\p{L})(?:тем(?:а|ы|и|і|е|у|ой|ою|ам|ах|ами)?|тематич\p{L}*|тред\p{L}*)(?!\p{L})/giu,
   account: /(?:учётн|обліков)\p{L}* запис\p{L}*/giu,
 };
 /** Where it is right: a name Telegram itself gives («Темы», its rights and service lines), and an account of the computer. */
 const secondWordKeys: Record<keyof typeof secondWordPatterns, readonly string[]> = {
-  topic: ['topic.dmUnsupported', 'topicStatus.manageTopicsRightHintText', 'topicStatus.lineDeletionHintText', 'cb.bind_only_topical', 'startup.ready', 'startup.item.create_group'],
+  topic: ['topic.dmUnsupported', 'topicStatus.manageTopicsRightHintText', 'topicStatus.lineDeletionHintText', 'startup.item.create_group'],
   account: ['runners.pairingIntro'],
 };
 
@@ -1833,4 +1833,25 @@ test('the help says of `/question_wait` what it does: when an unanswered questio
       assert.match(line, withdrawnWords[locale], `${locale} ${key}: ${line}`);
     }
   }
+});
+
+test('the help and the check of the setup have no English «binding»', () => {
+  for (const locale of ['ru', 'uk'] as const) {
+    const english = Object.keys(enDict).filter((code) => /^(help|doctor|error)\./.test(code) && /binding/i.test((getKeyInLang(locale, code) ?? '').replaceAll('{bindings}', '')));
+    assert.deepEqual(english, [], locale);
+  }
+});
+
+test('the check of the setup counts in a form that is right for any number, in Russian and Ukrainian', () => {
+  const say = (locale: 'ru' | 'uk', code: string, vars: Record<string, string | number>): string => runWithLocale(locale, () => t(code, vars));
+  for (const count of [1, 2, 5]) {
+    assert.equal(say('ru', 'doctor.workroot_subdirs', { workRoot: '~/w', count }), `\`WORK_ROOT\`: \`~/w\` (подпапок: ${count})`);
+    assert.equal(say('uk', 'doctor.workroot_subdirs', { workRoot: '~/w', count }), `\`WORK_ROOT\`: \`~/w\` (підпапок: ${count})`);
+    assert.equal(say('ru', 'doctor.state_valid', { bindings: count, active: 1 }), `state.json валиден (привязок: ${count}, активных: 1)`);
+    assert.equal(say('uk', 'doctor.state_valid', { bindings: count, active: 1 }), `state.json валідний (прив'язок: ${count}, активних: 1)`);
+  }
+});
+
+test('what the check says without the right to pin names no stage of the bot\'s own making', () => {
+  for (const locale of localeCodes) assert.doesNotMatch(getKeyInLang(locale, 'doctor.pin_hint') ?? '', /7/, locale);
 });

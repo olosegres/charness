@@ -12,12 +12,12 @@ export const ukDict: Record<string, string> = {
   'access.group_only': 'Я працюю лише в налаштованій forum-супергрупі.',
 
   'thread.no_binding':
-    '📁 Цей тред не прив\'язаний до папки. Використай /bind <папка> або обери зі списку.',
+    '📁 Цей топік не прив\'язаний до папки. Використай /bind <папка> або обери зі списку.',
   'thread.bind_required':
     '📁 Спершу прив\'яжи папку: /bind <папка>. Агент запускається лише в прив\'язаній папці.',
   'thread.unbound': '📁 Прив\'язку знято.',
   'thread.welcome_pick':
-    '👋 Тред створено. Прив\'яжи папку: /bind <папка>, або обери одну нижче.',
+    '👋 Топік створено. Прив\'яжи папку: /bind <папка>, або обери одну нижче.',
   'thread.no_agent_with_binding':
     '📁 Папка «{subdir}» прив\'язана. Запусти /claude або /opencode, щоб почати діалог.',
 
@@ -46,28 +46,28 @@ export const ukDict: Record<string, string> = {
   'bind.create_exists': '📁 Папка «{subdir}» вже існує — прив\'язуюся до неї.',
   'bind.create_failed': '❌ Не вдалося створити папку: {error}',
 
-  'topic.askName': '🆕 Як назвати новий тред? Надішли назву.',
-  'topic.nameTooLong': '❌ Назва треду — не більше {max} символів. Надішли коротшу.',
+  'topic.askName': '🆕 Як назвати новий топік? Надішли назву.',
+  'topic.nameTooLong': '❌ Назва топіка — не більше {max} символів. Надішли коротшу.',
   'topic.askFolder': '📁 З якою папкою має працювати «{name}»?',
   'topic.sameFolderButton': '📁 {subdir} (як тут)',
   'topic.sameFolderRootButton': '📁 {folder} (коренева, як тут)',
   'topic.otherFolderButton': '📂 Інша папка',
   'topic.pickFolder': '📂 Обери папку для «{name}»:',
   'topic.createFolderPrompt': '✏️ Надішли назву нової папки — її буде створено в кореневій папці, і «{name}» працюватиме в ній.',
-  'topic.creatingToast': 'Створюю тред…',
-  'topic.created': '✅ Тред «{name}» готовий, прив’язаний до {subdir}.',
-  'topic.createdNotBound': '⚠️ Тред «{name}» створено, але прив’язати його не вдалося: {reason}',
-  'topic.openButton': 'Відкрити тред →',
-  'topic.createFailed': '❌ Не вдалося створити тред: {reason}',
-  'topic.cancelled': '✖ Скасовано — тред не створено.',
-  'topic.dmUnsupported': '🧵 Треди живуть у групі з увімкненими темами — запусти /topic там. У цьому чаті їх немає.',
+  'topic.creatingToast': 'Створюю топік…',
+  'topic.created': '✅ Топік «{name}» готовий, прив’язаний до {subdir}.',
+  'topic.createdNotBound': '⚠️ Топік «{name}» створено, але прив’язати його не вдалося: {reason}',
+  'topic.openButton': 'Відкрити топік →',
+  'topic.createFailed': '❌ Не вдалося створити топік: {reason}',
+  'topic.cancelled': '✖ Скасовано — топік не створено.',
+  'topic.dmUnsupported': '🧵 Топіки живуть у групі з увімкненими темами — запусти /topic там. У цьому чаті їх немає.',
   'topic.staleChoice': 'Цей вибір застарів — запусти /topic знову.',
   'topic.cancelButton': '✖️ Скасувати',
 
   'ls.header': '📁 Підпапки `{workRoot}`:',
   'ls.empty': '📁 У кореневій папці немає придатних папок.',
-  'list.header': '🧵 Прив\'язки тредів ({count}):',
-  'list.empty': '🧵 Прив\'язок ще немає. Запусти агента в General командою /claude чи /opencode або створи тред і виконай /bind.',
+  'list.header': '🧵 Прив\'язки топіків ({count}):',
+  'list.empty': '🧵 Прив\'язок ще немає. Запусти агента в General командою /claude чи /opencode або створи топік і виконай /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закритий',
 
@@ -75,8 +75,8 @@ export const ukDict: Record<string, string> = {
     '*Тут теж чат з агентом:* /claude або /opencode, папка `{folder}`. Команди агента — як у топіку.\n\n' +
     '*Команди в General:*\n' +
     '/ls — папки всередині кореневої\n' +
-    '/list — список тредів\n' +
-    '/status — статус агента в General і всіх тредів\n' +
+    '/list — список топіків\n' +
+    '/status — статус агента в General і всіх топіків\n' +
     '/quitall — завершити всіх агентів\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — налаштування розпізнавання голосу\n' +
@@ -88,15 +88,15 @@ export const ukDict: Record<string, string> = {
     '/task\\_agents — скільки агентів за задачами трекера можуть працювати одночасно\n' +
     '/runners — машини для тестів і збірок агентів\n' +
     '/todo — списки завдань агентів усіх проєктів; їхні налаштування\n' +
-    '/topic — відкрити ще один тред на папці\n' +
+    '/topic — відкрити ще один топік на папці\n' +
     '/access — хто, крім адмінів, може писати агенту в усіх топіках\n' +
     '/whoami /version — для налагодження',
   'help.thread_unbound':
-    '*Тред не прив\'язаний до папки.*\n' +
+    '*Топік не прив\'язаний до папки.*\n' +
     '/bind <папка> — прив\'язати (або обери зі списку)\n' +
     '/ls — папки всередині кореневої (в General)',
   'help.thread_bound':
-    '*Тред прив\'язаний до `{subdir}`.*\n' +
+    '*Топік прив\'язаний до `{subdir}`.*\n' +
     '/claude /opencode — запустити агента\n' +
     '/terminal — відкрити shell у цій папці\n' +
     '/new — перезапустити сесію (стара → /sessions)\n' +
@@ -118,11 +118,11 @@ export const ukDict: Record<string, string> = {
     '/workers — модель і рівень міркувань воркерів, яких запускають агенти, за ролями: для всього бота\n' +
     '/accounts — акаунти Claude та провайдери OpenCode (перемкнути, додати, перейменувати, увійти знову, видалити, підключити, відключити)\n' +
     '/access — хто, крім адмінів, може писати агенту в цьому топіку\n' +
-    '/clear\\_messages — видалити повідомлення треда\n' +
+    '/clear\\_messages — видалити повідомлення топіка\n' +
     '/interrupt (/esc) — перервати роботу агента; наступне повідомлення його спрямує\n' +
     '/c /y /n /enter /up /down /tab — TUI-клавіші (Claude)\n' +
-    '/bind — керування прив\'язкою\n' +
-    '/topic — відкрити ще один тред на папці',
+    '/bind — прив\'язка до папки\n' +
+    '/topic — відкрити ще один топік на папці',
 
   'doctor.header': '🔍 *Charness Doctor*',
   'doctor.ok': '✅ {label}',
@@ -137,10 +137,10 @@ export const ukDict: Record<string, string> = {
   'doctor.privacy_hint':
     'Зроби бота адміністратором групи — або @BotFather → /setprivacy → Disable, потім видали й додай бота знову',
   'doctor.workroot_subdirs':
-    '`WORK_ROOT`: `{workRoot}` ({count} підпапок)',
+    '`WORK_ROOT`: `{workRoot}` (підпапок: {count})',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
   'doctor.state_valid':
-    'state.json валідний ({bindings} bindings, {active} активних)',
+    'state.json валідний (прив\'язок: {bindings}, активних: {active})',
   'doctor.state_archived':
     'Попередній state.json був пошкоджений, архів: {path}',
   'doctor.cli_missing':
@@ -183,11 +183,11 @@ export const ukDict: Record<string, string> = {
     'не можу прочитати права бота — getChatMember failed',
 
   'onboarding.welcome':
-    'Привіт! Я Charness — запускаю агентів Claude Code і OpenCode у тредах цієї групи: один тред = одна папка проєкту = один агент.\n\n' +
+    'Привіт! Я Charness — запускаю агентів Claude Code і OpenCode у топіках цієї групи: один топік = одна папка проєкту = один агент.\n\n' +
     'Щоб почати роботу, три кроки:\n' +
     '1️⃣ Зроби мене адміністратором групи з правами Manage Topics, Delete Messages і Pin Messages\n' +
     '2️⃣ Запусти /doctor, щоб побачити, чого ще бракує\n' +
-    '3️⃣ Створи тред: якщо його назва збігається з папкою проєкту, я прив’яжу її сам, інакше обери папку з мого списку (або /bind <папка>). Потім запусти агента: /claude або /opencode\n\n' +
+    '3️⃣ Створи топік: якщо його назва збігається з папкою проєкту, я прив’яжу її сам, інакше обери папку з мого списку (або /bind <папка>). Потім запусти агента: /claude або /opencode\n\n' +
     'Папки проєктів: `{workRoot}`',
 
   'binding.welcome.header': '📁 Прив\'язано до `{subdir}`',
@@ -199,13 +199,13 @@ export const ukDict: Record<string, string> = {
   'binding.welcome.git_none': '• git: не ініціалізовано',
   'binding.welcome.auto_bound': '• Прив\'язано автоматично: назва топіка збіглася з папкою',
   'binding.welcome.existed': '• Папка вже була — прив\'язано до неї',
-  'binding.welcome.shared': '• ⚠️ Папку використовують і інші треди: {threads} — сесії незалежні',
-  'binding.welcome.rootNote': '• ⚠️ Усередині папки всіх тредів: агент зможе змінювати й їх',
+  'binding.welcome.shared': '• ⚠️ Папку використовують і інші топіки: {threads} — сесії незалежні',
+  'binding.welcome.rootNote': '• ⚠️ Усередині папки всіх топіків: агент зможе змінювати й їх',
   'binding.welcome.sharedMore': 'ще {count}',
   'binding.welcome.start_prompt': 'Почни розмову:',
   'binding.welcome.resumeButtonLabel': '📋 Відновити…',
 
-  'mcp.header': '🔌 *MCP-сервери для цього треда:*',
+  'mcp.header': '🔌 *MCP-сервери для цього топіка:*',
   'mcp.row': '• `{name}` — {source}',
   'mcp.empty': '🔌 MCP-сервери не налаштовано.',
   'mcp.source_user': 'user (~/.claude/settings.json)',
@@ -213,7 +213,7 @@ export const ukDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'Закріплений статус треда (Етап 7) буде недоступний',
+  'doctor.pin_hint': 'закріплений статус топіка буде недоступний',
 
   'nativeWindows.limitedNotice':
     'Нативний Windows обмежений: Claude (потрібен tmux), самооновлення, hot-режим і локальне розпізнавання голосу тут не працюють. Запусти Charness всередині WSL2 — там працює все: {setupUrl}',
@@ -242,9 +242,9 @@ export const ukDict: Record<string, string> = {
     'opencode: {opencode}',
   'version.unknown': '(недоступно)',
   'version.reading': '(ще читається)',
-  'status.global_header': '📊 *Усі треди* ({total}):',
+  'status.global_header': '📊 *Усі топіки* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
-  'status.global_empty': '📊 Тредів поки немає.',
+  'status.global_empty': '📊 Топіків поки немає.',
   'status.title': '📊 Статус',
   'status.agentRunning': '🟢 {agent} · працює з {since}',
   'status.agentRunningNow': '🟢 {agent} · працює',
@@ -1004,10 +1004,10 @@ export const ukDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT у браузері',
   'connect.method_chatGptDevice': '📟 ChatGPT за кодом пристрою',
   'connect.method_apiKey': '🔑 API-ключ',
-  'connect.methodHint_chatGptBrowser': '🌐 Браузер: увійди в ChatGPT; потім браузер не зможе відкрити сторінку localhost — надішли мені її адресу.',
+  'connect.methodHint_chatGptBrowser': '{way}: увійди в акаунт; потім браузер не зможе відкрити сторінку localhost — надішли мені її адресу.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: попередній вхід OpenAI через браузер, якщо інші способи не спрацювали; він теж закінчується сторінкою localhost, яка не відкриється, — надішли мені її адресу.',
-  'connect.methodHint_chatGptDevice': '📟 Код пристрою: введи код на сторінці OpenAI. У ChatGPT мають бути дозволені коди пристроїв (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API-ключ: надішли API-ключ провайдера — оплата за використання.',
+  'connect.methodHint_chatGptDevice': '{way}: введи код на сторінці OpenAI. У ChatGPT мають бути дозволені коди пристроїв (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: надішли API-ключ провайдера — оплата за використання.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'вхід не завершився',
   'connect.oauth_failed_noLink': 'посилання для входу не прийшло за 2 хвилини',
@@ -1038,7 +1038,7 @@ export const ukDict: Record<string, string> = {
   'clearMessages.summary':
     '🗑 Видалено {deleted} з {total} повідомлень. ' +
     'Telegram відмовляється видаляти будь-що старше за 48 год — решта лишається в історії.',
-  'clearMessages.no_messages': 'Немає повідомлень для видалення в цьому треді.',
+  'clearMessages.no_messages': 'Немає повідомлень для видалення в цьому топіку.',
 
   'edited.hint':
     '✏️ Я не сприймаю відредаговані повідомлення як новий ввід — надішли виправлення окремим повідомленням.',
@@ -1168,9 +1168,9 @@ export const ukDict: Record<string, string> = {
   'error.workdir.gone':
     '📁 Папка «{subdir}» зникла з диска. Виконай /bind <newdir>.',
   'error.tg.thread.deleted':
-    '⚠️ Тред видалено в Telegram; прив\'язку знято.',
+    '⚠️ Топік видалено в Telegram; прив\'язку знято.',
   'error.tg.thread.closed':
-    '🔒 Тред {key} закрито — відкрий його заново в клієнті Telegram, або видали повністю.',
+    '🔒 Топік {key} закрито — відкрий його заново в клієнті Telegram, або видали повністю.',
   'error.tg.perm.delete':
     '🔐 Не можу видаляти повідомлення. Надай боту право `can_delete_messages`.',
   'error.tg.perm.manage_topics':
@@ -1180,7 +1180,7 @@ export const ukDict: Record<string, string> = {
 
   'cb.access_denied': 'Доступ заборонено',
   'cb.messageTooOldToast': 'Це повідомлення надто старе — відкрий екран знову.',
-  'cb.bind_only_topical': '/bind працює лише в тематичних тредах',
+  'cb.bind_only_topical': '/bind працює лише в топіках',
   'cb.bind_picker_used': 'Цей список уже використано.',
   'cb.binding_to': 'Прив\'язую до {subdir}…',
   'cb.no_active_session': 'Немає активної сесії',
@@ -1248,19 +1248,19 @@ export const ukDict: Record<string, string> = {
   'recap.beginningCutLine': '✂️ Повністю не вмістилося: початок обрізано, ось кінець.',
   'recap.stillWorkingLine': '⏳ Агент усе ще працює…',
 
-  'trace.onThisThreadReply': '🔎 Трейс увімкнено для цього треда.',
-  'trace.offThisThreadReply': '🔎 Трейс вимкнено для цього треда.',
-  'trace.onAllThreadsReply': '🔎 Трейс увімкнено для ВСІХ тредів.',
-  'trace.offAllThreadsReply': '🔎 Трейс вимкнено всюди (прапорець «all» і список тредів очищено).',
+  'trace.onThisThreadReply': '🔎 Трейс увімкнено для цього топіка.',
+  'trace.offThisThreadReply': '🔎 Трейс вимкнено для цього топіка.',
+  'trace.onAllThreadsReply': '🔎 Трейс увімкнено для ВСІХ топіків.',
+  'trace.offAllThreadsReply': '🔎 Трейс вимкнено всюди (прапорець «all» і список топіків очищено).',
   'trace.statusReply':
-    '🔎 Трейс — цей тред: {thisThread}\nУсі треди: {allThreads}\nТредів у трейсі: {count}',
+    '🔎 Трейс — цей топік: {thisThread}\nУсі топіки: {allThreads}\nТопіків у трейсі: {count}',
   'trace.statusOnLabel': 'увімк',
   'trace.statusOffLabel': 'вимк',
   'trace.usageHint': 'Використання: /trace on | off | on all | off all | (без аргументу — статус)',
 
   'timestamps.onReply':
     '🕐 Мітки часу увімкнено: кожен промпт, переданий агенту, отримує час відправлення першим рядком (у топік ніколи не публікується).',
-  'timestamps.offReply': '🕐 Мітки часу вимкнено для цього треда.',
+  'timestamps.offReply': '🕐 Мітки часу вимкнено для цього топіка.',
   'timestamps.status': '🕐 Мітки часу: {state}',
   'timestamps.statusGeneral': '🕐 Мітки часу для всіх топіків: {state}',
   'timestamps.stateOn': 'увімкнено',
@@ -1538,7 +1538,7 @@ export const ukDict: Record<string, string> = {
 
   // ── startup readiness status (boot-time owner notice) ──
   'startup.ready':
-    '✅ Готовий — я можу обробляти повідомлення в тредах бота й темах групи.',
+    '✅ Готовий — я можу обробляти повідомлення в топіках бота й групи.',
   'startup.header_not_ready':
     '⚠️ Налаштування не завершено. Щоб почати роботу зі мною, будь ласка, виконай ці кроки:',
   'startup.item.create_group':

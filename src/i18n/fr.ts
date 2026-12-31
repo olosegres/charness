@@ -208,7 +208,7 @@ export const frDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'Le statut épinglé du fil (Stage 7) sera indisponible',
+  'doctor.pin_hint': 'Le statut épinglé du fil sera indisponible',
 
   'nativeWindows.limitedNotice':
     "Windows natif est limité : Claude (nécessite tmux), la mise à jour automatique, le mode hot et la reconnaissance vocale locale n'y fonctionnent pas. Lancez Charness dans WSL2 pour tout avoir : {setupUrl}",
@@ -999,10 +999,10 @@ export const frDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT dans le navigateur',
   'connect.method_chatGptDevice': '📟 ChatGPT avec un code d\'appareil',
   'connect.method_apiKey': '🔑 Clé API',
-  'connect.methodHint_chatGptBrowser': '🌐 Navigateur : connecte-toi à ChatGPT ; le navigateur ne pourra ensuite pas ouvrir une page localhost — envoie-moi son adresse.',
+  'connect.methodHint_chatGptBrowser': '{way} : connecte-toi ; le navigateur ne pourra ensuite pas ouvrir une page localhost — envoie-moi son adresse.',
   'connect.methodHint_chatGptBrowserLegacy': '{way} : l\'ancienne connexion d\'OpenAI dans le navigateur, si les autres façons échouent ; elle aussi se termine sur une page localhost qui ne s\'ouvre pas — envoie-moi son adresse.',
-  'connect.methodHint_chatGptDevice': '📟 Code d\'appareil : saisis un code sur la page d\'OpenAI. ChatGPT doit autoriser les codes d\'appareil (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 Clé API : colle la clé API du fournisseur — facturée à l\'usage.',
+  'connect.methodHint_chatGptDevice': '{way} : saisis un code sur la page d\'OpenAI. ChatGPT doit autoriser les codes d\'appareil (Settings → Security).',
+  'connect.methodHint_apiKey': '{way} : colle la clé API du fournisseur — facturée à l\'usage.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'la connexion n\'a pas abouti',
   'connect.oauth_failed_noLink': 'aucun lien de connexion n\'est arrivé en 2 minutes',

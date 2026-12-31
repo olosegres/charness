@@ -208,7 +208,7 @@ export const deDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'Pinned-Thread-Status (Stage 7) wird nicht verfügbar sein',
+  'doctor.pin_hint': 'Pinned-Thread-Status wird nicht verfügbar sein',
 
   'nativeWindows.limitedNotice':
     'Natives Windows ist eingeschränkt: Claude (braucht tmux), Selbst-Update, Hot-Modus und lokale Spracherkennung funktionieren hier nicht. Starte Charness in WSL2, dann geht alles: {setupUrl}',
@@ -999,10 +999,10 @@ export const deDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT im Browser',
   'connect.method_chatGptDevice': '📟 ChatGPT mit Gerätecode',
   'connect.method_apiKey': '🔑 API-Key',
-  'connect.methodHint_chatGptBrowser': '🌐 Browser: bei ChatGPT anmelden; danach kann der Browser eine localhost-Seite nicht öffnen — schick mir deren Adresse.',
+  'connect.methodHint_chatGptBrowser': '{way}: melde dich an; danach kann der Browser eine localhost-Seite nicht öffnen — schick mir deren Adresse.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: die ältere Anmeldung von OpenAI im Browser, falls die anderen Wege nicht funktionieren; auch sie endet auf einer localhost-Seite, die sich nicht öffnet — schick mir deren Adresse.',
-  'connect.methodHint_chatGptDevice': '📟 Gerätecode: gib einen Code auf der Seite von OpenAI ein. ChatGPT muss Gerätecodes erlauben (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API-Key: füge den API-Key des Anbieters ein — Abrechnung nach Nutzung.',
+  'connect.methodHint_chatGptDevice': '{way}: gib einen Code auf der Seite von OpenAI ein. ChatGPT muss Gerätecodes erlauben (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: füge den API-Key des Anbieters ein — Abrechnung nach Nutzung.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'die Anmeldung wurde nicht abgeschlossen',
   'connect.oauth_failed_noLink': 'innerhalb von 2 Minuten kam kein Anmeldelink',

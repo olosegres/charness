@@ -208,7 +208,7 @@ export const kaDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'თემის მიმაგრებული სტატუსი (Stage 7) მიუწვდომელი იქნება',
+  'doctor.pin_hint': 'თემის მიმაგრებული სტატუსი მიუწვდომელი იქნება',
 
   'nativeWindows.limitedNotice':
     'პირდაპირ Windows-ზე შესაძლებლობები შეზღუდულია: Claude (საჭიროა tmux), თვითგანახლება, hot რეჟიმი და ლოკალური ხმის ამოცნობა აქ არ მუშაობს. ყველაფრის გამოსაყენებლად გაუშვით Charness WSL2-ის შიგნით: {setupUrl}',
@@ -999,10 +999,10 @@ export const kaDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT ბრაუზერში',
   'connect.method_chatGptDevice': '📟 ChatGPT მოწყობილობის კოდით',
   'connect.method_apiKey': '🔑 API გასაღები',
-  'connect.methodHint_chatGptBrowser': '🌐 ბრაუზერი: შედით ChatGPT-ში; შემდეგ ბრაუზერი ვერ გახსნის localhost გვერდს — გამომიგზავნეთ მისი მისამართი.',
+  'connect.methodHint_chatGptBrowser': '{way}: შედით ანგარიშში; შემდეგ ბრაუზერი ვერ გახსნის localhost გვერდს — გამომიგზავნეთ მისი მისამართი.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: OpenAI-ის ძველი შესვლა ბრაუზერში, თუ სხვა გზები არ მუშაობს; ისიც მთავრდება localhost გვერდით, რომელიც არ იხსნება — გამომიგზავნეთ მისი მისამართი.',
-  'connect.methodHint_chatGptDevice': '📟 მოწყობილობის კოდი: შეიყვანეთ კოდი OpenAI-ის გვერდზე. ChatGPT-ში ნებადართული უნდა იყოს მოწყობილობის კოდები (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API გასაღები: ჩასვით პროვაიდერის API გასაღები — გადახდა მოხმარების მიხედვით.',
+  'connect.methodHint_chatGptDevice': '{way}: შეიყვანეთ კოდი OpenAI-ის გვერდზე. ChatGPT-ში ნებადართული უნდა იყოს მოწყობილობის კოდები (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: ჩასვით პროვაიდერის API გასაღები — გადახდა მოხმარების მიხედვით.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'შესვლა არ დასრულდა',
   'connect.oauth_failed_noLink': 'შესვლის ბმული 2 წუთში არ მოვიდა',

@@ -5,7 +5,7 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { runWithLocale } from '../i18n';
+import { localeCodes, runWithLocale } from '../i18n';
 import {
   parseProviderAuthMethods,
   checkProviderHasAuthCatalogEntry,
@@ -316,11 +316,20 @@ test('buildConnectMethodButtonLabel: the bot\'s own words for OpenAI\'s three me
   assert.ok(long.endsWith('…'));
 });
 
-test('getConnectMethodHint explains the known methods only', () => {
+test('getConnectMethodHint explains the known methods only, each under the very words of its button, in every language', () => {
   const [browser, device, api] = parseProviderAuthMethods(catalog, 'openai');
-  assert.match(getConnectMethodHint('openai', browser) ?? '', /^🌐 Browser: .*localhost page/);
-  assert.match(getConnectMethodHint('openai', device) ?? '', /^📟 Device code: .*\(Settings → Security\)/);
+  assert.match(getConnectMethodHint('openai', browser) ?? '', /^🌐 ChatGPT in the browser: .*localhost page/);
+  assert.match(getConnectMethodHint('openai', device) ?? '', /^📟 ChatGPT with a device code: .*\(Settings → Security\)/);
   assert.match(getConnectMethodHint('openai', api) ?? '', /^🔑 API key: /);
+  for (const locale of localeCodes) {
+    runWithLocale(locale, () => {
+      for (const method of [browser, device, api]) {
+        const label = buildConnectMethodButtonLabel('openai', method);
+        const hint = getConnectMethodHint('openai', method) ?? '';
+        assert.ok(hint.startsWith(label) && /^\s?[:：]/.test(hint.slice(label.length)), `${locale}: «${hint}» under «${label}»`);
+      }
+    });
+  }
   const [copilot] = parseProviderAuthMethods(catalog, 'github-copilot');
   assert.equal(getConnectMethodHint('github-copilot', copilot), null);
 });

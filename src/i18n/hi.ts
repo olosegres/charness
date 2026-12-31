@@ -208,7 +208,7 @@ export const hiDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'थ्रेड की पिन की गई स्थिति (Stage 7) अनुपलब्ध रहेगी',
+  'doctor.pin_hint': 'थ्रेड की पिन की गई स्थिति अनुपलब्ध रहेगी',
 
   'nativeWindows.limitedNotice':
     'नेटिव Windows में सीमाएँ हैं: Claude (tmux ज़रूरी), सेल्फ़-अपडेट, hot मोड और लोकल वॉइस रिकग्निशन यहाँ काम नहीं करते। सब कुछ पाने के लिए Charness को WSL2 के अंदर चलाएँ: {setupUrl}',
@@ -999,10 +999,10 @@ export const hiDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ब्राउज़र में ChatGPT',
   'connect.method_chatGptDevice': '📟 डिवाइस कोड से ChatGPT',
   'connect.method_apiKey': '🔑 API कुंजी',
-  'connect.methodHint_chatGptBrowser': '🌐 ब्राउज़र: ChatGPT में साइन इन करें; फिर ब्राउज़र एक localhost पेज नहीं खोल पाएगा — उसका पता मुझे भेजें।',
+  'connect.methodHint_chatGptBrowser': '{way}: साइन इन करें; फिर ब्राउज़र एक localhost पेज नहीं खोल पाएगा — उसका पता मुझे भेजें।',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: ब्राउज़र में OpenAI का पुराना साइन इन, जब दूसरे तरीके काम न करें; यह भी एक localhost पेज पर खत्म होता है जो नहीं खुलता — उसका पता मुझे भेजें।',
-  'connect.methodHint_chatGptDevice': '📟 डिवाइस कोड: OpenAI के पेज पर एक कोड दर्ज करें। ChatGPT में डिवाइस कोड की अनुमति होनी चाहिए (Settings → Security)।',
-  'connect.methodHint_apiKey': '🔑 API कुंजी: प्रदाता की API कुंजी पेस्ट करें — उपयोग के अनुसार बिल।',
+  'connect.methodHint_chatGptDevice': '{way}: OpenAI के पेज पर एक कोड दर्ज करें। ChatGPT में डिवाइस कोड की अनुमति होनी चाहिए (Settings → Security)।',
+  'connect.methodHint_apiKey': '{way}: प्रदाता की API कुंजी पेस्ट करें — उपयोग के अनुसार बिल।',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'साइन-इन पूरा नहीं हुआ',
   'connect.oauth_failed_noLink': '2 मिनट में कोई साइन-इन लिंक नहीं आया',

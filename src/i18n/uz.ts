@@ -208,7 +208,7 @@ export const uzDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'Mavzuning belgilangan holati (Stage 7) mavjud bo‘lmaydi',
+  'doctor.pin_hint': 'Mavzuning belgilangan holati mavjud bo‘lmaydi',
 
   'nativeWindows.limitedNotice':
     'Native Windows cheklangan: Claude (tmux kerak), o‘z-o‘zini yangilash, hot rejimi va lokal ovoz aniqlash bu yerda ishlamaydi. Hammasidan foydalanish uchun Charness’ni WSL2 ichida ishga tushiring: {setupUrl}',
@@ -999,10 +999,10 @@ export const uzDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 Brauzerda ChatGPT',
   'connect.method_chatGptDevice': '📟 Qurilma kodi bilan ChatGPT',
   'connect.method_apiKey': '🔑 API kalit',
-  'connect.methodHint_chatGptBrowser': '🌐 Brauzer: ChatGPT ga kiring; keyin brauzer localhost sahifasini ocha olmaydi — uning manzilini menga yuboring.',
+  'connect.methodHint_chatGptBrowser': '{way}: hisobga kiring; keyin brauzer localhost sahifasini ocha olmaydi — uning manzilini menga yuboring.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: OpenAI ning brauzer orqali avvalgi kirish usuli, boshqa usullar ishlamasa; u ham ochilmaydigan localhost sahifasida tugaydi — uning manzilini menga yuboring.',
-  'connect.methodHint_chatGptDevice': '📟 Qurilma kodi: OpenAI sahifasida kod kiriting. ChatGPT qurilma kodlariga ruxsat bergan bo‘lishi kerak (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API kalit: provayderning API kalitini joylang — foydalanishga qarab to‘lanadi.',
+  'connect.methodHint_chatGptDevice': '{way}: OpenAI sahifasida kod kiriting. ChatGPT qurilma kodlariga ruxsat bergan bo‘lishi kerak (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: provayderning API kalitini joylang — foydalanishga qarab to‘lanadi.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'kirish yakunlanmadi',
   'connect.oauth_failed_noLink': '2 daqiqa ichida kirish havolasi kelmadi',

@@ -208,7 +208,7 @@ export const esDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'El estado fijado del hilo (Stage 7) no estará disponible',
+  'doctor.pin_hint': 'El estado fijado del hilo no estará disponible',
 
   'nativeWindows.limitedNotice':
     'Windows nativo tiene limitaciones: Claude (necesita tmux), la actualización automática, el modo hot y el reconocimiento de voz local no funcionan aquí. Ejecuta Charness dentro de WSL2 para tenerlo todo: {setupUrl}',
@@ -999,10 +999,10 @@ export const esDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT en el navegador',
   'connect.method_chatGptDevice': '📟 ChatGPT con código de dispositivo',
   'connect.method_apiKey': '🔑 Clave de API',
-  'connect.methodHint_chatGptBrowser': '🌐 Navegador: inicia sesión con ChatGPT; luego el navegador no podrá abrir una página localhost — envíame su dirección.',
+  'connect.methodHint_chatGptBrowser': '{way}: inicia sesión; luego el navegador no podrá abrir una página localhost — envíame su dirección.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: el inicio de sesión anterior de OpenAI en el navegador, por si las otras formas fallan; también termina en una página localhost que no se abre — envíame su dirección.',
-  'connect.methodHint_chatGptDevice': '📟 Código de dispositivo: introduce un código en la página de OpenAI. ChatGPT debe permitir códigos de dispositivo (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 Clave de API: pega la clave de API del proveedor — se cobra por uso.',
+  'connect.methodHint_chatGptDevice': '{way}: introduce un código en la página de OpenAI. ChatGPT debe permitir códigos de dispositivo (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: pega la clave de API del proveedor — se cobra por uso.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'el inicio de sesión no terminó',
   'connect.oauth_failed_noLink': 'no llegó ningún enlace de inicio de sesión en 2 minutos',

@@ -208,7 +208,7 @@ export const jaDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'スレッドのピン留め状態（Stage 7）は利用できません',
+  'doctor.pin_hint': 'スレッドのピン留め状態は利用できません',
 
   'nativeWindows.limitedNotice':
     'ネイティブ Windows には制限があります。Claude（tmux が必要）、自動更新、hot モード、ローカル音声認識はここでは使えません。すべての機能を使うには、WSL2 内で Charness を実行してください：{setupUrl}',
@@ -999,10 +999,10 @@ export const jaDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ブラウザで ChatGPT',
   'connect.method_chatGptDevice': '📟 デバイスコードで ChatGPT',
   'connect.method_apiKey': '🔑 API キー',
-  'connect.methodHint_chatGptBrowser': '🌐 ブラウザ：ChatGPT にサインインすると、ブラウザは localhost ページを開けません — そのアドレスを送ってください。',
+  'connect.methodHint_chatGptBrowser': '{way}：サインインすると、ブラウザは localhost ページを開けません — そのアドレスを送ってください。',
   'connect.methodHint_chatGptBrowserLegacy': '{way}：OpenAI の以前のブラウザサインインです。ほかの方法がうまくいかないときに使います。これも最後は開けない localhost ページになります — そのアドレスを送ってください。',
-  'connect.methodHint_chatGptDevice': '📟 デバイスコード：OpenAI のページでコードを入力します。ChatGPT でデバイスコードを許可しておく必要があります（Settings → Security）。',
-  'connect.methodHint_apiKey': '🔑 API キー：プロバイダーの API キーを貼り付けます — 従量課金です。',
+  'connect.methodHint_chatGptDevice': '{way}：OpenAI のページでコードを入力します。ChatGPT でデバイスコードを許可しておく必要があります（Settings → Security）。',
+  'connect.methodHint_apiKey': '{way}：プロバイダーの API キーを貼り付けます — 従量課金です。',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'サインインが完了しませんでした',
   'connect.oauth_failed_noLink': '2 分以内にサインインリンクが届きませんでした',

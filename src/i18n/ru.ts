@@ -10,12 +10,12 @@ export const ruDict: Record<string, string> = {
   'access.group_only': 'Я работаю только в настроенной forum-супергруппе.',
 
   'thread.no_binding':
-    '📁 Этот тред не привязан к папке. Используй /bind <папка> или выбери из списка.',
+    '📁 Этот топик не привязан к папке. Используй /bind <папка> или выбери из списка.',
   'thread.bind_required':
     '📁 Сначала привяжи папку: /bind <папка>. Агент запускается только в привязанной папке.',
   'thread.unbound': '📁 Привязка снята.',
   'thread.welcome_pick':
-    '👋 Тред создан. Привяжи папку: /bind <папка>, или выбери из списка ниже.',
+    '👋 Топик создан. Привяжи папку: /bind <папка>, или выбери из списка ниже.',
   'thread.no_agent_with_binding':
     '📁 Папка «{subdir}» привязана. Запусти /claude или /opencode чтобы начать диалог.',
 
@@ -44,28 +44,28 @@ export const ruDict: Record<string, string> = {
   'bind.create_exists': '📁 Папка «{subdir}» уже существует — привязываю к ней.',
   'bind.create_failed': '❌ Не удалось создать папку: {error}',
 
-  'topic.askName': '🆕 Как назвать новый тред? Пришли название.',
-  'topic.nameTooLong': '❌ Название треда — не больше {max} символов. Пришли покороче.',
+  'topic.askName': '🆕 Как назвать новый топик? Пришли название.',
+  'topic.nameTooLong': '❌ Название топика — не больше {max} символов. Пришли покороче.',
   'topic.askFolder': '📁 С какой папкой должен работать «{name}»?',
   'topic.sameFolderButton': '📁 {subdir} (как здесь)',
   'topic.sameFolderRootButton': '📁 {folder} (корневая, как здесь)',
   'topic.otherFolderButton': '📂 Другая папка',
   'topic.pickFolder': '📂 Выбери папку для «{name}»:',
   'topic.createFolderPrompt': '✏️ Пришли название новой папки — она будет создана в корневой папке, и «{name}» будет работать в ней.',
-  'topic.creatingToast': 'Создаю тред…',
-  'topic.created': '✅ Тред «{name}» готов, привязан к {subdir}.',
-  'topic.createdNotBound': '⚠️ Тред «{name}» создан, но привязать его не удалось: {reason}',
-  'topic.openButton': 'Открыть тред →',
-  'topic.createFailed': '❌ Не удалось создать тред: {reason}',
-  'topic.cancelled': '✖ Отменено — тред не создан.',
-  'topic.dmUnsupported': '🧵 Треды живут в группе с включёнными темами — запусти /topic там. В этом чате их нет.',
+  'topic.creatingToast': 'Создаю топик…',
+  'topic.created': '✅ Топик «{name}» готов, привязан к {subdir}.',
+  'topic.createdNotBound': '⚠️ Топик «{name}» создан, но привязать его не удалось: {reason}',
+  'topic.openButton': 'Открыть топик →',
+  'topic.createFailed': '❌ Не удалось создать топик: {reason}',
+  'topic.cancelled': '✖ Отменено — топик не создан.',
+  'topic.dmUnsupported': '🧵 Топики живут в группе с включёнными темами — запусти /topic там. В этом чате их нет.',
   'topic.staleChoice': 'Этот выбор устарел — запусти /topic заново.',
   'topic.cancelButton': '✖️ Отмена',
 
   'ls.header': '📁 Подпапки `{workRoot}`:',
   'ls.empty': '📁 В корневой папке нет подходящих папок.',
-  'list.header': '🧵 Привязки тредов ({count}):',
-  'list.empty': '🧵 Привязок ещё нет. Запусти агента в General командой /claude или /opencode либо создай тред и напиши /bind.',
+  'list.header': '🧵 Привязки топиков ({count}):',
+  'list.empty': '🧵 Привязок ещё нет. Запусти агента в General командой /claude или /opencode либо создай топик и напиши /bind.',
   'list.row': '• {threadId}: `{subdir}` · {agent} · {status}',
   'list.row_closed': '• {threadId}: `{subdir}` · {agent} · 🔒 закрыт',
 
@@ -73,8 +73,8 @@ export const ruDict: Record<string, string> = {
     '*Здесь тоже чат с агентом:* /claude или /opencode, папка `{folder}`. Команды агента — как в топике.\n\n' +
     '*Команды в General:*\n' +
     '/ls — папки внутри корневой\n' +
-    '/list — список тредов\n' +
-    '/status — статус агента в General и всех тредов\n' +
+    '/list — список топиков\n' +
+    '/status — статус агента в General и всех топиков\n' +
     '/quitall — завершить всех агентов\n' +
     `/compact\\_on\\_idle — ${compactOnIdleDescription}\n` +
     '/stt — настройки распознавания голоса\n' +
@@ -86,15 +86,15 @@ export const ruDict: Record<string, string> = {
     '/task\\_agents — сколько агентов по задачам трекера могут работать одновременно\n' +
     '/runners — машины для тестов и сборок агентов\n' +
     '/todo — списки задач агентов всех проектов; их настройки\n' +
-    '/topic — открыть ещё один тред на папке\n' +
+    '/topic — открыть ещё один топик на папке\n' +
     '/access — кто, кроме админов, может писать агенту во всех топиках\n' +
     '/whoami /version — для отладки',
   'help.thread_unbound':
-    '*Тред не привязан к папке.*\n' +
+    '*Топик не привязан к папке.*\n' +
     '/bind <папка> — привязать (или выбери в списке)\n' +
     '/ls — папки внутри корневой (в General)',
   'help.thread_bound':
-    '*Тред привязан к `{subdir}`.*\n' +
+    '*Топик привязан к `{subdir}`.*\n' +
     '/claude /opencode — старт агента\n' +
     '/terminal — открыть shell в этой папке\n' +
     '/new — перезапустить сессию (старая → /sessions)\n' +
@@ -116,11 +116,11 @@ export const ruDict: Record<string, string> = {
     '/workers — модель и уровень рассуждений воркеров, которых запускают агенты, по ролям: для всего бота\n' +
     '/accounts — аккаунты Claude и провайдеры OpenCode (переключить, добавить, переименовать, войти заново, удалить, подключить, отключить)\n' +
     '/access — кто, кроме админов, может писать агенту в этом топике\n' +
-    '/clear\\_messages — удалить сообщения треда\n' +
+    '/clear\\_messages — удалить сообщения топика\n' +
     '/interrupt (/esc) — прервать работу агента; следующее сообщение его перенаправит\n' +
     '/c /y /n /enter /up /down /tab — TUI-команды (Claude)\n' +
-    '/bind — управление binding\n' +
-    '/topic — открыть ещё один тред на папке',
+    '/bind — привязка к папке\n' +
+    '/topic — открыть ещё один топик на папке',
 
   'doctor.header': '🔍 *Charness Doctor*',
   'doctor.ok': '✅ {label}',
@@ -135,10 +135,10 @@ export const ruDict: Record<string, string> = {
   'doctor.privacy_hint':
     'Сделай бота админом группы — или @BotFather → /setprivacy → Disable, потом удали и добавь бота заново',
   'doctor.workroot_subdirs':
-    '`WORK_ROOT`: `{workRoot}` ({count} подпапок)',
+    '`WORK_ROOT`: `{workRoot}` (подпапок: {count})',
   'doctor.datadir_path': '`DATA_DIR`: `{dataDir}`',
   'doctor.state_valid':
-    'state.json валиден ({bindings} bindings, {active} активных)',
+    'state.json валиден (привязок: {bindings}, активных: {active})',
   'doctor.state_archived':
     'Прошлый state.json был повреждён, архив: {path}',
   'doctor.cli_missing':
@@ -195,15 +195,15 @@ export const ruDict: Record<string, string> = {
   'binding.welcome.git_clean': ', чисто',
   'binding.welcome.git_dirty': ', изменения не закоммичены',
   'binding.welcome.git_none': '• git: не инициализирован',
-  'binding.welcome.auto_bound': '• Привязано автоматически: имя треда совпало с папкой',
+  'binding.welcome.auto_bound': '• Привязано автоматически: имя топика совпало с папкой',
   'binding.welcome.existed': '• Папка уже была — привязано к ней',
-  'binding.welcome.shared': '• ⚠️ Папку используют и другие треды: {threads} — сессии независимы',
+  'binding.welcome.shared': '• ⚠️ Папку используют и другие топики: {threads} — сессии независимы',
   'binding.welcome.rootNote': '• ⚠️ Внутри папки всех топиков: агент сможет менять и их',
   'binding.welcome.sharedMore': 'ещё {count}',
   'binding.welcome.start_prompt': 'Начни диалог:',
   'binding.welcome.resumeButtonLabel': '📋 Возобновить…',
 
-  'mcp.header': '🔌 *MCP-серверы для этого треда:*',
+  'mcp.header': '🔌 *MCP-серверы для этого топика:*',
   'mcp.row': '• `{name}` — {source}',
   'mcp.empty': '🔌 MCP-серверы не настроены.',
   'mcp.source_user': 'user (~/.claude/settings.json)',
@@ -211,7 +211,7 @@ export const ruDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'Pinned-статус треда (Этап 7) будет недоступен',
+  'doctor.pin_hint': 'закреплённый статус топика будет недоступен',
 
   'nativeWindows.limitedNotice':
     'Нативный Windows ограничен: Claude (нужен tmux), самообновление, hot-режим и локальное распознавание голоса здесь не работают. Запусти Charness внутри WSL2 — там работает всё: {setupUrl}',
@@ -240,9 +240,9 @@ export const ruDict: Record<string, string> = {
     'opencode: {opencode}',
   'version.unknown': '(недоступно)',
   'version.reading': '(ещё читается)',
-  'status.global_header': '📊 *Все треды* ({total}):',
+  'status.global_header': '📊 *Все топики* ({total}):',
   'status.global_row': '• `{key}` → `{subdir}` · {agent} · {status}',
-  'status.global_empty': '📊 Тредов пока нет.',
+  'status.global_empty': '📊 Топиков пока нет.',
   'status.title': '📊 Статус',
   'status.agentRunning': '🟢 {agent} · работает с {since}',
   'status.agentRunningNow': '🟢 {agent} · работает',
@@ -497,7 +497,7 @@ export const ruDict: Record<string, string> = {
   'agent.ctrlCSentText': 'Ctrl+C отправлен',
   'agent.noOutputText': 'Показать нечего: агент не запущен или ещё ничего не написал.',
   'agent.errorText': 'Ошибка: {error}',
-  'agent.already_active': '{label} уже работает в этом треде. Отправь сообщение или /quit.',
+  'agent.already_active': '{label} уже работает в этом топике. Отправь сообщение или /quit.',
   'agent.starting': 'Запускаю {label} в {subdir}…',
   'agent.queued_starting': '⏳ {label} ещё запускается — сообщение в очереди, отправлю как только будет готов.',
   'agent.queued_prompt_dropped': '⚠️ Сообщение, отправленное, пока {label} запускался, до него не дошло. Отправь его ещё раз.',
@@ -1002,10 +1002,10 @@ export const ruDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT в браузере',
   'connect.method_chatGptDevice': '📟 ChatGPT по коду устройства',
   'connect.method_apiKey': '🔑 API-ключ',
-  'connect.methodHint_chatGptBrowser': '🌐 Браузер: войди в ChatGPT; потом браузер не сможет открыть страницу localhost — пришли мне её адрес.',
+  'connect.methodHint_chatGptBrowser': '{way}: войди в аккаунт; потом браузер не сможет открыть страницу localhost — пришли мне её адрес.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: прежний вход OpenAI через браузер, если другие способы не сработали; он тоже заканчивается страницей localhost, которая не откроется, — пришли мне её адрес.',
-  'connect.methodHint_chatGptDevice': '📟 Код устройства: введи код на странице OpenAI. В ChatGPT должны быть разрешены коды устройств (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API-ключ: пришли API-ключ провайдера — оплата за использование.',
+  'connect.methodHint_chatGptDevice': '{way}: введи код на странице OpenAI. В ChatGPT должны быть разрешены коды устройств (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: пришли API-ключ провайдера — оплата за использование.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'вход не завершился',
   'connect.oauth_failed_noLink': 'ссылка для входа не пришла за 2 минуты',
@@ -1036,7 +1036,7 @@ export const ruDict: Record<string, string> = {
   'clearMessages.summary':
     '🗑 Удалено {deleted} сообщений из {total}. ' +
     'Telegram не отдаёт ничего старше 48 ч — остальные останутся в истории.',
-  'clearMessages.no_messages': 'Нет сообщений для удаления в этом треде.',
+  'clearMessages.no_messages': 'Нет сообщений для удаления в этом топике.',
 
   'edited.hint':
     '✏️ Редактирование сообщений я не вижу как новый ввод — отправь правку отдельным сообщением.',
@@ -1166,9 +1166,9 @@ export const ruDict: Record<string, string> = {
   'error.workdir.gone':
     '📁 Папка «{subdir}» исчезла с диска. Сделай /bind <newdir>.',
   'error.tg.thread.deleted':
-    '⚠️ Тред удалён в Telegram, binding очищен.',
+    '⚠️ Топик удалён в Telegram, привязка снята.',
   'error.tg.thread.closed':
-    '🔒 Тред {key} закрыт — переоткрой его в клиенте Telegram, или удали полностью.',
+    '🔒 Топик {key} закрыт — переоткрой его в клиенте Telegram, или удали полностью.',
   'error.tg.perm.delete':
     '🔐 Не могу удалить сообщения. Выдай право `can_delete_messages` админу бота.',
   'error.tg.perm.manage_topics':
@@ -1178,7 +1178,7 @@ export const ruDict: Record<string, string> = {
 
   'cb.access_denied': 'Доступ запрещён',
   'cb.messageTooOldToast': 'Это сообщение слишком старое — открой экран заново.',
-  'cb.bind_only_topical': '/bind работает только в тематических тредах',
+  'cb.bind_only_topical': '/bind работает только в топиках',
   'cb.bind_picker_used': 'Этот список уже использован.',
   'cb.binding_to': 'Привязываю к {subdir}…',
   'cb.no_active_session': 'Нет активной сессии',
@@ -1246,19 +1246,19 @@ export const ruDict: Record<string, string> = {
   'recap.beginningCutLine': '✂️ Целиком не поместилось: начало обрезано, вот конец.',
   'recap.stillWorkingLine': '⏳ Агент всё ещё работает…',
 
-  'trace.onThisThreadReply': '🔎 Трейс включён для этого треда.',
-  'trace.offThisThreadReply': '🔎 Трейс выключен для этого треда.',
-  'trace.onAllThreadsReply': '🔎 Трейс включён для ВСЕХ тредов.',
-  'trace.offAllThreadsReply': '🔎 Трейс выключен везде (флаг «all» и список тредов очищены).',
+  'trace.onThisThreadReply': '🔎 Трейс включён для этого топика.',
+  'trace.offThisThreadReply': '🔎 Трейс выключен для этого топика.',
+  'trace.onAllThreadsReply': '🔎 Трейс включён для ВСЕХ топиков.',
+  'trace.offAllThreadsReply': '🔎 Трейс выключен везде (флаг «all» и список топиков очищены).',
   'trace.statusReply':
-    '🔎 Трейс — этот тред: {thisThread}\nВсе треды: {allThreads}\nТредов в трейсе: {count}',
+    '🔎 Трейс — этот топик: {thisThread}\nВсе топики: {allThreads}\nТопиков в трейсе: {count}',
   'trace.statusOnLabel': 'вкл',
   'trace.statusOffLabel': 'выкл',
   'trace.usageHint': 'Использование: /trace on | off | on all | off all | (без аргумента — статус)',
 
   'timestamps.onReply':
     '🕐 Метки времени включены: каждый промпт агенту получает время отправки первой строкой (в топик не постится).',
-  'timestamps.offReply': '🕐 Метки времени выключены для этого треда.',
+  'timestamps.offReply': '🕐 Метки времени выключены для этого топика.',
   'timestamps.status': '🕐 Метки времени: {state}',
   'timestamps.statusGeneral': '🕐 Метки времени для всех топиков: {state}',
   'timestamps.stateOn': 'вкл',
@@ -1536,7 +1536,7 @@ export const ruDict: Record<string, string> = {
 
   // ── startup readiness status (boot-time owner notice) ──
   'startup.ready':
-    '✅ Готов — я могу обрабатывать сообщения в тредах бота и темах группы.',
+    '✅ Готов — я могу обрабатывать сообщения в топиках бота и группы.',
   'startup.header_not_ready':
     '⚠️ Настройка не завершена. Чтобы начать работу со мной, выполни эти шаги:',
   'startup.item.create_group':

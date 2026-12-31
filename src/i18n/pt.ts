@@ -208,7 +208,7 @@ export const ptDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'O estado fixado do tópico (Stage 7) não estará disponível',
+  'doctor.pin_hint': 'O estado fixado do tópico não estará disponível',
 
   'nativeWindows.limitedNotice':
     'O Windows nativo é limitado: o Claude (precisa do tmux), a atualização automática, o modo hot e o reconhecimento de voz local não funcionam aqui. Execute o Charness dentro do WSL2 para ter tudo: {setupUrl}',
@@ -999,10 +999,10 @@ export const ptDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT no navegador',
   'connect.method_chatGptDevice': '📟 ChatGPT com código de dispositivo',
   'connect.method_apiKey': '🔑 Chave de API',
-  'connect.methodHint_chatGptBrowser': '🌐 Navegador: entra no ChatGPT; depois o navegador não consegue abrir uma página localhost — envia-me o endereço dela.',
+  'connect.methodHint_chatGptBrowser': '{way}: inicia sessão; depois o navegador não consegue abrir uma página localhost — envia-me o endereço dela.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: o início de sessão antigo da OpenAI no navegador, para quando as outras formas falham; também termina numa página localhost que não abre — envia-me o endereço dela.',
-  'connect.methodHint_chatGptDevice': '📟 Código de dispositivo: introduz um código na página da OpenAI. O ChatGPT tem de permitir códigos de dispositivo (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 Chave de API: cola a chave de API do fornecedor — paga por uso.',
+  'connect.methodHint_chatGptDevice': '{way}: introduz um código na página da OpenAI. O ChatGPT tem de permitir códigos de dispositivo (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: cola a chave de API do fornecedor — paga por uso.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'o início de sessão não terminou',
   'connect.oauth_failed_noLink': 'não chegou nenhum link de início de sessão em 2 minutos',

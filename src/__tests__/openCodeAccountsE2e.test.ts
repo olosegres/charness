@@ -511,7 +511,7 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(topicA.threadId, 'Second');
     const menu = await driverA.waitForMessage('the method menu', (message) => message.message_id > prompt.message_id && message.text.startsWith('🔐 «Second» (OpenAI) — how to sign in?'));
     assert.deepEqual(driverA.getKeyboardLabels(menu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);
-    assert.ok(menu.text.includes(enDict['connect.methodHint_chatGptBrowser']) && menu.text.includes(enDict['connect.methodHint_chatGptDevice']), 'one line per method');
+    assert.ok(menu.text.includes('\n🌐 ChatGPT in the browser: ') && menu.text.includes('\n📟 ChatGPT with a device code: '), 'one line per method');
     await tapButton(driverA, menu, '🌐 ChatGPT in the browser');
     const link = await driverA.waitForMessage('the sign-in link', (message) => message.message_id > menu.message_id && message.text.startsWith('🔓 To sign in «Second» (OpenAI): open https://auth.example.test/oauth/authorize?'));
     await driverA.waitForMessage('the loopback hint', (message) => message.message_id > menu.message_id && message.text.startsWith('🔑 Your browser then opens a localhost page'));

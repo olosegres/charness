@@ -208,7 +208,7 @@ export const zhDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': '话题的置顶状态（Stage 7）将不可用',
+  'doctor.pin_hint': '话题的置顶状态将不可用',
 
   'nativeWindows.limitedNotice':
     '原生 Windows 功能受限：Claude（需要 tmux）、自动更新、hot 模式和本地语音识别在这里都无法使用。请在 WSL2 中运行 Charness 以使用全部功能：{setupUrl}',
@@ -999,10 +999,10 @@ export const zhDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 在浏览器中登录 ChatGPT',
   'connect.method_chatGptDevice': '📟 用设备码登录 ChatGPT',
   'connect.method_apiKey': '🔑 API 密钥',
-  'connect.methodHint_chatGptBrowser': '🌐 浏览器：登录 ChatGPT；之后浏览器无法打开一个 localhost 页面——把该页面的地址发给我。',
+  'connect.methodHint_chatGptBrowser': '{way}：登录账号；之后浏览器无法打开一个 localhost 页面——把该页面的地址发给我。',
   'connect.methodHint_chatGptBrowserLegacy': '{way}：OpenAI 旧版的浏览器登录，供其他方式失败时使用；最后同样会停在一个打不开的 localhost 页面——把该页面的地址发给我。',
-  'connect.methodHint_chatGptDevice': '📟 设备码：在 OpenAI 的页面上输入代码。ChatGPT 必须允许设备码（Settings → Security）。',
-  'connect.methodHint_apiKey': '🔑 API 密钥：粘贴服务商的 API 密钥——按用量计费。',
+  'connect.methodHint_chatGptDevice': '{way}：在 OpenAI 的页面上输入代码。ChatGPT 必须允许设备码（Settings → Security）。',
+  'connect.methodHint_apiKey': '{way}：粘贴服务商的 API 密钥——按用量计费。',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': '登录未完成',
   'connect.oauth_failed_noLink': '2 分钟内没有收到登录链接',

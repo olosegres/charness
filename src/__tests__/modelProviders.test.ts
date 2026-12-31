@@ -1634,8 +1634,8 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       const namedMenu = harness.replies.at(-1);
       assert.deepEqual(namedMenu?.text.split('\n'), [
         '🔐 «Second» (OpenAI) — how to sign in?',
-        '🌐 Browser: sign in with ChatGPT; your browser then fails to open a localhost page — send me that page\'s address.',
-        '📟 Device code: enter a code on OpenAI\'s page. ChatGPT must allow device codes (Settings → Security).',
+        '🌐 ChatGPT in the browser: sign in; your browser then fails to open a localhost page — send me that page\'s address.',
+        '📟 ChatGPT with a device code: enter a code on OpenAI\'s page. ChatGPT must allow device codes (Settings → Security).',
         '🔑 API key: paste the provider\'s API key — billed per use.',
       ]);
       assert.deepEqual(harness.getKeyboardLabels(namedMenu), [['🌐 ChatGPT in the browser'], ['📟 ChatGPT with a device code'], ['🔑 API key']]);

@@ -8,6 +8,10 @@
 
 **After you pick a model by its number, the `/model` message shows the ✓ on that model.** It stayed on the model from before, though the topic was already told of the new one.
 
+**The ways to sign in to an OpenAI account are explained under the names their buttons have.** The text spoke of «Browser» and «Device code», the buttons of «ChatGPT in the browser» and «ChatGPT with a device code».
+
+**In Russian and Ukrainian a topic is called a topic everywhere, and `/doctor` counts correctly.** `/help`, `/list` and other answers mixed two words for it and left «binding» in English.
+
 **`/limits`, `/limits_autoswitch` and `/workers` show which versions Opus, Fable, Sonnet and Haiku stand for now.** When an account behind a gateway, on Bedrock or on Vertex is used, no version is shown.
 
 **An agent no longer stands still on its question: it goes on at once with everything that does not depend on your answer.** Until now it stopped there for up to 30 minutes, or for as long as `/question_wait` said, and a message of yours that was no answer closed the question and cut off what the agent was doing. Now the question comes with its buttons, its pin and its one notification as before, and stays open while the agent works. Tap an option, or reply to the question with text or voice, seconds or hours later: the agent gets your answer as a new message, also when it sleeps. A question that is open while the bot updates can still be answered.

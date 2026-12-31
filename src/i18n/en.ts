@@ -212,7 +212,7 @@ export const enDict: Record<string, string> = {
   'mcp.source_project': 'project (`{workDir}/.mcp.json`)',
   'mcp.source_thread': 'thread (`DATA_DIR`/threads/...)',
 
-  'doctor.pin_hint': 'Pinned thread status (Stage 7) will be unavailable',
+  'doctor.pin_hint': 'Pinned thread status will be unavailable',
 
   'nativeWindows.limitedNotice':
     "Native Windows is limited: Claude (needs tmux), self-update, hot mode and local voice recognition don't work here. Run Charness inside WSL2 to get everything: {setupUrl}",
@@ -1009,10 +1009,10 @@ export const enDict: Record<string, string> = {
   'connect.method_chatGptBrowser': '🌐 ChatGPT in the browser',
   'connect.method_chatGptDevice': '📟 ChatGPT with a device code',
   'connect.method_apiKey': '🔑 API key',
-  'connect.methodHint_chatGptBrowser': '🌐 Browser: sign in with ChatGPT; your browser then fails to open a localhost page — send me that page\'s address.',
+  'connect.methodHint_chatGptBrowser': '{way}: sign in; your browser then fails to open a localhost page — send me that page\'s address.',
   'connect.methodHint_chatGptBrowserLegacy': '{way}: OpenAI\'s older sign-in in the browser, for when the other ways fail; it also ends on a localhost page that does not open — send me that page\'s address.',
-  'connect.methodHint_chatGptDevice': '📟 Device code: enter a code on OpenAI\'s page. ChatGPT must allow device codes (Settings → Security).',
-  'connect.methodHint_apiKey': '🔑 API key: paste the provider\'s API key — billed per use.',
+  'connect.methodHint_chatGptDevice': '{way}: enter a code on OpenAI\'s page. ChatGPT must allow device codes (Settings → Security).',
+  'connect.methodHint_apiKey': '{way}: paste the provider\'s API key — billed per use.',
   'connect.chatGptPlan': 'ChatGPT {plan}',
   'connect.oauth_failed_unknownReason': 'the sign-in did not finish',
   'connect.oauth_failed_noLink': 'no sign-in link came within 2 minutes',
