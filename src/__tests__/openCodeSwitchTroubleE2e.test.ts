@@ -145,10 +145,14 @@ describe('What fails after a move to OpenCode 2: built charness, fake Bot API, s
     const driver = flow.createDriver(second.threadId);
     const question = await driver.sendAndAwaitReply('/claude SECOND:ON-CLAUDE.', 'Switch this topic from OpenCode to Claude');
     await driver.tapAndAwaitAnswer(question, 'bsw_ok_claude');
+    // The switch prompt comes first. The queue opens after the move and saves the removal after delivery.
     await flow.waitForClaude('SECOND:ON-CLAUDE.');
+    await flow.waitForClaude('SECOND:ONE.');
+    await flow.waitFor('the handover to clear the saved queue of Second', () => flow.countKept(second) === 0);
     const said = flow.listClaudePrompts('SECOND:').join('\n');
     const marks = [flow.getEarlierMark(second), 'SECOND:ONE.', 'SECOND:ON-CLAUDE.'];
     for (const mark of marks) assert.ok(said.includes(mark), `${mark} in: ${said}`);
+    assert.equal(said.split('SECOND:ONE.').length, 2, 'Claude gets the held message once');
     assert.equal(flow.countKept(second), 0);
 
     flow.mendServer('second');
