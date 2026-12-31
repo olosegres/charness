@@ -226,7 +226,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic's records. `isWaitArmed`: it waits for the reset; `isLimitStanding`: the limit that stopped it is not settled — the armed wait, or with
    * «wait for the reset» off the limit alone.
    */
-  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean; isAccountAwaited?: boolean; rearmed?: object; areQuestionsClosed?: boolean }
+  interface Topic { family: 'claude' | 'opencode'; claudeRecord: { name: string; source: string } | null; generalAccount: string; isAgentUp: boolean; isWaitArmed: boolean; isLimitStanding: boolean; isAccountAwaited?: boolean; rearmed?: object; areQuestionsClosed?: boolean; claudeModel?: string; openCodeModel: string | null }
 
   /** What stops the work, and what a person does while the bot decides. */
   interface Stop {
@@ -250,6 +250,10 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     firstPrompt?: 'noSession' | 'throws';
     /** The conversation is quit while that prompt is on its way. */
     isQuitDuringPrompt?: boolean;
+    /** The account picked in General while the process of a live agent is replaced for the pick. */
+    generalPickedDuringRestart?: string;
+    /** The account a person had picked in the topic before; without one it follows General. */
+    accountBefore?: string;
   }
 
   const startError = 'exit 1';
@@ -264,9 +268,9 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
    * A topic on the account `main` whose work `stoppedBy` stops, in the bot's REAL functions: the pick, the switch, the start of the agent and the
    * bot's own move. Only what they do to the world stands in: the topic's records, the process of its agent, the armed wait, the messages.
    */
-  function createTopic<Entry extends string>(entry: Entry, { choices, picked, broken, isAgentUp = false, isWaitArmed = false, isSwitchConfirmed = false, isOfferTapped = false, isQuitDuringRestart = false, firstPrompt, isQuitDuringPrompt = false }: Omit<Stop, 'isWaitOn'> & { isWaitArmed?: boolean }, otherEntries: string[] = []) {
+  function createTopic<Entry extends string>(entry: Entry, { choices, picked, broken, isAgentUp = false, isWaitArmed = false, isSwitchConfirmed = false, isOfferTapped = false, isQuitDuringRestart = false, firstPrompt, isQuitDuringPrompt = false, accountBefore, generalPickedDuringRestart }: Omit<Stop, 'isWaitOn'> & { isWaitArmed?: boolean }, otherEntries: string[] = []) {
     const steps: string[] = [];
-    const topic: Topic = { family: 'claude', claudeRecord: null, generalAccount: 'main', isAgentUp, isWaitArmed, isLimitStanding: true };
+    const topic: Topic = { family: 'claude', claudeRecord: accountBefore === undefined ? null : { name: accountBefore, source: 'operator' }, generalAccount: 'main', isAgentUp, isWaitArmed, isLimitStanding: true, openCodeModel: null };
     const topicMoves = new TopicMoves<Record<string, unknown>>(() => ({ isBackgroundStopUntold: false, isProcessLost: false }), { updateWaitLimitMs: 60_000 });
     const getAccount = (): string => topic.claudeRecord?.name ?? topic.generalAccount;
     const getPlace = (): string => (topic.family === 'claude' ? getAccount() : 'opencode');
@@ -296,7 +300,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     };
     /** The stop of the agent the topic leaves ends later than the switch, and says so (`handleAgentStopped`). */
     let stopUnderWay: Promise<void> | null = null;
-    const adapter = { setModel: async () => null, checkIsActive: () => topic.isAgentUp, stopSessionAndWait: async () => { await stopUnderWay; } };
+    const adapter = { setModel: async () => { topic.openCodeModel = 'openai/gpt'; return null; }, checkIsActive: () => topic.isAgentUp, stopSessionAndWait: async () => { await stopUnderWay; } };
     const ensureAgent = async (): Promise<{ ok: boolean; message: string }> => {
       if (topic.isAgentUp) return { ok: true, message: '' };
       topic.isAgentUp = !broken.includes(getPlace());
@@ -353,7 +357,10 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       takeLostWorkOf: () => null,
       readHandedOverConversation: () => undefined,
       buildFallbackBridge: async () => 'bridge',
-      keepClaudeModelOfMove: async () => {},
+      keepClaudeModelOfMove: async () => { topic.claudeModel = 'brought'; },
+      loadRecordedModel: () => topic.openCodeModel,
+      saveModelPref: (_key: SessionKey, model: string) => { topic.openCodeModel = model; },
+      clearModelPref: () => { topic.openCodeModel = null; },
       keepOpenCodeChoice: async () => {},
       getFallbackModelToPin: () => null,
       getBackendSwitchModelToPin: () => null,
@@ -363,6 +370,8 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
         resolveClaudeProfileName: getAccount,
         setClaudeProfileOverride: async (_key: SessionKey, name: string, source: string) => { topic.claudeRecord = { name, source }; },
         liftClaudeProfileCreditExhaustion: () => {},
+        getClaudePlace: () => ({ record: topic.claudeRecord, model: topic.claudeModel }),
+        restoreClaudePlace: async (_key: SessionKey, place: { record: Topic['claudeRecord']; model?: string }) => { topic.claudeRecord = place.record; topic.claudeModel = place.model; },
         getLimitWaitNotice: () => undefined,
         getClaudeProfileInfo: () => undefined,
         getClaudeModel: () => null,
@@ -377,6 +386,7 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
       applyClaudeProfileToThread: async () => {
         if (!topic.isAgentUp) return 'inactive';
         steps.push(`restart on ${getAccount()}`);
+        topic.generalAccount = generalPickedDuringRestart ?? topic.generalAccount;
         if (isQuitDuringRestart) {
           topicMoves.endConversation(keyToString(key), 'quit');
           topic.isAgentUp = false;
@@ -629,6 +639,27 @@ describe('a picked account that does not start, in bot.ts (TGC-149)', () => {
     const { steps, topic } = await stop('announceUsageLimitOrSwitch', { choices: [{ to: openCodeRung, isPaidPerRequest: false }], picked: null, broken: [], isWaitOn: true });
     assert.equal(steps.at(-1), 'bridge on opencode');
     assert.equal(topic.areQuestionsClosed, undefined);
+  });
+
+  it('the topic is back as it was: an account a person had picked there stays their pick, one that follows General follows it again, and no model of the move is left', async () => {
+    for (const accountBefore of [undefined, 'main']) {
+      for (const { name, ...pick } of [...picksWithTheWaitOn.map((item) => ({ ...item, broken: [item.picked] })), ...picksWithTheFirstPromptLost]) {
+        const { pick: tap, settle, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, isWaitArmed: true, accountBefore, ...pick });
+        await tap();
+        await settle();
+        const where = `${name}, before: ${accountBefore ?? 'General'}`;
+        assert.deepEqual(topic.claudeRecord, accountBefore === undefined ? null : { name: 'main', source: 'operator' }, where);
+        assert.equal(topic.claudeModel, undefined, where);
+        assert.equal(topic.openCodeModel, null, where);
+      }
+    }
+  });
+
+  it('a topic whose account of General changed under its wait goes back to the account that hit the limit, as the bot\'s move', async () => {
+    const { pick, settle, topic } = createTopic('announceUsageLimitOrSwitch', { choices: null, isWaitArmed: true, picked: 'spare', broken: ['spare'], isAgentUp: true, generalPickedDuringRestart: 'home' });
+    await pick();
+    await settle();
+    assert.deepEqual(topic.claudeRecord, { name: 'main', source: 'limit' });
   });
 
   type WorldOfTopic = ReturnType<typeof createTopic>;

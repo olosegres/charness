@@ -1327,7 +1327,8 @@ The setup of automatic switching on a usage limit, with a short text: a title, w
   bot is still deciding comes ahead of the chain. When no agent starts there,
   the bot goes to its own choice once and says so — with auto switch ON, and
   never to an account paid per request. With nothing else to go to, the topic
-  says why and goes back to where its work stopped: the wait for the reset
+  says why and goes back to where its work stopped, with the account and the
+  model it had there: the wait for the reset
   (when «⏳ Wait for reset» is ON) stands, and the work goes on there at the
   reset. So it is with a pick made later, during that wait, also one made in
   General for all topics, and with an agent that started there and was gone

@@ -155,7 +155,7 @@ import {
   getNativeWindowsDoctorLine,
   getNativeWindowsGeneralNotice,
 } from './utils/nativeWindows';
-import { getStateStore, KeyLock, resolveDataDir, type BindingData, type ClaudeAccountWaitRule, type OpenCodeSignInWaitRecord, type ParkedSession, type StateStore } from './state';
+import { getStateStore, KeyLock, resolveDataDir, type BindingData, type ClaudeAccountWaitRule, type ClaudePlaceRecord, type OpenCodeSignInWaitRecord, type ParkedSession, type StateStore } from './state';
 import { appendDiagLog } from './diagLog';
 import { releaseLock } from './instanceLock';
 import { gracefulShutdown, lastSendsWaitMaxMs, waitAndSaveLastSends } from './shutdown';
@@ -13118,6 +13118,9 @@ interface MoveInterruption {
   isCreditUsedUp: boolean;
   generalOpenCode: OpenCodeChoice | undefined;
   isGeneralOwed: boolean;
+  /** The topic's Claude account and model and its OpenCode model as they were, for {@link returnToStoppedWork}. */
+  claudePlace: ClaudePlaceRecord;
+  openCodeModel: string | null;
   /** The last pick that could not take the work: no place to go any more, and the bot's own choice is next ({@link findWorkTarget}). */
   failedPick?: FailedPick;
 }
@@ -13180,6 +13183,8 @@ function readInterruption(key: SessionKey, from: FallbackChainEntry | null, reas
     isCreditUsedUp: options.isCreditUsedUp === true,
     generalOpenCode: state.getTopicDefaults().openCode,
     isGeneralOwed: state.checkIsOpenCodeOwed(key),
+    claudePlace: state.getClaudePlace(key),
+    openCodeModel: loadRecordedModel(key),
   };
 }
 
@@ -13469,14 +13474,15 @@ async function switchTopicToFallbackEntry(
 /**
  * @description A move did not bring the topic's agent up, so the topic goes back to where its work stopped (`interruption`), in the conversation
  * it stopped in: the bot's own choice starts from there, a wait for the reset resumes there, and a message or another pick finds the
- * conversation. Not after a command that ended it, nor while a pick is under way. Within one program only while the topic waits for a reset:
- * otherwise it stays on the account that was picked.
+ * conversation. The account and the model are what they were too, and whose pick they were. Not after a command that ended it, nor while a
+ * pick is under way. Within one program only while the topic waits for a reset: otherwise it stays on the account that was picked.
  */
 async function returnToStoppedWork(key: SessionKey, move: TopicMove<SharedMoveState>, interruption: MoveInterruption | undefined): Promise<void> {
   if (interruption === undefined || interruption.family === null || move.conversationEnd !== null || !move.checkIsAlone()) return;
   const { family, from } = interruption;
   const k = keyToString(key);
-  if (getTopicBackendFamily(key) !== family) {
+  const isProgramLeft = getTopicBackendFamily(key) !== family;
+  if (isProgramLeft) {
     console.log(`[fallback] ${k}: no agent came up — the topic goes back to ${from === null ? family : formatFallbackEntryById(from)}`);
     const left = getThreadAdapter(key);
     await move.runSwitch(() => moveTopicToOtherBackend(key, conversationEndings.hold(key), family, null, { isConversationKept: true, openCodeAccount: from?.backend === 'opencode' ? from.account ?? null : undefined }));
@@ -13486,13 +13492,23 @@ async function returnToStoppedWork(key: SessionKey, move: TopicMove<SharedMoveSt
     // Both stops are over while the wait is still kept from them.
     for (const adapter of [left, getThreadAdapter(key)]) await adapter.stopSessionAndWait?.(key);
   }
-  if (from === null || (getArmedUsageLimit(key) === null && !apiRetryKicksInFlight.has(k))) return;
-  if (from.backend === 'claude') {
-    if (state.resolveClaudeProfileName(key) !== from.profile) await state.setClaudeProfileOverride(key, from.profile, 'limit');
-  } else if (from.account !== getTopicOpenCodeLoginId(key)) {
-    const { status, notMovedReason } = await applyOpenCodeAccountMove(key, from, { isAfterLimit: true });
-    if (status !== 'moved') console.warn(`[fallback] ${k}: the topic did not go back to ${formatFallbackEntryById(from)}:`, notMovedReason ?? status);
+  const isWaiting = getArmedUsageLimit(key) !== null || apiRetryKicksInFlight.has(k);
+  if (!isWaiting && !isProgramLeft) return;
+  // An account picked in the Claude conversation itself since its work stopped, with nothing to wait for, stands.
+  if (isWaiting || family !== 'claude') await state.restoreClaudePlace(key, interruption.claudePlace, { isModelKept: move.isModelPicked });
+  if (from?.backend === 'claude') {
+    // General's account is another one since: the wait is for the one that hit the limit.
+    if (isWaiting && state.resolveClaudeProfileName(key) !== from.profile) await state.setClaudeProfileOverride(key, from.profile, 'limit');
+  } else if (from !== null && isWaiting) {
+    const position = getTopicFallbackPosition(key);
+    if (from.account !== getTopicOpenCodeLoginId(key) || (position !== null && !checkIsSameFallbackEntry(position, from))) {
+      const { status, notMovedReason } = await applyOpenCodeAccountMove(key, from, { isAfterLimit: true });
+      if (status !== 'moved') console.warn(`[fallback] ${k}: the topic did not go back to ${formatFallbackEntryById(from)}:`, notMovedReason ?? status);
+    }
   }
+  if (move.isModelPicked) return;
+  if (interruption.openCodeModel === null) clearModelPref(key);
+  else saveModelPref(key, interruption.openCodeModel);
 }
 
 /**

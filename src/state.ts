@@ -1152,6 +1152,19 @@ function readOpenCodeModelPrefs(filePath: string): Record<string, string> {
   }
 }
 
+/**
+ * What a conversation's Claude account and model are made of: the account it runs on and who put it there, what a person chose, and the
+ * models behind a choice. A field left out has no record.
+ */
+export interface ClaudePlaceRecord {
+  account?: string;
+  accountSource?: ClaudeProfileOverrideSource;
+  chosenAccount?: string;
+  chosenModel?: string;
+  modelRun?: string;
+  modelsBefore?: string[];
+}
+
 /** The one record beside General's Claude model, which every chat's General shares. */
 export interface ClaudeModelForAllOrigin {
   /** The conversation key of the General it was picked in: the one that hears when an account is refused it. */
@@ -3993,6 +4006,43 @@ export class StateStore {
     if (!checkIsTelegramKey(key)) return;
     await this.withLock(key, async () => {
       (this.state.claudeModelRuns ??= {})[keyToString(key)] = model;
+      this.scheduleSave();
+    });
+  }
+
+  /** The records of the conversation's Claude account and model, for {@link restoreClaudePlace}. */
+  getClaudePlace(key: SessionKey): ClaudePlaceRecord {
+    const keyStr = keyToString(key);
+    const { claudeAccount, claudeModel } = this.getTopicChoices(key);
+    return {
+      account: this.getClaudeProfileOverride(key),
+      accountSource: this.getClaudeProfileOverrideSource(key),
+      chosenAccount: claudeAccount,
+      chosenModel: claudeModel,
+      modelRun: this.state.claudeModelRuns?.[keyStr],
+      modelsBefore: this.state.claudeModelsBefore?.[keyStr],
+    };
+  }
+
+  /**
+   * A move of the conversation came to nothing: its Claude account and model are again what {@link getClaudePlace} read before it, so what
+   * a person picked stays their pick, and a topic that followed General follows it. `isModelKept`: a person picked a model since.
+   */
+  async restoreClaudePlace(key: SessionKey, place: ClaudePlaceRecord, { isModelKept = false }: { isModelKept?: boolean } = {}): Promise<void> {
+    const keyStr = keyToString(key);
+    await this.withLock(key, async () => {
+      this.writeTopicChoice(keyStr, 'claudeAccount', place.chosenAccount ?? null);
+      this.deleteClaudeProfileRecordOfKey(keyStr);
+      if (place.account !== undefined) {
+        (this.state.claudeProfileOverrides ??= {})[keyStr] = place.account;
+        this.setClaudeProfileOverrideSource(keyStr, place.accountSource);
+      }
+      if (!isModelKept) {
+        this.writeTopicChoice(keyStr, 'claudeModel', place.chosenModel ?? null);
+        this.writeClaudeModelsBefore(keyStr, place.modelsBefore ?? []);
+        this.deleteClaudeModelRunOfKey(keyStr);
+        if (place.modelRun !== undefined) (this.state.claudeModelRuns ??= {})[keyStr] = place.modelRun;
+      }
       this.scheduleSave();
     });
   }

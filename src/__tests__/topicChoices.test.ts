@@ -216,6 +216,38 @@ describe('StateStore: what a topic takes from General', () => {
     assert.equal(store.resolveClaudeProfileName(topicB), 'default', 'the bot\'s record of another account stays');
   });
 
+  it('what a topic runs on Claude is put back exactly: the account and who picked it, the models, and following General', async () => {
+    const store = await openStoreWithAccounts('work', 'spare');
+    await store.setClaudeProfileOverride(topicA, 'work', 'operator');
+    await store.setClaudeModelChoice(topicA, 'haiku');
+    await store.setClaudeModelChoice(topicA, 'opus');
+    await store.setClaudeProfileOverride(topicB, 'work', 'limit');
+    await store.setClaudeModelRun(topicB, 'sonnet');
+    await store.flush();
+    const before = readStateFile();
+    const places = [topicA, topicB, topicC].map((key) => ({ key, place: store.getClaudePlace(key) }));
+
+    const pickElsewhere = async (): Promise<void> => {
+      for (const { key } of places) {
+        await store.setClaudeProfileOverride(key, 'spare', 'operator');
+        await store.setClaudeModelChoice(key, 'fable');
+        await store.setClaudeModelRun(key, 'sonnet[1m]');
+      }
+    };
+    await pickElsewhere();
+    for (const { key, place } of places) await store.restoreClaudePlace(key, place);
+    await store.flush();
+    const after = readStateFile();
+    for (const field of ['claudeProfileOverrides', 'claudeProfileOverrideSources', 'topicChoices', 'claudeModelRuns', 'claudeModelsBefore']) assert.deepEqual(after[field], before[field], field);
+    assert.equal(store.getClaudeAccountSource(topicA), 'operator');
+    assert.equal(store.getClaudeAccountSource(topicC), null, 'it follows General');
+
+    // A person picked a model meanwhile: it stays.
+    await pickElsewhere();
+    await store.restoreClaudePlace(topicA, store.getClaudePlace(topicC), { isModelKept: true });
+    assert.equal(store.getTopicChoices(topicA).claudeModel, 'fable');
+  });
+
   it('a Claude model is the topic\'s choice, else General\'s; a limit move\'s model sits on top until a new conversation, a choice in the topic or General\'s pick', async () => {
     const store = await openStore();
     assert.equal(store.getClaudeModel(topicA), null, 'nothing chosen: Claude decides');
