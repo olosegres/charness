@@ -30,7 +30,6 @@ export const menuLinks: readonly SiteLink[] = [
   { label: 'Setup', url: `${repositoryUrl}/blob/main/SETUP.md` },
   { label: 'Commands', url: `${repositoryUrl}/blob/main/docs/commands.md` },
   { label: 'Licensing', path: 'commercial/index.html' },
-  { label: 'License', url: `${repositoryUrl}/blob/main/LICENSE` },
   { label: 'GitHub', url: repositoryUrl },
   { label: 'npm', url: npmPackageUrl },
 ];
