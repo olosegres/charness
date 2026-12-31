@@ -1271,8 +1271,10 @@ export function createModelProviders(ports: ModelProvidersPorts) {
 
   /** Draw another level or page into the tapped `/model` message. */
   async function redrawPicker(ctx: Context, key: SessionKey, render: ModelPickerRender, source: ModelPickerSource): Promise<void> {
+    const messageId = getCallbackMessageId(ctx);
     applyModelPagePickArming(key, render, source.loginId);
-    rememberDrawnPicker(key, getCallbackMessageId(ctx), source);
+    if (messageId !== null && checkIsNumberedModelPickArmed(key)) numberedListMessages.set(keyToString(key), messageId);
+    rememberDrawnPicker(key, messageId, source);
     await editModelPickerMessage(ctx, render);
   }
 
@@ -1353,7 +1355,26 @@ export function createModelProviders(ports: ModelProvidersPorts) {
     }
     const kStr = keyToString(key);
     const shown = numberedListLogins.has(kStr) ? { loginId: numberedListLogins.get(kStr) } : undefined;
-    await sayPick(key, await applyPersonModelPick(key, selected, shown));
+    // Read ahead of the pick: a list opened meanwhile is another one.
+    const listMessageId = numberedListMessages.get(kStr);
+    const pick = await applyPersonModelPick(key, selected, shown);
+    if (pick.isOk && listMessageId !== undefined) await redrawNumberedList(key, listMessageId, selected);
+    await sayPick(key, pick);
+  }
+
+  /**
+   * @description The list a number was picked from, drawn again without its numbers and with the ✓ on the model that is current now, as
+   * after a tap. The numbers stay known, for a `/model <n>` that follows.
+   */
+  async function redrawNumberedList(key: SessionKey, messageId: number, modelId: string): Promise<void> {
+    const source = drawnPickers.get(buildMessageSnapshotKey(key, messageId));
+    const adapter = getThreadAdapter(key);
+    if (source === undefined || checkIsClaudeBackend(source.adapterName) !== checkIsClaudeBackend(adapter.name)) return;
+    const { catalog } = source;
+    const providerIndex = catalog.providers.findIndex((provider) => catalog.byProvider.get(provider)?.includes(modelId));
+    const modelIndex = catalog.byProvider.get(catalog.providers[providerIndex])?.indexOf(modelId) ?? 0;
+    const render = await buildThreadModelPage(key, adapter, catalog, providerIndex, Math.floor(modelIndex / modelPageSize), { isWithNumberedList: false });
+    if (render !== null) await editThreadMessage(key, messageId, render.text, render.keyboard);
   }
 
   /**

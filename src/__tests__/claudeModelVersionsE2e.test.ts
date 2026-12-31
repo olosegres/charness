@@ -272,6 +272,14 @@ describe('Exact Claude versions in /model, end to end: built charness, fake Bot 
         assert.ok(screen.text.includes(say(walk, 'model.claudeNote')), screen.text);
       });
 
+      it('a short name picked by its number has the ✓ in the list the number was read from', async () => {
+        const haiku = getFamilyLabels(walk)[3];
+        topic.type('4');
+        await topic.waitForPick(screen, haiku);
+        assert.ok(screen.text.startsWith(say(walk, 'model.claudeTitle', { model: 'Haiku 5.5' })), screen.text);
+        await assertOnceSaved(() => assert.equal(readModelChoice(walk), 'haiku'));
+      });
+
       it('a short name tapped is the topic\'s, with the ✓ on it and the version it stands for in the title', async () => {
         const sonnet = getFamilyLabels(walk)[2];
         await topic.tap(screen, sonnet);

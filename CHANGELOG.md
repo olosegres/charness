@@ -6,6 +6,8 @@
 
 **When Claude Code does not take the model you picked, the topic goes back to the one before and the agent goes on with your message.** The topic says so, and messages you sent meanwhile are not lost. It also says so when Claude Code quietly runs another version in place of an old one you asked for. A model that has already worked, on this or another account, stays your pick: the topic runs the one before it for a day, `/model` says so, and then your pick is tried again. A model set in General for all topics stays set as well: only the topics on the account that does not have it run the one before, and General says once which account that is.
 
+**After you pick a model by its number, the `/model` message shows the ✓ on that model.** It stayed on the model from before, though the topic was already told of the new one.
+
 **`/limits`, `/limits_autoswitch` and `/workers` show which versions Opus, Fable, Sonnet and Haiku stand for now.** When an account behind a gateway, on Bedrock or on Vertex is used, no version is shown.
 
 **An agent no longer stands still on its question: it goes on at once with everything that does not depend on your answer.** Until now it stopped there for up to 30 minutes, or for as long as `/question_wait` said, and a message of yours that was no answer closed the question and cut off what the agent was doing. Now the question comes with its buttons, its pin and its one notification as before, and stays open while the agent works. Tap an option, or reply to the question with text or voice, seconds or hours later: the agent gets your answer as a new message, also when it sleeps. A question that is open while the bot updates can still be answered.

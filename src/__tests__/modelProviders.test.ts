@@ -456,6 +456,25 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       assert.equal(modelProviders.checkIsNumberedModelPickArmed(harness.key), false, 'the next text is a name');
     });
 
+    it('a pick by number moves the ✓ in the list it was read from, and takes the numbers off; one that is refused leaves the list as it was', async () => {
+      const older = await openScreen();
+      const screen = await openScreen();
+      await modelProviders.applyNumberedModelPick(harness.key, 2);
+      assert.deepEqual(harness.edits.map(({ messageId }) => messageId), [screen], 'the newer list alone');
+      assert.notEqual(older, screen);
+      assert.match(harness.edits.at(-1)?.text ?? '', /^🧠 Model: Opus 5\.6 — set for this topic\n/);
+      assert.doesNotMatch(harness.edits.at(-1)?.text ?? '', /send a number/);
+      assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Opus · now 5.6 ✓']);
+      assert.match(harness.replies.at(-1)?.text ?? '', /^Model saved: Opus/);
+
+      await harness.runCommand('model', '4');
+      assert.deepEqual(harness.edits.map(({ messageId }) => messageId), [screen, screen], 'the list still stands for a number after the command');
+      assert.deepEqual(getEditLabels().filter((label) => label.includes('✓')), ['Haiku · now 5.5 ✓']);
+
+      await harness.runCommand('model', '9');
+      assert.equal(harness.edits.length, 2);
+    });
+
     it('General\'s model refused on the topic\'s account: the screens say what runs there, and «As in General» is that', async () => {
       const refuse = (models: string[]): void => {
         harness.state.setClaudeModels({ accounts: { default: { claudeCodeVersion: '2.1.358', isOtherProvider: false, versions } }, seen: [] });
@@ -708,6 +727,36 @@ describe('modelProviders: the model, effort and provider flows over their ports'
       openCodeCalls.length = 0;
       await harness.runCommand('model', 'openai/o3');
       assert.deepEqual(openCodeCalls, ['adopt', 'set openai/o3', 'keep'], 'a topic that stayed is not moved');
+    });
+  });
+
+  it('a pick by number moves the ✓ on the page of models it was read from: the first page, and one a tap opened', async () => {
+    await runInOpenCodeTopic(async () => {
+      const getMarked = (): string[] => harness.getKeyboardLabels(harness.edits.at(-1)).flat().filter((label) => label.includes('✓'));
+      await harness.runCommand('model');
+      const picker = harness.replies.at(-1)!.messageId!;
+      harness.edits.length = 0;
+      await harness.runCommand('model', '2');
+      assert.deepEqual(harness.edits.map(({ messageId }) => messageId), [picker]);
+      assert.deepEqual(getMarked(), ['o3 ✓']);
+      assert.doesNotMatch(harness.edits.at(-1)?.text ?? '', /^2\. /m);
+
+      // The numbers go to the page a tap opened last, whichever message it is in.
+      await harness.runCommand('model');
+      await harness.tapButton(picker, 'mdlp_0_0');
+      harness.edits.length = 0;
+      await modelProviders.applyNumberedModelPick(harness.key, 1);
+      assert.deepEqual(harness.edits.map(({ messageId }) => messageId), [picker]);
+      assert.deepEqual(getMarked(), ['gpt-5 ✓']);
+
+      topicOpenCodeLogin = 'research';
+      await harness.runCommand('model');
+      harness.edits.length = 0;
+      openCodeMoveStatus = 'refused';
+      topicOpenCodeLogin = 'general';
+      await harness.runCommand('model', '2');
+      assert.equal(harness.replies.at(-1)?.text, 'the move is refused');
+      assert.equal(harness.edits.length, 0, 'nothing was picked');
     });
   });
 
