@@ -62,8 +62,8 @@ const versionSectionPattern = /^## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})\s*$/;
 const earlierSectionPattern = /^## Earlier changes, shipped in the (\d+\.\d+\.x) packages\s*$/;
 const sectionLevel = 2;
 const sectionPrefix = '## ';
-/** «See `agent/…` for the full plan.»: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
-const internalPointerPattern = /\s*\bSee\s+`agent\/[^`\n]*`[^.!?]*[.!?]/g;
+/** «See `agent/…` for the full plan.», bold or not: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
+const internalPointerPattern = /\s*(\*\*|)\bSee\s+`agent\/[^`\n]*`[^.!?]*[.!?]\1/g;
 /** The entries of this release end with the step numbers of that same plan, `(S4)` or `(S19/#50)`. */
 const stepLabelledVersion = '2.1.0';
 const stepLabelPattern = /\s*\(S\d+(?:\/#\d+)?\)/g;
@@ -154,7 +154,7 @@ function splitFirstSentence(source: string): Pick<ReleaseEntry, 'firstSentence' 
 
 /**
  * @description The entries of a section's body (the lines below its `##` heading), with their addresses. An address comes from the
- * CHANGELOG's own words, so what a page leaves out never moves one.
+ * CHANGELOG's own words, so what a page leaves out never moves one; an entry of which nothing is left has no place on a page.
  */
 export function getReleaseEntries(sectionBody: string, version: string | null = null): ReleaseEntry[] {
   const lines = sectionBody.split('\n');
@@ -162,19 +162,20 @@ export function getReleaseEntries(sectionBody: string, version: string | null = 
   const boundaries = [...found.map((entry) => entry.leadLineIndex), ...getHeadings(lines).map((heading) => heading.lineIndex), lines.length].sort((left, right) => left - right);
   let boundaryIndex = 0;
   const taken = new Set<string>();
-  return found.map((entry) => {
+  return found.flatMap((entry): ReleaseEntry[] => {
     // Entries come in the order of their lines, so the next boundary is never behind the one before.
     while (boundaries[boundaryIndex] <= entry.leadLineIndex) boundaryIndex += 1;
     const end = boundaries[boundaryIndex];
-    const source = joinWrappedLines(removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version));
+    const address = getFreeAddress(getEntryAddress(getEntryHeadline(entry.text)), taken);
+    taken.add(address);
+    const source = joinWrappedLines(removePlanReferences(getEntrySource(lines.slice(entry.leadLineIndex, end)), version)).trimStart();
+    if (source === '') return [];
     const bold = boldLeadPattern.exec(source);
     // «**Voice**: transcription is retried» opens with a label, not a sentence: as a heading it would cut the sentence in two.
     const lead = bold && (bold[0].length === source.length || sentenceClosePattern.test(bold[1])) ? bold : null;
-    const address = getFreeAddress(getEntryAddress(getEntryHeadline(entry.text)), taken);
-    taken.add(address);
     const body = lead ? source.slice(lead[0].length) : source;
     const { firstSentence, rest } = lead ? { firstSentence: lead[1], rest: body } : splitFirstSentence(source);
-    return {
+    return [{
       address,
       headline: getEntryHeadline(removePlanReferences(lead ? entry.text : entry.text.replaceAll('**', ''), version)),
       subsection: entry.subsection,
@@ -182,7 +183,7 @@ export function getReleaseEntries(sectionBody: string, version: string | null = 
       body,
       firstSentence,
       rest,
-    };
+    }];
   });
 }
 

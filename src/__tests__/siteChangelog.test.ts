@@ -252,6 +252,18 @@ test('a pointer at an internal plan is left out of the page, the rest of the ent
   assert.match(page, /See <code>docs\/commands\.md<\/code> for the commands\./);
 });
 
+test('an entry that is only such a pointer is not on the page, and the others keep their addresses', () => {
+  const pointer = 'See `agent/tasks/actual/audit.md` for the full plan.';
+  const entries = ['- First fix.', `- ${pointer}`, `- **${pointer}**`, `- ${pointer}\n  The rest stays.`, `- ${pointer}`, '- Last fix.'];
+  const section = entries.join('\n');
+  const shown = getReleaseEntries(section);
+  assert.deepEqual(shown.map((entry) => entry.firstSentence), ['First fix.', 'The rest stays.', 'Last fix.']);
+  assert.deepEqual(shown.map((entry) => entry.address), ['first-fix', 'see-agent-tasks-actual-audit-md-for-the-full-plan-3', 'last-fix']);
+  const plan = planSite(createSources({ changelog: `## 2.1.0 — 2026-05-13\n\n${section}` }));
+  assert.equal((plan.pages.get('changelog/2.1.0/index.html') ?? '').split('class="entry-plain"').length - 1, 3);
+  assert.match(plan.pages.get('changelog/index.html') ?? '', /<ul><li>First fix\.<\/li><li>The rest stays\.<\/li><li>Last fix\.<\/li><\/ul>/);
+});
+
 test('the step numbers of 2.1.0 are left out of its page and list, and no address moves', () => {
   const section = `**Audit fixes release.**
 
