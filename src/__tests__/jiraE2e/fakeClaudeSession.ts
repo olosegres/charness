@@ -57,6 +57,7 @@ import {
   fakeCompactionResultUsage,
   fakeTurnUsage,
   fakeClaudeExitFlushDelayFileName,
+  fakeClaudeHoldExitFileName,
   fakeClaudeIgnoreStopSignalsFileName,
   fakeClaudeRefuseLaunchFileName,
   fakeClaudeLaunchRefusalDelayFileName,
@@ -110,7 +111,6 @@ import {
   type FakeStatusWatchTarget,
   type McpServerConfig,
 } from './fakeClaudeContract';
-import { callBotMcpTool } from '../e2e/botMcpCall';
 import { runHookCommand } from './fakeHookRunner';
 import { appendFakeClaudeLaunchRecord, appendJsonLine, getStateDir, readLaunchApiKeySource, readLaunchSettings, waitForDelayFile } from './fakeClaudeLaunch';
 import { workerWatchArmedFileName, workerWatchCheckCommand, workerWatchStatusArguments } from '../../scheduler/workerWatch';
@@ -118,8 +118,6 @@ import { readClaudeTranscriptContent } from '../../utils/claudeTranscriptContent
 import { checkIsClaudeSkillsReattachCarried } from '../../utils/claudeCodeVersion';
 import { claudeSessionStateEventsVariableName } from '../../utils/jsonStreamHost';
 import { sendEndTurnArgumentName } from '../../scheduler/sentReplyRule';
-import { midTurnAnswerCheckPrompt } from '../../utils/midTurnAnswerWatch';
-import { checkIsMidTurnReminder } from '../midTurnReminder';
 import { taskPauseInTurnNoticeMarker } from '../../trackers/taskPauseText';
 import { closeQuestionToolName } from '../../utils/openQuestionPlan';
 
@@ -586,11 +584,12 @@ async function workUntilPauseNoticeOrMessage(argv: readonly string[], sessionId:
   return false;
 }
 
-/** A `[tool-after-ms:<n>]` token: n ms into the turn the agent makes one more tool call (hooks run after it). */
+/** One late call with hooks, after a delay or a shared release that lets several agents run their hooks together. */
 async function runLateToolCall(argv: readonly string[], sessionId: string, content: string, issueKey: string): Promise<void> {
   const delayMs = Number(toolAfterMsRe.exec(content)?.[1] ?? '0');
-  if (delayMs <= 0) return;
-  await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+  if (content.includes('[tool-after-release]')) await waitForHoldRelease(false);
+  else if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+  else return;
   runToolCallWithHooks(argv, sessionId, issueKey);
 }
 
@@ -809,14 +808,21 @@ function exitOnStopSignal(sessionId: string): void {
   const onSignal = (signal: NodeJS.Signals): void => {
     if (isExiting || fs.existsSync(path.join(getStateDir(), fakeClaudeIgnoreStopSignalsFileName))) return;
     isExiting = true;
-    appendJsonLine(fakeClaudeLogFileNames.stopSignals, { pid: process.pid, signal });
     const exitCode = 128 + (signal === 'SIGHUP' ? 1 : 15);
     const flushDelayMs = getExitFlushDelayMs();
-    if (lastRecordedPrompt === null || flushDelayMs === null) process.exit(exitCode);
-    setTimeout(() => {
+    const holdPath = path.join(getStateDir(), fakeClaudeHoldExitFileName);
+    const isHeld = fs.existsSync(holdPath);
+    appendJsonLine(fakeClaudeLogFileNames.stopSignals, { pid: process.pid, signal });
+    if (lastRecordedPrompt === null || (flushDelayMs === null && !isHeld)) process.exit(exitCode);
+    const flush = (): void => {
+      if (isHeld && fs.existsSync(holdPath)) {
+        setTimeout(flush, holdReleasePollMs);
+        return;
+      }
       writeExitMetadata(sessionId);
       process.exit(exitCode);
-    }, flushDelayMs);
+    };
+    setTimeout(flush, flushDelayMs ?? 0);
   };
   process.on('SIGTERM', onSignal);
   process.on('SIGHUP', onSignal);
@@ -905,7 +911,10 @@ async function runSendFileMode(server: McpServerConfig, issueKey: string, conten
   appendJsonLine(fakeClaudeLogFileNames.toolCalls, { issueKey, tool: fileSendToolName, args: { paths: paths.join(','), caption: fakeSendFileCaption }, outcome });
 }
 
-function callBotTool(server: McpServerConfig, toolName: string, args: Record<string, unknown>): Promise<string> {
+async function callBotTool(server: McpServerConfig, toolName: string, args: Record<string, unknown>): Promise<string> {
+  // The CLI answers initialize before it needs the SDK. Loading it at startup can miss
+  // the handshake deadline when several flows start agents together.
+  const { callBotMcpTool } = await import('../e2e/botMcpCall');
   return callBotMcpTool(server, 'fake-claude', toolName, args);
 }
 
@@ -1192,6 +1201,7 @@ async function sendMidTurnAnswer(server: McpServerConfig, sessionId: string, iss
 
 /** The turn of the bot's reminder, by how the message it reminds of was answered ({@link FakeMidTurnAnswer}). */
 async function runMidTurnReminderTurn(argv: readonly string[], sessionId: string, issueKey: string, content: string): Promise<void> {
+  const { midTurnAnswerCheckPrompt } = await import('../../utils/midTurnAnswerWatch');
   const server = getBotMcpServer(argv);
   const isAnswerSeen = lastMidTurnAnswer === 'text' && content.includes(midTurnAnswerCheckPrompt);
   if (lastMidTurnAnswer === 'hidden') {
@@ -1211,9 +1221,9 @@ async function runMidTurnReminderTurn(argv: readonly string[], sessionId: string
  * A `[midturn-hold]` turn ({@link fakeMidTurnHoldToken}): its usual activity, then the next user message taken in mid-turn and answered
  * as its `[midturn-answer:…]` token says; or the turn of the bot's reminder ({@link runMidTurnReminderTurn}).
  */
-async function runMidTurnTurn(argv: readonly string[], sessionId: string, content: string): Promise<void> {
+async function runMidTurnTurn(argv: readonly string[], sessionId: string, content: string, isReminder: boolean): Promise<void> {
   const issueKey = getPromptIssueKey(content) ?? 'unknown';
-  if (checkIsMidTurnReminder(content)) {
+  if (isReminder) {
     await runMidTurnReminderTurn(argv, sessionId, issueKey, content);
     return;
   }
@@ -1292,11 +1302,11 @@ async function runScriptedStepsTurn(argv: readonly string[], sessionId: string, 
   endTurn(sessionId, lastText);
 }
 
-/** A holding turn or tool keeps working until the test writes the release file, which it removes: one file, one hold. */
-async function waitForHoldRelease(): Promise<void> {
+/** A holding turn or tool consumes one release file, unless the flow shares the release across processes. */
+async function waitForHoldRelease(isConsumed = true): Promise<void> {
   const releasePath = path.join(getStateDir(), fakeClaudeHoldReleaseFileName);
   while (!fs.existsSync(releasePath)) await new Promise<void>((resolve) => setTimeout(resolve, holdReleasePollMs));
-  fs.rmSync(releasePath, { force: true });
+  if (isConsumed) fs.rmSync(releasePath, { force: true });
 }
 
 /**
@@ -1891,15 +1901,17 @@ async function runTurn(argv: readonly string[], sessionId: string, content: stri
     endTurn(sessionId, `Watch ${watchMode} done.`);
     return;
   }
-  if (!requestId && (content.includes(fakeMidTurnHoldToken) || checkIsMidTurnReminder(content))) {
-    appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
-    await runMidTurnTurn(argv, sessionId, content);
-    return;
-  }
   if (!requestId) {
     // A turn without a request (a topic whose view has requests off): logged, so a test can prove none was opened.
     appendJsonLine(fakeClaudeLogFileNames.turns, { requestId: null, issueKey: getPromptIssueKey(content) ?? 'unknown', isRequestPrompt: false, isPlainTextHidden: false, supersededRequestIds: [], turnCount: 1, pid: process.pid });
     const noRequestIssueKey = getPromptIssueKey(content) ?? 'unknown';
+    // The reminder wording imports the scheduler's MCP server. Keep that off the initialize path too.
+    const { checkIsMidTurnReminder } = await import('../midTurnReminder');
+    const isReminder = checkIsMidTurnReminder(content);
+    if (content.includes(fakeMidTurnHoldToken) || isReminder) {
+      await runMidTurnTurn(argv, sessionId, content, isReminder);
+      return;
+    }
     const encodedSteps = turnStepsRe.exec(content)?.[1];
     if (encodedSteps !== undefined) {
       await runScriptedStepsTurn(argv, sessionId, noRequestIssueKey, encodedSteps);

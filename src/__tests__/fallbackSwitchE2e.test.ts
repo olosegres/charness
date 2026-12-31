@@ -61,7 +61,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, generalTopicThreadId, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeSlowStartOnceFileName, fakeClaudeUsageWindowsFileName, getFlagValues, getLaunchSessionId, type FakeClaudeUsageWindows } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeSlowStartOnceFileName, fakeClaudeUsageWindowsFileName, getFlagValues, getLaunchSessionId, type FakeClaudeUsageWindows } from './jiraE2e/fakeClaudeContract';
 import {
   breakFakeClaude,
   builtCliPath,
@@ -95,6 +95,7 @@ import {
   restartCharnessWithState,
   startCharnessOnInstance,
   waitForSessionRespawn,
+  pickDuringExit,
   type PersistedState,
 } from './e2e/fallbackFlowKit';
 import { accountFollowDefaultCallback } from '../utils/claudeAccountPickerPlan';
@@ -147,8 +148,6 @@ const agentStartTimeoutMs = 60 * 1000;
 const takeoverDaysAhead = 2;
 /** How long the account a limit moves a topic to takes to start in the last step: well over a board and a tap. */
 const slowStartMs = 6 * 1000;
-/** How long the stopped process takes to end in the step after it: well over a typed command, below the 5 s after which the bot kills it. */
-const slowExitMs = 3 * 1000;
 
 let layout: IsolatedInstanceLayout | null = null;
 let charness: IsolatedCharness | null = null;
@@ -868,14 +867,12 @@ describe('The usage-limit switch notice end to end: built charness, fake Bot API
   it('a pick a moment earlier, while the process that hit the limit is still ending: nothing runs on the account the bot chose, the turn goes on once on the picked one, and the notice names it', async () => {
     const continuePromptsBefore = listContinuePrompts(getLayout()).length;
     const launchesBefore = getSessionLaunches(getLayout()).length;
-    const oldPid = getSessionLaunches(getLayout()).at(-1)?.pid;
-    const exitDelayPath = path.join(getLayout().fakeStateDir, fakeClaudeExitFlushDelayFileName);
-    fs.writeFileSync(exitDelayPath, slowExitMs.toString());
-    askAgentToHitTheLimit(sixthTopicThreadId, 'LIM-17');
-    await getCharness().waitFor('the bot to stop the process for the move', agentStartTimeoutMs, () =>
-      readJsonLines<{ pid: number }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.stopSignals)).some((record) => record.pid === oldPid));
-    fs.rmSync(exitDelayPath);
-    await sixthTopic.sendAndAwaitReply('/accounts use default', `Claude account for this topic: ${exhaustedAccountName}`);
+    await pickDuringExit(getCharness(), getLayout(), {
+      triggerLimit: () => askAgentToHitTheLimit(sixthTopicThreadId, 'LIM-17'),
+      topicKey: `${group.id}:${sixthTopicThreadId}`,
+      account: exhaustedAccount,
+      pick: () => sixthTopic.sendAndAwaitReply('/accounts use default', `Claude account for this topic: ${exhaustedAccountName}`),
+    });
     await getCharness().waitFor('the interrupted turn to go on', agentStartTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
     fakeTelegram.pushOperatorMessage(sixthTopicThreadId, 'PICK-3 please carry on');
     await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'PICK-3').length === 1);

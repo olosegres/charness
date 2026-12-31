@@ -12,7 +12,7 @@
 
 /** Test case: N/A — Charness has no Jira tracker. */
 
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
@@ -163,20 +163,25 @@ function readFakeFile(name: string): string {
 describe('agentLogin: the sign-in drivers', () => {
   before(() => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-login-'));
-    for (const name of ['CLAUDE_BIN', 'OPENCODE_BIN', 'FAKE_LOGIN_DIR', 'HOME', 'XDG_DATA_HOME', 'FAKE_OPENCODE_MODE', 'FAKE_OPENCODE_TOKEN']) savedEnv[name] = process.env[name];
+    for (const name of ['CLAUDE_BIN', 'CLAUDE_CONFIG_DIR', 'OPENCODE_BIN', 'FAKE_LOGIN_DIR', 'HOME', 'XDG_DATA_HOME', 'FAKE_OPENCODE_MODE', 'FAKE_OPENCODE_TOKEN']) savedEnv[name] = process.env[name];
     process.env.CLAUDE_BIN = writeLauncher('claude', fakeClaudeSource);
     process.env.OPENCODE_BIN = writeLauncher('opencode', fakeOpenCodeSource);
     process.env.FAKE_LOGIN_DIR = workDir;
     // `readOpenCodeProviderAuthed` reads `<HOME>/.local/share/opencode/auth.json`: an empty home has none.
     process.env.HOME = path.join(workDir, 'home');
+    delete process.env.CLAUDE_CONFIG_DIR;
     delete process.env.XDG_DATA_HOME;
   });
 
-  after(() => {
+  afterEach(() => {
     // A failed assertion must not leave a stand-in CLI behind: its pty would keep the test process alive.
     for (const pidFile of ['claude.pid', 'opencode.pid']) {
       killRecordedProcess(path.join(workDir, pidFile), 'SIGTERM');
+      fs.rmSync(path.join(workDir, pidFile), { force: true });
     }
+  });
+
+  after(() => {
     for (const [name, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

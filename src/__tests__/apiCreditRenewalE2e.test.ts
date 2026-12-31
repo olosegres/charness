@@ -45,7 +45,7 @@ import * as path from 'path';
 import { enDict } from '../i18n/en';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeApiErrorOnceFileName, fakeClaudeExitFlushDelayFileName, fakeClaudeLogFileNames, fakeClaudeSlowStartOnceFileName, fakeTurnCostUsd, getFakeBackgroundTaskDescription, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeApiErrorOnceFileName, fakeClaudeSlowStartOnceFileName, fakeTurnCostUsd, getFakeBackgroundTaskDescription, getLaunchSessionId } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   countJsonStreamTurnEnds,
@@ -56,7 +56,6 @@ import {
   getUnservedPort,
   IsolatedCharness,
   listTmuxSessions,
-  readJsonLines,
   removeIsolatedInstanceSync,
   writeFakeClaudeLauncher,
   writeInstanceEnvFile,
@@ -74,6 +73,7 @@ import {
   restartCharnessWithState,
   startCharnessOnInstance,
   waitForSessionRespawn,
+  pickDuringExit,
   type InstanceLaunch,
   type PersistedState,
 } from './e2e/fallbackFlowKit';
@@ -105,8 +105,6 @@ const recheckIntervalMs = 10 * 1000;
 const recheckPollMs = 500;
 /** How long the subscription's process takes to start in the last pick: well over a board and a tap. */
 const slowStartMs = 6 * 1000;
-/** How long the stopped process takes to end in the pick after it: well over a typed command, below the 5 s after which the bot kills it. */
-const slowExitMs = 3 * 1000;
 
 const replyTimeoutMs = 20 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
@@ -456,14 +454,12 @@ describe('A used-up API credit that comes back, end to end: built charness, fake
     const continuePromptsBefore = listContinuePrompts(getLayout()).length;
     const launchesBefore = getSessionLaunches(getLayout()).length;
     const messagesBefore = topic.listMessages().length;
-    const oldPid = getSessionLaunches(getLayout()).at(-1)?.pid;
-    const exitDelayPath = path.join(getLayout().fakeStateDir, fakeClaudeExitFlushDelayFileName);
-    fs.writeFileSync(exitDelayPath, slowExitMs.toString());
-    runOutOfCredits('RENEW-11');
-    await getCharness().waitFor('the bot to stop the process for the move', agentStartTimeoutMs, () =>
-      readJsonLines<{ pid: number }>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.stopSignals)).some((record) => record.pid === oldPid));
-    fs.rmSync(exitDelayPath);
-    await topic.sendAndAwaitReply(`/accounts use ${apiAccount}`, `Claude account for this topic: ${apiAccount}. The running session was restarted under it`);
+    await pickDuringExit(getCharness(), getLayout(), {
+      triggerLimit: () => runOutOfCredits('RENEW-11'),
+      topicKey: `${group.id}:${topicThreadId}`,
+      account: apiAccount,
+      pick: () => topic.sendAndAwaitReply(`/accounts use ${apiAccount}`, `Claude account for this topic: ${apiAccount}. The running session was restarted under it`),
+    });
     await getCharness().waitFor('the interrupted work to go on', replyTimeoutMs, () => listContinuePrompts(getLayout()).length > continuePromptsBefore);
     fakeTelegram.pushOperatorMessage(topicThreadId, 'RENEW-12 please carry on');
     await getCharness().waitFor('the operator\'s next turn', agentStartTimeoutMs, () => getAgentTurns(getLayout(), 'RENEW-12').length === 1);

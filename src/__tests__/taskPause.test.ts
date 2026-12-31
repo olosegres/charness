@@ -191,7 +191,10 @@ afterEach(() => {
 });
 
 describe('TaskPause — the wind-down', () => {
-  it('a running turn: the timer, the notice into it, then the comment; its end brings the stop step, once, then the non-limit retry goes', async () => {
+  it('a running turn: the timer, the notice into it, then the comment; its end brings the stop step, once, then the non-limit retry goes', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    const recheckMs = 10;
+    harness = createHarness({ stopRecheckMs: recheckMs });
     harness.state.isTurnRunning = true;
     seedPaused(harness);
     harness.pause.noteConversationPaused(victim, { reason: 'top', forKey: makeJiraKey('PROJ-9') });
@@ -201,9 +204,10 @@ describe('TaskPause — the wind-down', () => {
     harness.state.isTurnRunning = false;
     harness.pause.noteTurnEnded(victim);
     harness.pause.noteTurnEnded(victim);
+    context.mock.timers.tick(recheckMs - 1);
     await settle();
     assert.deepEqual(harness.calls.slice(2), [], 'not in the turn end\'s own tick: a background task is reported after the result');
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    context.mock.timers.tick(1);
     await settle();
     assert.deepEqual(harness.calls.slice(2), ['withdraw', 'stop', 'cancelRetry']);
   });

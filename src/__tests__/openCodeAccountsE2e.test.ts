@@ -1359,6 +1359,10 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(topicE.threadId, `LIMIT-E [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(2)}] carry on`);
     const checkIsEWaiting = (): boolean => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicE.threadId)]?.kind === 'usageLimit';
     await getCharness().waitFor('E\'s usage-limit wait', agentStartTimeoutMs, checkIsEWaiting);
+    // The timer is persisted before automatic switching finishes. A pick during that decision
+    // hands the work back to the bot; here the operator acts on the settled wait instead.
+    const waitNotice = enDict['apiRetry.usageLimitResetNotice'].split('{time}')[0];
+    await driverE.waitForMessage('E’s reset notice', (message) => message.message_id > question.message_id && message.text.startsWith(waitNotice));
     const answerE = await tapButton(driverE, pagesOfE[1], routerModel);
     const refusedMove = enDict['fallback.switchFailed'].replace('{to}', `OpenCode · Research · openrouter/${routerModel}`).replace('{error}', refusal);
     await driverE.waitForMessage('the refused move of E', (message) => message.message_id > question.message_id && message.text === refusedMove);

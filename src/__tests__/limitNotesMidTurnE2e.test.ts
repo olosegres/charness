@@ -33,7 +33,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FakeTelegram, type FakeTelegramMessage } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { fakeClaudeLogFileNames } from './jiraE2e/fakeClaudeContract';
+import { fakeClaudeHoldReleaseFileName, fakeClaudeLogFileNames } from './jiraE2e/fakeClaudeContract';
 import {
   builtCliPath,
   createIsolatedInstanceLayout,
@@ -83,9 +83,6 @@ const enginePollMs = 200;
 const summaryFloorMs = 500;
 const replyTimeoutMs = 30 * 1000;
 const agentStartTimeoutMs = 60 * 1000;
-/** Turn 2: busy and silent, then ONE late tool call — the reminder (due 8 s after turn 1's start) is written in between, the hook reads it at the call. */
-const longTurnWorkMs = 4 * 1000;
-const longTurnToolAfterMs = 4 * 1000;
 /** The idle mark, the compaction it makes and the stop, with room for a loaded box. */
 const idleStopTimeoutMs = 90 * 1000;
 /** How far apart the two topics' idle fires may be measured from their own last answers: a load jitter, never a held or re-armed mark (that is the whole window). */
@@ -245,8 +242,7 @@ describe('An accounts note is a passenger, never a cause, end to end: built char
   });
 
   it('a warm-up turn in each topic fills the usage cache; a conversation with no fresh figure gets no note', async () => {
-    await noteTopic.sendAndAwaitReply('/claude', 'ready in');
-    await controlTopic.sendAndAwaitReply('/claude', 'ready in');
+    await Promise.all([noteTopic, controlTopic].map((topic) => topic.sendAndAwaitReply('/claude', 'ready in')));
     fakeTelegram.pushOperatorMessage(noteThreadId, 'NOTE-0 [fake:answer] warm up');
     fakeTelegram.pushOperatorMessage(controlThreadId, 'CTRL-0 [fake:answer] warm up');
     await waitForAnswers(0);
@@ -267,8 +263,16 @@ describe('An accounts note is a passenger, never a cause, end to end: built char
 
   it('turn 2: the reminder comes due while the turn works — the engine writes the inbox and the PostToolUse hook gives it to the agent; the control\'s hook gives nothing; no process was started for it', async () => {
     const launchesBefore = getSessionLaunches(getLayout()).length;
-    await sendBoth((name) => `${name}-2 [fake:answer] [work-ms:${longTurnWorkMs}] [tool-after-ms:${longTurnToolAfterMs}] second turn, long`);
+    // Release both hooks as soon as the reminder is there. A fixed eight seconds PLUS the
+    // hook and answer work could outlast the idle window while a turn was legitimately busy.
+    const inbox = path.join(getLayout().dataDir, 'todos', 'inbox');
+    const release = path.join(getLayout().fakeStateDir, fakeClaudeHoldReleaseFileName);
+    await sendBoth((name) => `${name}-2 [fake:answer] [tool-after-release] second turn, long`);
+    await getCharness().waitFor('the reminder in the inbox during turn 2', replyTimeoutMs, () =>
+      fs.existsSync(inbox) && fs.readdirSync(inbox).some((file) => file.endsWith('.json') && reminderNoteRe.test(fs.readFileSync(path.join(inbox, file), 'utf8'))));
+    fs.writeFileSync(release, '');
     await waitForAnswers(2);
+    fs.rmSync(release);
     const reads = listHookReads();
     const noteReads = reads.filter((read) => reminderNoteRe.test(read.additionalContext));
     assert.equal(noteReads.length, 1, `exactly one tool call read the reminder: ${JSON.stringify(reads)}`);
@@ -280,7 +284,7 @@ describe('An accounts note is a passenger, never a cause, end to end: built char
       const lastNoteAt = readNoteRecord()?.lastNoteAt;
       return lastNoteAt !== undefined && Date.now() - lastNoteAt < 60 * 1000;
     });
-    assert.deepEqual(fs.readdirSync(path.join(getLayout().dataDir, 'todos', 'inbox')), [], 'the inbox dir is empty again');
+    assert.deepEqual(fs.readdirSync(inbox), [], 'the inbox dir is empty again');
   });
 
   it('turn 3: the figures changed; the send tool\'s result carries the «changed» summary for the orchestrating topic — and nothing for the control', async () => {

@@ -96,6 +96,13 @@ let serverCompactionCount = 0;
 let summaryCount = 0;
 
 const listCompactionCalls = () => flow.fake.plugin.calls.filter((call) => call.method === 'compact');
+
+/** The event stream opens before the session is restored. Only then can a live turn end reach it. */
+async function waitForReopenedConversation(): Promise<void> {
+  await flow.waitFor('the conversation to be taken up', () =>
+    flow.fake.countStreams() === 1 && flow.getCharness().output.includes('[reopening] 1 OpenCode conversations of the default login are settled'));
+}
+
 const listToldSelfReviewOff = () => flow.fake.plugin.calls.filter((call) => call.method === 'setSessionFlags').map((call) => call.input.selfReviewOff);
 const getNewestMessageId = () => topic.listMessages().at(-1)?.message_id ?? 0;
 const listTextsAfter = (messageId: number) => topic.listMessages().filter((message) => message.message_id > messageId).map((message) => message.text);
@@ -317,7 +324,7 @@ describe('Compaction on OpenCode 2, end to end', () => {
     const id = await takeCompaction(callsBefore);
     await topic.waitForMessage('the start notice', (message) => message.message_id > before && message.text === enDict['compact.started']);
     flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
-    await flow.waitFor('the conversation to be taken up', () => flow.fake.countStreams() === 1);
+    await waitForReopenedConversation();
     streamSummary(summary, id, 'manual');
     await flow.endTurn(sessionId);
     await assertSummaryShownWhole(summary, before);
@@ -342,7 +349,7 @@ describe('Compaction on OpenCode 2, end to end', () => {
         emit('session.execution.succeeded');
       }
       flow.setCharness(await startCharnessOnInstance(flow.getLayout(), flow.fakeTelegram));
-      await flow.waitFor('the conversation to be taken up', () => flow.fake.countStreams() === 1);
+      await waitForReopenedConversation();
       if (!isOverWhileAway) {
         streamSummary(summary, id, 'manual', piecesBefore);
         await flow.endTurn(sessionId);
@@ -421,7 +428,7 @@ describe('Compaction on OpenCode 2, end to end', () => {
   it('/new in the middle of a /compact the bot restarted in: the same', async () => {
     const id = await startSlowCompact();
     flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
-    await flow.waitFor('the conversation to be taken up', () => flow.fake.countStreams() === 1);
+    await waitForReopenedConversation();
     await leaveCompactionByNew(id, 'OC-NEW-2');
   });
 

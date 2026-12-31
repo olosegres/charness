@@ -47,6 +47,8 @@ export const sessionViolationExitCode = 1;
  * decision for a heavy one (a live incident). A test of that incident writes a delay that puts the stub after the decision.
  */
 export const fakeClaudeExitFlushDelayFileName = 'exit-flush-delay-ms';
+/** A stopped process waits for this file to go before flushing. The bot's normal kill deadline still applies. */
+export const fakeClaudeHoldExitFileName = 'hold-exit';
 /**
  * State-dir file with the answers a flow scripts ({@link FakeClaudeScriptedAnswer}[]): a prompt that ends with one of its `prompt`s is
  * answered with that text alone, so a recorded chat (`yarn walkthrough`) shows a person's question and a real agent's answer, with no

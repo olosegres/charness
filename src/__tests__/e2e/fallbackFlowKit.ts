@@ -7,8 +7,9 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeTurn } from '../jiraE2e/fakeClaudeContract';
+import { fakeClaudeHoldExitFileName, fakeClaudeLogFileNames, getFlagValues, getLaunchSessionId, type FakeClaudePrompt, type FakeClaudeTurn } from '../jiraE2e/fakeClaudeContract';
 import { enDict } from '../../i18n/en';
+import { checkIsPidAlive } from '../../utils/jsonStreamHost';
 import { IsolatedCharness, readJsonLines, type IsolatedCharnessOptions, type IsolatedInstanceLayout } from './isolatedCharness';
 import type { FakeTelegram, FakeTelegramMessage } from '../telegramE2e/fakeTelegram';
 import type { TopicDriver } from '../telegramE2e/topicDriver';
@@ -308,6 +309,36 @@ export async function restartCharnessWithState(
   edit(persisted);
   fs.writeFileSync(getStatePath(layout), JSON.stringify(persisted));
   return startCharnessOnInstance(layout, fakeTelegram, launch);
+}
+
+interface ExitPick {
+  triggerLimit: () => void;
+  topicKey: string;
+  account: string;
+  pick: () => Promise<FakeTelegramMessage>;
+}
+
+/** Keep the old CLI in its exit flush until the operator's pick is recorded, not for a guessed command duration. */
+export async function pickDuringExit(charness: IsolatedCharness, layout: IsolatedInstanceLayout, options: ExitPick): Promise<void> {
+  const oldPid = getSessionLaunches(layout).at(-1)?.pid;
+  if (!oldPid) throw new Error('No running agent to switch');
+  const holdPath = path.join(layout.fakeStateDir, fakeClaudeHoldExitFileName);
+  fs.writeFileSync(holdPath, '');
+  try {
+    options.triggerLimit();
+    await charness.waitFor('the bot to stop the process for the move', agentStartTimeoutMs, () =>
+      readPersistedState(layout).claudeProfileOverrideSources?.[options.topicKey] === 'limit' &&
+      readJsonLines<{ pid: number }>(path.join(layout.fakeLogDir, fakeClaudeLogFileNames.stopSignals)).some((record) => record.pid === oldPid));
+    const reply = options.pick();
+    const recorded = charness.waitFor('the pick before the process exits', agentStartTimeoutMs, () => {
+      if (!checkIsPidAlive(oldPid)) throw new Error('The old CLI exited before the pick was recorded');
+      const state = readPersistedState(layout);
+      return state.claudeProfileOverrides?.[options.topicKey] === options.account && state.claudeProfileOverrideSources?.[options.topicKey] === 'operator';
+    }).then(() => fs.rmSync(holdPath, { force: true }));
+    await Promise.all([reply, recorded]);
+  } finally {
+    fs.rmSync(holdPath, { force: true });
+  }
 }
 
 /** Wait until the fake agent runs in a NEW process started with `configDir` (`null`: the first account) on `sessionId`. */
