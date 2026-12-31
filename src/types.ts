@@ -931,6 +931,9 @@ export type CompactionResult =
   | { ok: true; preTokens: number | null; postTokens: number | null }
   | { ok: false; error: string; isPostponed?: true; signedOutProvider?: string };
 
+/** Why a compaction would not start now, as {@link CompactionResult} says it of one that did not. */
+export type CompactionRefusal = Pick<Extract<CompactionResult, { ok: false }>, 'error' | 'signedOutProvider'>;
+
 /**
  * @name EffortSetOutcome
  * @description What {@link AgentAdapter.setEffort} did with a pick, so a caller never guesses it from state:
@@ -1496,10 +1499,10 @@ export interface AgentAdapter extends EventEmitter {
   compactContext?(key: SessionKey, instruction?: string): Promise<CompactionResult>;
 
   /**
-   * Why {@link compactContext} called now would refuse at once, in the words for the user; `null` when it would start. The bot asks it right
-   * before it tells the topic that a compaction starts. Absent: nothing to refuse for that the backend knows ahead.
+   * Why {@link compactContext} called now would refuse at once; `null` when it would start, or when that cannot be told yet. The bot asks it
+   * right before it tells the topic that a compaction starts. Absent: nothing to refuse for that the backend knows ahead.
    */
-  getCompactionRefusal?(key: SessionKey): string | null | Promise<string | null>;
+  getCompactionRefusal?(key: SessionKey): CompactionRefusal | null | Promise<CompactionRefusal | null>;
 
   /**
    * Whether this backend's own compaction prompt already receives the

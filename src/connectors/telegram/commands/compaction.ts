@@ -455,7 +455,7 @@ export function createCompaction(ports: CompactionPorts) {
       if (!adapter.compactContext) return { ok: false, error: t('compact.unsupported_backend', { label: adapter.label }) };
       const refusal = await adapter.getCompactionRefusal?.(key);
       if (checkIsConversationOver()) return conversationOverResult;
-      if (refusal) return { ok: false, error: refusal };
+      if (refusal) return { ok: false, ...refusal };
       const startAnnounced = opts.announceStart?.();
       const [compaction] = await Promise.all([adapter.compactContext(key, instruction), startAnnounced]);
       return await readCompactionReport(key, compaction, { isSelfReviewEnabled, checkIsConversationOver });
@@ -567,7 +567,7 @@ export function createCompaction(ports: CompactionPorts) {
       console.log(`[${logTag}] ${keyToString(key)} not compacted: ${result.error}`);
       if (!checkIsTelegramKey(key)) return;
       const notice = await surfaceOpenCodeSignInNeeded(key, result.signedOutProvider);
-      // Pinned already, as by a message sent before: the topic was told that a compaction started, so it hears how it ended.
+      // Pinned already, as by a message sent before: whoever asked for the compaction still gets an answer.
       if (!notice.isPosted) await replyToThread(key, notice.text);
       return;
     }

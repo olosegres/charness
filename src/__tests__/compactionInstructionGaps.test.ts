@@ -30,7 +30,7 @@ import { after, before, beforeEach, afterEach, describe, it, mock } from 'node:t
 import assert from 'node:assert/strict';
 import { createCompaction } from '../connectors/telegram/commands/compaction';
 import { MAX_MESSAGE_LEN } from '../connectors/telegram/messageSplit';
-import type { AgentAdapter, AgentSession, CompactionResult, OpenCodeQuestion, OpenQuestionRecord } from '../types';
+import type { AgentAdapter, AgentSession, CompactionRefusal, CompactionResult, OpenCodeQuestion, OpenQuestionRecord } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -122,7 +122,7 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   compactions = 0;
   /** Set by a test: why no compaction can start now. */
   refusal: string | null = null;
-  getCompactionRefusal(): string | null { return this.refusal; }
+  getCompactionRefusal(): CompactionRefusal | null { return this.refusal === null ? null : { error: this.refusal }; }
   async compactContext(_key: SessionKey, instruction?: string): Promise<CompactionResult> {
     if (this.refusal !== null) return { ok: false, error: this.refusal };
     this.compactions += 1;

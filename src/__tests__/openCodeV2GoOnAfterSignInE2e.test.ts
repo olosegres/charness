@@ -302,6 +302,7 @@ describe('OpenCode 2 topics go on after a sign-in: built charness, fake Bot API,
     const refuseCompaction = () => flow.awaitSignInNotice(compactTopic, () => flow.fakeTelegram.pushOperatorMessage(compactTopic.threadId, '/compact'));
     const notice = await refuseCompaction();
     await flow.waitFor('the wait', () => checkIsWaiting(compactTopic));
+    assert.ok(!flow.createDriver(compactTopic.threadId).listMessages().some((message) => message.text === enDict['compact.started']), 'no start is told of a compaction that does not run');
     assert.ok(!getMessageText(notice).includes(promiseLine), notice.text);
     const wait: WaitingTopic = { topic: compactTopic, stop: 'held', label: 'COMPACT', sessionId, notice };
     await flow.signInByKey(signInTopic);

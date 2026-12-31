@@ -7,6 +7,7 @@ import type {
   AgentSession,
   AgentRuntimeInfo,
   AgentApiErrorClass,
+  CompactionRefusal,
   CompactionResult,
   DisplayPrefsReader,
   EffortSetOutcome,
@@ -1807,14 +1808,14 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     return this.sessions.get(keyToString(key))?.sessionId ?? null;
   }
 
-  getCompactionRefusal(key: SessionKey): string | null {
+  getCompactionRefusal(key: SessionKey): CompactionRefusal | null {
     const session = this.sessions.get(keyToString(key));
-    if (!session?.isActive) return t('compact.start_agent_first');
-    if (session.pendingCompaction) return t('compact.failed', { reason: 'a compaction is already running' });
+    if (!session?.isActive) return { error: t('compact.start_agent_first') };
+    if (session.pendingCompaction) return { error: t('compact.failed', { reason: 'a compaction is already running' }) };
     // A background task that has just ended gets its own turn first, ahead of a `/compact` written now: the end of that turn would be
     // taken for the compaction's and its answer dropped. What says so may not have been polled yet.
     this.refreshWorkingState(key);
-    return session.isBusy || this.checkIsTurnOnItsWay(key) ? t('compact.busy') : null;
+    return session.isBusy || this.checkIsTurnOnItsWay(key) ? { error: t('compact.busy') } : null;
   }
 
   /**
@@ -1831,7 +1832,7 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
    */
   async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
     const refusal = this.getCompactionRefusal(key);
-    if (refusal !== null) return { ok: false, error: refusal };
+    if (refusal !== null) return { ok: false, ...refusal };
     const session = this.sessions.get(keyToString(key));
     if (!session) return { ok: false, error: t('compact.start_agent_first') };
 

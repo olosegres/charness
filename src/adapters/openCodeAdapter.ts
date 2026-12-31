@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionResult, ConversationForHandover, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, PostedInput, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
+import type { AgentAdapter, AgentApiErrorClass, AgentRuntimeInfo, AgentSession, CompactionRefusal, CompactionResult, ConversationForHandover, DisplayPrefsReader, DisplayVerbosityMode, EffortSetOutcome, EffortState, OpenCodePendingQuestion, OpenCodeQuestion, PostedInput, ReattachRecap, RecentTurn, ResolvedThreadDisplayPrefs, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, ToolResultEvent } from '../types';
 import type { OutboundHints } from '../platform/outbound';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
@@ -3669,9 +3669,9 @@ export class OpenCodeAdapter extends EventEmitter implements AgentAdapter {
     }));
   }
 
-  async getCompactionRefusal(key: SessionKey): Promise<string | null> {
+  async getCompactionRefusal(key: SessionKey): Promise<CompactionRefusal | null> {
     const plan = await this.planCompaction(key);
-    return 'refusal' in plan ? plan.refusal : null;
+    return 'refusal' in plan ? { error: plan.refusal } : null;
   }
 
   private getRunningCompactionRefusal(): string {

@@ -243,7 +243,7 @@ Execution always goes through
 `runThreadCompaction`: only it marks the topic as compacting, so the summary a compaction produces is never
 counted as a turn (a manual compaction used to push the idle stamp back and be compacted again one window
 later). The start line (`compact.started`) goes out as the compaction starts, never ahead of a refusal: the agent's text lands first (`landStreamedOutput`),
-the backend is asked whether it can compact now (`AgentAdapter.getCompactionRefusal`), and nothing is waited for between that and the compaction,
+the backend is asked whether it can compact now (`AgentAdapter.getCompactionRefusal`; an account that needs signing in is told by the sign-in notice alone), and nothing is waited for between that and the compaction,
 not even the line's own send. One compaction per topic, from the landing on: a second `/compact` gets one line (`compact.still_running`), and only the
 one that runs drops the mark; the agent's armed one is dropped silently, its wish is being met. One that fails after the person's own `/esc` or `/c`
 (`noteCompactionStoppedByPerson`) reads as stopped (`compact.stopped`), not as failed; a backend that knows which it was

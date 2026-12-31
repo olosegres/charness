@@ -21,7 +21,7 @@ import { surfacePinnedNotice, type PinnedNoticeSlots } from '../connectors/teleg
 import { enDict } from '../i18n/en';
 import type { SessionKey } from '../sessionKey';
 import { keyToString } from '../sessionKey';
-import type { AgentAdapter, AgentSession, CompactionResult } from '../types';
+import type { AgentAdapter, AgentSession, CompactionRefusal, CompactionResult } from '../types';
 import { createCommandHarness, type CommandHarness } from './commandModuleHarness';
 
 const key: SessionKey = { platform: 'telegram', space: '-1001111111111', thread: '111' };
@@ -33,6 +33,8 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   readonly name = 'stub-opencode';
   readonly label = 'Stub';
   result: CompactionResult = done;
+  /** What the backend knows ahead of a compaction. */
+  refusal: CompactionRefusal | null = null;
   compactions = 0;
 
   async startSession(): Promise<void> {}
@@ -42,6 +44,7 @@ class StubAdapter extends EventEmitter implements AgentAdapter {
   sendInput(): void {}
   sendSignal(): void {}
   async getSessions(): Promise<AgentSession[]> { return []; }
+  async getCompactionRefusal(): Promise<CompactionRefusal | null> { return this.refusal; }
   async compactContext(): Promise<CompactionResult> {
     this.compactions += 1;
     return this.result;
@@ -97,9 +100,23 @@ describe('a compaction the backend put off', () => {
     harness.replies.length = 0;
     signInNotices.length = 0;
     noticeSlots.clear();
+    adapter.refusal = null;
   });
 
-  it('`/compact` on a signed-out account ends with the sign-in notice in place of a reason, also one taken up after a restart', async () => {
+  it('`/compact` on an account known to be signed out says only that: no start is announced, and nothing is compacted', async () => {
+    adapter.refusal = { error: 'openai is not signed in', signedOutProvider: 'openai' };
+    const asked = adapter.compactions;
+    await harness.runCommand('compact');
+    assert.deepEqual(getReplyTexts(), []);
+    assert.deepEqual(signInNotices, ['openai']);
+
+    await harness.runCommand('compact');
+    assert.deepEqual(getReplyTexts(), [signInText], 'with the notice up already, the same sentence');
+    assert.deepEqual(signInNotices, ['openai']);
+    assert.equal(adapter.compactions, asked);
+  });
+
+  it('`/compact` on an account found signed out only after the start ends with the sign-in notice in place of a reason, also one taken up after a restart', async () => {
     adapter.result = signedOut;
     await harness.runCommand('compact');
     assert.deepEqual(getReplyTexts(), [enDict['compact.started']]);

@@ -327,8 +327,35 @@ describe('the sign-in of an OpenCode 2 account', () => {
     await waitUntil(() => getCompactCalls().length === 1, 'the compaction after the sign-in');
   });
 
+  test('who asks ahead of a compaction hears at once that the account is signed out; one with a login is asked nothing about', async () => {
+    const signedOut = { error: 'openai is not signed in', signedOutProvider: 'openai' };
+    const { adapter, told } = await startSignedOutConversation();
+    assert.deepEqual(await adapter.getCompactionRefusal(key), signedOut);
+    fake.signIns.addLogin(getDataHome('default'), 'openai');
+    const before = fake.requests.length;
+    assert.equal(await adapter.getCompactionRefusal(key), null);
+    assert.equal(fake.requests.length, before, 'the server is not waited for');
+
+    const named = createNamedAdapter();
+    startedAdapters.push(named);
+    await named.startSession(key, folder);
+    assert.deepEqual(await named.getCompactionRefusal(key), signedOut);
+    assert.deepEqual([getCompactCalls(), fake.inbox, told], [[], [], []]);
+  });
+
+  test('nobody is told to sign in on a guess: while a turn runs in a folder being loaded, the compaction itself finds out', async () => {
+    const { adapter } = await startConversation('local/qwen');
+    const sessionId = adapter.getOpenCodeSessionId(key);
+    assert.ok(sessionId);
+    fake.activeSessionIds.add(sessionId);
+    fake.setReloading([{ providerID: 'opencode', id: 'free' }]);
+    assert.equal(await adapter.getCompactionRefusal(key), null);
+    fake.setReloading(null);
+  });
+
   test('a signed-out named account is not compacted on a key its server found elsewhere', async () => {
     fake.signIns.addLogin('', 'openai');
+    clearModelPref(key);
     const adapter = createNamedAdapter();
     startedAdapters.push(adapter);
     await adapter.startSession(key, folder);

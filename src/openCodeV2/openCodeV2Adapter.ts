@@ -54,7 +54,7 @@ import { formatResumeContext, resumeContextTurnLimit } from '../resumeContext';
 import { getUserPromptWithoutGlue } from '../threadContextPreamble';
 import type {
   ClaudeAccountChange, ClaudeAccountConnectResult,
-  AgentAdapter, AgentApiErrorClass, AgentPluginState, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
+  AgentAdapter, AgentApiErrorClass, AgentPluginState, AgentRuntimeInfo, AgentSession, AgentSessionList, CompactionRefusal, CompactionResult, CompactSelfReviewReader, DisplayPrefsReader, EffortSetOutcome, EffortState, ReattachRecap,
   RecentTurn, ResumeSessionOptions, SeenWatermark, SeenWatermarkWriter, SendInputOptions, SurfaceOpenQuestionOutcome, ThinkingEvent, ThreadLocaleReader, TopicFolderReader,
   FormRequestAnswerOutcome, ToolServerRequest, WebSearchConsentRequest, WebSearchFormField,
 } from '../types';
@@ -2119,17 +2119,43 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
 
   // — Compaction —
 
-  getCompactionRefusal(key: SessionKey): string | null {
+  /**
+   * With a login in the store the server is not asked, so the start of a compaction is not held up. Without one the answer may take a
+   * folder that is being loaded; what cannot be told now (a turn runs, the server is gone) is left to the compaction itself.
+   */
+  async getCompactionRefusal(key: SessionKey): Promise<CompactionRefusal | null> {
+    const session = this.getSessionToCompact(key);
+    if ('error' in session) return session;
+    const provider = this.getNextProvider(session);
+    const isSignedOut = provider !== null && await this.checkIsSignedOut(provider, session.workDir);
+    if (!isSignedOut) return null;
+    // By the server's list the provider may be missing only because the folder is being loaded.
+    try {
+      const verdict = await this.queueCall(session, (client) => this.clearTurn(client, session, () => this.getNextProvider(session), async () => {
+        await this.waitForLoadedFolder(client, session);
+        return session.isActive;
+      }));
+      return verdict.kind === 'signedOut' ? this.getSignedOutRefusal(verdict.provider) : null;
+    } catch (error) {
+      console.warn(`[OpenCode 2] ${keyToString(key)}: whether a compaction can start could not be told:`, error instanceof Error ? error.message : error);
+      return null;
+    }
+  }
+
+  /** The topic's session, or why it cannot be compacted, as far as the bot knows by itself. */
+  private getSessionToCompact(key: SessionKey): OpenCodeV2Session | CompactionRefusal {
     const session = this.sessions.get(keyToString(key));
-    if (!session) return this.translate(key, () => t('compact.start_agent_first'));
-    return session.compaction.checkIsPending() ? this.translate(key, () => t('compact.still_running')) : null;
+    if (!session) return { error: this.translate(key, () => t('compact.start_agent_first')) };
+    return session.compaction.checkIsPending() ? { error: this.translate(key, () => t('compact.still_running')) } : session;
+  }
+
+  private getSignedOutRefusal(provider: string): CompactionRefusal {
+    return { error: `${provider} is not signed in`, signedOutProvider: provider };
   }
 
   async compactContext(key: SessionKey, instruction?: string): Promise<CompactionResult> {
-    const refusal = this.getCompactionRefusal(key);
-    if (refusal !== null) return { ok: false, error: refusal };
-    const session = this.sessions.get(keyToString(key));
-    if (!session) return { ok: false, error: this.translate(key, () => t('compact.start_agent_first')) };
+    const session = this.getSessionToCompact(key);
+    if ('error' in session) return { ok: false, ...session };
     // The words said so far stay above the summary.
     session.renderer.flushTails();
     const outcome = await session.compaction.request(session.sessionId, instruction);
@@ -2142,7 +2168,7 @@ export class OpenCodeV2Adapter extends EventEmitter implements AgentAdapter, Ope
       if (outcome.summary && session.isActive) session.renderer.showWholeSummary(outcome.summary, true);
       return { ok: true, preTokens: null, postTokens: null };
     }
-    if (outcome.kind === 'signedOut') return { ok: false, error: `${outcome.provider} is not signed in`, signedOutProvider: outcome.provider };
+    if (outcome.kind === 'signedOut') return { ok: false, ...this.getSignedOutRefusal(outcome.provider) };
     const error = this.translate(session.key, () => {
       switch (outcome.kind) {
         case 'failed':

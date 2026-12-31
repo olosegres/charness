@@ -201,8 +201,8 @@ Built, on an instance with the activation file:
 - On the default login that notice names the other way on too: «Or go on without signing in: pick a model with /model, then send
   one more message.» A provider OpenCode 2 has no sign-in for that the bot can carry through holds up no topic: one that ran on it
   is asked for another model, with the messages kept. Where that cannot be read, a sign-in is asked for.
-- Nor is such an account's conversation compacted: `/compact` (and the agent's own request) ends with the same pinned notice, or, with
-  the notice up already, with its sentence as an ordinary line; a compaction the bot starts by itself says nothing and is due again after the sign-in.
+- Nor is such an account's conversation compacted: `/compact` (and the agent's own request) is answered with the same pinned notice alone, or, with
+  the notice up already, with its sentence as an ordinary line (only a login lost at that very moment is told after «compacting»); a compaction the bot starts by itself says nothing and is due again after the sign-in.
   The sign-in after a refused compaction alone sends nothing: no turn was stopped. So that notice ends «Then run /compact again.» in place
   of the promise; a message held back, or a turn refused, while it is up gives it the promise.
 - A named account with no model picked, or whose model is gone, takes the model of its own provider the person's config names, else
