@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import { Writable } from 'node:stream';
 import { getProcessLibc, pickAsset, releaseSumsVersion, type OpenCodeAsset } from '../opencodeProvision/releaseAssets';
 import {
-  checkIsOpenCodeBinaryUnusable, forgetOpenCodeBinaryFailure, mendOpenCodeBinary, OpenCodeBinaryDownloadingError, watchOpenCodeBinaryDownload,
+  checkIsOpenCodeBinaryUnusable, forgetOpenCodeBinaryFailure, forgetOpenCodeBinaryFailureForRetry, mendOpenCodeBinary, OpenCodeBinaryDownloadingError, watchOpenCodeBinaryDownload,
 } from '../opencodeProvision/mendBinary';
 import { AgentBackendNoticeError } from '../adapters/backendUnavailableError';
 import { installOpenCodeBinary, OpenCodeInstallError, type InstallOpenCodeBinaryInput, type OpenCodeInstallFailure } from '../opencodeProvision/installBinary';
@@ -267,6 +267,36 @@ describe('mending the binary of the OpenCode 2 in use', () => {
     assert.equal(requested.length, 1);
     assert.equal(checkIsOpenCodeBinaryUnusable(dataDirectory), true);
     forgetOpenCodeBinaryFailure();
+    await getDownloadEnd(mendOpenCodeBinary(dataDirectory, getAsset(serve(goodArchive))));
+    assert.equal(fs.existsSync(getOpenCodeV2BinaryPath(dataDirectory)), true);
+  });
+
+  test('a full disk is remembered for an hour: the bot\'s own next try does not download 135 MB every few minutes, a person\'s does', async (context) => {
+    context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const dataDirectory = createDataDirectory();
+    const tools = path.join(dataDirectory, 'tools');
+    fs.mkdirSync(tools, { mode: 0o500 });
+    const asset = getAsset(serve(goodArchive));
+    const checkIsTold = (error: unknown): boolean => error instanceof AgentBackendNoticeError && !(error instanceof OpenCodeBinaryDownloadingError);
+    await assert.rejects(getDownloadEnd(mendOpenCodeBinary(dataDirectory, asset)), checkIsTold);
+    for (let passed = 5; passed < 60; passed += 5) {
+      context.mock.timers.tick(5 * 60_000);
+      forgetOpenCodeBinaryFailureForRetry();
+      await assert.rejects(mendOpenCodeBinary(dataDirectory, asset), checkIsTold, `after ${passed} minutes`);
+      assert.equal(checkIsOpenCodeBinaryUnusable(dataDirectory), true);
+    }
+    forgetOpenCodeBinaryFailure();
+    await assert.rejects(getDownloadEnd(mendOpenCodeBinary(dataDirectory, asset)), checkIsTold, 'a person tried again');
+    context.mock.timers.tick(60 * 60_000);
+    fs.chmodSync(tools, 0o700);
+    await getDownloadEnd(mendOpenCodeBinary(dataDirectory, asset));
+    assert.equal(fs.existsSync(getOpenCodeV2BinaryPath(dataDirectory)), true);
+  });
+
+  test('the bot\'s own next try forgets any other failure', async () => {
+    const dataDirectory = createDataDirectory();
+    await assert.rejects(getDownloadEnd(mendOpenCodeBinary(dataDirectory, getAsset(serveHalf((response) => response.destroy())))));
+    forgetOpenCodeBinaryFailureForRetry();
     await getDownloadEnd(mendOpenCodeBinary(dataDirectory, getAsset(serve(goodArchive))));
     assert.equal(fs.existsSync(getOpenCodeV2BinaryPath(dataDirectory)), true);
   });

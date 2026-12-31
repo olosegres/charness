@@ -15,6 +15,8 @@ import { getProcessLibc, pickAsset, type OpenCodeAsset } from './releaseAssets';
 
 /** For so long the starts that follow a failed download are told of it and begin no other one. */
 const failureMemoryMs = 4 * 60_000;
+/** The same over a full disk: it is noticed late, after most of about 135 MB, and nobody frees it within minutes. */
+const diskFailureMemoryMs = 60 * 60_000;
 /** For so long a file that gives no version is not downloaded again, once a whole download gave none here either. */
 const unrunnableMemoryMs = 60 * 60_000;
 
@@ -38,8 +40,12 @@ function getLostBinaryError(error: unknown): unknown {
   return new AgentBackendNoticeError('OpenCode', t('openCodeSwitch.binaryLostNotice', { reason: getOpenCodeInstallFailureReason(error.kind) }), error);
 }
 
+function checkIsDiskFailure(error: unknown): boolean {
+  return error instanceof OpenCodeInstallError && error.kind === 'disk';
+}
+
 function checkIsFailureRecent(): boolean {
-  return failure !== null && Date.now() - failure.at < failureMemoryMs;
+  return failure !== null && Date.now() - failure.at < (checkIsDiskFailure(failure.error) ? diskFailureMemoryMs : failureMemoryMs);
 }
 
 /** Is a server started from it, whatever the reading? Not from one that is missing, of another version, or damaged: it ends by itself. */
@@ -97,9 +103,14 @@ export function checkIsOpenCodeBinaryUnusable(dataDirectory: string): boolean {
   return download !== null || checkIsFailureRecent() || !checkIsOpenCodeV2Installed(dataDirectory);
 }
 
-/** @description Somebody tries again: the next start may download, however short ago that failed. */
+/** @description A person tries again: the next start may download, however short ago that failed. */
 export function forgetOpenCodeBinaryFailure(): void {
   failure = null;
+}
+
+/** @description The bot tries again by itself, every few minutes: the next start may download, unless the disk was full within the hour. */
+export function forgetOpenCodeBinaryFailureForRetry(): void {
+  if (failure !== null && !checkIsDiskFailure(failure.error)) failure = null;
 }
 
 /** @description `listener` hears of every download that begins from now on. Returns the end of it. */

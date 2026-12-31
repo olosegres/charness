@@ -18,7 +18,8 @@ calls these, but for `mendOpenCodeBinary`.
 - `mendOpenCodeBinary` runs ahead of every start of an OpenCode 2 server of the bot (`createAdapter.ts`). A binary that is missing, or answers with
   another version, is downloaded again: once, in the background, for all accounts. No start of a server waits for that: it is refused at once with
   `OpenCodeBinaryDownloadingError`, whose `ended` settles as the download does. A failure is remembered for 4 minutes, and until then the starts are
-  refused with it and begin no other download; «Try again» and the bot's own next try (`../openCodeHold.ts`) forget it first.
+  refused with it and begin no other download; «Try again» and the bot's own next try (`../openCodeHold.ts`) forget it first. A failure of the disk
+  (`disk`) is remembered for an hour, and only «Try again» forgets it: the bot's own tries would download the archive every few minutes.
 - A binary that is there and gives no version is judged by how it ended. By itself (an exit code, no output, a fault such as SIGBUS): it is damaged and
   is downloaded again. Not within 5 s (a busy computer), stopped from outside, or impossible to start: the server is tried from it. The log names the
   file and the reason either way. Where a whole download gives no version either, such a file is left for an hour and the server is tried: the archive

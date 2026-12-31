@@ -64,7 +64,7 @@ export interface OpenCodeHoldPorts {
   /** The server of `key`'s account does not run, and its program file is not there to start it from. */
   checkIsProgramMissing: (key: SessionKey) => boolean;
   checkIsProgramDownloading: () => boolean;
-  /** A download that failed a moment ago is not begun again; from here on it may be. */
+  /** A download that failed a moment ago is not begun again; from here on it may be, but not over a full disk. */
   forgetDownloadFailure: () => void;
   /** Between a start of a server that failed and the next one, as long as something waits for it. */
   retryDelayMs?: number;

@@ -593,7 +593,7 @@ import { createOpenCodeSignInWaits, type OpenCodeSignInStanding } from './openCo
 import { createOpenCodeHandovers, type TakenOpenCodeHandover } from './openCodeHandover';
 import { createOpenCodeHold } from './openCodeHold';
 import { createOpenCodeReopening } from './openCodeReopening';
-import { checkIsOpenCodeBinaryDownloading, forgetOpenCodeBinaryFailure, watchOpenCodeBinaryDownload } from './opencodeProvision/mendBinary';
+import { checkIsOpenCodeBinaryDownloading, forgetOpenCodeBinaryFailureForRetry, watchOpenCodeBinaryDownload } from './opencodeProvision/mendBinary';
 import { carryOpenCodeKey, listOpenCodeKeysToCarry, type KeyRef } from './opencodeProvision/carryKeys';
 import { getProcessLibc, pickAsset } from './opencodeProvision/releaseAssets';
 import { createOpenCodeSwitchDiskPorts } from './opencodeSwitch/diskPorts';
@@ -2715,7 +2715,7 @@ const openCodeHold = createOpenCodeHold({
   listKeysLeftUnopened: () => openCodeReopening.listLeft(),
   checkIsProgramMissing: (key) => getOpenCodeAdapterOfAccount(getOpenCodeAccountOf(key)).checkIsProgramMissing?.() === true,
   checkIsProgramDownloading: checkIsOpenCodeBinaryDownloading,
-  forgetDownloadFailure: forgetOpenCodeBinaryFailure,
+  forgetDownloadFailure: forgetOpenCodeBinaryFailureForRetry,
   retryDelayMs: ENV.testTimings.openCodeServerRetryDelayMs,
   waitForConversationChange: (key) => conversationEndings.waitForMessagesAccepted(keyToString(key)),
   checkIsDeliveryBlocked: (key) => !checkIsTopicServed(key) || limitHeldPrompts.checkIsGateClosed(key) || apiRetryKicksInFlight.has(keyToString(key)),
