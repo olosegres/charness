@@ -181,15 +181,22 @@ describe('the registered reader', () => {
 describe('the state pair', () => {
   let dataDir = '';
   let store: StateStore;
+  const openStores: StateStore[] = [];
+
+  async function openStore(): Promise<StateStore> {
+    const opened = new StateStore(dataDir, { saveDebounceMs: 5 });
+    openStores.push(opened);
+    await opened.init();
+    return opened;
+  }
 
   beforeEach(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'charness-bot-skills-'));
-    store = new StateStore(dataDir, { saveDebounceMs: 5 });
-    await store.init();
+    store = await openStore();
   });
 
   afterEach(async () => {
-    await removeStoreFolder(dataDir, [store]);
+    await removeStoreFolder(dataDir, openStores.splice(0));
   });
 
   it('General has no value until it chooses — «never chose» is not ON, so settings.json can still decide', async () => {
@@ -218,8 +225,7 @@ describe('the state pair', () => {
     await store.setBotSkillsGlobalValue(false);
     await store.setBotSkillsOverride(topic, true);
     await store.flush();
-    const reloaded = new StateStore(dataDir, { saveDebounceMs: 5 });
-    await reloaded.init();
+    const reloaded = await openStore();
     const read = createBotSkillsReader({
       getGeneralValue: () => reloaded.getBotSkillsGlobalValue(),
       getTopicOverride: (key) => reloaded.getBotSkillsOverride(key),

@@ -26,6 +26,8 @@ const snapshot: ClaudeUsageSnapshot = {
 };
 
 describe('StateStore: Claude profile usage and the hidden default record', () => {
+  const reopened: StateStore[] = [];
+
   before(async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-profiles-usage-'));
     store = new StateStore(dataDir, { saveDebounceMs: 5 });
@@ -33,7 +35,7 @@ describe('StateStore: Claude profile usage and the hidden default record', () =>
   });
 
   after(async () => {
-    await removeStoreFolder(dataDir, [store]);
+    await removeStoreFolder(dataDir, [store, ...reopened]);
   });
 
   it('the usage of default lands on a hidden record the registry views never list', async () => {
@@ -73,6 +75,7 @@ describe('StateStore: Claude profile usage and the hidden default record', () =>
     assert.equal(work?.limitedUntil, undefined, 'the topics\' limit mark is not touched');
     assert.equal(store.getClaudeProfileInfo('ghost'), undefined);
     const reloaded = new StateStore(dataDir);
+    reopened.push(reloaded);
     await reloaded.init();
     assert.equal(reloaded.getClaudeProfileRecord('work')?.agentHoldUntil, '2026-10-12T14:00:00.000Z');
     store.setClaudeProfileLimitedUntil('work', '2026-10-12T13:00:00.000Z');
@@ -86,6 +89,7 @@ describe('StateStore: Claude profile usage and the hidden default record', () =>
     await store.upsertClaudeProfileRecord('default', { loggedIn: true, email: 'me@example.com', subscriptionType: 'max' });
     await store.flush();
     const reloaded = new StateStore(dataDir);
+    reopened.push(reloaded);
     await reloaded.init();
     const info = reloaded.getClaudeProfileInfo('default');
     assert.equal(info?.email, 'me@example.com');
@@ -190,6 +194,7 @@ describe('StateStore: OpenCode provider usage', () => {
   it('a provider\'s auth kind and usage are stored per provider id and survive a reload; an unseen provider reads as nothing', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-usage-state-'));
     const opened = new StateStore(dir, { saveDebounceMs: 5 });
+    const reopened: StateStore[] = [];
     try {
       await opened.init();
       assert.equal(opened.getOpenCodeProviderUsage('openai'), undefined);
@@ -197,11 +202,12 @@ describe('StateStore: OpenCode provider usage', () => {
       opened.setOpenCodeProviderUsage('openrouter', { authKind: 'apiKey' });
       await opened.flush();
       const reloaded = new StateStore(dir);
+      reopened.push(reloaded);
       await reloaded.init();
       assert.deepEqual(reloaded.getOpenCodeProviderUsage('openai'), { authKind: 'subscription', usage: snapshot });
       assert.deepEqual(reloaded.getOpenCodeProviderUsage('openrouter'), { authKind: 'apiKey' });
     } finally {
-      await removeStoreFolder(dir, [opened]);
+      await removeStoreFolder(dir, [opened, ...reopened]);
     }
   });
 
