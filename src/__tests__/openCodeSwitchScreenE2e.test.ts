@@ -121,15 +121,15 @@ describe('/opencode2 in General: built charness, fake Bot API, stand-in servers 
 
   it('a conversation that cannot be read: its topic is named, and nothing is lost without the person', async () => {
     const [{ sessionId }] = flow.listFormerPrompts(flow.getEarlierMark(second));
-    const conversation = new RegExp(`^/session/${sessionId}/message$`);
-    // Both looks at it.
-    for (let look = 0; look < 2; look += 1) flow.former.holdNextRequest('GET', conversation, Promise.resolve(500));
+    // Until it is mended: the bot reads a conversation for itself too, seconds after the topic's last output.
+    const mendConversation = flow.former.failRequests('GET', new RegExp(`^/session/${sessionId}/message$`), 500);
     await general.tapAndAwaitAnswer(screen, start);
     await waitForScreen(`The last conversation could not be read in «${second.folder}», the bot's log says why.`, [startAnyway, dismiss]);
     assert.match(screen.text, /\nNothing changed so far\.\n/);
     assert.equal(fs.existsSync(flow.getActivationPath()), false);
     await general.tapAndAwaitAnswer(screen, dismiss);
     await waitForScreen('OpenCode 2: off', [start]);
+    mendConversation();
     await flow.converse(second, 'SECOND:AFTER-UNREAD.');
   });
 
