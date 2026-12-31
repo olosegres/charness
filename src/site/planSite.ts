@@ -4,12 +4,13 @@
  * never asks npm or the web, so one stale guide cannot hold back a new version's page (`checkSite.ts` finds those). Pure.
  */
 import { renderChangelogIndex, renderVersionPage, changelogPath, getVersionPagePath, type ChangelogSources, type GuideLink } from './changelogPages';
+import { getHeadings } from '../changelogEntries';
 import { checkGuideReferences, checkIdentifiers, findGuideLine, parseGuide, type Guide } from './guides';
 import { getGuidePagePath, guidesPath, renderGuideIndex, renderGuidePage, type PictureSize } from './guidePages';
-import { findLinkLine } from './markdown';
+import { getLinkPlaces } from './markdown';
 import { addHomeSectionLinks, patchPageLinks } from './patchPages';
 import { createReleases, parseChangelog, parseReleaseRecords, type Release, type ReleaseRecords } from './releases';
-import { findBrokenLinks, getCanonicalAddresses } from './siteLinks';
+import { findBrokenLinks, getCanonicalAddresses, getHtmlLinks, type BrokenLink, type LinkPlace } from './siteLinks';
 import { siteBaseUrl, SiteError } from './siteFacts';
 
 export interface SiteSources {
@@ -137,26 +138,59 @@ interface LinkSources {
   releases: readonly Release[];
 }
 
-/** `file:line` of the text the link of a built page is written in; `null` for a link the generator wrote itself. */
-function findLinkPlace(page: string, href: string, { sources, guideSources, releases }: LinkSources): string | null {
-  const guide = guideSources.find((source) => `${getGuidePagePath(source.guide.slug)}${indexFile}` === page);
-  if (guide) {
-    // The front matter's links are shown as written.
-    const written = guide.text.includes(href) ? findGuideLine(guide.text, href) : null;
-    const line = findLinkLine(guide.guide.body, guide.guide.bodyLine, href) ?? written;
-    return line === null ? null : `${guide.guide.fileName}:${line}`;
+/** Where the links of one built page are written: the file, and each link of it in the order the page shows them. */
+interface PageSource {
+  fileName: string;
+  places: LinkPlace[];
+}
+
+const sectionHeadingLevel = 2;
+const headingLinePattern = /^#{1,6}\s/;
+
+/** The links of one release's section of the CHANGELOG; its headings are shown as text, so a link there is none. */
+function getSectionPlaces(changelog: string, sectionLine: number): LinkPlace[] {
+  const lines = changelog.split('\n');
+  const next = getHeadings(lines).find((heading) => heading.level === sectionHeadingLevel && heading.lineIndex >= sectionLine);
+  const section = lines.slice(sectionLine - 1, next?.lineIndex ?? lines.length);
+  return getLinkPlaces(section.map((line) => (headingLinePattern.test(line) ? '' : line)).join('\n'), sectionLine);
+}
+
+/** `null` for a page the generator wrote from nothing of its own. */
+function findPageSource(page: string, { sources, guideSources, releases }: LinkSources): PageSource | null {
+  const source = guideSources.find(({ guide }) => `${getGuidePagePath(guide.slug)}${indexFile}` === page);
+  if (source) {
+    // The page shows the text's links, then «next», which the front matter holds: searched from its own key down.
+    const nextStart = source.text.indexOf('\nnext:') + 1;
+    const linesAbove = source.text.slice(0, nextStart).split('\n').length - 1;
+    const next = source.guide.next.flatMap((link) =>
+      'url' in link ? [{ href: link.url, line: linesAbove + findGuideLine(source.text.slice(nextStart), link.url) }] : [],
+    );
+    return { fileName: source.guide.fileName, places: [...getLinkPlaces(source.guide.body, source.guide.bodyLine), ...next] };
   }
   const release = releases.find((candidate) => `${getVersionPagePath(candidate.version)}${indexFile}` === page);
   if (release) {
-    if (release.sectionLine === null) return null;
-    const fromSection = sources.changelog.split('\n').slice(release.sectionLine - 1).join('\n');
-    const line = findLinkLine(fromSection, release.sectionLine, href);
-    return line === null ? null : `${changelogFileName}:${line}`;
+    return release.sectionLine === null ? null : { fileName: changelogFileName, places: getSectionPlaces(sources.changelog, release.sectionLine) };
   }
-  if (!sources.docsFiles.includes(page)) return null;
-  const text = sources.readDocsFile(page);
-  const written = [href, href.replaceAll('&', '&amp;')].find((spelling) => text.includes(spelling));
-  return written === undefined ? null : `docs/${page}:${findGuideLine(text, written)}`;
+  return sources.docsFiles.includes(page) ? { fileName: `docs/${page}`, places: getHtmlLinks(sources.readDocsFile(page)) } : null;
+}
+
+/**
+ * One line for every broken link: `file:line` where it is written, else the built page. Two broken links of one address take the
+ * address's places one after the other (a version page may group them in another order than written: the same lines are named).
+ */
+function formatBrokenLinks(broken: readonly BrokenLink[], linkSources: LinkSources): string {
+  const pageSources = new Map<string, PageSource | null>();
+  const takenCounts = new Map<string, number>();
+  const lines = broken.map(({ page, href }) => {
+    if (!pageSources.has(page)) pageSources.set(page, findPageSource(page, linkSources));
+    const source = pageSources.get(page);
+    const key = `${page}\n${href}`;
+    const taken = takenCounts.get(key) ?? 0;
+    takenCounts.set(key, taken + 1);
+    const place = source?.places.filter((candidate) => candidate.href === href)[taken];
+    return `${source && place ? `${source.fileName}:${place.line}` : page}: the link «${href}» leads nowhere`;
+  });
+  return lines.join('\n');
 }
 
 export function planSite(sources: SiteSources): SitePlan {
@@ -191,9 +225,6 @@ export function planSite(sources: SiteSources): SitePlan {
   const htmlPages = new Map([...pages].filter(([path]) => path.endsWith(htmlExtension)));
   for (const path of copiedFiles.filter((file) => file.endsWith(htmlExtension))) htmlPages.set(path, sources.readDocsFile(path));
   const broken = findBrokenLinks(htmlPages, new Set([...pages.keys(), ...copiedFiles]));
-  if (broken.length > 0) {
-    const linkSources = { sources, guideSources, releases };
-    throw new SiteError(broken.map(({ page, href }) => `${findLinkPlace(page, href, linkSources) ?? page}: the link «${href}» leads nowhere`).join('\n'));
-  }
+  if (broken.length > 0) throw new SiteError(formatBrokenLinks(broken, { sources, guideSources, releases }));
   return { releases, records, guides, pages, copiedFiles };
 }

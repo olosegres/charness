@@ -124,6 +124,82 @@ describe('a link is resolved at the address the site has', () => {
     assert.throws(() => build(replaced('https://example.com/commands', 'https://CHARNESS.app/gone/')), /index\.md:11: the link/, 'in «next»');
   });
 
+  /** The lines a build names as holding a broken link, in the order it names them. */
+  const getNamedLines = (run: () => unknown): string[] => {
+    try {
+      run();
+    } catch (error) {
+      return String(error).split('\n').map((line) => /([\w./-]+:\d+): the link/.exec(line)?.[1] ?? line);
+    }
+    return [];
+  };
+  const link = '[all](https:/charness.app/gone/)';
+  const guideLine = (line: number): string => `docs/guides/ask-general/index.md:${line}`;
+  const getGuideLines = (text: string): string[] => getNamedLines(() => build(text));
+  const withOpening = (lines: string): string => replaced('Ask once, in General.', lines);
+
+  test('each broken link of a guide is named at its own line, an example of it in code never', () => {
+    assert.deepEqual(getGuideLines(withOpening(`Example: \`${link}\`.\nFollow ${link}.`)), [guideLine(16)]);
+    assert.deepEqual(getGuideLines(withOpening(`Follow ${link}.\nAnd ${link} again.`)), [guideLine(15), guideLine(16)]);
+    assert.deepEqual(getGuideLines(withOpening(`Twice: ${link}, ${link}.`)), [guideLine(15), guideLine(15)]);
+    assert.deepEqual(getGuideLines(withOpening(`[see \`${link}\` here](../there/)\nand ${link}.`)), [guideLine(15), guideLine(16)]);
+    assert.deepEqual(getGuideLines(withOpening(`[all][ref] first,\n\`[all][ref]\` is code,\n[all][ref] second.\n\n[ref]: https:/charness.app/gone/`)), [guideLine(15), guideLine(17)]);
+    assert.deepEqual(getGuideLines(withOpening(`Ask once.\n\n> Quoted: \`${link}\`\n> and ${link}.\n\n| a |\n|---|\n| ${link} |`)), [guideLine(18), guideLine(22)]);
+    assert.deepEqual(getGuideLines(replaced('send `/claude`.', `send \`/claude\`.\n\n   \`\`\`\n   ${link}\n   \`\`\`\n\n   Then ${link}.`)), [guideLine(27)]);
+  });
+
+  test('a broken link in the text and the same one in «next» are each named', () => {
+    const next = replaced('https://example.com/commands', 'https://charness.app/gone/');
+    const text = next
+      .replace('Ask once, in General.', 'Ask [all](https://charness.app/gone/).')
+      .replace('description: Eight projects,', 'description: About https://charness.app/gone/ and eight projects,');
+    assert.deepEqual(getGuideLines(text), [guideLine(15), guideLine(11)]);
+  });
+
+  test('each broken link of a release is named at its own line, inside its own section', () => {
+    const changelog = `## 4.2.0 — 2026-11-20
+
+**General is now a chat with an agent too.** Code: \`${link}\`.
+First ${link}.
+
+**Second change.** Again ${link}.
+
+### Upgrading
+
+**Do this.** ${link}
+
+## 4.0.0 — 2026-11-16
+
+**First.** ${link}
+`;
+    const lines = getNamedLines(() => build(createGuideText(), { changelog }));
+    assert.deepEqual([...lines].sort(), ['CHANGELOG.md:10', 'CHANGELOG.md:14', 'CHANGELOG.md:4', 'CHANGELOG.md:6']);
+    assert.equal(lines.at(-1), 'CHANGELOG.md:14', 'the older version is named with its own section\'s line');
+  });
+
+  test('each broken link of a page of docs/ is named at its own line, however the tag is written; text that looks like one is none', () => {
+    const page = [
+      createCanonicalLink('commercial/refunds.html'),
+      '<nav class="site-nav">\n<ul></ul></nav>',
+      '<!-- <a href="commented.html">x</a> -->',
+      '<a href="gone.html">x</a>',
+      '<a href=\'gone.html\'>x</a> <template><a href="inert.html">x</a></template>',
+      '<p>href="text.html" and href=\'text.html\'</p>',
+      '<a HREF=gone.html>x</a>',
+      '<img srcset="../images/hero-v2.png 1x, none.png 2x">',
+      '<img srcset="../images/hero-v2.png 1x,none.png 2x"> <img srcset="../images/hero-v2.png, none.png">',
+      '<footer class="site-footer">\n<ul></ul></footer>',
+    ].join('\n');
+    const lines = getNamedLines(() => planSite(createSources({ docs: { 'commercial/refunds.html': page } })));
+    const named = (line: number): string => `docs/commercial/refunds.html:${line}`;
+    assert.deepEqual(lines, [named(5), named(6), named(8), named(9), named(10), named(10)]);
+  });
+
+  test('a release whose text shows a quoted attribute is not taken to hold a link', () => {
+    const changelog = `## 4.2.0 — 2026-11-20\n\n**General is now a chat with an agent too.** Write \`<a href='nowhere/'>\` or <b href='nowhere/'>.`;
+    assert.doesNotThrow(() => build(createGuideText(), { changelog }));
+  });
+
   test('a broken link of a release or of a page of docs/ is named in its own file', () => {
     const changelog = '## 4.2.0 — 2026-11-20\n\n**General is now a chat with an agent too.**\nSee [all](https:/charness.app/gone/).\n\n## 4.0.0 — 2026-11-16\n\n**First.** [all](https:/charness.app/gone/)';
     assert.throws(() => build(createGuideText(), { changelog }), /CHANGELOG\.md:4: the link «https:\/\/charness\.app\/gone\/» leads nowhere\nCHANGELOG\.md:8:/);

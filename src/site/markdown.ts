@@ -82,23 +82,58 @@ export function findTokens(token: Token): Token[] {
   return found;
 }
 
-function checkIsLink(token: Token): token is Tokens.Link {
-  return token.type === 'link';
+/** The tokens inside a token, in the order they are written. */
+function getChildTokens(token: Token): Token[] {
+  if (token.type === 'list') return (token as Tokens.List).items;
+  if (token.type === 'table') {
+    const { header, rows } = token as Tokens.Table;
+    return [...header, ...rows.flat()].flatMap((cell) => cell.tokens);
+  }
+  return 'tokens' in token ? (token.tokens ?? []) : [];
 }
 
+/** Text in which a link written out is only shown, never followed. */
+const literalTokenTypes = new Set(['code', 'codespan', 'html', 'def']);
+
 /**
- * @description The line of the first link of `markdown` that a page shows as `href`, however it is written there (a short web
- * address is shown written out); `null` when no link of the text is shown so.
+ * @description Every link of `markdown` (whose first line is line `firstLine` of its file) in the order written, as a page shows
+ * its address (a short web address written out), with the line it is written on. Each occurrence has its own place: the search
+ * moves past every link and every piece of code it has read.
  */
-export function findLinkLine(markdown: string, firstLine: number, href: string): number | null {
-  for (const block of getMarkdownBlocks(markdown, firstLine)) {
-    const link = findTokens(block.token).filter(checkIsLink).find((token) => getLinkedAddress(token.href) === href);
-    if (!link) continue;
-    // The whole link first: its address alone could stand in a code span above it. A list strips the indent off its own text.
-    const offset = [link.raw, link.href].map((needle) => block.token.raw.indexOf(needle)).find((index) => index >= 0) ?? 0;
-    return block.line + block.token.raw.slice(0, offset).split('\n').length - 1;
-  }
-  return null;
+export function getLinkPlaces(markdown: string, firstLine: number): { href: string; line: number }[] {
+  return getMarkdownBlocks(markdown, firstLine).flatMap((block) => {
+    const { raw } = block.token;
+    let position = 0;
+    /**
+     * Where `text` starts in the block, from the last place read on, and reading is moved past it; line by line, since a list
+     * and a quotation strip the start of each line from their own text. `-1` when none of it is found.
+     */
+    const readPast = (text: string): number => {
+      let start = -1;
+      for (const part of text.split('\n')) {
+        const needle = part.trim();
+        const index = raw.indexOf(needle, position);
+        if (needle === '' || index < 0) continue;
+        if (start < 0) start = index;
+        position = index + needle.length;
+      }
+      return start;
+    };
+    const places: { href: string; line: number }[] = [];
+    const visit = (token: Token): void => {
+      if (token.type === 'link') {
+        const start = readPast(token.raw);
+        const line = block.line + raw.slice(0, Math.max(0, start)).split('\n').length - 1;
+        places.push({ href: getLinkedAddress((token as Tokens.Link).href), line });
+      } else if (literalTokenTypes.has(token.type)) {
+        readPast(token.raw);
+      } else {
+        for (const child of getChildTokens(token)) visit(child);
+      }
+    };
+    visit(block.token);
+    return places;
+  });
 }
 
 export function createMarkdownRenderer(rules: MarkdownRules): MarkdownRenderer {
