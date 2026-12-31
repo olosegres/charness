@@ -1763,6 +1763,26 @@ test('Russian and Ukrainian speak to the user informally («ты» / «ти») e
   }
 });
 
+/** The second word for a topic and for an account, which the texts do not use beside «топик» / «топік» and «аккаунт» / «акаунт». */
+const secondWordPatterns = {
+  topic: /(?<!\p{L})(?:тем(?:а|ы|и|і|е|у|ой|ою|ам|ах|ами)?|тематич\p{L}*)(?!\p{L})/giu,
+  account: /(?:учётн|обліков)\p{L}* запис\p{L}*/giu,
+};
+/** Where it is right: a name Telegram itself gives («Темы», its rights and service lines), and an account of the computer. */
+const secondWordKeys: Record<keyof typeof secondWordPatterns, readonly string[]> = {
+  topic: ['topic.dmUnsupported', 'topicStatus.manageTopicsRightHintText', 'topicStatus.lineDeletionHintText', 'cb.bind_only_topical', 'startup.ready', 'startup.item.create_group'],
+  account: ['runners.pairingIntro'],
+};
+
+test('Russian and Ukrainian have one word for a topic and one for an account', () => {
+  for (const locale of ['ru', 'uk'] as const) {
+    for (const word of ['topic', 'account'] as const) {
+      const keys = Object.keys(enDict).filter((key) => getKeyInLang(locale, key)?.match(secondWordPatterns[word]) != null);
+      assert.deepEqual(keys.sort(), [...secondWordKeys[word]].sort(), `${locale}, ${word}`);
+    }
+  }
+});
+
 test('the check of formal words knows them in each form the texts used', () => {
   const formal = {
     ru: ['Отправьте ещё раз', 'Нажмите кнопку', 'откройте /stt', 'если вы не против', 'в вашем списке', 'Убедитесь', 'вы можете'],
