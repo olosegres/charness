@@ -710,7 +710,7 @@ describe('a startup window\'s prompts on every way out of it (review 19 #1)', ()
 
   it('a move\'s first prompt that reached no session tracks no continuation: nothing is reset, lifted or watched for a turn that never starts (review 19 nit 4)', () => {
     const resume = getBody('async function resumeTopicOnNewSession(', 'function getTopicBackendFamily(');
-    assert.match(resume, /delivery = await deliverPromptOrBuffer\(key, firstPrompt\.text, \(outcome\) => \{\n\s*if \(outcome === 'replayed'\) \{\n\s*trackContinuation\(firstPrompt\)\.catch\(/, 'a buffered first prompt is tracked at its replay, and only then (review 20 #1)');
+    assert.match(resume, /delivery = await deliverPromptOrBuffer\(key, firstPrompt\.text, \(outcome\) => \{\n\s*if \(outcome === 'replayed'\) \{\n\s*void trackContinuation\(firstPrompt\);\n\s*return;/, 'a buffered first prompt is tracked at its replay, and only then (review 20 #1)');
     assert.equal(resume.match(/tellCarriedMessageLost\(\);/g)?.length, 4, 'a message only the first prompt carried is told lost on each way it reaches no session: a command that ended the conversation, no start, a dropped window, and the two ways below');
     assert.match(resume, /const handleFirstPromptLost = \(\): void => \{\n[^}]*?\n\s*tellCarriedMessageLost\(\);\n\s*\};/);
     assert.equal(resume.match(/handleFirstPromptLost\(\);/g)?.length, 2, 'a failure on the way, no session');
