@@ -2,7 +2,9 @@
  * @description An answer of OpenCode 2 the bot's restart cuts in two (TGC-126): the adapter goes on where the topic was shown it last
  * (`utils/shownAnswers.ts`), from the history and from the end of the text still being written, and says none of it twice.
  *
- * The whole way, with a real bot: `openCodeV2RecoveryE2e.test.ts`.
+ * A bot that starts listens to the server before it knows whose the events are: what is said in between is told all the same.
+ *
+ * The whole way, with a real bot: `openCodeV2RecoveryE2e.test.ts`; the real server: `openCodeV2Harness/openCodeV2RestartLive.test.ts`.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -30,8 +32,14 @@ function createShown(position: AgentTextPosition | null) {
   return { shown, passedOver };
 }
 
-/** A conversation whose turn runs, and a new bot that knows the topic was shown `length` characters of `msg_a1`'s text `ordinal`. */
-async function restart(length: number, options: { ordinal?: number; prepare?: (sessionId: string) => void } = {}) {
+/** The read of the saved session, which a bot that starts makes after it opened the event stream and before it knows the conversation. */
+const savedSessionRead = /^GET \/api\/session\/ses_[^/]+$/;
+
+/**
+ * A conversation whose turn runs, and a new bot that knows the topic was shown `length` characters of `msg_a1`'s text `ordinal`;
+ * `whileTakenUp` happens after it listens to the server and before it knows the conversation.
+ */
+async function restart(length: number, options: { ordinal?: number; prepare?: (sessionId: string) => void; whileTakenUp?: (sessionId: string) => void } = {}) {
   createAdapter();
   const sessionId = await start();
   await adapter.stopSessionAndWait(key);
@@ -40,7 +48,16 @@ async function restart(length: number, options: { ordinal?: number; prepare?: (s
   createAdapter();
   const { shown, passedOver } = createShown({ sessionId, messageId: 'msg_a1', partId: (options.ordinal ?? 0).toString(), length });
   adapter.setShownAnswers(shown);
-  await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
+  const release = options.whileTakenUp ? fake.holdCalls(savedSessionRead) : null;
+  const resumed = adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
+  if (release) {
+    await waitUntil(() => fake.countStreams() === 1, 'the new bot to listen');
+    options.whileTakenUp?.(sessionId);
+    await sleep(quietMs);
+    assert.deepEqual(getTexts(), [], 'precondition: the new bot does not know the conversation yet');
+    release();
+  }
+  await resumed;
   return { sessionId, passedOver };
 }
 
@@ -79,6 +96,31 @@ test('a text still being written: its next words wait for its end, which brings 
   await waitUntil(() => seen.outputs.length === 2, 'the next text');
   assert.deepEqual(getTexts(), ['half and the rest', 'next']);
 });
+
+const wholeAnswer = 'the answer';
+const listOnce = (sessionId: string) => [['half', { sessionId, messageId: 'msg_a1', partId: '0', length: 14 }], [wholeAnswer, { sessionId, messageId: 'msg_a2', partId: '0', length: wholeAnswer.length }]];
+const showFirstHalf = (sessionId: string): void => {
+  store(sessionId, assistant('msg_a1', [textPart('the first half')], 'tool-calls'));
+  fake.activeSessionIds.add(sessionId);
+};
+const endAnswer = (sessionId: string): void => {
+  store(sessionId, assistant('msg_a2', [textPart(wholeAnswer)]));
+  step(sessionId, 'msg_a2', 'session.text.ended', { ordinal: 0, text: wholeAnswer });
+};
+
+for (const { name, whileTakenUp, after } of [
+  { name: 'the first words of a text, which ends after', whileTakenUp: (id: string) => say(id, 'msg_a2', 'the ans'), after: endAnswer },
+  { name: 'a text to its end', whileTakenUp: (id: string) => { say(id, 'msg_a2', wholeAnswer); endAnswer(id); }, after: () => undefined },
+]) {
+  test(`said while the bot takes the conversation up: ${name} — told whole and once`, async () => {
+    const { sessionId } = await restart(10, { prepare: showFirstHalf, whileTakenUp });
+    after(sessionId);
+    endTurn(sessionId);
+    await waitUntil(() => !adapter.checkIsBusy(key), 'the end of the turn');
+    await sleep(quietMs);
+    assert.deepEqual(seen.outputs.map(({ text, meta }) => [text, meta.position]), listOnce(sessionId));
+  });
+}
 
 test('the end of that text is missed too, the stream having dropped: the history brings the rest, its late event nothing', async () => {
   const { sessionId } = await restart(10, { prepare: (id) => fake.activeSessionIds.add(id) });

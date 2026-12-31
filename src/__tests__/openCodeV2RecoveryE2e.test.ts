@@ -122,8 +122,7 @@ describe('A cut-short turn on OpenCode 2 end to end: built charness, fake Bot AP
     await busy.waitForMessage('the first words', (message) => message.text.includes(shown));
     await waitForShownAnswerNoted(flow.getCharness(), flow.getLayout(), makeTelegramKey(flowGroup.id, busyThreadId), 'msg_b1b', shown);
     await flow.getCharness().kill();
-    const prompt = flow.listPrompts().find((posted) => posted.text.includes('WORK-1b'));
-    flow.store(busySessionId, { id: prompt?.id ?? '', type: 'user', text: prompt?.text });
+    flow.storePrompt('WORK-1b');
     flow.endText(busySessionId, 'msg_b1b', 'Checking the brackets and the quotes.', 'tool-calls');
     flow.endText(busySessionId, 'msg_b1c', 'The brackets are fine.', 'stop');
     flow.store(busySessionId, { id: 'msg_b1_end', type: 'idle', outcome: 'succeeded' });

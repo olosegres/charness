@@ -297,9 +297,14 @@ export class OpenCodeV2Flow {
   async sendPrompt(threadId: number, typed: string, text: string = typed): Promise<string> {
     this.fakeTelegram.pushOperatorMessage(threadId, typed);
     await this.waitFor(`the prompt «${text}» to reach the server`, () => this.listPrompts().some((prompt) => prompt.text.includes(text)));
+    return this.findPrompt(text).sessionId;
+  }
+
+  /** The prompt the server got that carries `text`. */
+  private findPrompt(text: string): { sessionId: string; id: string; text: string } {
     const prompt = this.listPrompts().find((candidate) => candidate.text.includes(text));
-    assert.ok(prompt);
-    return prompt.sessionId;
+    assert.ok(prompt, `«${text}» was sent`);
+    return prompt;
   }
 
   // — The play of a turn —
@@ -356,6 +361,10 @@ export class OpenCodeV2Flow {
     this.step(sessionId, messageId, `session.${kind}.delta`, { ordinal: 0, delta });
   }
 
+  /**
+   * Words of a text that goes on. The real server ends every text ({@link endText}), a stopped one too, and says it whole then: words
+   * said while a bot that starts does not know the conversation yet reach the topic with that end only.
+   */
   say(sessionId: string, messageId: string, delta: string): void {
     this.addWords(sessionId, messageId, 'text', delta);
   }
@@ -364,6 +373,12 @@ export class OpenCodeV2Flow {
   store(sessionId: string, message: { id: string; type: string } & Record<string, unknown>): void {
     const { messages } = this.fake.findStoreOf(sessionId);
     messages.set(sessionId, [...(messages.get(sessionId) ?? []), { time: { created: Date.now() }, ...message }]);
+  }
+
+  /** The history holds the prompt that carries `text`, as the real server's does once it is delivered. */
+  storePrompt(text: string): void {
+    const prompt = this.findPrompt(text);
+    this.store(prompt.sessionId, { id: prompt.id, type: 'user', text: prompt.text });
   }
 
   /** The message's one text ends, and is whole in the history; the bot may be away. */

@@ -82,12 +82,16 @@ describe('The bot\'s own OpenCode 2 server end to end: built charness, fake Bot 
 
   it('a replaced bot adopts the same server in the middle of a turn', async () => {
     busySessionId = await flow.beginTurn(busyThreadId, 'WORK-1 write the parser');
+    flow.storePrompt('WORK-1');
     const streamsBefore = flow.fake.requests.filter((request) => request.path === '/api/event').length;
     flow.setCharness(await restartCharnessWithState(flow.getLayout(), flow.fakeTelegram, flow.getCharness(), () => {}));
     await flow.waitFor('the new bot to listen', () => flow.fake.requests.filter((request) => request.path === '/api/event').length > streamsBefore && flow.fake.countStreams() > 0);
-    flow.say(busySessionId, 'msg_b1', 'The parser is written.');
+    // The bot may listen and not know the conversation yet: `openCodeV2Restart.test.ts` › «said while the bot takes the conversation up».
+    flow.say(busySessionId, 'msg_b1', 'The parser is ');
+    flow.endText(busySessionId, 'msg_b1', 'The parser is written.', 'stop');
     await busy.waitForMessage('the answer', (message) => message.text.includes('The parser is written.'));
     await flow.endTurn(busySessionId);
+    assert.equal(countShown(busy, 'The parser is written.'), 1);
     assert.equal(flow.findServerPid(), firstServerPid, 'the same process');
     assert.equal(countShown(busy, lostReplyNotice), 0);
   });

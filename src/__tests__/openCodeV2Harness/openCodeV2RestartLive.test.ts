@@ -1,7 +1,8 @@
 /**
  * @description An answer of OpenCode 2 the bot's restart cuts in two (TGC-126), on the REAL pinned binary: the old bot goes away in the
  * middle of the message's SECOND text, the new one says the rest of that text and none of the first. It holds what the unit tests
- * (`openCodeV2Restart.test.ts`) take for granted: how the events and the history number a message's texts.
+ * (`openCodeV2Restart.test.ts`) take for granted: how the events and the history number a message's texts, and that a text's end carries
+ * all of it — so the words said while the new bot listens already and does not know the conversation yet are not lost.
  *
  * Run: `yarn test:live` (or this file with the global setup and `CHARNESS_OPENCODE2_BIN`). Test case: N/A — Charness has no
  * Jira tracker.
@@ -21,6 +22,8 @@ import { startOpenCodeV2Server, type OpenCodeV2Server } from './server';
 const binary = resolveOpenCodeV2Binary();
 const turnTimeoutMs = 60_000;
 const waitStepMs = 50;
+/** Between two pieces of the scripted text. */
+const chunkDelayMs = 700;
 const earlierText = 'First I read the parser.';
 const text = 'Then I wrote the lexer, and now both of them work.';
 
@@ -54,6 +57,36 @@ describe('an answer cut by a restart of the bot on the real OpenCode 2 binary', 
     }
   }
 
+  /**
+   * The new bot takes the conversation up, and its read of the saved session is held until `untilOver` is done: it listens to the
+   * server's events all that time and does not know yet whose they are.
+   */
+  async function resumeWithSlowRead(folder: string, sessionId: string, untilOver: () => Promise<void>): Promise<void> {
+    const realFetch = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let isHeld = false;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (url.pathname === `/api/session/${sessionId}` && (init?.method ?? 'GET') === 'GET') {
+        isHeld = true;
+        await released;
+      }
+      return realFetch(input, init);
+    };
+    try {
+      const resumed = adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
+      await waitUntil(() => isHeld, 'the new bot asks for the saved session');
+      await untilOver();
+      assert.deepEqual(outputs, [], 'precondition: the new bot does not know the conversation yet');
+      release();
+      await resumed;
+    } finally {
+      release();
+      globalThis.fetch = realFetch;
+    }
+  }
+
   before(async () => {
     model = await startScriptedModel();
     server = await startOpenCodeV2Server({ binaryPath: binary.binaryPath ?? '', model });
@@ -65,14 +98,20 @@ describe('an answer cut by a restart of the bot on the real OpenCode 2 binary', 
     await model?.close();
   });
 
-  for (const isEndedMeanwhile of [false, true]) {
-    test(`the text ends ${isEndedMeanwhile ? 'while the bot is away' : 'after the bot is back'}: every word once`, async () => {
+  const cases = [
+    { name: 'the text ends after the bot is back', isEndedMeanwhile: false, isSaidWhileTakenUp: false },
+    { name: 'the text ends while the bot is away', isEndedMeanwhile: true, isSaidWhileTakenUp: false },
+    { name: 'words are said while the bot takes the conversation up, and the text ends after', isEndedMeanwhile: false, isSaidWhileTakenUp: true },
+    { name: 'the text ends while the bot takes the conversation up', isEndedMeanwhile: true, isSaidWhileTakenUp: true },
+  ];
+  for (const { name, isEndedMeanwhile, isSaidWhileTakenUp } of cases) {
+    test(`${name}: every word once`, async () => {
       const [folder] = server.projects;
       shown = null;
       adapter = createAdapter();
       await adapter.startSession(key, folder);
       const sessionId = adapter.getOpenCodeSessionId(key) ?? '';
-      model.enqueue({ kind: 'text', reasoning: 'Thinking.', earlierText, text, chunks: 10, delayMs: 700 });
+      model.enqueue({ kind: 'text', reasoning: 'Thinking.', earlierText, text, chunks: 10, delayMs: chunkDelayMs });
       adapter.sendInput(key, 'write them');
       await waitUntil(() => shown?.partId === '1', 'the first words of the second text');
       const told = outputs.map((output) => output.text).join('');
@@ -81,9 +120,16 @@ describe('an answer cut by a restart of the bot on the real OpenCode 2 binary', 
       // The bot that goes away: nothing of it listens any more, and the turn runs on.
       adapter.removeAllListeners('output');
       const away = adapter;
-      if (isEndedMeanwhile) await waitUntil(() => !away.checkIsBusy(key), 'the turn ends');
+      const waitForMeanwhile = async (): Promise<void> => {
+        if (isEndedMeanwhile) return waitUntil(() => !away.checkIsBusy(key), 'the turn ends');
+        if (!isSaidWhileTakenUp) return;
+        await sleep(2 * chunkDelayMs);
+        assert.ok(away.checkIsBusy(key), 'precondition: the text goes on after the bot is back');
+      };
+      if (!isSaidWhileTakenUp) await waitForMeanwhile();
       adapter = createAdapter();
-      await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
+      if (isSaidWhileTakenUp) await resumeWithSlowRead(folder, sessionId, waitForMeanwhile);
+      else await adapter.resumeSession(key, folder, sessionId, { isBotRestart: true, isAtBotStart: true });
       await waitUntil(() => shown?.length === text.length && !adapter.checkIsBusy(key), 'the rest');
       assert.equal(told + outputs.map((output) => output.text).join(''), earlierText + text);
       assert.equal(outputs[0].meta.textShownBefore, told.slice(earlierText.length));

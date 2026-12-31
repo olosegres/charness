@@ -368,8 +368,10 @@ describe('A worker reload of the real hot supervisor on OpenCode 2, in the middl
     await topic.sendAndAwaitReply(`/bind ${folder}`, `Bound to \`${folder}\``);
     await topic.sendAndAwaitReply('/opencode', 'ready in');
     const sessionId = await openCodeV2.beginTurn(threadId, 'HOT-1 write the parser');
+    openCodeV2.storePrompt('HOT-1');
     openCodeV2.say(sessionId, 'msg_h1', 'Reading the grammar.');
     await topic.waitForMessage('the words before the reload', (message) => message.text.includes('Reading the grammar.'));
+    openCodeV2.endText(sessionId, 'msg_h1', 'Reading the grammar.', 'tool-calls');
     const serverPid = openCodeV2.findServerPid();
     assert.ok(serverPid, 'the worker started the server');
     const countStreamRequests = () => openCodeV2.fake.requests.filter((request) => request.path === '/api/event').length;
@@ -384,13 +386,16 @@ describe('A worker reload of the real hot supervisor on OpenCode 2, in the middl
     assert.equal(openCodeV2.getCharness().pid, supervisorPid, 'the same supervisor');
     assert.equal(openCodeV2.findServerPid(), serverPid, 'the same server process');
     assert.ok(openCodeV2.fake.activeSessionIds.has(sessionId), 'the turn still runs');
-    openCodeV2.say(sessionId, 'msg_h2', 'The parser is written.');
+    // The new worker listens already and may not know the conversation yet (it takes it up behind its start): the topic gets the words
+    // either way, for the text ends (`openCodeV2Restart.test.ts` › «said while the bot takes the conversation up» holds that gap open).
+    openCodeV2.say(sessionId, 'msg_h2', 'The parser is ');
+    openCodeV2.endText(sessionId, 'msg_h2', 'The parser is written.', 'stop');
     await topic.waitForMessage('the answer', (message) => message.text.includes('The parser is written.'));
     await openCodeV2.endTurn(sessionId);
     assert.equal(openCodeV2.countInterrupts(sessionId), 0);
     assert.equal(openCodeV2.listPrompts().filter((prompt) => prompt.text.includes('HOT-1')).length, 1, 'the message ran once');
     const shown = topic.listMessages().map((message) => message.text).join('\n');
-    assert.equal(shown.split('Reading the grammar.').length - 1, 1, 'nothing is said twice');
+    for (const text of ['Reading the grammar.', 'The parser is written.']) assert.equal(shown.split(text).length - 1, 1, `«${text}» is said once`);
     assert.ok(!shown.includes(enDict['openCodeServer.restartedSessionRestoredNotice']), 'no reply is reported lost');
   });
 });
