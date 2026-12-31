@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**Removing a Claude account while a topic is switching to it no longer leaves the topic waiting for a usage limit to reset.** If Claude Code exits because the account folder disappeared before it could open the conversation, the bot resumes it on the account the topic now uses.
+**Removing a Claude account while a topic is switching to it no longer leaves the topic waiting for a usage limit to reset.** The topic goes on in the same conversation, on the account it uses now.
 
 **`/model` lets you pick an exact Claude version, such as Opus 5.5, with a button.** The short names now say which version they stand for («Opus · now 5.6») and move to the new one when it comes out; an exact version under «Other version…» stays as it is. «Type a name» takes any other name, also one of your gateway's. In General the same buttons set the model for all topics. Sending the number of a short name works as before.
 

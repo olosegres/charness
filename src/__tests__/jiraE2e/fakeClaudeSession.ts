@@ -2251,6 +2251,12 @@ export async function runFakeClaudeSession(argv: readonly string[]): Promise<voi
     process.stderr.write('fake claude: refused to start\n');
     process.exit(1);
   }
+  // Claude recreates a removed profile before looking for the conversation, without restoring its projects link.
+  const configDir = process.env.CLAUDE_CONFIG_DIR;
+  if (configDir) {
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.closeSync(fs.openSync(path.join(configDir, '.claude.json'), 'a'));
+  }
   const sessionViolation = await getSessionViolation(argv);
   if (sessionViolation !== null) {
     appendJsonLine(fakeClaudeLogFileNames.violations, { reason: sessionViolation, argv });

@@ -2,6 +2,7 @@ import { getConversationMark } from '../accountLoad/conversationMark';
 import { createHash, randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
+import * as path from 'path';
 import type {
   AgentAdapter,
   AgentSession,
@@ -3252,13 +3253,19 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     try {
       await this.spawnSession(key, workDir, sessionId, { effort: change.effort, model: change.model, conversation: 'resumeOrRestart', configDir });
     } catch (error) {
-      // Removing an account unlinks its projects folder before the bot moves each topic off it.
-      // A CLI still opening the transcript can exit first. Only replace that failed start, once.
-      if (!(error instanceof ClaudeStartError) || configDir === null || fs.existsSync(configDir) || this.sessions.has(keyToString(key))) throw error;
+      // The CLI can recreate a removed profile on startup, but not its link to the shared transcripts.
+      if (!(error instanceof ClaudeStartError) || configDir === null || fs.existsSync(path.join(configDir, 'projects'))) throw error;
+      const conversationKey = keyToString(key);
+      const occupying = this.sessions.get(conversationKey);
+      if (occupying && occupying !== session) throw error;
       const currentDir = this.resolveConfigDir(key);
       if (checkIsSameClaudeConfigDir(currentDir, configDir)) throw error;
+      // A failed handshake drops the map entry. Keep picks and watches waiting on this same re-spawn.
+      this.sessions.set(conversationKey, session);
+      // An account change uses the kept model. A /model pick is not saved until this start succeeds.
+      const model = change.configDir === undefined ? change.model : this.getLaunchOptions(key).model;
       await this.spawnSession(key, workDir, sessionId, {
-        effort: change.effort, model: this.getLaunchOptions(key).model, conversation: 'resumeOrRestart', configDir: currentDir,
+        effort: change.effort, model, conversation: 'resumeOrRestart', configDir: currentDir,
       });
     }
   }

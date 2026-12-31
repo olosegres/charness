@@ -561,29 +561,131 @@ describe('an account picked while a re-spawn for another one is under way (TGC-1
     assert.deepEqual(launches, ['/profiles/b', '/profiles/c']);
   });
 
-  it('removing the account while its CLI opens the shared transcript resumes the same conversation on the remaining account', async (context) => {
-    const adapter = new ClaudeJsonStreamAdapter();
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'removed-profile-'));
-    context.after(() => fs.rmSync(profile, { recursive: true, force: true }));
-    adapter.setClaudeConfigDirReader(() => fs.existsSync(profile) ? profile : null);
-    const conversation = { key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct' };
-    adapter['sessions'].set(keyToString(key), createStreamSessionFixture(conversation));
-    adapter['terminateSessionProcess'] = async () => {};
-    const launches: Array<string | null> = [];
-    adapter['spawnSession'] = async (_key, _workDir, id, options) => {
-      assert.equal(id, conversation.sessionId);
-      assert.equal(options.conversation, 'resumeOrRestart');
-      launches.push(options.configDir);
-      if (options.configDir === profile) {
-        fs.rmdirSync(profile);
-        adapter['sessions'].delete(keyToString(key));
-        throw new ClaudeStartError('CLI exited at start', 'No conversation found');
-      }
-      adapter['sessions'].set(keyToString(key), createStreamSessionFixture({ ...conversation, configDir: options.configDir }));
-    };
-    assert.equal(await adapter.applyClaudeConfigDir(key, { isAfterLimit: true }), 'respawned');
-    assert.deepEqual(launches, [profile, null]);
-    assert.equal(adapter.getSessionClaudeConfigDir(key), null);
+  describe('removing the account while its CLI opens the shared transcript', () => {
+    let profile: string;
+    beforeEach(() => {
+      profile = fs.mkdtempSync(path.join(os.tmpdir(), 'removed-profile-'));
+      fs.mkdirSync(path.join(profile, 'projects'));
+    });
+    afterEach(() => fs.rmSync(profile, { recursive: true, force: true }));
+
+    function setupRemoval() {
+      const adapter = new ClaudeJsonStreamAdapter();
+      let picked: string | null = profile;
+      adapter.setClaudeConfigDirReader(() => picked);
+      adapter.setClaudeModelReader(() => picked === profile ? 'sonnet' : 'haiku');
+      const conversation = { key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct' };
+      const sessions = adapter['sessions'];
+      const slot = keyToString(key);
+      const original = createStreamSessionFixture(conversation);
+      sessions.set(slot, original);
+      adapter['terminateSessionProcess'] = async () => {};
+      const launches: Array<string | null> = [];
+      const failure = new ClaudeStartError('CLI exited at start', 'No conversation found');
+      const start = () => adapter.applyClaudeConfigDir(key, { isAfterLimit: true });
+      const pick = (dir: string | null) => { picked = dir; };
+      const remove = () => {
+        pick(null);
+        fs.rmSync(profile, { recursive: true });
+        fs.mkdirSync(profile);
+        fs.writeFileSync(path.join(profile, '.claude.json'), '{}');
+        sessions.delete(slot);
+      };
+      const spawn: typeof adapter['spawnSession'] = async (_key, _workDir, id, options) => {
+        assert.equal(id, conversation.sessionId);
+        assert.equal(options.conversation, 'resumeOrRestart');
+        launches.push(options.configDir);
+        sessions.set(slot, createStreamSessionFixture({ ...conversation, configDir: options.configDir, model: options.model }));
+      };
+      return { adapter, sessions, slot, original, failure, launches, start, pick, remove, spawn };
+    }
+
+    it('retries the same conversation with the remaining account’s model even if the CLI recreated the folder', async () => {
+      const { adapter, sessions, slot, launches, start, remove, spawn, failure } = setupRemoval();
+      adapter['spawnSession'] = async (...args) => {
+        await spawn(...args);
+        if (launches.length === 1) {
+          remove();
+          throw failure;
+        }
+      };
+      assert.equal(await start(), 'respawned');
+      assert.deepEqual(launches, [profile, null]);
+      assert.equal(adapter.getSessionClaudeConfigDir(key), null);
+      assert.equal(sessions.get(slot)?.model, 'haiku');
+    });
+
+    it('keeps a /model pick when the first start fails before opening stdin and the old entry is still there', async () => {
+      const { adapter, original, pick, spawn, sessions, slot } = setupRemoval();
+      original.configDir = profile;
+      let attempts = 0;
+      adapter['spawnSession'] = async (...args) => {
+        if (++attempts === 1) {
+          fs.rmSync(profile, { recursive: true });
+          pick(null);
+          throw new ClaudeStartError('Settings file not found', null);
+        }
+        await spawn(...args);
+      };
+      await adapter.setModel(key, 'opus');
+      assert.equal(attempts, 2);
+      assert.equal(adapter.getSessionClaudeConfigDir(key), null);
+      assert.equal(sessions.get(slot)?.model, 'opus');
+    });
+
+    for (const reason of ['intact projects', 'same account', 'another process', 'ordinary error', 'second failure'] as const) {
+      it(`stops at the right failure: ${reason}`, async () => {
+        const { adapter, sessions, slot, remove, pick, start, failure } = setupRemoval();
+        const other = createStreamSessionFixture({ key, configDir: '/profiles/other' });
+        const second = new ClaudeStartError('second start failed', null);
+        const ordinary = new Error('not a start failure');
+        let attempts = 0;
+        adapter['spawnSession'] = async () => {
+          if (++attempts > 1) throw second;
+          if (reason === 'intact projects') {
+            pick(null);
+            sessions.delete(slot);
+          } else {
+            remove();
+          }
+          if (reason === 'same account') pick(profile);
+          if (reason === 'another process') sessions.set(slot, other);
+          throw reason === 'ordinary error' ? ordinary : failure;
+        };
+        const expected = reason === 'second failure' ? second : reason === 'ordinary error' ? ordinary : failure;
+        await assert.rejects(start(), (error) => error === expected);
+        assert.equal(attempts, reason === 'second failure' ? 2 : 1);
+        assert.equal(adapter.checkIsRespawnPending(key), false);
+        if (reason === 'another process') assert.equal(sessions.get(slot), other);
+      });
+    }
+
+    it('keeps watches and a later account pick waiting through the retry', async () => {
+      const { adapter, launches, pick, remove, spawn, start, failure } = setupRemoval();
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      adapter['spawnSession'] = async (...args) => {
+        if (args[3].configDir === profile) {
+          remove();
+          throw failure;
+        }
+        if (args[3].configDir === null) await hold;
+        await spawn(...args);
+      };
+      const move = start();
+      await afterTimerTick();
+      assert.equal(adapter.checkIsRespawnPending(key), true);
+      pick('/profiles/c');
+      let answered = false;
+      const applied = adapter.applyClaudeConfigDir(key).finally(() => { answered = true; });
+      await afterTimerTick();
+      assert.equal(answered, false);
+      release();
+      assert.deepEqual(await Promise.all([move, applied]), ['respawned', 'respawned']);
+      assert.deepEqual(launches, [null, '/profiles/c']);
+      assert.equal(adapter.getSessionClaudeConfigDir(key), '/profiles/c');
+      assert.equal(adapter.checkIsRespawnPending(key), false);
+    });
   });
 
   it('a re-spawn that fails is the failure of the one who began it: the pick applies at the next start', async () => {
