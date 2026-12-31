@@ -13,6 +13,7 @@ import { parseGuide } from '../site/guides';
 import { askForPage, mapWithLimit, readLimitedText } from '../site/network';
 import { planSite, type SiteSources } from '../site/planSite';
 import { parseChangelog, parseReleaseRecords } from '../site/releases';
+import { siteBaseUrl } from '../site/siteFacts';
 import { findBrokenLinks } from '../site/siteLinks';
 import { getPngSize } from '../site/siteSources';
 import { createGuideText, createSources, createSourcesWithGuide } from './siteKit';
@@ -34,18 +35,20 @@ describe('a link is resolved at the address the site has', () => {
     return findBrokenLinks(all, new Set(all.keys())).length > 0;
   };
 
-  test('a path from the host\'s root misses the site\'s folder; with the folder it is right; climbing past the root leaves', () => {
-    for (const href of ['/guides/', '../../../guides/', '/', '/charness/guides/#gone']) assert.equal(checkIsBroken(href), true, href);
-    for (const href of ['/charness/guides/', '/charness', '../../guides/#start', '../', '../../index.html']) assert.equal(checkIsBroken(href), false, href);
+  test('the site stands at its domain\'s root: a root path is a path of the site, and the old project folder is in it no more', () => {
+    assert.equal(siteBaseUrl, 'https://charness.app/', 'a site under a folder again needs the link check to know which paths leave it');
+    for (const href of ['/', '/guides/', '/guides/#start', '../../guides/#start', '../../../guides/', '../', '../../index.html']) assert.equal(checkIsBroken(href), false, href);
+    for (const href of ['/charness/', '/charness/guides/', '/gone/', '/guides/#gone', '../gone/']) assert.equal(checkIsBroken(href), true, href);
   });
 
-  test('the site\'s own full address is followed; another path or host of the web is left alone', () => {
-    assert.equal(checkIsBroken('https://olosegres.github.io/charness/gone/'), true);
-    for (const href of ['https://olosegres.github.io/other/', 'https://example.com/guides/', 'mailto:a@example.com']) assert.equal(checkIsBroken(href), false, href);
+  test('the site\'s own full address is followed; another host of the web is left alone, the old address included', () => {
+    assert.equal(checkIsBroken('https://charness.app/gone/'), true);
+    assert.equal(checkIsBroken('https://charness.app/guides/#start'), false);
+    for (const href of ['https://olosegres.github.io/charness/gone/', 'https://example.com/guides/', 'mailto:a@example.com']) assert.equal(checkIsBroken(href), false, href);
   });
 
   test('a web address that is none does not stop the build: check names it', async () => {
-    const badAddresses = ['https://example.com:bad/docs', 'https://[half/docs', 'https://olosegres.github.io:bad/charness/'];
+    const badAddresses = ['https://example.com:bad/docs', 'https://[half/docs', 'https://charness.app:bad/'];
     for (const address of badAddresses) {
       const inNext = build(replaced('https://example.com/commands', address));
       const inText = build(replaced('Ask once, in General.', `Ask [once](${address}).`));
@@ -100,7 +103,8 @@ describe('a link is resolved at the address the site has', () => {
   });
 
   test('a guide\'s root-relative link stops the build at its line', () => {
-    assert.throws(() => build(replaced('Ask once, in General.', 'Ask once: [all](/guides/).')), /index\.md:15: the link «\/guides\/» leads nowhere/);
+    assert.throws(() => build(replaced('Ask once, in General.', 'Ask once: [all](/charness/guides/).')), /index\.md:15: the link «\/charness\/guides\/» leads nowhere/);
+    assert.doesNotThrow(() => build(replaced('Ask once, in General.', 'Ask once: [all](/guides/).')));
   });
 });
 

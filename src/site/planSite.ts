@@ -36,6 +36,10 @@ export const changelogFileName = 'CHANGELOG.md';
 export const releaseRecordsFileName = 'docs/changelog/releases.json';
 const releaseRecordsDocsPath = 'changelog/releases.json';
 const sitemapFileName = 'sitemap.xml';
+const robotsFileName = 'robots.txt';
+/** The custom domain GitHub Pages serves a branch source under. */
+const domainFileName = 'CNAME';
+const canonicalPattern = /<link rel="canonical" href="([^"]*)"/;
 const homeFileName = 'index.html';
 /** The licence's page is its permanent legal address: copied byte for byte, its menu its own. */
 const frozenPrefix = 'license/';
@@ -85,13 +89,35 @@ function getPictureSize(sources: SiteSources, guide: Guide, file: string): Pictu
   throw new SiteError(`${guide.fileName}:${line}: the picture ${file} is missing or is no PNG, so it has no size`);
 }
 
+/** The path a file of the site is served at: a folder's `index.html` is the folder. */
+function getPublicPath(file: string): string {
+  return file.replace(/(^|\/)index\.html$/, '$1');
+}
+
+/**
+ * The site's address is stated by `siteBaseUrl`, by the domain file and by each page of `docs/` that names itself: a build where
+ * they differ would publish addresses that redirect. The licence's page keeps the address it was published under.
+ */
+function checkAddresses(sources: SiteSources, pageFiles: readonly string[]): void {
+  const { host } = new URL(siteBaseUrl);
+  if (sources.docsFiles.includes(domainFileName)) {
+    const domain = sources.readDocsFile(domainFileName).trim();
+    if (domain !== host) throw new SiteError(`docs/${domainFileName} names ${domain}, the site is built for ${host}: see siteBaseUrl`);
+  }
+  for (const file of pageFiles) {
+    const canonical = canonicalPattern.exec(sources.readDocsFile(file))?.[1];
+    const address = `${siteBaseUrl}${getPublicPath(file)}`;
+    if (canonical !== undefined && canonical !== address) throw new SiteError(`docs/${file} names ${canonical} as its address, it is ${address}`);
+  }
+}
+
 /**
  * The pages of the sitemap. Only a guide states the day it last changed (`updated`): a version page and the lists change with a
  * summary, a guide link or a newer neighbour that no date records, so they carry none.
  */
 function renderSitemap(releases: readonly Release[], guides: readonly Guide[], staticPages: readonly string[]): string {
   const urls: { path: string; day?: string }[] = [
-    ...staticPages.map((path) => ({ path: path === indexFile ? '' : path.replace(/(^|\/)index\.html$/, '$1') })),
+    ...staticPages.map((path) => ({ path: getPublicPath(path) })),
     { path: changelogPath },
     ...releases.map((release) => ({ path: getVersionPagePath(release.version) })),
     { path: guidesPath },
@@ -128,11 +154,14 @@ export function planSite(sources: SiteSources): SitePlan {
   }
 
   const htmlFiles = sources.docsFiles.filter((path) => path.endsWith(htmlExtension));
-  for (const path of htmlFiles.filter((file) => !file.startsWith(frozenPrefix))) {
+  const livingFiles = htmlFiles.filter((file) => !file.startsWith(frozenPrefix));
+  checkAddresses(sources, livingFiles);
+  for (const path of livingFiles) {
     const patched = patchPageLinks(sources.readDocsFile(path), path);
     pages.set(path, path === homeFileName ? addHomeSectionLinks(patched, path) : patched);
   }
   pages.set(sitemapFileName, renderSitemap(releases, guides, htmlFiles));
+  pages.set(robotsFileName, `User-agent: *\nAllow: /\n\nSitemap: ${siteBaseUrl}${sitemapFileName}\n`);
   const copiedFiles = sources.docsFiles.filter((path) => !pages.has(path) && !guideTextPattern.test(path) && path !== releaseRecordsDocsPath);
 
   const htmlPages = new Map([...pages].filter(([path]) => path.endsWith(htmlExtension)));

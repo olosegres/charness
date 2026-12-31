@@ -4,8 +4,11 @@
  */
 
 export const productName = 'Charness';
-/** With a trailing slash: canonical addresses, Open Graph and the sitemap are absolute. A renamed repository moves it (its Pages address does not redirect). */
-export const siteBaseUrl = 'https://olosegres.github.io/charness/';
+/**
+ * With a trailing slash: canonical addresses, Open Graph and the sitemap are absolute. The domain is a custom one of GitHub Pages
+ * (its setting, and `docs/CNAME` for the branch source); the old project address redirects there.
+ */
+export const siteBaseUrl = 'https://charness.app/';
 export const repositoryUrl = 'https://github.com/olosegres/charness';
 export const npmPackageName = 'charness';
 export const npmPackageUrl = `https://www.npmjs.com/package/${npmPackageName}`;

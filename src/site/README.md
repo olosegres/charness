@@ -33,7 +33,7 @@ guide must not hold back a new version's page.
 | `CHANGELOG.md` | every released section (`Unreleased` is never shown) |
 | `docs/changelog/releases.json` | per version `summary` (1–2 sentences), `new` (entry addresses; `[]` when nothing is new), and `released` (a date) only for a version the CHANGELOG lacks |
 | `docs/guides/<slug>/index.md`, `*.png` | a guide and its pictures |
-| `docs/` | copied as it is, without the guides' `.md` and `releases.json`; `docs/site.css` adds to `commercial/commercial.css` |
+| `docs/` | copied as it is, without the guides' `.md` and `releases.json`; `docs/site.css` adds to `commercial/commercial.css`. `sitemap.xml` and `robots.txt` are written by the build |
 
 **Never edit a released section of `CHANGELOG.md` for the site:** a bot run from a git checkout announces every line a pull added.
 So a guide names its entries (`features`), and the «New» group lives in `releases.json`.
@@ -79,6 +79,10 @@ The front matter takes one `key: value` a line, without quotes or comments:
 «Read next» and the install line are written by the generator. A picture is a PNG of the guide's folder, shot at two pixels to a point.
 
 ## Publishing
+
+The site is at `https://charness.app/`, a custom domain of GitHub Pages. The domain is a setting of Pages (a deploy from Actions
+ignores any `CNAME` file) and `docs/CNAME` for the branch source. `siteBaseUrl`, `docs/CNAME` and the canonical address of every
+page of `docs/` must agree, or the build stops; the licence's page keeps the address it was published under.
 
 `.github/workflows/site.yml` builds on a push to `main` that touches `docs/**`, `CHANGELOG.md` or `src/site/**`, after every run of
 «Release to npm», and on a dispatch. It deploys only while the repository's Pages source is «GitHub Actions»; with the source on

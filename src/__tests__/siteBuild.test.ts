@@ -7,7 +7,7 @@
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -81,3 +81,31 @@ test('a link or an anchor that leads nowhere is found, an outside one is not ask
 test('a page of docs/ without the menu to patch stops the build', () => {
   assert.throws(() => planSite(createSources({ docs: { 'other.html': '<p></p>' } })), /docs\/other\.html: no menu/);
 });
+
+describe('the site\'s address', () => {
+  const createPage = (canonical: string): string => `<head><link rel="canonical" href="${canonical}" /></head>\n${emptyPage}`;
+  const plan = (docs: Record<string, string>) => planSite(createSources({ docs }));
+
+  test('the built site keeps the domain file and tells crawlers where the sitemap is', () => {
+    const built = plan({ CNAME: 'charness.app\n' });
+    assert.ok(built.copiedFiles.includes('CNAME'));
+    assert.match(built.pages.get('robots.txt') ?? '', /^User-agent: \*\nAllow: \/\n\nSitemap: https:\/\/charness\.app\/sitemap\.xml\n$/);
+    assert.match(built.pages.get('sitemap.xml') ?? '', /<loc>https:\/\/charness\.app\/commercial\/<\/loc>/);
+    assert.match(built.pages.get('changelog/4.2.0/index.html') ?? '', /<link rel="canonical" href="https:\/\/charness\.app\/changelog\/4\.2\.0\/" \/>[\s\S]*og:url" content="https:\/\/charness\.app\/changelog\/4\.2\.0\/"/);
+  });
+
+  test('a domain file that names another host stops the build', () => {
+    assert.throws(() => plan({ CNAME: 'example.com\n' }), /docs\/CNAME names example\.com, the site is built for charness\.app/);
+  });
+
+  test('a page of docs/ that names another address as its own stops the build; the frozen licence page keeps its', () => {
+    const old = 'https://olosegres.github.io/charness/';
+    assert.throws(() => plan({ 'commercial/refunds.html': createPage(`${old}commercial/refunds.html`) }), /docs\/commercial\/refunds\.html names .* as its address, it is https:\/\/charness\.app\/commercial\/refunds\.html/);
+    assert.throws(() => plan({ 'commercial/terms.html': createPage('https://charness.app/commercial/') }), /commercial\/terms\.html/);
+    assert.doesNotThrow(() => plan({
+      'commercial/terms.html': createPage('https://charness.app/commercial/terms.html'),
+      'license/1.0.0/index.html': createPage(`${old}license/1.0.0/`),
+    }));
+  });
+});
+

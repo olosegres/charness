@@ -10,11 +10,8 @@ export interface BrokenLink {
 const linkAttributePattern = /\s(?:href|src|srcset)="([^"]*)"/g;
 const idPattern = /\sid="([^"]*)"/g;
 const scriptPattern = /<script\b[\s\S]*?<\/script>/g;
-const absolutePattern = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 const indexFile = 'index.html';
 const siteBase = new URL(siteBaseUrl);
-/** The site's root written without its slash, which the host forwards to it. */
-const siteRootPath = siteBase.pathname.replace(/\/$/, '');
 
 /** `%20` as a space; a stray `%` stays as written. */
 function decodeAddressPart(part: string): string {
@@ -26,10 +23,10 @@ function decodeAddressPart(part: string): string {
 }
 
 /**
- * The path inside the site a link of `page` points at, resolved as a browser does at the site's address; `null` for a link that
- * leaves for another place, `broken` for one that means this site and lands beside it (`/guides/` misses the site's own folder)
- * or is no address at all. A web address that is none (`https://host:port-typo/`, `http:/…` too) is left to `yarn site check`: it names the
- * guide, and one dead link must not take the whole site down.
+ * The path inside the site a link of `page` points at, resolved as a browser does at the site's address (the site stands at its
+ * domain's root, so every path of that origin is one of the site's); `null` for a link that leaves for another place, `broken`
+ * for one that is no address at all. A web address that is none (`https://host:port-typo/`, `http:/…` too) is left to
+ * `yarn site check`: it names the guide, and one dead link must not take the whole site down.
  */
 function getTargetPath(page: string, address: string): string | null | 'broken' {
   const pageAddress = new URL(page, siteBase);
@@ -38,7 +35,6 @@ function getTargetPath(page: string, address: string): string | null | 'broken' 
   if (!URL.canParse(address, pageAddress.href)) return 'broken';
   const url = new URL(address, pageAddress);
   if (url.origin !== siteBase.origin) return null;
-  if (url.pathname !== siteRootPath && !url.pathname.startsWith(siteBase.pathname)) return absolutePattern.test(address) ? null : 'broken';
   const resolved = decodeAddressPart(url.pathname.slice(siteBase.pathname.length));
   return resolved === '' || resolved.endsWith('/') ? `${resolved}${indexFile}` : resolved;
 }
