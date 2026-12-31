@@ -84,6 +84,11 @@ describe('a CHANGELOG with every shape of section', () => {
     assert.doesNotMatch(getPage('2.1.0'), /releases\/tag\//);
     assert.match(getPage('3.0.0'), /releases\/tag\/v3\.0\.0/);
   });
+
+  test('2.0.x says when its packages came out, since it stands above the older 2.1.0', () => {
+    assert.match(getPage('2.0.x'), /<p class="meta">These packages came out in September 2026, after 2\.1\.0\.<\/p>/);
+    assert.doesNotMatch(getPage('2.1.0'), /came out in September/);
+  });
 });
 
 describe('the section a release writes gets its page from the CHANGELOG alone, with no record', () => {

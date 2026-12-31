@@ -24,14 +24,21 @@ export interface ChangelogSources {
 export const changelogPath = 'changelog/';
 const noSectionText = `The CHANGELOG has no section for this version.`;
 const earlierTitle = 'Earlier changes, shipped in the 2.0.x packages';
+/** npm: `telegramcode` 2.0.0 to 2.0.3, 7 and 8 September 2026. The CHANGELOG has this section above 2.1.0, of May. */
+const earlierDateText = 'These packages came out in September 2026, after 2.1.0.';
 
 export function getVersionPagePath(version: string): PagePath {
   return `${changelogPath}${version}/`;
 }
 
+/** Whether it is `2.0.x`, the section of several packages at once. */
+function checkIsEarlierSection(version: string): boolean {
+  return version.endsWith('.x');
+}
+
 /** `Charness 4.17.0`, or the CHANGELOG's own wording for the 2.0.x section. */
 function getVersionTitle(version: string): string {
-  return version.endsWith('.x') ? earlierTitle : `${productName} ${version}`;
+  return checkIsEarlierSection(version) ? earlierTitle : `${productName} ${version}`;
 }
 
 /**
@@ -95,8 +102,9 @@ function renderEntryGroups(release: Release, sources: ChangelogSources, rootPref
     .join('\n');
 }
 
-/** The date and the npm and GitHub links: the 2.x versions have neither page. */
+/** The date and the npm and GitHub links: the 2.x versions have neither page, and 2.0.x says when it came out in words. */
 function renderVersionMeta(release: Release): string {
+  if (checkIsEarlierSection(release.version)) return `<p class="meta">${earlierDateText}</p>`;
   const parts = release.date === null ? [] : [formatDate(release.date)];
   if (checkIsTaggedVersion(release.version)) {
     parts.push(`<a href="${npmPackageUrl}/v/${release.version}">npm</a>`);
@@ -141,7 +149,7 @@ export function renderVersionPage(index: number, sources: ChangelogSources): str
   ];
   return renderPage({
     path,
-    title: release.version.endsWith('.x') ? earlierTitle : `${title}: release notes`,
+    title: checkIsEarlierSection(release.version) ? earlierTitle : `${title}: release notes`,
     description: getVersionDescription(release, sources.records),
     section: 'Changelog',
     isSectionList: false,
@@ -166,7 +174,7 @@ function renderRowHeadlines(release: Release): string {
 export function renderChangelogIndex(sources: ChangelogSources): string {
   const rows = sources.releases.map((release) => {
     const summary = sources.records[release.version]?.summary;
-    const name = release.version.endsWith('.x') ? earlierTitle : release.version;
+    const name = checkIsEarlierSection(release.version) ? earlierTitle : release.version;
     const date = release.date === null ? '' : ` <span class="meta">${formatDate(release.date)}</span>`;
     const text = summary === undefined ? renderRowHeadlines(release) : `<p>${escapeHtml(summary)}</p>`;
     const guides = renderGuideLinks(getVersionGuides(release, sources.entryGuides), '../');
