@@ -26,6 +26,7 @@ import { buildTodoReminderText } from '../todos/nag';
 import type { RecentTurn } from '../types';
 import { buildFallbackBridgePrompt } from '../utils/fallbackBridge';
 import { formatIsoLocalOffset } from '../utils/isoTimestamp';
+import { getTextWithHeldPrompts, type LimitHeldPrompt } from '../utils/limitHeldPrompts';
 import { buildLostWorkNote, type LostWorkRecord, type LostWorkTelling } from '../utils/lostWork';
 import { midTurnAnswerCheckPrompt, midTurnAnswerReminderPrompt } from '../utils/midTurnAnswerWatch';
 import { buildSleepNote, type SleepNoteRecord } from '../utils/sleepPlan';
@@ -93,6 +94,24 @@ describe('a stored prompt without what the bot wrote into it (TGC-120)', () => {
       assert.equal(getUserPromptWithoutGlue(`${note}\n${words}`).trim(), words, 'a message of the person stored behind it stays');
     });
   }
+
+  const scheduledRuns: LimitHeldPrompt[] = [{ text: '[Scheduled run "digest"]\nCollect the news.\n\nThen report.' }, { text: '[Scheduled run "backup"]\nCheck the backups.' }];
+  const pausedNote: LimitHeldPrompt = { text: 'Go on where you stopped.', heldFor: 'pause', kind: 'note' };
+
+  it('what was held over a usage limit or a pause and rides the message: the person\'s words alone are left', () => {
+    assert.equal(getUserPromptWithoutGlue(getTextWithHeldPrompts(words, scheduledRuns)), words);
+    assert.equal(getUserPromptWithoutGlue(getTextWithHeldPrompts(words, [pausedNote])), words);
+    assert.equal(getUserPromptWithoutGlue(`${getTextWithHeldPrompts(words, [...scheduledRuns, pausedNote])}\n\n${board}`), words);
+  });
+
+  it('a person\'s words that were held stay, without the bot\'s line above them', () => {
+    const update = '[Issue update · request r-1 is open]\nAnna wrote: use the blue one';
+    assert.equal(getUserPromptWithoutGlue(getTextWithHeldPrompts(words, [...scheduledRuns, { text: update, heldFor: 'pause', kind: 'update' }])), `${words}\n\n${update}`);
+    const request = `${notesAhead['the request header']}please\n\nand soon`;
+    assert.equal(getUserPromptWithoutGlue(getTextWithHeldPrompts(words, [...scheduledRuns, { text: request }])), `${words}\n\nplease\n\nand soon`);
+    const scheduledRequest = `${notesAhead['the header of a scheduled request']}Collect the news.`;
+    assert.equal(getUserPromptWithoutGlue(getTextWithHeldPrompts(words, [{ text: scheduledRequest }])), words, 'a scheduled run of a request is nobody\'s words');
+  });
 
   it('the time ahead of it all, and the notes one behind the other', () => {
     const prompt = prependThreadContextPreamble(preamble, `${notesAhead['the /sleep note']}${notesAhead['the request header']}${words}`);

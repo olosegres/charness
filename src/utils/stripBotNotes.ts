@@ -31,8 +31,20 @@ const leadingNotePatterns: readonly RegExp[] = [
 const boardPeerLine = '[^\\n]+ — (?:working now|active |asleep)[^\\n]*';
 const boardDetailLine = '(?: {2}(?:[▶▷✓]|nothing in work)|… \\d+ more topics|No other topic of the project)[^\\n]*';
 
+/** Where a person's words begin among the held prompts: an update of a tracker issue (`connectors/jira/prompt.ts`), a person's request. */
+const heldPersonPromptStart = '\\n\\n\\[(?:Issue update · request |Request [^\\s\\]]+ · from: [^\\n]*\\]\\nAnswer it with )';
+/**
+ * What was held over a usage limit or a pause and rides the message, under a line of its own (`limitHeldPrompts.ts`): scheduled runs and
+ * the bot's own prompts, whose texts have no end of their own, so all of it goes, up to a person's words among them.
+ */
+const heldPromptsPattern = new RegExp(
+  `\\n\\n\\[Held (?:over the usage-limit wait|while this issue was paused) — not part of the message above\\](?:(?!${heldPersonPromptStart})[^])*`,
+  'g',
+);
+
 /** Behind the person's words, after a blank line: the project board and the agent's own list (`todos/board.ts`, `todos/format.ts`), the todo reminder. */
 const trailingNotePatterns: readonly RegExp[] = [
+  heldPromptsPattern,
   new RegExp(`\\n\\n\\[Project board (?:· [^\\n]* other topics?|— changes since [^\\n]*)\\](?:\\n(?:${boardPeerLine}|${boardDetailLine}))*`, 'g'),
   /\n\nYour published todo list:(?:\n(?:▶ in work:|▷ queue \(|✓ done | {2}t\d| {2}\d+\. t\d)[^\n]*)+/g,
   /\n\n\[Todo\] You[^\n]* No text reply is needed\./g,
