@@ -35,10 +35,11 @@ export function renderGuidePage(guide: Guide, titles: ReadonlyMap<string, string
       return `<img class="shot" src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="${Math.round(size.width / pictureDensity)}" height="${Math.round(size.height / pictureDensity)}" />`;
     },
   });
-  const since = guide.since === null ? '' : `Since <a href="../../${changelogPath}${guide.since}/">${guide.since}</a> · `;
+  const updated = formatDate(guide.updated);
+  const dates = guide.since === null ? `Updated ${updated}` : `Since <a href="../../${changelogPath}${guide.since}/">${guide.since}</a> · updated ${updated}`;
   const body = [
     `<h1>${escapeHtml(guide.title)}</h1>`,
-    `<p class="meta">${since}updated ${formatDate(guide.updated)}</p>`,
+    `<p class="meta">${dates}</p>`,
     markdown.renderBlocks(guide.body),
     `<h2>${readNextTitle}</h2>`,
     `<ul>${guide.next.map((link) => `<li>${renderNextLink(link, titles)}</li>`).join('')}</ul>`,

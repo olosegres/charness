@@ -82,6 +82,11 @@ describe('a guide on the built site', () => {
   });
 });
 
+test('a guide with no «since» opens its date line with a capital', () => {
+  const page = build(replaced('since: 4.2.0\n', '')).pages.get('guides/ask-general/index.html') ?? '';
+  assert.match(page, /<p class="meta">Updated 28 December 2026<\/p>/);
+});
+
 test('the guide of a folded entry is linked in plain view, under its headline', () => {
   const others = Array.from({ length: 10 }, (_, index) => `**Change number ${index}.** Text.`).join('\n\n');
   const changelog = `## 4.2.0 — 2026-11-20\n\n**General is now a chat with an agent too.** It starts there.\n\n${others}`;
