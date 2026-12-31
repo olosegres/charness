@@ -156,6 +156,21 @@ describe('a link is resolved at the address the site has', () => {
     assert.deepEqual(getGuideLines(text), [guideLine(15), guideLine(11)]);
   });
 
+  test('two «next» links to one missing page are each named at their own line', () => {
+    const two = replaced(
+      '  - [All commands](https://example.com/commands)',
+      '  - [One](https://charness.app/gone/)\n  - [Another](https://charness.app/gone/)',
+    );
+    assert.deepEqual(getGuideLines(two), [guideLine(11), guideLine(12)]);
+  });
+
+  test('what the front matter names is refused at its own line, also when another line says it first', () => {
+    const described = (words: string): string => replaced('description: Eight projects,', `description: ${words} and eight projects,`);
+    assert.throws(() => build(described('since: long').replace('\nsince: 4.2.0', '\nsince: 4.1.0')), /index\.md:7: «since: 4\.1\.0»/);
+    assert.throws(() => build(described('4.2.0#gone').replace('  - 4.2.0#general-is-now-a-chat-with-an-agent', '  - 4.2.0#gone')), /index\.md:9: no entry/);
+    assert.throws(() => build(described('- no-such-guide').replace('  - [All commands](https://example.com/commands)', '  - no-such-guide')), /index\.md:11: no guide/);
+  });
+
   test('each broken link of a release is named at its own line, inside its own section', () => {
     const changelog = `## 4.2.0 — 2026-11-20
 

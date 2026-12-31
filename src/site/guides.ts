@@ -10,8 +10,8 @@ import { guideGroups, SiteError } from './siteFacts';
 
 export type GuideGroup = (typeof guideGroups)[number];
 
-/** A link of «Read next»: a guide of the site by its slug, or a page elsewhere (the docs). */
-export type NextLink = { slug: string } | { text: string; url: string };
+/** A link of «Read next»: a guide of the site by its slug, or a page elsewhere (the docs); `line` is where the file names it. */
+export type NextLink = ({ slug: string } | { text: string; url: string }) & { line: number };
 
 export interface GuidePicture {
   file: string;
@@ -30,8 +30,10 @@ export interface Guide {
   updated: string;
   /** The lowest version the steps work in. */
   since: string | null;
-  /** `<version>#<entry address>` of the changes the guide is about. */
-  features: string[];
+  /** `<version>#<entry address>` of the changes the guide is about, each with the line that names it. */
+  features: ReadonlyMap<string, number>;
+  /** The line of «since»; `1` without one. */
+  sinceLine: number;
   next: NextLink[];
   /** The text below the front matter. */
   body: string;
@@ -194,9 +196,9 @@ export function checkIdentifiers(text: string, fileName: string): void {
 
 function getNextLink(value: string, line: number, fileName: string, slug: string): NextLink {
   const external = externalNextPattern.exec(value);
-  if (external) return { text: external[1], url: external[2] };
+  if (external) return { text: external[1], url: external[2], line };
   if (!slugPattern.test(value) || value === slug) throw createGuideError(fileName, line, '«next» takes another guide\'s slug or «[text](https://…)»');
-  return { slug: value };
+  return { slug: value, line };
 }
 
 /**
@@ -238,17 +240,13 @@ export function parseGuide(slug: string, text: string, fileName: string): Guide 
     published: read('published').value,
     updated: read('updated').value,
     since: values.get('since')?.value ?? null,
-    features: features.map((feature) => feature.value),
+    features: new Map(features.map((feature) => [feature.value, feature.line])),
+    sinceLine: values.get('since')?.line ?? 1,
     next: next.map((link) => getNextLink(link.value, link.line, fileName, slug)),
     body,
     bodyLine,
     pictures: getPictures(blocks, fileName),
   };
-}
-
-/** The first line of the file that holds `needle`, for an error about something the front matter names. */
-export function findGuideLine(text: string, needle: string): number {
-  return Math.max(0, text.split('\n').findIndex((line) => line.includes(needle))) + 1;
 }
 
 export interface GuideTargets {
@@ -260,15 +258,15 @@ export interface GuideTargets {
   slugs: ReadonlySet<string>;
 }
 
-export function checkGuideReferences(guide: Guide, text: string, targets: GuideTargets): void {
-  const fail = (needle: string, message: string): never => {
-    throw createGuideError(guide.fileName, findGuideLine(text, needle), message);
+export function checkGuideReferences(guide: Guide, targets: GuideTargets): void {
+  const fail = (line: number, message: string): never => {
+    throw createGuideError(guide.fileName, line, message);
   };
-  if (guide.since !== null && !targets.versions.has(guide.since)) fail('since:', `«since: ${guide.since}» is no published version`);
-  for (const feature of guide.features) {
-    if (!targets.entries.has(feature)) fail(feature, `no entry «${feature}» on a changelog page`);
+  if (guide.since !== null && !targets.versions.has(guide.since)) fail(guide.sinceLine, `«since: ${guide.since}» is no published version`);
+  for (const [feature, line] of guide.features) {
+    if (!targets.entries.has(feature)) fail(line, `no entry «${feature}» on a changelog page`);
   }
   for (const link of guide.next) {
-    if ('slug' in link && !targets.slugs.has(link.slug)) fail(`- ${link.slug}`, `no guide «${link.slug}»`);
+    if ('slug' in link && !targets.slugs.has(link.slug)) fail(link.line, `no guide «${link.slug}»`);
   }
 }

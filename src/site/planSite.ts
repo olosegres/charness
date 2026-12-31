@@ -5,7 +5,7 @@
  */
 import { renderChangelogIndex, renderVersionPage, changelogPath, getVersionPagePath, type ChangelogSources, type GuideLink } from './changelogPages';
 import { getHeadings } from '../changelogEntries';
-import { checkGuideReferences, checkIdentifiers, findGuideLine, parseGuide, type Guide } from './guides';
+import { checkGuideReferences, checkIdentifiers, parseGuide, type Guide } from './guides';
 import { getGuidePagePath, guidesPath, renderGuideIndex, renderGuidePage, type PictureSize } from './guidePages';
 import { getLinkPlaces } from './markdown';
 import { addHomeSectionLinks, patchPageLinks } from './patchPages';
@@ -49,35 +49,28 @@ const guideTextPattern = /^guides\/.*\.md$/;
 const htmlExtension = '.html';
 const indexFile = 'index.html';
 
-interface GuideSource {
-  guide: Guide;
-  text: string;
-}
-
-function readGuides(sources: SiteSources): GuideSource[] {
+function readGuides(sources: SiteSources): Guide[] {
   // Every name in a guide's folder is published: a picture by its name, the folder in the address.
   for (const path of sources.docsFiles.filter((file) => file.startsWith(guidesPath))) checkIdentifiers(path, `docs/${path}`);
-  return sources.docsFiles.flatMap((path): GuideSource[] => {
+  return sources.docsFiles.flatMap((path): Guide[] => {
     const match = guideSourcePattern.exec(path);
-    if (!match) return [];
-    const text = sources.readDocsFile(path);
-    return [{ guide: parseGuide(match[1], text, `docs/${path}`), text }];
+    return match ? [parseGuide(match[1], sources.readDocsFile(path), `docs/${path}`)] : [];
   });
 }
 
-function checkReferences(guideSources: readonly GuideSource[], releases: readonly Release[]): void {
+function checkReferences(guides: readonly Guide[], releases: readonly Release[]): void {
   const targets = {
     versions: new Set(releases.map((release) => release.version).filter((version) => !version.endsWith('.x'))),
     entries: new Set(releases.flatMap((release) => release.entries.map((entry) => `${release.version}#${entry.address}`))),
-    slugs: new Set(guideSources.map(({ guide }) => guide.slug)),
+    slugs: new Set(guides.map((guide) => guide.slug)),
   };
-  for (const { guide, text } of guideSources) checkGuideReferences(guide, text, targets);
+  for (const guide of guides) checkGuideReferences(guide, targets);
 }
 
 function getEntryGuides(guides: readonly Guide[]): Map<string, GuideLink[]> {
   const entryGuides = new Map<string, GuideLink[]>();
   for (const guide of guides) {
-    for (const feature of guide.features) entryGuides.set(feature, [...(entryGuides.get(feature) ?? []), { slug: guide.slug, title: guide.title }]);
+    for (const feature of guide.features.keys()) entryGuides.set(feature, [...(entryGuides.get(feature) ?? []), { slug: guide.slug, title: guide.title }]);
   }
   return entryGuides;
 }
@@ -134,7 +127,7 @@ function renderSitemap(releases: readonly Release[], guides: readonly Guide[], s
 
 interface LinkSources {
   sources: SiteSources;
-  guideSources: readonly GuideSource[];
+  guides: readonly Guide[];
   releases: readonly Release[];
 }
 
@@ -156,16 +149,12 @@ function getSectionPlaces(changelog: string, sectionLine: number): LinkPlace[] {
 }
 
 /** `null` for a page the generator wrote from nothing of its own. */
-function findPageSource(page: string, { sources, guideSources, releases }: LinkSources): PageSource | null {
-  const source = guideSources.find(({ guide }) => `${getGuidePagePath(guide.slug)}${indexFile}` === page);
-  if (source) {
-    // The page shows the text's links, then «next», which the front matter holds: searched from its own key down.
-    const nextStart = source.text.indexOf('\nnext:') + 1;
-    const linesAbove = source.text.slice(0, nextStart).split('\n').length - 1;
-    const next = source.guide.next.flatMap((link) =>
-      'url' in link ? [{ href: link.url, line: linesAbove + findGuideLine(source.text.slice(nextStart), link.url) }] : [],
-    );
-    return { fileName: source.guide.fileName, places: [...getLinkPlaces(source.guide.body, source.guide.bodyLine), ...next] };
+function findPageSource(page: string, { sources, guides, releases }: LinkSources): PageSource | null {
+  const guide = guides.find((candidate) => `${getGuidePagePath(candidate.slug)}${indexFile}` === page);
+  if (guide) {
+    // The page shows the text's links, then «next».
+    const next = guide.next.flatMap((link) => ('url' in link ? [{ href: link.url, line: link.line }] : []));
+    return { fileName: guide.fileName, places: [...getLinkPlaces(guide.body, guide.bodyLine), ...next] };
   }
   const release = releases.find((candidate) => `${getVersionPagePath(candidate.version)}${indexFile}` === page);
   if (release) {
@@ -198,9 +187,8 @@ export function planSite(sources: SiteSources): SitePlan {
   checkIdentifiers(sources.releaseRecords, releaseRecordsFileName);
   const records = parseReleaseRecords(sources.releaseRecords, releaseRecordsFileName);
   const releases = createReleases(parseChangelog(sources.changelog, changelogFileName), records, releaseRecordsFileName);
-  const guideSources = readGuides(sources);
-  checkReferences(guideSources, releases);
-  const guides = guideSources.map(({ guide }) => guide);
+  const guides = readGuides(sources);
+  checkReferences(guides, releases);
   const changelogSources: ChangelogSources = { releases, records, entryGuides: getEntryGuides(guides), getFileAnchors: sources.getFileAnchors };
   const titles = new Map(guides.map((guide) => [guide.slug, guide.title]));
   const pages = new Map<string, string>();
@@ -225,6 +213,6 @@ export function planSite(sources: SiteSources): SitePlan {
   const htmlPages = new Map([...pages].filter(([path]) => path.endsWith(htmlExtension)));
   for (const path of copiedFiles.filter((file) => file.endsWith(htmlExtension))) htmlPages.set(path, sources.readDocsFile(path));
   const broken = findBrokenLinks(htmlPages, new Set([...pages.keys(), ...copiedFiles]));
-  if (broken.length > 0) throw new SiteError(formatBrokenLinks(broken, { sources, guideSources, releases }));
+  if (broken.length > 0) throw new SiteError(formatBrokenLinks(broken, { sources, guides, releases }));
   return { releases, records, guides, pages, copiedFiles };
 }
