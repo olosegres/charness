@@ -96,6 +96,18 @@
 
 **On a busy machine the skills restored after a compaction stay in order.** Claude Code agents get a long restore in numbered parts. When the hook of one part started more than 3 seconds late, the next part no longer waited and came first. It now waits up to 10 seconds, 20 in all; only a part that never comes makes the compaction wait that long.
 
+**«As in General» in `/effort`, tapped while Claude is starting again, is no longer confirmed and then not used.** After a switch to another account Claude starts again, which takes a few seconds. A tap in that time was confirmed with General's level, but Claude came up with the topic's old level and kept it until its next start. Now the bot waits for that start, and Claude runs the level the topic shows.
+
+**`/sessions` in Russian, and signing in to an OpenCode account and naming an account in Ukrainian, speak to you as the rest of the bot does.** Some of these messages said «вы» / «ви» in the middle of a conversation in «ты» / «ти». Now all of them use the informal form.
+
+**On OpenCode 2 a lost or damaged program file is now downloaded again by the bot.** Before, every topic only said that the server does not start, and you had to put the file back by hand. If the download fails, the topic now says why. On a full disk the bot tries again by itself only once an hour; «Try again» does it at once.
+
+**On OpenCode 2 a model or an effort you pick while the conversation is still starting is no longer lost.** The bot confirmed the pick, and the conversation ran the old choice. The same could happen as a sleeping conversation was taken up again, where an effort could even move it from its own model to the default one, and as a message was still on its way to the agent. An effort picked just as the bot moved the topic to another OpenCode account was lost as well, with OpenCode 1 too. An effort picked as one conversation gave way to a new one could be confirmed though the new one's model does not have it. Now the next message runs what the topic shows, whenever you pick.
+
+**«As in General» in `/effort`, tapped just as the bot wakes a sleeping Claude, takes effect at once.** Claude came up with the topic's old level, though the topic already named General's.
+
+**A scheduled run that waited for a usage limit is no longer lost when the message that carries it does not reach the agent.** Runs that come due during a limit wait for its end and go to the agent together with your next message, or with the bot's own «continue». When that message failed on the way, because the agent's process or its server was gone, you were told so, but the runs were lost without a word. Now they go with the next message that arrives.
+
 **Licence 2.1: a copy shown or shared under another name must say next to it that it is based on Charness, with a link (LICENSE 2.8).** Nothing else changes.
 
 ## 4.17.1 — 2026-12-30
@@ -120,21 +132,9 @@
 
 **A command the bot does not have is answered.** The old `/unbind`, `/where`, `/stop` and `/cancel` got no answer at all, as if the bot did not hear you. Now it says that it has no such command and where all of them are listed, and for `/unbind` that you leave the folder with `/bind` → «Leave current dir». In a topic without an agent any unknown command is named so too, above the hint how to start one. A command of the agent's own still goes to the agent. Capital letters no longer matter: `/Status` is `/status`.
 
-**«As in General» in `/effort`, tapped while Claude is starting again, is no longer confirmed and then not used.** After a switch to another account Claude starts again, which takes a few seconds. A tap in that time was confirmed with General's level, but Claude came up with the topic's old level and kept it until its next start. Now the bot waits for that start, and Claude runs the level the topic shows.
-
 **A long answer that reads exactly like the one before it is shown again.** When you asked the same thing twice within a minute and the agent answered with the same words, letter for letter, the second answer never came and nothing said so. It took 200 characters or more; a short «yes» or «done» always came. A safeguard against one text being sent over and over took it for a repeat. Now what the agent answers to a new message is always shown.
 
-**`/sessions` in Russian, and signing in to an OpenCode account and naming an account in Ukrainian, speak to you as the rest of the bot does.** Some of these messages said «вы» / «ви» in the middle of a conversation in «ты» / «ти». Now all of them use the informal form.
-
-**On OpenCode 2 a lost or damaged program file is now downloaded again by the bot.** Before, every topic only said that the server does not start, and you had to put the file back by hand. If the download fails, the topic now says why. On a full disk the bot tries again by itself only once an hour; «Try again» does it at once.
-
-**On OpenCode 2 a model or an effort you pick while the conversation is still starting is no longer lost.** The bot confirmed the pick, and the conversation ran the old choice. The same could happen as a sleeping conversation was taken up again, where an effort could even move it from its own model to the default one, and as a message was still on its way to the agent. An effort picked just as the bot moved the topic to another OpenCode account was lost as well, with OpenCode 1 too. An effort picked as one conversation gave way to a new one could be confirmed though the new one's model does not have it. Now the next message runs what the topic shows, whenever you pick.
-
 **On OpenCode 2 an effort you pick just as the first answer begins is no longer lost.** This could happen on an OpenCode server that runs without the bot's plugin. If the pick landed in the few thousandths of a second in which the server stored the conversation's model, the bot confirmed it, but `/effort` went on showing the old level and the next messages ran on that one. An effort you dropped at that moment stayed in the same way. Now the next message runs what you chose.
-
-**«As in General» in `/effort`, tapped just as the bot wakes a sleeping Claude, takes effect at once.** Claude came up with the topic's old level, though the topic already named General's.
-
-**A scheduled run that waited for a usage limit is no longer lost when the message that carries it does not reach the agent.** Runs that come due during a limit wait for its end and go to the agent together with your next message, or with the bot's own «continue». When that message failed on the way, because the agent's process or its server was gone, you were told so, but the runs were lost without a word. Now they go with the next message that arrives.
 
 ## 4.17.0 — 2026-12-27
 
