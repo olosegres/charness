@@ -69,10 +69,13 @@ const stepLabelledVersion = '2.1.0';
 const stepLabelPattern = /\s*\(S\d+(?:\/#\d+)?\)/g;
 const boldLeadPattern = /^\*\*(?=\S)([\s\S]*?\S)\*\*\s*/;
 const sentenceClosePattern = /[.!?…]["»)`]*$/;
-/** Up to the first sentence end that is not inside a bold phrase, a command or a link. */
-const firstSentencePattern = /^(?:\*\*(?=\S)[\s\S]*?\S\*\*|`[^`]*`|\[[^\]]*\]\([^)]*\)|[^`[]|\[(?![^\]]*\]\())*?[.!?](?=\s|$)/;
-/** Bold marks, and commands ahead of them in the pattern: `**` inside a command is part of it. */
-const boldMarkPattern = /(`[^`]*`)|\*\*/g;
+/**
+ * Up to the first sentence end that is not inside a bold phrase, a command or a link. Each of those is matched whole or not at all: with a
+ * choice the pattern would end a sentence inside bold words, and try every pairing of the marks of a text that has no sentence end.
+ */
+const firstSentencePattern = /^(?:\*\*(?:`[^`]*`|(?!\*\*)[^`])+\*\*|`[^`]*`|\[[^\]]*\]\([^)]*\)|\*(?!\*)|[^`[*]|\[(?![^\]]*\]\())*?[.!?](?=\s|$)/;
+/** A command, kept as it is (`**` inside one is part of it), or a bold phrase; the groups are what stays of each. */
+const boldPhrasePattern = /(`[^`]*`)|\*\*((?:`[^`]*`|(?!\*\*)[^`])+)\*\*/g;
 /**
  * Where markdown misreads a wrapped line: the hyphen of a compound word at the end of a line (before «and» or «or» it is a hanging one),
  * and a line that goes on with «+ », which it takes for a list item (the CHANGELOG's lists use `-`). A code block is kept as it is.
@@ -146,7 +149,7 @@ function joinWrappedLines(text: string): string {
 function splitFirstSentence(source: string): Pick<ReleaseEntry, 'firstSentence' | 'rest'> {
   const paragraph = getMarkdownBlocks(source, 1)[0].token.raw.trimEnd();
   const sentence = firstSentencePattern.exec(paragraph)?.[0] ?? paragraph;
-  return { firstSentence: sentence.replace(boldMarkPattern, '$1'), rest: source.slice(sentence.length).replace(/^ +/, '') };
+  return { firstSentence: sentence.replace(boldPhrasePattern, '$1$2'), rest: source.slice(sentence.length).replace(/^ +/, '') };
 }
 
 /**

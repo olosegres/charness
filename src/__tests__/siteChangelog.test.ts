@@ -226,6 +226,17 @@ describe('old entries with no bold sentence, folded and in the list', () => {
   });
 });
 
+test('the row of an old entry never ends inside its bold words, and many of them without a full stop do not stall the build', () => {
+  const manyBoldWords = Array.from({ length: 40 }, (_, index) => `**w${index}** t`).join(', ');
+  const entries = ['**Foo. Bar** baz without an end', 'Text **one. two** then end. Rest.', 'Paths src/** and dist/* too.', '**A `src/**. x` command** in bold. More.', manyBoldWords];
+  const [boldEnd, boldInside, stars, boldCommand, manyBold] = getReleaseEntries(entries.map((entry) => `- ${entry}`).join('\n'));
+  assert.deepEqual([boldEnd.firstSentence, boldEnd.rest], ['Foo. Bar baz without an end', '']);
+  assert.deepEqual([boldInside.firstSentence, boldInside.rest], ['Text one. two then end.', 'Rest.']);
+  assert.deepEqual([stars.firstSentence, stars.rest], ['Paths src/** and dist/* too.', ''], 'stars that open no bold phrase stay as written');
+  assert.deepEqual([boldCommand.firstSentence, boldCommand.rest], ['A `src/**. x` command in bold.', 'More.']);
+  assert.deepEqual([manyBold.firstSentence, manyBold.rest], [manyBoldWords.replaceAll('**', ''), '']);
+});
+
 test('a word or a sum the CHANGELOG breaks at the end of a line is whole on the page; a code block and a hanging hyphen stay as written', () => {
   const page = getVersionPage('## 2.1.0 — 2026-05-13\n\n- The two-\n  instance example; one-\n  and two-line notes.\n- Two instances: pet\n  + work, apart.\n\n**Block.**\n  ```\n  a-\n  b\n  ```', '2.1.0');
   assert.match(page, /The two-instance example; one-\s+and two-line notes\./);
