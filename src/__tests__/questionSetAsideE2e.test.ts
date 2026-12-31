@@ -482,11 +482,11 @@ describe('The agent never waits on its question, end to end: built charness, fak
       assert.ok(!prompt.text.includes(talkerMark), 'the member\'s mark line is not used for it');
     }
 
-    /** The operator's words lead with the note on the open question, which they may answer. */
+    /** The operator's words lead with the note on the open question, which they may answer; earlier cases left more open, so each has its id. */
     function assertNamesOpenQuestion(prompt: FakeClaudePrompt, question: FakeTelegramMessage): void {
       assert.ok(prompt.text.includes('[Your open questions in this topic; this message may answer one of them:\n'), prompt.text);
-      assert.match(prompt.text, /\n- asked \d\d:\d\d: "/, 'the only open one: closing it needs no id');
-      assert.ok(!prompt.text.includes(`message id ${question.message_id}`), prompt.text);
+      assert.ok(prompt.text.includes(`- message id ${question.message_id}, asked `), prompt.text);
+      assert.ok(prompt.text.includes('never write a message id to them.]'), prompt.text);
     }
 
     async function waitForNewAnswerPrompt(promptsBefore: number): Promise<FakeClaudePrompt> {
