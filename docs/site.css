@@ -1,7 +1,4 @@
 /* What the Changelog and Guides pages add to commercial/commercial.css. */
-/* A size of its own, not a share of the text around it: a command reads 14.4 px in a heading, a line or a note. */
-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9rem; line-height: 1; }
-main { overflow-wrap: break-word; }
 .unbroken { white-space: nowrap; }
 /* Text so large that a short command could be wider than the screen (a phone's text size doubled): there it may break. */
 @media (max-width: 19em) { .unbroken { white-space: normal; } }
@@ -56,8 +53,6 @@ details.with-guide > :last-child { margin-bottom: 0; }
 .shot { display: block; box-sizing: border-box; width: 100%; max-width: 390px; height: auto; margin: 0.75rem 0; border: 1px solid #d0d7de; border-radius: 10px; }
 .note code { padding: 0; background: none; }
 main > .note:last-child { margin: 2.25rem 0 0; }
-/* at full colour: dimmed, the links are too pale to read on white */
-.site-footer { opacity: 1; }
 .prevnext { display: flex; justify-content: space-between; margin: 2.25rem 0 0; }
 @media (prefers-color-scheme: dark) {
   .meta { color: #b0b6bc; }

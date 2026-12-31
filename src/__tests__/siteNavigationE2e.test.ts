@@ -1,7 +1,7 @@
 /**
  * @description The built site walked in a browser, served under the path it has on GitHub Pages: a guide → the version it needs →
  * back to the guide → the version's list, and a folded entry opened by a tap; then how the pages are laid out on a phone with the
- * site's own styles. Made-up content; nothing leaves the machine.
+ * site's own styles. The guides and versions are made up, the home and commercial pages are the real ones; nothing leaves the machine.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */
@@ -14,7 +14,7 @@ import * as path from 'node:path';
 import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import { planSite } from '../site/planSite';
 import { siteBaseUrl } from '../site/siteFacts';
-import { docsDir as realDocsDir } from '../site/siteSources';
+import { docsDir as realDocsDir, listDocsFiles } from '../site/siteSources';
 import { writeSite } from '../site/writeSite';
 import { skipWithoutBrowser } from './browserForTests';
 import { createSources, createGuideText, sampleChangelog } from './siteKit';
@@ -41,9 +41,12 @@ const guideWithCommands = createGuideText().replace('send `/claude`.', `send \`n
    \`\`\`
    Where do the website and the mobile app handle the sign-in callback? Don't edit anything.
    \`\`\``);
-/** The site's two stylesheets, as they are published. */
-const styles = Object.fromEntries(['site.css', 'commercial/commercial.css'].map((file) => [file, fs.readFileSync(path.join(realDocsDir, file), 'utf8')]));
+/** The site's two stylesheets and the pages kept in `docs/`, as they are published. */
+const keptPages = listDocsFiles().filter((file) => file.endsWith('.html') && !file.startsWith('license/'));
+const realFiles = Object.fromEntries(['site.css', 'commercial/commercial.css', ...keptPages].map((file) => [file, fs.readFileSync(path.join(realDocsDir, file), 'utf8')]));
+const generatedAddresses = ['changelog/', 'changelog/4.1.0/', 'guides/', 'guides/ask-general/'];
 const phone = { width: 390, height: 844 };
+const computer = { width: 1280, height: 900 };
 const doubledTextPx = 32;
 
 interface CodeBlockLayout {
@@ -59,8 +62,26 @@ const measureCodeBlocks = `[...document.querySelectorAll('main pre')].map((block
 }))`;
 const measureSidewaysOverflow = 'document.documentElement.scrollWidth - window.innerWidth';
 const readTextSize = 'getComputedStyle(document.body).fontSize';
+const readFrame = `(() => {
+  const footer = document.querySelector('.site-footer');
+  const codeStyle = getComputedStyle(document.querySelector('main').appendChild(document.createElement('code')));
+  return {
+    menuTop: document.querySelector('.site-nav').getBoundingClientRect().top,
+    footerOpacity: getComputedStyle(footer).opacity,
+    codeSize: codeStyle.fontSize,
+    codeFont: codeStyle.fontFamily,
+  };
+})()`;
 const readFirstRowRule = `getComputedStyle(document.querySelector('.group-end + .fold')).borderTopWidth`;
 const contentTypes: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
+
+/** What every page of the site has in common, so that nothing jumps from one to the next. */
+interface PageFrame {
+  menuTop: number;
+  footerOpacity: string;
+  codeSize: string;
+  codeFont: string;
+}
 
 let root = '';
 let server: http.Server;
@@ -91,7 +112,7 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
     const siteDir = path.join(root, 'site');
     const changelog = sampleChangelog.replace('## 4.0.0', `## 4.1.0 — 2026-11-18\n\n${foldedEntries}\n\n${plainEntries}\n\n## 4.0.0`);
     const guide = guideWithCommands.replace('  - 4.2.0#general', '  - 4.1.0#change-number-3\n  - 4.2.0#general');
-    const sources = createSources({ changelog, docs: { ...styles, 'guides/ask-general/index.md': guide, 'guides/ask-general/general.png': '' } });
+    const sources = createSources({ changelog, docs: { ...realFiles, 'images/hero-v2.webp': '', 'guides/ask-general/index.md': guide, 'guides/ask-general/general.png': '' } });
     const plan = planSite(sources);
     for (const file of plan.copiedFiles) {
       fs.mkdirSync(path.dirname(path.join(docsDir, file)), { recursive: true });
@@ -143,6 +164,22 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
     await page.getByText('Change number 3.').click();
     const isVisibleOpened = await body.isVisible();
     assert.equal(isVisibleOpened, true);
+  });
+
+  it('the menu, the commands and the footer look the same on every page', async () => {
+    await page.setViewportSize(computer);
+    const [sample, ...others] = [...generatedAddresses, ...keptPages];
+    const readPageFrame = async (address: string): Promise<PageFrame> => {
+      await page.goto(`${origin}${basePath}${address}`);
+      return page.evaluate<PageFrame>(readFrame);
+    };
+    const expected = await readPageFrame(sample);
+    assert.deepEqual([expected.menuTop, expected.footerOpacity, expected.codeSize], [24, '1', '14.4px']);
+    assert.match(expected.codeFont, /monospace/);
+    for (const address of others) {
+      const frame = await readPageFrame(address);
+      assert.deepEqual(frame, expected, address);
+    }
   });
 
   describe('on a phone', () => {
@@ -203,7 +240,7 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
         const largePage = await largeText.newPage({ viewport: phone });
         await largePage.route((url) => url.origin !== origin, (route) => route.abort());
         for (const target of [page, largePage]) {
-          for (const address of ['changelog/', 'changelog/4.1.0/', 'guides/', 'guides/ask-general/']) {
+          for (const address of [...generatedAddresses, ...keptPages]) {
             await target.goto(`${origin}${basePath}${address}`);
             const overflow = await target.evaluate<number>(measureSidewaysOverflow);
             assert.equal(overflow, 0, `${address} ${target === largePage ? 'with doubled text' : ''}`);
