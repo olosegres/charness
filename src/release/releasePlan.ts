@@ -316,17 +316,18 @@ export function getChangelogFormatViolations(sectionText: string): string[] {
 const unpublishedPathPattern = /(?:(?<=`|\]\()(?:\.\/)?agent\/[^\s`)]*|(?<![\w./-])(?:\.\/)?agent\/[\w./-]*\.\w+)/;
 
 /**
- * @description Entries of a section body that point into `agent/` — each as the line it begins on and the path, for the failure message.
- * The folder holds plans and notes and is not in the repository, so a reader of the release notes could not open it.
+ * @description Lines of a section body with a path into `agent/` — each with that path, for the failure message. The folder holds plans
+ * and notes and is not in the repository, so a reader of the release notes could not open it. Every line counts, since every line is
+ * published: `getChangelogEntries` leaves out an entry's later paragraphs and the code blocks.
  */
 export function getUnpublishedPathViolations(sectionText: string): string[] {
-  return getChangelogEntries(sectionText).flatMap((entry) => {
-    const path = unpublishedPathPattern.exec(entry.text)?.[0];
-    return path === undefined ? [] : [`${entry.leadLine.trim()} → ${path}`];
+  return sectionText.split('\n').flatMap((line) => {
+    const path = unpublishedPathPattern.exec(line)?.[0];
+    return path === undefined ? [] : [`${line.trim()} → ${path}`];
   });
 }
 
-/** @description What keeps a section body from being released: a message per broken rule, quoting the entries that break it. */
+/** @description What keeps a section body from being released: a message per broken rule, quoting the lines that break it. */
 function getChangelogProblems(sectionText: string): string[] {
   const rules = [
     {
@@ -334,7 +335,7 @@ function getChangelogProblems(sectionText: string): string[] {
       violations: getChangelogFormatViolations(sectionText),
     },
     {
-      message: 'No CHANGELOG entry of the release may point into agent/: its plans and notes are not published, so no reader can open them. Take the path out of these:',
+      message: 'No CHANGELOG line of the release may point into agent/: its plans and notes are not published, so no reader can open them. Take the path out of these:',
       violations: getUnpublishedPathViolations(sectionText),
     },
   ];
@@ -378,7 +379,7 @@ function checkIsVersionHeading(line: string, version: string): boolean {
  * @description Turns `## Unreleased` into `## <version> — <date>` with a fresh empty `## Unreleased` above
  * it; `notes` is that section's body (the GitHub Release text). An empty `## Unreleased` is filled from
  * the `feat` / `fix` subjects. Throws {@link ReleaseError} on a missing heading, a version that already has
- * a section, or an entry without a bold first sentence or with a path into `agent/` (the message quotes each such line).
+ * a section, an entry without a bold first sentence, or a line with a path into `agent/` (the message quotes each such line).
  */
 export function createChangelogRelease(
   changelogText: string,
@@ -397,9 +398,9 @@ export function createChangelogRelease(
   const section = handWritten.length > 0 ? handWritten : createFallbackSection(fallback);
   const problems = getChangelogProblems(section.join('\n'));
   if (problems.length > 0) {
-    // The entries quoted are then in no file: the person releasing would look for them in vain.
-    const source = handWritten.length > 0 ? [] : [`"${unreleasedHeading}" is empty, so these are the commits' titles: write the entries there by hand.`];
-    throw new ReleaseError([...problems, ...source].join('\n'));
+    // The lines quoted are then in no file: the person releasing would look for them in vain.
+    const emptySectionHint = handWritten.length > 0 ? [] : [`"${unreleasedHeading}" is empty, so these are the commits' titles: write the entries there by hand.`];
+    throw new ReleaseError([...problems, ...emptySectionHint].join('\n'));
   }
 
   const rebuilt = [

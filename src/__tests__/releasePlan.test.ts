@@ -443,11 +443,11 @@ describe('the CHANGELOG rewrite', () => {
     });
   });
 
-  test('an entry that points into agent/ fails the run, quoting the line and the path', () => {
+  test('a path into agent/ fails the run, quoting its line and the path', () => {
     const broken = '## Unreleased\n\n**Fine.** Entry.\n\n### Fixed\n- **Fixed the build.** It hung on a wrapped\n  line. See `agent/tasks/x.md` for the plan.\n- Not bold at all.\n';
     assert.throws(() => createChangelogRelease(broken, '3.3.0', '2026-10-23', noFallback), (error: Error) => {
       assert.ok(error instanceof ReleaseError);
-      assert.match(error.message, /may point into agent\/: .*not published.*\n  - \*\*Fixed the build\.\*\* It hung on a wrapped → agent\/tasks\/x\.md$/);
+      assert.match(error.message, /may point into agent\/: .*not published.*\n  line\. See `agent\/tasks\/x\.md` for the plan\. → agent\/tasks\/x\.md$/);
       assert.match(error.message, /bold first sentence.*\n  - Not bold at all\.\n/, 'both rules are told at once');
       assert.ok(!error.message.includes('Fine.') && !error.message.includes('is empty'));
       return true;
@@ -474,7 +474,27 @@ describe('the CHANGELOG rewrite', () => {
     for (const words of ['Pick the agent/model of a topic.', 'It moved to `src/agent/start.ts`.', 'See `agent-plugin/README.md`.', 'Any `my-agent/x.md` works.', 'Read https://example.com/agent/x.html.']) {
       assert.deepEqual(getPaths(words), [], words);
     }
-    assert.deepEqual(getUnpublishedPathViolations('**`agent/x.md` is gone.**\n\n- **Fine.** Text.\n  - nested `agent/y.md`'), ['**`agent/x.md` is gone.** → agent/x.md', '- **Fine.** Text. → agent/y.md']);
+    assert.deepEqual(getUnpublishedPathViolations('**`agent/x.md` is gone.**\n\n- **Fine.** Text.\n  - nested `agent/y.md`'), ['**`agent/x.md` is gone.** → agent/x.md', '- nested `agent/y.md` → agent/y.md']);
+  });
+
+  test('a path into agent/ stops the run wherever it stands under Unreleased, not only in the first paragraph of an entry', () => {
+    const pointer = 'See `agent/tasks/x.md` for the plan.';
+    for (const [place, text, quoted] of [
+      ['a later paragraph', `- **Big.** Text.\n\n  ${pointer}`, pointer],
+      ['a list below an empty line', '- **Big.** Text.\n\n  - The plan: `agent/tasks/x.md`.', '- The plan: `agent/tasks/x.md`.'],
+      ['a code block', '**Big.** Text.\n\n```bash\ncat agent/tasks/x.md\n```', 'cat agent/tasks/x.md'],
+      ['an indented code block', '- **Big.** Text.\n\n  ```\n  cat agent/tasks/x.md\n  ```', 'cat agent/tasks/x.md'],
+      ['a heading', '### Fixed by agent/tasks/x.md\n- **Big.** Text.', '### Fixed by agent/tasks/x.md'],
+      ['a command broken across lines', '**Big.** See `agent/tasks/\nx.md`.', '**Big.** See `agent/tasks/'],
+      ['a link broken across lines', '**Big.** See the [plan](\nagent/tasks/x.md).', 'agent/tasks/x.md).'],
+    ]) {
+      assert.throws(() => createChangelogRelease(`## Unreleased\n\n${text}\n`, '3.3.0', '2026-10-23', noFallback), (error: Error) => {
+        assert.ok(error instanceof ReleaseError, `${place}: ${error.message}`);
+        assert.ok(error.message.includes(`\n  ${quoted} → agent/tasks/`), `${place}: ${error.message}`);
+        assert.doesNotMatch(error.message, /bold first sentence/, place);
+        return true;
+      }, `${place} goes out`);
+    }
   });
 
   test('violations: paragraphs and top-level bullets in any ### subsection; wrapped lines and sub-bullets are not entries', () => {

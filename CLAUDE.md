@@ -341,8 +341,8 @@ must guard against a foreign (Jira) key. Details: `src/platform/README.md`.
   add a test window there, never as a setting or a variable of its own.
 - **CHANGELOG:** every commit with a user-visible change adds an entry under `## Unreleased` in
   `CHANGELOG.md`, starting with a **bold first sentence** that reads on its own — it becomes the item in the
-  release notes and in the "what's new" message users get after an update. No entry points into `agent/`: it is not
-  published, and the release refuses it. Pre-commit review FAILS a user-visible change without its entry.
+  release notes and in the "what's new" message users get after an update. No line there names a file of `agent/`:
+  the folder is not published, and the release refuses it. Pre-commit review FAILS a user-visible change without its entry.
 - **Inline keyboards:** `callback_data` is capped at 64 BYTES, so pickers carry INDEXES (`mdlp_<i>_<page>`,
   `resume_<i>`, …). When an index points into a mutable list, snapshot that list per MESSAGE or bake the
   identity into the data (`acl_skip_<fireAt>`, a wizard id) so an old keyboard can never act on newer
