@@ -310,6 +310,17 @@ async function waitForLogin(threadId: number, account: string | undefined, descr
 }
 
 /**
+ * After a usage limit, wait until the bot has decided that the topic stays and waits for the reset: only then comes the notice, newer than
+ * `afterMessageId` and in the words for an open request when the topic has one. The wait in `state.json` is no sign of it: it is armed from
+ * the error on, while the bot still reads where the work could go on, and a pick made in that time is answered in other words
+ * (`pickDuringLimitDecisionE2e.test.ts`).
+ */
+async function waitForLimitWaitNotice(driver: TopicDriver, afterMessageId: number, description: string): Promise<void> {
+  const noticeStarts = [enDict['apiRetry.usageLimitResetNotice'], enDict['requests.limit.answerAfterResetNotice']].map((notice) => notice.split('{time}')[0]);
+  await driver.waitForMessage(description, (message) => message.message_id > afterMessageId && noticeStarts.some((start) => message.text.startsWith(start)), agentStartTimeoutMs);
+}
+
+/**
  * A labelled prompt reaches the session through the login's server (`store`: OpenCode's own login, the shared server), and so does every
  * other prompt of that conversation sent since: one the bot adds by itself carries no label.
  */
@@ -1356,9 +1367,10 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
     fakeTelegram.pushOperatorMessage(topicE.threadId, 'STAYS-E [fake:answer] carry on');
     await getCharness().waitFor('STAYS-E to reach Claude', agentStartTimeoutMs, () => getClaudePrompt('STAYS-E') !== undefined);
     assert.equal(getClaudePrompt('STAYS-E')?.pid, getClaudePrompt('CLAUDE-AFTER-LOGIN')?.pid, 'the same Claude process and conversation');
-    fakeTelegram.pushOperatorMessage(topicE.threadId, `LIMIT-E [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(2)}] carry on`);
+    const limitedMessageId = fakeTelegram.pushOperatorMessage(topicE.threadId, `LIMIT-E [fake:usage-limit-once] [limit-resets:${computeResetsAtIso(2)}] carry on`);
     const checkIsEWaiting = (): boolean => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicE.threadId)]?.kind === 'usageLimit';
-    await getCharness().waitFor('E\'s usage-limit wait', agentStartTimeoutMs, checkIsEWaiting);
+    await waitForLimitWaitNotice(driverE, limitedMessageId, 'E to be told of its usage-limit wait');
+    assert.ok(checkIsEWaiting(), 'precondition: E waits for the reset');
     const answerE = await tapButton(driverE, pagesOfE[1], routerModel);
     const refusedMove = enDict['fallback.switchFailed'].replace('{to}', `OpenCode · Research · openrouter/${routerModel}`).replace('{error}', refusal);
     await driverE.waitForMessage('the refused move of E', (message) => message.message_id > question.message_id && message.text === refusedMove);
@@ -1368,10 +1380,10 @@ describe('OpenCode accounts end to end: built charness, fake Bot API, fake OpenC
 
     // C's turn ends in a usage limit, and the list's one other rung is on the account that offers nothing.
     const noticesBefore = listSwitchNotices(driverC).length;
+    const lastMessageIdOfC = Math.max(...driverC.listMessages().map((message) => message.message_id));
     fakeOpenCode.emitUsageLimit(sessionC, computeResetsAtIso(2));
     fakeOpenCode.emitSessionIdle(sessionC);
-    await getCharness().waitFor('C\'s usage-limit wait', replyTimeoutMs, () => readPersistedState(getLayout()).apiRetries?.[getTopicKey(topicC.threadId)]?.kind === 'usageLimit');
-    await new Promise((resolve) => setTimeout(resolve, pacerSettleMs));
+    await waitForLimitWaitNotice(driverC, lastMessageIdOfC, 'C to be told of its usage-limit wait');
     assert.equal(listSwitchNotices(driverC).length, noticesBefore, 'no move is announced');
     assert.equal(readAgent(topicC.threadId)?.openCodeProfileId, undefined, 'C waits on its own account');
     assert.equal(getSessionOf(topicC.folder), sessionC, 'and keeps its conversation');
