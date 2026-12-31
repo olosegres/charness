@@ -71,6 +71,8 @@ for (const handshakeName of botHandshakeEnvironmentNames) delete process.env[han
 // A suite run from a bot-started agent's shell inherits that agent's launch time, which the skills restore's hook reads: a test
 // of the hook would see it there and not in CI. The tests that need one set it themselves.
 delete process.env[agentLaunchedAtVariableName];
+// The main Claude account must not resolve to the agent running the suite.
+delete process.env.CLAUDE_CONFIG_DIR;
 
 // The tmux server this process and everything it spawns reaches without a socket of its own: a private one, never the
 // host's default server — a live bot may run its agents there, and a suite started from that host's shell would see

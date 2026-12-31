@@ -163,13 +163,12 @@ function readFakeFile(name: string): string {
 describe('agentLogin: the sign-in drivers', () => {
   before(() => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-login-'));
-    for (const name of ['CLAUDE_BIN', 'CLAUDE_CONFIG_DIR', 'OPENCODE_BIN', 'FAKE_LOGIN_DIR', 'HOME', 'XDG_DATA_HOME', 'FAKE_OPENCODE_MODE', 'FAKE_OPENCODE_TOKEN']) savedEnv[name] = process.env[name];
+    for (const name of ['CLAUDE_BIN', 'OPENCODE_BIN', 'FAKE_LOGIN_DIR', 'HOME', 'XDG_DATA_HOME', 'FAKE_OPENCODE_MODE', 'FAKE_OPENCODE_TOKEN']) savedEnv[name] = process.env[name];
     process.env.CLAUDE_BIN = writeLauncher('claude', fakeClaudeSource);
     process.env.OPENCODE_BIN = writeLauncher('opencode', fakeOpenCodeSource);
     process.env.FAKE_LOGIN_DIR = workDir;
     // `readOpenCodeProviderAuthed` reads `<HOME>/.local/share/opencode/auth.json`: an empty home has none.
     process.env.HOME = path.join(workDir, 'home');
-    delete process.env.CLAUDE_CONFIG_DIR;
     delete process.env.XDG_DATA_HOME;
   });
 

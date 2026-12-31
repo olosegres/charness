@@ -318,7 +318,7 @@ interface ExitPick {
   pick: () => Promise<FakeTelegramMessage>;
 }
 
-/** Keep the old CLI in its exit flush until the operator's pick is recorded, not for a guessed command duration. */
+/** Hold the exit flush until the pick is recorded. The sign-in probe and pick must beat the bot's 5 s kill deadline. */
 export async function pickDuringExit(charness: IsolatedCharness, layout: IsolatedInstanceLayout, options: ExitPick): Promise<void> {
   const oldPid = getSessionLaunches(layout).at(-1)?.pid;
   if (!oldPid) throw new Error('No running agent to switch');

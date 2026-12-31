@@ -104,7 +104,7 @@ function runSetupChild(childScript: string, isForeignPidDirPlanted = false): Set
         cwd: repoRoot,
         encoding: 'utf8',
         timeout: setupChildTimeoutMs,
-        env: { ...process.env, TMPDIR: childTmpDir },
+        env: { ...process.env, TMPDIR: childTmpDir, CLAUDE_CONFIG_DIR: path.join(childTmpDir, 'runner-account') },
       },
     );
     assert.equal(child.error, undefined, child.error?.message);
@@ -125,6 +125,11 @@ function runSetupChild(childScript: string, isForeignPidDirPlanted = false): Set
     fs.rmSync(childTmpDir, { recursive: true, force: true });
   }
 }
+
+test('globalTestSetup: a child does not inherit the runner’s Claude profile', () => {
+  const result = runSetupChild("require('node:assert/strict').equal(process.env.CLAUDE_CONFIG_DIR, undefined)");
+  assert.equal(result.status, 0, result.stderr);
+});
 
 for (const { name, childEpilogue, expectedStatus } of exitPaths) {
   test(`globalTestSetup: the process DATA_DIR is removed when ${name}`, () => {
