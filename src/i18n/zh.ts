@@ -1854,6 +1854,7 @@ export const zhDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» 未被删除：无法读取其对话。没有丢失任何内容。请稍后再试。',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» 未被删除（{reason}）。没有丢失任何内容。',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» 未被删除：仍有话题在使用它。请先把它们移到其他账户，然后再次删除。',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': '如果它曾在 General 或某个话题中被选用，该选择已经取消。',
   'accounts.openCodeNotMoved': '无法移到 «{store}» 的话题：{count}。{reason}',
   'accounts.openCodeRemovedMoved': '移到 «{store}» 的话题：{count}。',
   'accounts.openCodeRemovedGoesOn': 'OpenCode 账号 «{name}» 已删除。此话题在 «{destination}» 上继续。',

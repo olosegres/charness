@@ -1865,6 +1865,7 @@ export const ukDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» не видалено: не вдалося прочитати його розмови. Нічого не втрачено. Спробуй пізніше.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» не видалено ({reason}). Нічого не втрачено.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» не видалено: на ньому ще є топіки. Перенеси їх на інший акаунт і видали його знову.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'Там, де його було вибрано, у General або в топіку, цей вибір уже знято.',
   'accounts.openCodeNotMoved': 'Топіків не вдалося перенести на «{store}»: {count}. {reason}',
   'accounts.openCodeRemovedMoved': 'Топіків перенесено на «{store}»: {count}.',
   'accounts.openCodeRemovedGoesOn': 'Обліковий запис OpenCode «{name}» видалено. Топік продовжує роботу на «{destination}».',

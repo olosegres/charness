@@ -31,6 +31,8 @@ describe('removing a named OpenCode 1 login', () => {
   /** What the move of a topic does instead of bringing it over. */
   let moves: Map<string, () => { status: string; text: string }>;
   let waitingForLimit: Set<string>;
+  /** General or a topic has the login chosen. */
+  let isChosen: boolean;
   let events: string[];
 
   beforeEach(() => {
@@ -38,6 +40,7 @@ describe('removing a named OpenCode 1 login', () => {
     families = new Map(topics.map((key) => [keyToString(key), 'opencode']));
     moves = new Map();
     waitingForLimit = new Set();
+    isChosen = false;
     events = [];
   });
 
@@ -70,7 +73,7 @@ describe('removing a named OpenCode 1 login', () => {
       state: {
         listBindings: () => topics.map((key) => ({ key })),
         getAgent: (key: SessionKey) => ({ openCodeProfileId: logins.get(keyToString(key)) }),
-        clearOpenCodeAccountChoices: async () => undefined,
+        clearOpenCodeAccountChoices: async () => isChosen,
         getParkedSession: () => undefined,
         deleteOpenCodeAccountUsage: () => undefined,
         getOpenCodeDefaultLabels: () => ({}),
@@ -97,6 +100,15 @@ describe('removing a named OpenCode 1 login', () => {
     const removal = await remove();
     assert.ok(!events.includes('login deleted'));
     assert.deepEqual(removal, { kind: 'failed', text: `${notRemoved}\nTopics that could not move to «Home»: 3. ${unavailable}` });
+  });
+
+  it('it was chosen in General or in a topic: the answer says that this is gone although the login stays, and nothing of it when the login goes', async () => {
+    isChosen = true;
+    moves.set(keyToString(first), () => ({ status: 'refused', text: unavailable }));
+    const failed = await remove();
+    assert.deepEqual(failed, { kind: 'failed', text: `${notRemoved}\nWhere it was chosen, in General or in a topic, that choice is already gone.\nTopics moved to «Home»: 2.\nTopics that could not move to «Home»: 1. ${unavailable}` });
+    moves.clear();
+    assert.deepEqual(await remove(), { kind: 'removed', movedTo: [{ name: 'Home', count: 1 }] });
   });
 
   it('a topic that waits for a usage limit and does not get off the login: the same', async () => {

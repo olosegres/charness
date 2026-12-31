@@ -1861,6 +1861,7 @@ export const ptDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» não foi removida: não foi possível ler as suas conversas. Nada se perdeu. Tenta de novo mais tarde.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» não foi removida ({reason}). Nada se perdeu.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» não foi removida: ainda há tópicos nela. Passa-os para outra conta e remove-a de novo.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'Onde estava escolhida, em General ou num tópico, essa escolha já foi retirada.',
   'accounts.openCodeNotMoved': 'Tópicos que não puderam passar para «{store}»: {count}. {reason}',
   'accounts.openCodeRemovedMoved': 'Tópicos passados para «{store}»: {count}.',
   'accounts.openCodeRemovedGoesOn': 'A conta OpenCode «{name}» foi removida. Este tópico continua em «{destination}».',

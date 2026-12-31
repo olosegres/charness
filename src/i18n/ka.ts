@@ -1860,6 +1860,7 @@ export const kaDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» არ წაიშალა: მისი საუბრების წაკითხვა ვერ მოხერხდა. არაფერი დაკარგულა. სცადეთ მოგვიანებით.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» არ წაიშალა ({reason}). არაფერი დაკარგულა.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» არ წაიშალა: მასზე ჯერ კიდევ არის თემები. გადაიტანეთ ისინი სხვა ანგარიშზე და შემდეგ ხელახლა წაშალეთ.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'სადაც ის არჩეული იყო, General-ში ან თემაში, ეს არჩევანი უკვე მოხსნილია.',
   'accounts.openCodeNotMoved': 'თემები, რომლებიც ვერ გადავიდა «{store}»-ზე: {count}. {reason}',
   'accounts.openCodeRemovedMoved': '«{store}»-ზე გადატანილი თემები: {count}.',
   'accounts.openCodeRemovedGoesOn': 'OpenCode-ის ანგარიში «{name}» წაიშალა. ეს თემა «{destination}»-ზე გრძელდება.',

@@ -4236,18 +4236,26 @@ export class StateStore {
     };
   }
 
-  /** An OpenCode account was removed: General's value and every topic's choice that name it go (`checkIsRemoved`). */
-  async clearOpenCodeAccountChoices(checkIsRemoved: (choice: OpenCodeChoice) => boolean): Promise<void> {
+  /**
+   * An OpenCode account was removed: General's value and every topic's choice that name it go (`checkIsRemoved`). Resolves whether there
+   * was one.
+   */
+  async clearOpenCodeAccountChoices(checkIsRemoved: (choice: OpenCodeChoice) => boolean): Promise<boolean> {
+    let isAnyCleared = false;
     const defaults = this.state.topicDefaults;
     if (defaults?.openCode !== undefined && checkIsRemoved(defaults.openCode)) {
+      isAnyCleared = true;
       delete defaults.openCode;
       delete this.state.openCodeRefused;
       if (Object.keys(defaults).length === 0) delete this.state.topicDefaults;
     }
     for (const [keyStr, choices] of Object.entries(this.state.topicChoices ?? {})) {
-      if (choices.openCode !== undefined && checkIsRemoved(choices.openCode)) this.writeTopicChoice(keyStr, 'openCode', null);
+      if (choices.openCode === undefined || !checkIsRemoved(choices.openCode)) continue;
+      isAnyCleared = true;
+      this.writeTopicChoice(keyStr, 'openCode', null);
     }
     await this.flush();
+    return isAnyCleared;
   }
 
   private deleteClaudeModelRunOfKey(keyStr: string): boolean {

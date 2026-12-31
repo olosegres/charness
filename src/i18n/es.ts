@@ -1860,6 +1860,7 @@ export const esDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» no se eliminó: no se pudieron leer sus conversaciones. No se ha perdido nada. Inténtalo de nuevo más tarde.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» no se eliminó ({reason}). No se ha perdido nada.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» no se eliminó: todavía hay temas en ella. Pásalos a otra cuenta y elimínala de nuevo.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'Donde estaba elegida, en General o en un tema, esa elección ya se ha quitado.',
   'accounts.openCodeNotMoved': 'Temas que no pudieron pasar a «{store}»: {count}. {reason}',
   'accounts.openCodeRemovedMoved': 'Temas pasados a «{store}»: {count}.',
   'accounts.openCodeRemovedGoesOn': 'La cuenta de OpenCode «{name}» se eliminó. Este tema continúa en «{destination}».',

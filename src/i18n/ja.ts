@@ -1854,6 +1854,7 @@ export const jaDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» は削除されませんでした：会話を読み込めませんでした。何も失われていません。後でもう一度お試しください。',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» は削除されませんでした（{reason}）。何も失われていません。',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» は削除されませんでした：まだこのアカウントを使っているトピックがあります。別のアカウントに移してから、もう一度削除してください。',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'General やトピックでこのアカウントが選ばれていた場合、その選択はすでに解除されています。',
   'accounts.openCodeNotMoved': '«{store}» に移せなかったトピック: {count}。{reason}',
   'accounts.openCodeRemovedMoved': '«{store}» に移したトピック: {count}。',
   'accounts.openCodeRemovedGoesOn': 'OpenCode アカウント «{name}» は削除されました。このトピックは «{destination}» で続行します。',

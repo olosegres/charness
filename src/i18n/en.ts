@@ -1903,6 +1903,7 @@ export const enDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» was not removed: its conversations could not be read. Nothing is lost. Try again later.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» was not removed ({reason}). Nothing is lost.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» was not removed: topics are still on it. Move them to another account, then remove it again.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'Where it was chosen, in General or in a topic, that choice is already gone.',
   'accounts.openCodeNotMoved': 'Topics that could not move to «{store}»: {count}. {reason}',
   'accounts.openCodeRemovedMoved': 'Topics moved to «{store}»: {count}.',
   'accounts.openCodeRemovedGoesOn': 'OpenCode account «{name}» was removed. This topic continues on «{destination}».',

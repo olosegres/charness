@@ -10908,7 +10908,9 @@ const {
     return accounts.some((account) => account.isSignedIn);
   },
   followGeneralOpenCode: (key) => followGeneralOpenCode(key),
-  forgetOpenCodeStoreLogin: (providerId) => state.clearOpenCodeAccountChoices((choice) => choice.account === undefined && choice.model?.startsWith(`${providerId}/`) === true),
+  forgetOpenCodeStoreLogin: async (providerId) => {
+    await state.clearOpenCodeAccountChoices((choice) => choice.account === undefined && choice.model?.startsWith(`${providerId}/`) === true);
+  },
 });
 
 command('claude', (ctx, key, parsed) => handleStartCommand(ctx, parsed, key, 'claude'));
@@ -14555,13 +14557,14 @@ function readOpenCodeAccountUsageSource(target: { provider: string; account?: st
 async function removeOpenCodeLogin(profile: OpenCodeProfile): Promise<OpenCodeLoginRemoval> {
   const store = getOpenCodeV2AccountStore(profile);
   if (store !== null) return openCodeAccountRemovals.remove(profile, store);
-  const { moved, notMovedReasons } = await removeNamedOpenCodeLogin(profile);
+  const { moved, notMovedReasons, isChoiceDropped } = await removeNamedOpenCodeLogin(profile);
   const name = getOpenCodeAccountName(state.getOpenCodeDefaultLabels(), { provider: profile.provider });
   if (notMovedReasons.length === 0) return { kind: 'removed', movedTo: moved === 0 ? [] : [{ name, count: moved }] };
   return {
     kind: 'failed',
     text: [
       t('accounts.openCodeNotRemovedTopics', { name: profile.label || profile.id }),
+      ...(isChoiceDropped ? [t('accounts.openCodeNotRemovedChoiceGoneNotice')] : []),
       ...(moved > 0 ? [t('accounts.openCodeRemovedMoved', { count: moved, store: name })] : []),
       t('accounts.openCodeNotMoved', { count: notMovedReasons.length, store: name, reason: notMovedReasons[0] }),
     ].join('\n'),
@@ -14578,9 +14581,9 @@ async function removeOpenCodeLogin(profile: OpenCodeProfile): Promise<OpenCodeLo
  * what named the login for topics to come is dropped all the same, so nothing new goes there and the next removal finds only such topics.
  * For OpenCode 1, whose accounts share one session store.
  */
-async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ moved: number; notMovedReasons: string[] }> {
+async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ moved: number; notMovedReasons: string[]; isChoiceDropped: boolean }> {
   await cancelOpenCodeOAuthLoginsOfAccount(profile.id);
-  await state.clearOpenCodeAccountChoices((choice) => choice.account === profile.id);
+  const isChoiceDropped = await state.clearOpenCodeAccountChoices((choice) => choice.account === profile.id);
   let moved = 0;
   const notMovedReasons: string[] = [];
   for (const { key } of state.listBindings()) {
@@ -14599,7 +14602,7 @@ async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ mov
     console.warn(`[accounts] ${keyToString(key)}: the topic did not get off the OpenCode login ${profile.id}, which is being removed:`, reason);
     notMovedReasons.push(reason);
   }
-  if (notMovedReasons.length > 0) return { moved, notMovedReasons };
+  if (notMovedReasons.length > 0) return { moved, notMovedReasons, isChoiceDropped };
   // A topic that parked this login with its OpenCode session (a round trip through Claude) comes back on the store login.
   for (const { key } of state.listBindings()) {
     const parked = state.getParkedSession(key);
@@ -14610,7 +14613,7 @@ async function removeNamedOpenCodeLogin(profile: OpenCodeProfile): Promise<{ mov
   }
   await removeOpenCodeAccount(profile);
   state.deleteOpenCodeAccountUsage(profile.id);
-  return { moved, notMovedReasons };
+  return { moved, notMovedReasons, isChoiceDropped };
 }
 
 /**

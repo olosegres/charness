@@ -1860,6 +1860,7 @@ export const deDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» wurde nicht entfernt: Seine Unterhaltungen konnten nicht gelesen werden. Nichts ist verloren. Versuche es später noch einmal.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» wurde nicht entfernt ({reason}). Nichts ist verloren.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» wurde nicht entfernt: Es laufen noch Themen darauf. Verschiebe sie auf ein anderes Konto und entferne es dann erneut.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'Wo es ausgewählt war, in General oder in einem Thema, ist diese Auswahl schon aufgehoben.',
   'accounts.openCodeNotMoved': 'Themen, die nicht zu «{store}» wechseln konnten: {count}. {reason}',
   'accounts.openCodeRemovedMoved': 'Themen zu «{store}» verschoben: {count}.',
   'accounts.openCodeRemovedGoesOn': 'Das OpenCode-Konto «{name}» wurde entfernt. Dieses Thema läuft auf «{destination}» weiter.',

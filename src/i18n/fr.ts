@@ -1860,6 +1860,7 @@ export const frDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» n’a pas été supprimé : ses conversations n’ont pas pu être lues. Rien n’est perdu. Réessayez plus tard.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» n’a pas été supprimé ({reason}). Rien n’est perdu.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» n’a pas été supprimé : des sujets l’utilisent encore. Déplacez-les sur un autre compte, puis supprimez-le de nouveau.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'Là où il était choisi, dans General ou dans un sujet, ce choix est déjà retiré.',
   'accounts.openCodeNotMoved': 'Sujets qui n’ont pas pu être déplacés sur «{store}» : {count}. {reason}',
   'accounts.openCodeRemovedMoved': 'Sujets déplacés sur «{store}» : {count}.',
   'accounts.openCodeRemovedGoesOn': 'Le compte OpenCode «{name}» a été supprimé. Ce sujet continue sur «{destination}».',

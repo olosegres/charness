@@ -1860,6 +1860,7 @@ export const uzDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» o‘chirilmadi: uning suhbatlarini o‘qib bo‘lmadi. Hech narsa yo‘qolmagan. Keyinroq qayta urinib ko‘ring.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» o‘chirilmadi ({reason}). Hech narsa yo‘qolmagan.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» o‘chirilmadi: unda hali mavzular bor. Ularni boshqa hisobga o‘tkazing, keyin uni qayta o‘chiring.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'U General’da yoki mavzuda tanlangan bo‘lsa, bu tanlov allaqachon bekor qilingan.',
   'accounts.openCodeNotMoved': '«{store}» ga o‘tkazib bo‘lmagan mavzular: {count}. {reason}',
   'accounts.openCodeRemovedMoved': '«{store}» ga o‘tkazilgan mavzular: {count}.',
   'accounts.openCodeRemovedGoesOn': 'OpenCode hisobi «{name}» o‘chirildi. Bu mavzu «{destination}» hisobida davom etadi.',

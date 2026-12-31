@@ -557,7 +557,8 @@ describe('openCodeForAllTopics: General\'s OpenCode account and model', () => {
     await store.setOpenCodeForAllTopics(generalTopic, firstPick, []);
     await store.setOpenCodeChoice(own, firstPick);
     await store.setOpenCodeChoice(idle, secondPick);
-    await store.clearOpenCodeAccountChoices((choice) => choice.account === 'second');
+    assert.equal(await store.clearOpenCodeAccountChoices((choice) => choice.account === 'nobody has it'), false);
+    assert.equal(await store.clearOpenCodeAccountChoices((choice) => choice.account === 'second'), true, 'somebody had it chosen');
     store = await openStore();
     assert.equal(store.getTopicDefaults().openCode, undefined);
     assert.equal(store.getTopicChoices(own).openCode, undefined);

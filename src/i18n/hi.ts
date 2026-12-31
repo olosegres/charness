@@ -1859,6 +1859,7 @@ export const hiDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» हटाया नहीं गया: इसकी बातचीतें पढ़ी नहीं जा सकीं। कुछ भी खोया नहीं है। बाद में फिर कोशिश करें।',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» हटाया नहीं गया ({reason})। कुछ भी खोया नहीं है।',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» हटाया नहीं गया: इस पर अभी भी टॉपिक हैं। उन्हें दूसरे खाते पर ले जाएँ, फिर इसे दोबारा हटाएँ।',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'जहाँ इसे चुना गया था, General में या किसी टॉपिक में, वह चुनाव अब हट चुका है।',
   'accounts.openCodeNotMoved': 'जो टॉपिक «{store}» पर नहीं जा सके: {count}। {reason}',
   'accounts.openCodeRemovedMoved': '«{store}» पर ले जाए गए टॉपिक: {count}।',
   'accounts.openCodeRemovedGoesOn': 'OpenCode खाता «{name}» हटा दिया गया। यह टॉपिक «{destination}» पर जारी है।',

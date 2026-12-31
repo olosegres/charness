@@ -1863,6 +1863,7 @@ export const ruDict: Record<string, string> = {
   'accounts.openCodeNotRemovedUnread': '⚠️ «{name}» не удалён: не удалось прочитать его разговоры. Ничего не потеряно. Попробуй позже.',
   'accounts.openCodeNotRemoved': '⚠️ «{name}» не удалён ({reason}). Ничего не потеряно.',
   'accounts.openCodeNotRemovedTopics': '⚠️ «{name}» не удалён: на нём ещё есть топики. Перенеси их на другой аккаунт и удали его снова.',
+  'accounts.openCodeNotRemovedChoiceGoneNotice': 'Там, где он был выбран, в General или в топике, этот выбор уже снят.',
   'accounts.openCodeNotMoved': 'Топиков не удалось перенести на «{store}»: {count}. {reason}',
   'accounts.openCodeRemovedMoved': 'Топиков перенесено на «{store}»: {count}.',
   'accounts.openCodeRemovedGoesOn': 'Аккаунт OpenCode «{name}» удалён. Топик продолжает работу на «{destination}».',
