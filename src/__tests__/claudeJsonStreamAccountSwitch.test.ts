@@ -30,6 +30,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { ClaudeJsonStreamAdapter, type StreamSession } from '../adapters/claudeJsonStreamAdapter';
+import { ClaudeStartError } from '../adapters/claudeStartError';
 import { keyToString, type SessionKey } from '../sessionKey';
 import { makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
 import { type UnconsumedInput } from '../utils/jsonStreamUnconsumedInput';
@@ -558,6 +559,31 @@ describe('an account picked while a re-spawn for another one is under way (TGC-1
     assert.deepEqual(await Promise.all([move, applied]), ['respawned', 'respawned']);
     assert.equal(adapter.getSessionClaudeConfigDir(key), '/profiles/c');
     assert.deepEqual(launches, ['/profiles/b', '/profiles/c']);
+  });
+
+  it('removing the account while its CLI opens the shared transcript resumes the same conversation on the remaining account', async (context) => {
+    const adapter = new ClaudeJsonStreamAdapter();
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'removed-profile-'));
+    context.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+    adapter.setClaudeConfigDirReader(() => fs.existsSync(profile) ? profile : null);
+    const conversation = { key, workDir: '/tmp/jsonstream-account-work', sessionId: 'sess-acct' };
+    adapter['sessions'].set(keyToString(key), createStreamSessionFixture(conversation));
+    adapter['terminateSessionProcess'] = async () => {};
+    const launches: Array<string | null> = [];
+    adapter['spawnSession'] = async (_key, _workDir, id, options) => {
+      assert.equal(id, conversation.sessionId);
+      assert.equal(options.conversation, 'resumeOrRestart');
+      launches.push(options.configDir);
+      if (options.configDir === profile) {
+        fs.rmdirSync(profile);
+        adapter['sessions'].delete(keyToString(key));
+        throw new ClaudeStartError('CLI exited at start', 'No conversation found');
+      }
+      adapter['sessions'].set(keyToString(key), createStreamSessionFixture({ ...conversation, configDir: options.configDir }));
+    };
+    assert.equal(await adapter.applyClaudeConfigDir(key, { isAfterLimit: true }), 'respawned');
+    assert.deepEqual(launches, [profile, null]);
+    assert.equal(adapter.getSessionClaudeConfigDir(key), null);
   });
 
   it('a re-spawn that fails is the failure of the one who began it: the pick applies at the next start', async () => {

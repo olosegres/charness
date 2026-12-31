@@ -667,6 +667,10 @@ reader); after a bot restart an adopted process reports the directory recovered 
 its own wrapper script / `pane_start_command` (`getSessionClaudeConfigDir`), and a
 mismatch with the topic's current pick is corrected at the next idle point.
 
+Removing a Claude profile removes its link to the shared transcripts. If a replacement CLI exits during startup
+after its profile folder disappears, the adapter tries the same conversation once on the newly resolved account,
+provided no other process took its place.
+
 A re-spawn (`respawnWithChange`: a model, effort or account change, and a deferred
 account switch one timer tick after the turn end that releases it) runs inside the
 adapter, with the process down for seconds: for a model or an account outside the bot's

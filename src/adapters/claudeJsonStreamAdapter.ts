@@ -3249,7 +3249,18 @@ export class ClaudeJsonStreamAdapter extends EventEmitter implements AgentAdapte
     // Read again: the old process took up to seconds to end, and a person may have picked another account meanwhile.
     const configDir = change.configDir === undefined ? session.configDir : this.resolveConfigDir(key);
     // spawnSession lays the host dir out fresh and replaces the map entry.
-    await this.spawnSession(key, workDir, sessionId, { effort: change.effort, model: change.model, conversation: 'resumeOrRestart', configDir });
+    try {
+      await this.spawnSession(key, workDir, sessionId, { effort: change.effort, model: change.model, conversation: 'resumeOrRestart', configDir });
+    } catch (error) {
+      // Removing an account unlinks its projects folder before the bot moves each topic off it.
+      // A CLI still opening the transcript can exit first. Only replace that failed start, once.
+      if (!(error instanceof ClaudeStartError) || configDir === null || fs.existsSync(configDir) || this.sessions.has(keyToString(key))) throw error;
+      const currentDir = this.resolveConfigDir(key);
+      if (checkIsSameClaudeConfigDir(currentDir, configDir)) throw error;
+      await this.spawnSession(key, workDir, sessionId, {
+        effort: change.effort, model: this.getLaunchOptions(key).model, conversation: 'resumeOrRestart', configDir: currentDir,
+      });
+    }
   }
 
   // ─────────────────────────────────────────────────────────────────────────
