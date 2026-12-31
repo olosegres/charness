@@ -3,8 +3,9 @@
  * sections of steps, «Watch for». «Read next» comes from the front matter's `next`, the install line from the generator. Every refusal
  * names the file and the line. Pure.
  */
-import { Marked, type Token, type Tokens } from 'marked';
+import type { Token, Tokens } from 'marked';
 import { findAccountPaths } from '../release/commitMessagePrivacy';
+import { findTokens, getMarkdownBlocks, type MarkdownBlock } from './markdown';
 import { guideGroups, SiteError } from './siteFacts';
 
 export type GuideGroup = (typeof guideGroups)[number];
@@ -110,20 +111,6 @@ function parseFrontMatter(text: string, fileName: string): FrontMatter {
   return { values, lists, bodyLine: end + 2, body: lines.slice(end + 1).join('\n') };
 }
 
-interface BodyBlock {
-  token: Token;
-  line: number;
-}
-
-function getBodyBlocks(body: string, bodyLine: number): BodyBlock[] {
-  let line = bodyLine;
-  return new Marked({ gfm: true }).lexer(body).map((token) => {
-    const block = { token, line };
-    line += token.raw.split('\n').length - 1;
-    return block;
-  });
-}
-
 function checkIsHeading(token: Token): token is Tokens.Heading {
   return token.type === 'heading';
 }
@@ -136,21 +123,13 @@ function checkIsImage(token: Token): token is Tokens.Image {
   return token.type === 'image';
 }
 
-function findTokens(token: Token): Token[] {
-  const found: Token[] = [];
-  new Marked({ gfm: true }).walkTokens([token], (child) => {
-    found.push(child);
-  });
-  return found;
-}
-
 /** A paragraph that is only a picture is no sentence of the problem or the way out. */
 function checkIsSentenceBlock(token: Token): boolean {
   if (token.type !== 'paragraph') return false;
   return (token.tokens ?? []).some((child) => child.type !== 'image' && child.raw.trim() !== '');
 }
 
-function checkStructure(blocks: readonly BodyBlock[], fileName: string, bodyLine: number): void {
+function checkStructure(blocks: readonly MarkdownBlock[], fileName: string, bodyLine: number): void {
   const headingPositions = blocks.flatMap((block, position) => (checkIsHeading(block.token) && block.token.depth <= 2 ? [position] : []));
   for (const block of blocks) {
     if (checkIsHeading(block.token) && block.token.depth === 1) throw createGuideError(fileName, block.line, 'no «# » heading: the title is the front matter\'s');
@@ -177,7 +156,7 @@ function checkStructure(blocks: readonly BodyBlock[], fileName: string, bodyLine
   const actions = sections.slice(0, -1);
   if (actions.length === 0) throw createGuideError(fileName, last.line, 'at least one «## » section with the steps comes before «Watch for»');
   if (actions.some((section) => section.title === watchForTitle)) throw createGuideError(fileName, last.line, `«${watchForTitle}» stands once`);
-  const checkHasSteps = (content: readonly BodyBlock[]): boolean => content.some((block) => checkIsList(block.token) && block.token.ordered);
+  const checkHasSteps = (content: readonly MarkdownBlock[]): boolean => content.some((block) => checkIsList(block.token) && block.token.ordered);
   if (!actions.some((section) => checkHasSteps(section.content))) throw createGuideError(fileName, actions[0].line, 'the steps are a numbered list');
   const limits = last.content.flatMap((block) => (checkIsList(block.token) ? block.token.items : []));
   if (limits.length < 1 || limits.length > mostWatchForItems) {
@@ -185,7 +164,7 @@ function checkStructure(blocks: readonly BodyBlock[], fileName: string, bodyLine
   }
 }
 
-function getPictures(blocks: readonly BodyBlock[], fileName: string): GuidePicture[] {
+function getPictures(blocks: readonly MarkdownBlock[], fileName: string): GuidePicture[] {
   return blocks.flatMap((block) =>
     findTokens(block.token).filter(checkIsImage).map((image) => {
       if (image.text.trim() === '') throw createGuideError(fileName, block.line, `the picture ${image.href} has no description`);
@@ -248,7 +227,7 @@ export function parseGuide(slug: string, text: string, fileName: string): Guide 
     if (repeated) throw createGuideError(fileName, repeated.line, `«${repeated.value}» is listed twice`);
   }
   if (next.length < 1 || next.length > mostNextLinks) throw createGuideError(fileName, next[0]?.line ?? 1, `«next» names 1 or ${mostNextLinks} links`);
-  const blocks = getBodyBlocks(body, bodyLine);
+  const blocks = getMarkdownBlocks(body, bodyLine);
   checkStructure(blocks, fileName, bodyLine);
   return {
     slug,

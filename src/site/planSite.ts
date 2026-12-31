@@ -6,6 +6,7 @@
 import { renderChangelogIndex, renderVersionPage, changelogPath, getVersionPagePath, type ChangelogSources, type GuideLink } from './changelogPages';
 import { checkGuideReferences, checkIdentifiers, findGuideLine, parseGuide, type Guide } from './guides';
 import { getGuidePagePath, guidesPath, renderGuideIndex, renderGuidePage, type PictureSize } from './guidePages';
+import { findLinkLine } from './markdown';
 import { addHomeSectionLinks, patchPageLinks } from './patchPages';
 import { createReleases, parseChangelog, parseReleaseRecords, type Release, type ReleaseRecords } from './releases';
 import { findBrokenLinks, getCanonicalAddresses } from './siteLinks';
@@ -129,12 +130,32 @@ function renderSitemap(releases: readonly Release[], guides: readonly Guide[], s
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join('\n')}\n</urlset>\n`;
 }
 
-/** A dead link of a guide's page is named at the guide's own line. */
-function formatBrokenLink(page: string, href: string, guideSources: readonly GuideSource[]): string {
-  const source = guideSources.find(({ guide }) => `${getGuidePagePath(guide.slug)}${indexFile}` === page);
-  // A link the generator wrote itself is in no line of the source.
-  if (!source?.text.includes(href)) return `${page}: the link «${href}» leads nowhere`;
-  return `${source.guide.fileName}:${findGuideLine(source.text, href)}: the link «${href}» leads nowhere`;
+interface LinkSources {
+  sources: SiteSources;
+  guideSources: readonly GuideSource[];
+  releases: readonly Release[];
+}
+
+/** `file:line` of the text the link of a built page is written in; `null` for a link the generator wrote itself. */
+function findLinkPlace(page: string, href: string, { sources, guideSources, releases }: LinkSources): string | null {
+  const guide = guideSources.find((source) => `${getGuidePagePath(source.guide.slug)}${indexFile}` === page);
+  if (guide) {
+    // The front matter's links are shown as written.
+    const written = guide.text.includes(href) ? findGuideLine(guide.text, href) : null;
+    const line = findLinkLine(guide.guide.body, guide.guide.bodyLine, href) ?? written;
+    return line === null ? null : `${guide.guide.fileName}:${line}`;
+  }
+  const release = releases.find((candidate) => `${getVersionPagePath(candidate.version)}${indexFile}` === page);
+  if (release) {
+    if (release.sectionLine === null) return null;
+    const fromSection = sources.changelog.split('\n').slice(release.sectionLine - 1).join('\n');
+    const line = findLinkLine(fromSection, release.sectionLine, href);
+    return line === null ? null : `${changelogFileName}:${line}`;
+  }
+  if (!sources.docsFiles.includes(page)) return null;
+  const text = sources.readDocsFile(page);
+  const written = [href, href.replaceAll('&', '&amp;')].find((spelling) => text.includes(spelling));
+  return written === undefined ? null : `docs/${page}:${findGuideLine(text, written)}`;
 }
 
 export function planSite(sources: SiteSources): SitePlan {
@@ -169,6 +190,9 @@ export function planSite(sources: SiteSources): SitePlan {
   const htmlPages = new Map([...pages].filter(([path]) => path.endsWith(htmlExtension)));
   for (const path of copiedFiles.filter((file) => file.endsWith(htmlExtension))) htmlPages.set(path, sources.readDocsFile(path));
   const broken = findBrokenLinks(htmlPages, new Set([...pages.keys(), ...copiedFiles]));
-  if (broken.length > 0) throw new SiteError(broken.map(({ page, href }) => formatBrokenLink(page, href, guideSources)).join('\n'));
+  if (broken.length > 0) {
+    const linkSources = { sources, guideSources, releases };
+    throw new SiteError(broken.map(({ page, href }) => `${findLinkPlace(page, href, linkSources) ?? page}: the link «${href}» leads nowhere`).join('\n'));
+  }
   return { releases, records, guides, pages, copiedFiles };
 }

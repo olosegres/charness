@@ -81,8 +81,9 @@ The front matter takes one `key: value` a line, without quotes or comments:
 ## Publishing
 
 The site is at `https://charness.app/`, a custom domain of GitHub Pages. The domain is a setting of Pages (a deploy from Actions
-ignores any `CNAME` file) and `docs/CNAME` for the branch source. `siteBaseUrl`, `docs/CNAME` and the canonical address of every
-page of `docs/` must agree, or the build stops; the licence's page keeps the address it was published under.
+ignores any `CNAME` file) and `docs/CNAME` for the branch source. The build stops unless `docs/CNAME` is there and names the
+host of `siteBaseUrl`, and every page of `docs/` has exactly one canonical address, its own; the licence's page keeps the address
+it was published under. A link that leads nowhere is named at the line it is written on (guide, CHANGELOG or page of `docs/`).
 
 `.github/workflows/site.yml` builds on a push to `main` that touches `docs/**`, `CHANGELOG.md` or `src/site/**`, after every run of
 «Release to npm», and on a dispatch. It deploys only while the repository's Pages source is «GitHub Actions»; with the source on

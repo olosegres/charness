@@ -30,6 +30,8 @@ export interface Release {
   date: string | null;
   /** `false` for a version on npm the CHANGELOG has no section for (its date comes from `releases.json`). */
   isInChangelog: boolean;
+  /** The line of the section's `##` heading in the CHANGELOG; `null` without a section. */
+  sectionLine: number | null;
   entries: ReleaseEntry[];
 }
 
@@ -160,7 +162,7 @@ export function parseChangelog(changelogText: string, fileName: string): Release
     if (!released && !earlier) throw new SiteError(`${fileName}:${start + 1}: a section heading is neither «## X.Y.Z — YYYY-MM-DD» nor «## Unreleased»`);
     const version = released?.[1] ?? earlier?.[1] ?? '';
     const entries = getReleaseEntries(lines.slice(start + 1, starts[position + 1] ?? lines.length).join('\n'), version);
-    return [{ version, date: released?.[2] ?? null, isInChangelog: true, entries }];
+    return [{ version, date: released?.[2] ?? null, isInChangelog: true, sectionLine: start + 1, entries }];
   });
 }
 
@@ -176,7 +178,7 @@ export function createReleases(changelogReleases: readonly Release[], records: R
       if (known) throw new SiteError(`${recordsFileName}: ${version} has a section in the CHANGELOG, so it takes no «released» date`);
       if (!versionPattern.test(version)) throw new SiteError(`${recordsFileName}: «released» belongs to a version X.Y.Z, not ${version}`);
       const olderIndex = releases.findIndex((release) => versionPattern.test(release.version) && (compareVersionTexts(release.version, version) ?? 0) < 0);
-      releases.splice(olderIndex < 0 ? releases.length : olderIndex, 0, { version, date: record.released, isInChangelog: false, entries: [] });
+      releases.splice(olderIndex < 0 ? releases.length : olderIndex, 0, { version, date: record.released, isInChangelog: false, sectionLine: null, entries: [] });
     } else if (!known) {
       throw new SiteError(`${recordsFileName}: ${version} is in no section of the CHANGELOG`);
     }

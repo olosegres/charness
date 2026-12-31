@@ -2,7 +2,7 @@
  * The Markdown of the site's pages: `marked` with raw HTML shown as text, links resolved by the page that holds them and short commands
  * kept on one line. Pure.
  */
-import { Marked, type Tokens } from 'marked';
+import { Marked, type Token, type Tokens } from 'marked';
 import { longestUnbrokenCode } from './siteFacts';
 
 export interface MarkdownImage {
@@ -55,6 +55,50 @@ function getLinkedAddress(href: string): string {
 
 export function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+/** A top-level block of a text and the line it starts on. */
+export interface MarkdownBlock {
+  token: Token;
+  line: number;
+}
+
+/** @description The top-level blocks of `markdown`, whose first line is line `firstLine` of its file. */
+export function getMarkdownBlocks(markdown: string, firstLine: number): MarkdownBlock[] {
+  let line = firstLine;
+  return new Marked({ gfm: true }).lexer(markdown).map((token) => {
+    const block = { token, line };
+    line += token.raw.split('\n').length - 1;
+    return block;
+  });
+}
+
+/** @description A token and every token inside it. */
+export function findTokens(token: Token): Token[] {
+  const found: Token[] = [];
+  new Marked({ gfm: true }).walkTokens([token], (child) => {
+    found.push(child);
+  });
+  return found;
+}
+
+function checkIsLink(token: Token): token is Tokens.Link {
+  return token.type === 'link';
+}
+
+/**
+ * @description The line of the first link of `markdown` that a page shows as `href`, however it is written there (a short web
+ * address is shown written out); `null` when no link of the text is shown so.
+ */
+export function findLinkLine(markdown: string, firstLine: number, href: string): number | null {
+  for (const block of getMarkdownBlocks(markdown, firstLine)) {
+    const link = findTokens(block.token).filter(checkIsLink).find((token) => getLinkedAddress(token.href) === href);
+    if (!link) continue;
+    // The whole link first: its address alone could stand in a code span above it. A list strips the indent off its own text.
+    const offset = [link.raw, link.href].map((needle) => block.token.raw.indexOf(needle)).find((index) => index >= 0) ?? 0;
+    return block.line + block.token.raw.slice(0, offset).split('\n').length - 1;
+  }
+  return null;
 }
 
 export function createMarkdownRenderer(rules: MarkdownRules): MarkdownRenderer {

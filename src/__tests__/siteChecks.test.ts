@@ -16,7 +16,7 @@ import { parseChangelog, parseReleaseRecords } from '../site/releases';
 import { siteBaseUrl } from '../site/siteFacts';
 import { findBrokenLinks } from '../site/siteLinks';
 import { getPngSize } from '../site/siteSources';
-import { createGuideText, createSources, createSourcesWithGuide } from './siteKit';
+import { createCanonicalLink, createGuideText, createSources, createSourcesWithGuide } from './siteKit';
 
 const replaced = (from: string, to: string): string => createGuideText().replace(from, to);
 const parse = (text: string) => parseGuide('ask-general', text, 'docs/guides/ask-general/index.md');
@@ -100,6 +100,35 @@ describe('a link is resolved at the address the site has', () => {
     assert.equal(checkIsBroken('//[half/'), true);
     assert.equal(checkIsBroken('\\\\[half'), true);
     assert.throws(() => build(replaced('Ask once, in General.', 'Ask [once](../gone&more/).')), /index\.md:15: the link «\.\.\/gone&more\/» leads nowhere/);
+  });
+
+  test('a broken link is named where it is written, whatever spelling the page gives it', () => {
+    const spellings = [
+      '[all](https:/charness.app/gone/)',
+      '[all](HTTPS:charness.app/gone/)',
+      '[all](< https:/charness.app/gone/>)',
+      '[all](<https:/charness.app/gone away/>)',
+      '[all](https://CHARNESS.app/gone/)',
+      '[all](https:/charness.app/gone/?a=1&b=2)',
+      '**[all](../gone/)**',
+    ];
+    const atLine = /docs\/guides\/ask-general\/index\.md:15: the link «.*gone.*» leads nowhere/;
+    for (const link of spellings) assert.throws(() => build(replaced('Ask once, in General.', `Ask once: ${link}.`)), atLine, link);
+    const byReference = `${replaced('Ask once, in General.', 'Ask once: [all][ref].')}\n[ref]: https:/charness.app/gone/\n`;
+    assert.throws(() => build(byReference), atLine);
+    const shownBefore = replaced('Sunday evening, eight projects.', 'Sunday evening, eight projects: `[all](https:/charness.app/gone/)`.')
+      .replace('Ask once, in General.', 'Ask once: [all](https:/charness.app/gone/).');
+    assert.throws(() => build(shownBefore), atLine);
+    const inStep = replaced('send `/claude`.', 'send `/claude`, see\n   [all](https:/charness.app/gone/).');
+    assert.throws(() => build(inStep), /index\.md:22: the link/);
+    assert.throws(() => build(replaced('https://example.com/commands', 'https://CHARNESS.app/gone/')), /index\.md:11: the link/, 'in «next»');
+  });
+
+  test('a broken link of a release or of a page of docs/ is named in its own file', () => {
+    const changelog = '## 4.2.0 — 2026-11-20\n\n**General is now a chat with an agent too.**\nSee [all](https:/charness.app/gone/).\n\n## 4.0.0 — 2026-11-16\n\n**First.** [all](https:/charness.app/gone/)';
+    assert.throws(() => build(createGuideText(), { changelog }), /CHANGELOG\.md:4: the link «https:\/\/charness\.app\/gone\/» leads nowhere\nCHANGELOG\.md:8:/);
+    const page = `${createCanonicalLink('commercial/refunds.html')}\n<nav class="site-nav">\n<ul></ul></nav>\n<a href="gone.html?a=1&amp;b=2">x</a><footer class="site-footer">\n<ul></ul></footer>`;
+    assert.throws(() => planSite(createSources({ docs: { 'commercial/refunds.html': page } })), /docs\/commercial\/refunds\.html:4: the link «gone\.html\?a=1&b=2» leads nowhere/);
   });
 
   test('a guide\'s root-relative link stops the build at its line', () => {
