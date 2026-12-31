@@ -13,8 +13,9 @@
  *   → the move cannot be made (the other account's launch is refused after a few seconds) while a second person's mention arrives: the
  *     wait stands after all, so it is told to BOTH requests, the one opened meanwhile included — none missed, none doubled — and to
  *     neither of them before the decision is made
- *   → the move is made and cancels the wait, and then fails (the re-spawn that pins the rung's model is refused): no wait is left, so
- *     nothing is told of one
+ *   → the conversation is on the other account already when the move fails (the re-spawn that pins the rung's model is refused): it goes
+ *     back to its own account and the wait stands (TGC-149). The requester is told once, the reset resumes the work there; the limit hit
+ *     again and a second failed move put the new time into the SAME comment, and the next reset brings the answer
  *   → the launches never touched Telegram
  *
  * Which wait is told when, per request: `limitWaitAnswer.test.ts`; the marks of a decision under way, the exactly-once, the two limits in a
@@ -31,6 +32,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
+import { resetBufferMs } from '../apiErrorRetry';
 import { createClaudeProfileLayout } from '../utils/claudeProfiles';
 import { getPolledDecisions } from './jiraE2e/charnessLog';
 import {
@@ -74,11 +76,13 @@ import {
 
 /** The account an operator signed in by hand: nothing but a folder and a login on disk. */
 const adoptedAccount = 'second';
+/** The account every issue starts on. */
+const ownAccount = 'default';
 const jiraProjectKey = 'PROJ';
 const movingIssueKey = 'PROJ-60';
 /** The issue whose move cannot be made at all: the launch on the other account is refused. */
 const refusedMoveIssueKey = 'PROJ-61';
-/** The issue whose move is made and then fails: the re-spawn that pins the rung's model is refused. */
+/** The issue whose move fails halfway: it is on the other account when the re-spawn that pins the rung's model is refused. */
 const pinnedMoveIssueKey = 'PROJ-62';
 /** A model the conversation does not run (the fake's launches run `opus`), so the move pins it with a re-spawn of its own. */
 const pinnedModel = 'sonnet';
@@ -97,8 +101,10 @@ const refusalDelayMs = 6_000;
 /** How long a step watches for a comment that must NOT come: short against {@link refusalDelayMs}, long against a comment's delivery (tens of ms). */
 const quietWindowMs = 2_000;
 
-/** What the next turn of the fake agent ends on: the limit of an account, resetting a few days ahead. */
-const usageLimitErrorText = `You've hit your session limit · resets ${computeResetsAtIso(2)}`;
+/** The reset of a limit nobody waits out here: a few days ahead. */
+const distantResetIso = computeResetsAtIso(2);
+/** The reset of the one wait that ends on its own clock (after the bot's `resetBufferMs`): still ahead when its limit is planned. */
+const nearResetLeadMs = 20_000;
 
 /** Stop the instance, edit its `state.json` the way a persisted one would hold it, start it again. */
 async function restartWithState(edit: (state: PersistedState) => void): Promise<void> {
@@ -109,9 +115,9 @@ async function restartWithState(edit: (state: PersistedState) => void): Promise<
   await startCharness();
 }
 
-/** The next turn of any fake agent ends on the usage limit {@link usageLimitErrorText}; the turns after it answer. */
-function armUsageLimit(): void {
-  fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeApiErrorOnceFileName), usageLimitErrorText);
+/** The next turn of any fake agent ends on a usage limit that resets at `resetsAtIso`; the turns after it answer. */
+function armUsageLimit(resetsAtIso: string = distantResetIso): void {
+  fs.writeFileSync(path.join(getLayout().fakeStateDir, fakeClaudeApiErrorOnceFileName), `You've hit your session limit · resets ${resetsAtIso}`);
 }
 
 /** An issue not handed to the AI (assigned to the requester, in To Do). */
@@ -172,6 +178,12 @@ async function mentionAndAwaitAnswer(issueKey: string, person: typeof requester,
 /** The comments of `issueKey` that tell a wait (a usage-limit notice). */
 function listLimitNotices(issueKey: string): string[] {
   return getCommentTexts(fakeJira.getIssue(issueKey)).filter((text) => limitNoticeRe.test(text));
+}
+
+/** `HH:MM` of an instant in the time zone the notice `text` names. */
+function getClockInNotice(text: string, epochMs: number): string {
+  const zone = /will come after .*\d{2}:\d{2} (\S+?)\./.exec(text)?.[1];
+  return new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(epochMs);
 }
 
 /** Hold for `ms`: the one way to watch a comment that must not come. */
@@ -298,43 +310,82 @@ describe('The usage-limit notice of a Jira conversation that moves to another ac
     }
   });
 
-  it('the move is made and cancels the wait, and then fails: no wait is left, so no request is told of one', async () => {
+  it('the move fails when the conversation is on the other account already: the wait stands, the reset resumes the work, and one comment tells it over two failed moves', async () => {
     // A rung that names a model the conversation does not run: after the account's re-spawn the move pins it with a re-spawn of its own.
     await restartWithState((persisted) => {
       persisted.fallbackChain = [{ backend: 'claude', profile: adoptedAccount, model: pinnedModel }];
+      // The issues before left the account marked for days: this issue's own limit sets its mark.
+      delete persisted.claudeProfiles?.[ownAccount]?.limitedUntil;
     });
+    const issueKey = pinnedMoveIssueKey;
+    const conversationKey = `jira:${jiraProjectKey}:${issueKey}`;
+    const readWait = () => readPersistedState(getLayout()).apiRetries?.[conversationKey];
+    // Not by the issue's key: the fake that read it ended on the limit, and the one that answers is only told to go on.
+    const countAnswers = () => getCommentTexts(fakeJira.getIssue(issueKey)).filter((text) => text.includes('Fake final answer for')).length;
     const refusePath = path.join(getLayout().fakeStateDir, fakeClaudeRefuseLaunchFileName);
     const delayPath = path.join(getLayout().fakeStateDir, fakeClaudeLaunchDelayFileName);
-    const issueKey = pinnedMoveIssueKey;
     createMentionIssue(issueKey);
     await mentionAndAwaitAnswer(issueKey, requester, 'first question');
     const sessionId = getLaunchSessionId(getLaunchOfTurn(getLayout(), issueKey, 0).argv) ?? '';
-    const outputStart = getCharness().output.length;
-    const launchesBefore = getSessionLaunches(getLayout()).length;
-    // The account's re-spawn waits out its delay AFTER its start check: the refusal, set while it waits, meets only the re-spawn that follows.
-    fs.writeFileSync(delayPath, respawnDelayMs.toString());
-    try {
-      armUsageLimit();
-      fakeJira.addComment(issueKey, requester, 'second question', { mentions: [aiAccount] });
-      await waitForSessionRespawn(getCharness(), getLayout(), `${issueKey}: the re-spawn onto the other account started`, getAccountConfigDir(getLayout(), adoptedAccount), sessionId, launchesBefore);
-      fs.writeFileSync(refusePath, '');
+    const ownConfigDir = getSessionLaunches(getLayout()).find((launch) => getLaunchSessionId(launch.argv) === sessionId)?.claudeConfigDir;
 
-      const failedMovePattern = createFallbackLogPattern(issueKey, 'the auto-switch to .* failed');
-      await waitFor(`${issueKey}: the move failed`, resumeTimeoutMs, () => failedMovePattern.test(getCharness().output.slice(outputStart)));
-      // What the decision would tell if it did not look: a wait announced to the request open at the time.
+    /** The limit under way plans the move, whose second re-spawn is refused; the wait until `resetsAtIso` stands after it. */
+    const failMoveHalfway = async (outputStart: number, launchesBefore: number, resetsAtIso: string): Promise<void> => {
+      try {
+        await waitForSessionRespawn(getCharness(), getLayout(), `${issueKey}: the re-spawn onto the other account started`, getAccountConfigDir(getLayout(), adoptedAccount), sessionId, launchesBefore);
+        // The account's re-spawn waits out its delay AFTER its start check: the refusal, set while it waits, meets only the re-spawn that follows.
+        fs.writeFileSync(refusePath, '');
+        const failedMovePattern = createFallbackLogPattern(issueKey, 'the auto-switch to .* failed');
+        await waitFor(`${issueKey}: the move failed`, resumeTimeoutMs, () => failedMovePattern.test(getCharness().output.slice(outputStart)));
+        assertLogOrder(getCharness().output.slice(outputStart), [
+          { description: 'the limit plans the move to the other account', pattern: createFallbackLogPattern(issueKey, 'usage limit on .*switch plan: auto') },
+          { description: 'the conversation is on the other account', pattern: createFallbackLogPattern(issueKey, 'switched from .*; resuming') },
+          { description: 'the move fails after it', pattern: failedMovePattern },
+        ]);
+      } finally {
+        fs.rmSync(refusePath, { force: true });
+        fs.rmSync(delayPath, { force: true });
+      }
+      await waitFor(`${issueKey}: the wait saved`, answerTimeoutMs, () => readWait()?.fireAt === Date.parse(resetsAtIso) + resetBufferMs);
+      assert.equal(readWait()?.resumeOn, undefined, 'the wait ends on the account the work stopped on');
+      await waitFor(`${issueKey}: the requester told`, answerTimeoutMs, () => listLimitNotices(issueKey).some((text) => text.includes(getClockInNotice(text, Date.parse(resetsAtIso)))));
       await holdFor(quietWindowMs);
-      assert.deepEqual(listLimitNotices(issueKey), [], 'the wait was cancelled by the move, so a failed move left none to announce');
+      const notices = listLimitNotices(issueKey);
+      assert.equal(notices.length, 1, `one comment tells the wait: ${notices.join(' | ')}`);
+      assert.ok(notices[0].startsWith(`@${requester.displayName}`), notices[0]);
+      assert.equal(countAnswers(), 1, 'the second question waits');
+    };
 
-      assertLogOrder(getCharness().output.slice(outputStart), [
-        { description: 'the limit plans the move to the other account', pattern: createFallbackLogPattern(issueKey, 'usage limit on .*switch plan: auto') },
-        { description: 'the move cancels the wait', pattern: createFallbackLogPattern(issueKey, 'switched from .*; resuming') },
-        { description: 'the move fails after it', pattern: failedMovePattern },
-        { description: 'the decision finds no wait to announce', pattern: createFallbackLogPattern(issueKey, 'the limit wait is gone') },
-      ]);
-    } finally {
-      fs.rmSync(refusePath, { force: true });
-      fs.rmSync(delayPath, { force: true });
-    }
+    let outputStart = getCharness().output.length;
+    let launchesBefore = getSessionLaunches(getLayout()).length;
+    const nearResetIso = new Date(Date.now() + nearResetLeadMs).toISOString();
+    fs.writeFileSync(delayPath, respawnDelayMs.toString());
+    armUsageLimit(nearResetIso);
+    fakeJira.addComment(issueKey, requester, 'second question', { mentions: [aiAccount] });
+    await failMoveHalfway(outputStart, launchesBefore, nearResetIso);
+
+    // The reset comes on the bot's own clock: the conversation resumes on its own account, hits the limit again, and the next move fails too.
+    outputStart = getCharness().output.length;
+    launchesBefore = getSessionLaunches(getLayout()).length;
+    fs.writeFileSync(delayPath, respawnDelayMs.toString());
+    armUsageLimit();
+    const resumeDeadlineMs = Date.parse(nearResetIso) + resetBufferMs + answerTimeoutMs;
+    await waitFor(`${issueKey}: resumed at the reset`, resumeDeadlineMs - Date.now(), () => getSessionLaunches(getLayout()).length > launchesBefore);
+    const resumed = getSessionLaunches(getLayout())[launchesBefore];
+    assert.ok(Date.now() >= Date.parse(nearResetIso) + resetBufferMs, 'not before the reset');
+    assert.deepEqual([getLaunchSessionId(resumed.argv), resumed.claudeConfigDir], [sessionId, ownConfigDir], 'the same conversation, on its own account');
+    await failMoveHalfway(outputStart, launchesBefore, distantResetIso);
+
+    // The second reset, days ahead, is brought to now; nothing limits the turn any more.
+    await restartWithState((persisted) => {
+      const wait = persisted.apiRetries?.[conversationKey];
+      assert.ok(wait, `${issueKey} waits for its reset`);
+      persisted.apiRetries = { ...persisted.apiRetries, [conversationKey]: { ...wait, fireAt: Date.now() } };
+      delete persisted.claudeProfiles?.[ownAccount]?.limitedUntil;
+    });
+    await waitFor(`${issueKey}: the second question answered`, resumeTimeoutMs, () => countAnswers() === 2);
+    assert.equal(getSessionLaunches(getLayout()).at(-1)?.claudeConfigDir, ownConfigDir, 'answered on its own account');
+    assert.ok(listLimitNotices(issueKey).length <= 1, 'told of no wait again');
   });
 
   itReachedNoTelegramPath();

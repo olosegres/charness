@@ -82,8 +82,8 @@ export function getLimitWaitForNewRequest(episode: LimitEpisodeState): UsageLimi
 
 /**
  * @description Whether `wait`, which a limit decision is about to tell, still stands: the conversation is in that very wait now. It does
- * not when the decision's own move cancelled it and then failed, or when it was cancelled meanwhile (the operator wrote, `/quit`, `/new`,
- * the agent's process went away) or replaced by a later limit's: a decision that told it would announce a wait that never comes.
+ * after a move of the decision's own that failed, and not when it was cancelled meanwhile (the operator wrote, `/quit`, `/new`, the
+ * agent's process went away) or replaced by a later limit's: a decision that told it would announce a wait that never comes.
  */
 export function checkIsLimitWaitStanding(wait: UsageLimitWait, episode: LimitEpisodeState): boolean {
   const current = getLimitWaitForNewRequest(episode);

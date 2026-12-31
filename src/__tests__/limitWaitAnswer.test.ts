@@ -252,7 +252,7 @@ describe('checkIsLimitWaitStanding', () => {
     assert.equal(checkIsLimitWaitStanding(armedWait, { ...idle, armedLimitWait: { fireAt: armedWait.fireAt } }), true);
   });
 
-  it('an armed wait does not stand once it was cancelled — by the move that then failed, or by /quit, /new, the operator\'s message — or replaced by a later limit\'s', () => {
+  it('an armed wait does not stand once it was cancelled — by /quit, /new, the operator\'s message — or replaced by a later limit\'s', () => {
     assert.equal(checkIsLimitWaitStanding(armedWait, idle), false);
     const laterWait: UsageLimitWait = { kind: 'afterReset', resetAt: resetAt + 5000, fireAt: resetAt + 6000 };
     assert.equal(checkIsLimitWaitStanding(armedWait, { ...idle, armedLimitWait: { fireAt: laterWait.fireAt, wait: laterWait } }), false);

@@ -394,8 +394,9 @@ list's Claude entries when it has any (an OpenCode entry is skipped: a hand-over
 Claude entry restricts nothing), else the ranking by the soonest weekly reset (`pickClaudeLimitSwitchCandidates`). The requester hears
 nothing — the work simply goes on; the bot's log has the `[fallback]` line. That holds for every request of the issue, one opened while the
 move is under way included: a wait is told only once the decision is made and no account took the work over, and only while that wait
-still stands (`requests/limitWaitDecisions.ts`; the ledger's create hook says nothing before that, and a move that failed after it had
-cancelled the wait, or a wait cancelled meanwhile, leaves nothing to tell). With NO account free the conversation waits — announced to the
+still stands (`requests/limitWaitDecisions.ts`; the ledger's create hook says nothing before that, and a wait cancelled meanwhile leaves
+nothing to tell). A move that fails, also halfway, puts the conversation back on its own account and leaves the wait standing: the
+requester is told of it, and the work goes on at the reset. With NO account free the conversation waits — announced to the
 open request — for the Claude account that comes back FIRST among the same accounts (the list's Claude entries, else the signed-in
 subscriptions; `pickEarliestResetRung`), not only for its own: the notice names that time, the target rides in the persisted retry record,
 and when the wait ends the retry kick moves the conversation there by itself, as above (`resumeOn`). If that account refuses after all
@@ -931,7 +932,8 @@ after the final answer opens one, an acting mention, a kill-and-restart mid-turn
 `jiraFallbackSwitchE2e.test.ts` (an account signed in by hand is adopted with no Telegram; a conversation at its usage limit continues
 on it, and waits when auto switch is OFF), `jiraFallbackNoticeE2e.test.ts` (with a group: a mention at the usage limit, and a second
 person's mention while the move's re-spawn is under way — no wait is told to either request; a move that cannot be made tells the
-wait to both requests once, and one that fails after it cancelled the wait tells nobody) and `jiraRequestWakeE2e.test.ts` (the follow-up shortened to 15 s: a progress note with nothing
+wait to both requests once; one that fails halfway leaves the wait standing, two such moves in a row are told in one comment, and the
+work goes on at the reset, also after a restart) and `jiraRequestWakeE2e.test.ts` (the follow-up shortened to 15 s: a progress note with nothing
 armed nudged once, then the alert and the hand-back; a nudge answered by arming a job left alone; a note with a background command of
 the agent's own running left alone across a bot restart, then one nudge as soon as the turn its end starts ends with nothing pending), sharing
 `__tests__/jiraE2e/jiraFlowKit.ts`;

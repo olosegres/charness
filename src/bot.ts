@@ -3420,8 +3420,8 @@ async function announceLimitWait(
  * line says so); OFF puts «switch to …» buttons on the wait notice (on a line of their own when an open request's
  * answer replaced the notice). No rung available, or a backend without accounts: the wait is announced as before.
  * Nothing is announced before the decision is made ({@link limitWaitDecisions}): a request that opens while the move is under way
- * is told nothing of the wait the move cancels. And a wait is announced only while it stands: a move that failed after it cancelled the wait
- * (or a wait cancelled while the plan was made — `/quit`, `/new`, a message of the operator, the process gone) leaves nothing to tell.
+ * is told nothing of the wait the move cancels. And a wait is announced only while it stands: one cancelled
+ * while the plan was made (`/quit`, `/new`, a message of the operator, the process gone) leaves nothing to tell, a move that failed does.
  *
  * The plan takes seconds, and a person may pick another account, backend or model meanwhile: the pick wins over the plan
  * ({@link findWorkTarget}), and the work goes on there also when the plan alone would have waited or offered buttons. `failedPick`: one
