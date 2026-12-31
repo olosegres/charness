@@ -339,7 +339,7 @@ describe('an ask', () => {
     assert.deepEqual(others, []);
     assert.equal(told.requestId, 'req_a');
     assert.match(told.text, /^\[Charness\] Your question is in the topic; nobody has answered it yet\. This is NOT an answer\.\nGo on now /);
-    assert.ok(told.text.includes('Its message id is 901: use it as reply_to'), told.text);
+    assert.ok(told.text.includes('Its message id is 901, for close_question'), told.text);
     assert.deepEqual(told.givenAnswers, [null]);
     assert.deepEqual(harness.agentMessageIds, [901], 'so a later reply_to may name it');
   });

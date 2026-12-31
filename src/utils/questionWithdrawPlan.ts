@@ -5,7 +5,7 @@
 
 import type { OpenCodeQuestion, OpenQuestionRecord, WithdrawnQuestionRecord } from '../types';
 import { formatLocalClockWithDateIfNotToday } from './localClock';
-import { formatEarlierAnswers, formatQuestionMessageId, formatQuestionWithOptions } from './openQuestionPlan';
+import { formatEarlierAnswers, formatQuestionWithOptions } from './openQuestionPlan';
 import { neverWithdrawHours } from './questionWithdrawHours';
 import { formatHours } from './timeLengthText';
 
@@ -115,10 +115,10 @@ function formatWithdrawnWait(record: WithdrawnQuestionRecord, context: Withdrawn
 function formatWithdrawnRecord(record: WithdrawnQuestionRecord, firstNumber: number, context: WithdrawnNoteContext): string[] {
   const open = record.questions.filter((_, index) => record.answers[index] === null);
   // Not in the topic: the question before it in its call was answered after the withdrawal, so this one was never put there.
-  const place = checkIsInTopic(record) ? formatQuestionMessageId(record) : 'never shown to the user';
+  const place = checkIsInTopic(record) ? '' : ', never shown to the user';
   const describe = (question: OpenCodeQuestion, index: number): string => {
     const asked = index === 0
-      ? `asked ${formatLocalClockWithDateIfNotToday(record.askedAt, context.nowMs)}, ${place}`
+      ? `asked ${formatLocalClockWithDateIfNotToday(record.askedAt, context.nowMs)}${place}`
       : 'asked in the same call and never shown to the user';
     const wait = index === 0 && checkIsInTopic(record) ? `, ${formatWithdrawnWait(record, context)}` : '';
     return `${firstNumber + index}. ${formatQuestionWithOptions(question)}, ${asked}${record.isSubagent === true ? ', asked by your sub-agent' : ''}${wait}`;

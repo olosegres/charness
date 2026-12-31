@@ -239,7 +239,7 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
 
     const [note] = getNotes();
     assert.ok(note.text.includes(`\n1. "${fakeAskSecondQuestion.question}" (1. ${fakeAskSecondQuestion.firstOptionLabel} 2. ${fakeAskSecondQuestion.secondOptionLabel}), asked `), note.text);
-    assert.match(note.text, new RegExp(`, message id ${second.message_id}, (24 hr|1 day( \\d+ hr)?) without an answer\\. ${someoneWrote}`), 'the tap on the first question is a sign of somebody too');
+    assert.match(note.text, new RegExp(`, asked [^,]+, (24 hr|1 day( \\d+ hr)?) without an answer\\. ${someoneWrote}`), 'the tap on the first question is a sign of somebody too');
     assert.ok(note.text.includes(`Answered before that: "${getFakeAskQuestionText(1)}" → "${fakeAskQuestion.shortOptionLabel}"`), note.text);
     assert.ok(note.text.endsWith('write to the user IN English.'), note.text);
     assert.notEqual(note.pid, getAgentPrompts('CALL-1')[0].pid, 'a new process read it: the conversation slept');

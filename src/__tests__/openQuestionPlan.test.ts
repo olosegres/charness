@@ -73,7 +73,7 @@ function splitReaderLines(text: string): string[] {
 
 describe('buildQuestionAskedText — the result of the agent\'s question', () => {
   const goOnLine = 'Go on now with everything that does not depend on it; if nothing is left, end your turn. Do not wait for it and do not ask it again.';
-  const answerLine = 'An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it and call close_question with this id. Call it too when the question no longer matters.';
+  const answerLine = 'An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it and call close_question with this id. Call it too when the question no longer matters. The user sees in the topic that a question is over: do not tell them so.';
 
   it('says the question is in the topic, that this is NOT an answer, and tells the agent to go on', () => {
     const text = buildQuestionAskedText({ messageId: 4312, questions: [deployQuestion], answers: [null] });
@@ -82,7 +82,7 @@ describe('buildQuestionAskedText — the result of the agent\'s question', () =>
       [
         '[Charness] Your question is in the topic; nobody has answered it yet. This is NOT an answer.',
         goOnLine,
-        'Its message id is 4312: use it as reply_to if you mention the question later.',
+        'Its message id is 4312, for close_question, and for reply_to if you mention the question later. Never write it to the user.',
         answerLine,
       ].join('\n'),
     );
@@ -160,7 +160,7 @@ describe('buildAnswerPrompt', () => {
         '[Answer to your question asked 14:05]',
         'Question: Push the fix to main now, or wait for the review?',
         'Answer: Wait for the review',
-        'You did not wait for this answer: check whether anything you have done since conflicts with it, and adjust.',
+        'You did not wait for this answer: check whether anything you have done since conflicts with it, and adjust. The user sees that the question is answered: there is nothing to close, and no need to say so.',
       ].join('\n'),
     );
   });
@@ -188,7 +188,7 @@ describe('buildAnswerPrompt', () => {
         '',
         'Question: Which docs to update first?',
         'Answer: README, Changelog',
-        'You did not wait for these answers: check whether anything you have done since conflicts with them, and adjust.',
+        'You did not wait for these answers: check whether anything you have done since conflicts with them, and adjust. The user sees that the questions are answered: there is nothing to close, and no need to say so.',
       ].join('\n'),
     );
   });
@@ -484,14 +484,25 @@ describe('getPlainWordsAnswer — a message that replies to nothing', () => {
 });
 
 describe('buildOpenQuestionsNote — what a plain message of the operator carries while questions are open', () => {
-  it('names each question with its message id, its time and its options', () => {
+  it('one open question: its time and its options, and no message id, as closing it needs none', () => {
+    assert.equal(
+      buildOpenQuestionsNote([createRecord({ id: 'a', messageId: 4312 })], afterAsk(10)),
+      [
+        '[Your open questions in this topic; this message may answer one of them:',
+        '- asked 14:05: "Push the fix to main now, or wait for the review?" (1. Push now 2. Wait for the review)',
+        'If it does, act on the answer and call close_question. If it does not, do not bring the question up. Say nothing to the user about closing it.]',
+      ].join('\n'),
+    );
+  });
+
+  it('several: each with the message id that tells the tool which one, and never for the user', () => {
     assert.equal(
       buildOpenQuestionsNote([createRecord({ id: 'a', messageId: 4312 }), createRecord({ id: 'b', messageId: 4400, questions: [docsQuestion] })], afterAsk(10)),
       [
         '[Your open questions in this topic; this message may answer one of them:',
         '- message id 4312, asked 14:05: "Push the fix to main now, or wait for the review?" (1. Push now 2. Wait for the review)',
         '- message id 4400, asked 14:05: "Which docs to update first?" (1. README 2. Changelog 3. Both)',
-        'If it does, act on the answer and call close_question with that id.]',
+        'If it does, act on the answer and call close_question with that id. If it does not, do not bring the questions up. Say nothing to the user about closing one, and never write a message id to them.]',
       ].join('\n'),
     );
   });
@@ -515,7 +526,8 @@ describe('buildOpenQuestionsNote — what a plain message of the operator carrie
   });
 
   it('a question whose message id is unknown says so instead of an id', () => {
-    assert.match(buildOpenQuestionsNote([createRecord({ id: 'a', messageId: null })], afterAsk(1)) ?? '', /\n- message id unknown, asked 14:05: /);
+    const records = [createRecord({ id: 'a', messageId: null }), createRecord({ id: 'b', messageId: 4400 })];
+    assert.match(buildOpenQuestionsNote(records, afterAsk(1)) ?? '', /\n- message id unknown, asked 14:05: /);
   });
 });
 

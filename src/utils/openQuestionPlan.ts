@@ -96,7 +96,8 @@ export interface QuestionAskedTextInput {
  * @description The text the agent gets at once as the result of its question: Claude's `can_use_tool` deny message, OpenCode's custom
  * answer of every open question. It says the truth — the question is in the topic, nobody answered yet, an answer arrives later as a
  * message — and tells the agent to go on, so its turn does not stop on the tool call. With the message id the agent can
- * reply to its own question (`reply_to`).
+ * reply to its own question (`reply_to`) and close it; the person sees no ids in a chat, so the agent is told to keep it to itself, as in
+ * every text about a question.
  */
 export function buildQuestionAskedText(input: QuestionAskedTextInput): string {
   const givenAnswers = formatGivenAnswers(input.questions, input.answers);
@@ -107,10 +108,10 @@ export function buildQuestionAskedText(input: QuestionAskedTextInput): string {
   return [
     '[Charness] Your question is in the topic; nobody has answered it yet. This is NOT an answer.',
     'Go on now with everything that does not depend on it; if nothing is left, end your turn. Do not wait for it and do not ask it again.',
-    ...(input.messageId === null ? [] : [`Its message id is ${input.messageId}: use it as reply_to if you mention the question later.`]),
+    ...(input.messageId === null ? [] : [`Its message id is ${input.messageId}, for ${closeQuestionToolName}, and for reply_to if you mention the question later. Never write it to the user.`]),
     input.isSubagent === true
       ? 'You are a sub-agent: the answer goes to the main agent. Finish without it and name this open question in your report.'
-      : `An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it and call ${closeQuestionToolName}${input.messageId === null ? '' : ' with this id'}. Call it too when the question no longer matters.`,
+      : `An answer comes as a new message headed "[Answer to your question …]". The user may also answer in an ordinary message: then act on it and call ${closeQuestionToolName}${input.messageId === null ? '' : ' with this id'}. Call it too when the question no longer matters. The user sees in the topic that a question is over: do not tell them so.`,
     ...(input.isWithdrawnInTime === true && input.isSubagent !== true ? ['If nobody answers in time, the question is withdrawn and you are told.'] : []),
     ...(givenAnswers === null ? [] : [givenAnswers]),
     ...(input.earlierAnswers == null ? [] : [`${input.earlierAnswers}.`]),
@@ -174,8 +175,8 @@ export function buildAnswerPrompt(input: AnswerPromptInput): string {
     input.isSubagent === true ? `[Answer to a question your sub-agent asked ${asked}]` : `[Answer to your question asked ${asked}]`,
     pairs.join('\n\n'),
     input.entries.length > 1
-      ? 'You did not wait for these answers: check whether anything you have done since conflicts with them, and adjust.'
-      : 'You did not wait for this answer: check whether anything you have done since conflicts with it, and adjust.',
+      ? 'You did not wait for these answers: check whether anything you have done since conflicts with them, and adjust. The user sees that the questions are answered: there is nothing to close, and no need to say so.'
+      : 'You did not wait for this answer: check whether anything you have done since conflicts with it, and adjust. The user sees that the question is answered: there is nothing to close, and no need to say so.',
   ].join('\n');
 }
 
@@ -399,23 +400,27 @@ export function formatQuestionWithOptions(question: OpenCodeQuestion): string {
   return `${quoteWords(cutToLine(getQuestionText(question), noteQuestionMaxLength))}${options === '' ? '' : ` (${options})`}`;
 }
 
-/** How a text for the agent names the message a question stands in. */
-export function formatQuestionMessageId(record: Pick<OpenQuestionRecord, 'messageId'>): string {
+/** How a text for the agent names the message a question stands in, where `close_question` needs it. */
+function formatQuestionMessageId(record: Pick<OpenQuestionRecord, 'messageId'>): string {
   return record.messageId === null ? 'message id unknown' : `message id ${record.messageId}`;
 }
 
 /**
  * @description The note a plain message of the operator carries while questions are open: the agent did not wait, so it is told which
- * questions these words may answer, and to close the one they do. `null` with nothing open.
+ * questions these words may answer, and to close the one they do. The message ids are there only with several open, for the tool to tell them
+ * apart. `null` with nothing open.
  */
 export function buildOpenQuestionsNote(records: readonly OpenQuestionRecord[], nowMs: number): string | null {
+  const isIdNeeded = records.length > 1;
   const lines = records.flatMap((record) => listUnansweredQuestions(record).map((question) =>
-    `- ${formatQuestionMessageId(record)}, asked ${formatLocalClockWithDateIfNotToday(record.askedAt, nowMs)}: ${formatQuestionWithOptions(question)}`));
+    `- ${isIdNeeded ? `${formatQuestionMessageId(record)}, ` : ''}asked ${formatLocalClockWithDateIfNotToday(record.askedAt, nowMs)}: ${formatQuestionWithOptions(question)}`));
   if (lines.length === 0) return null;
   return [
     '[Your open questions in this topic; this message may answer one of them:',
     ...lines,
-    `If it does, act on the answer and call ${closeQuestionToolName} with that id.]`,
+    isIdNeeded
+      ? `If it does, act on the answer and call ${closeQuestionToolName} with that id. If it does not, do not bring the questions up. Say nothing to the user about closing one, and never write a message id to them.]`
+      : `If it does, act on the answer and call ${closeQuestionToolName}. If it does not, do not bring the question up. Say nothing to the user about closing it.]`,
   ].join('\n');
 }
 

@@ -1602,7 +1602,7 @@ const closeQuestionShape = {
   message_id: z
     .preprocess(coerceIntegerArg, z.number().int().positive())
     .optional()
-    .describe('The message id of the question, as the result of your question and the note on the user\'s message name it. May be left out while only one question is open.'),
+    .describe('The message id of the question, as the result of your question and the note on the user\'s message name it. Leave it out while only one question is open. For this call only, never for the user.'),
   reason: z
     .enum(closeQuestionReasons)
     .describe('answered: the user answered it in an ordinary message · not_needed: you do not need an answer any more.'),
@@ -1622,7 +1622,8 @@ function registerCloseQuestionTool(server: ToolRegistrar, deps: SchedulerMcpDeps
       description:
         'End a question you asked with your question tool that still stands open in this topic: call it once the user answered it in an ' +
         'ordinary message (reason "answered"; act on the answer), or once it no longer matters (reason "not_needed"). Its buttons and its ' +
-        'pin go. An answer by a button or a reply to the question closes it by itself: then there is nothing to call.',
+        'pin go. An answer by a button or a reply to the question closes it by itself: then there is nothing to call. The user sees all of this in the topic: never write ' +
+        'to them that a question is closed, needs no closing or is still open, and never name a message id.',
       inputSchema: closeQuestionInput,
     },
     async (args) => {
@@ -1630,7 +1631,8 @@ function registerCloseQuestionTool(server: ToolRegistrar, deps: SchedulerMcpDeps
       await deps.whenSessionsRestored();
       const resolved = resolveTargetThreadKey(scope, args.threadKey, deps.getThreadsForDirectory);
       if (!resolved.ok) return errorResult(resolved.error);
-      return textResult(await deps.closeQuestion(resolved.threadKey, { messageId: args.message_id, reason: args.reason }));
+      const outcome = await deps.closeQuestion(resolved.threadKey, { messageId: args.message_id, reason: args.reason });
+      return textResult(`${outcome} This is for you alone: do not tell the user about it.`);
     },
   );
 }

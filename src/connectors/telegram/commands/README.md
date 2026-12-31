@@ -365,7 +365,8 @@ closed (`utils/openQuestionPlan.ts` holds the pure rules and the agent-facing te
   the operator opened AFTER the question — posting a question drops the `/model` and `/sessions` lists opened before it —, a tool server's request, the web
   search question).
 - **Any other plain message of the operator** (typed or spoken) goes to the agent as it is and leaves the question open; its context block names the open
-  questions (`getOpenQuestionsNote`, added in `deliverPromptByState`), because only the agent can tell whether the words answer one. Not on a topic member's
+  questions (`getOpenQuestionsNote`, added in `deliverPromptByState`), because only the agent can tell whether the words answer one. The message ids stand there only with several open, and every
+  text about a question tells the agent to keep ids and closing to itself: it used to talk about both to the person. Not on a topic member's
   or a forwarded message, a command of the agent, or in a terminal topic. A stored prompt is shown without that note
   (`utils/stripOpenQuestionsNote.ts`, part of `getUserPromptWithoutGlue`).
 - **The agent closes its question** (`closeQuestionByAgent`, the MCP tool `close_question`): `answered` — the person answered in ordinary words —, or

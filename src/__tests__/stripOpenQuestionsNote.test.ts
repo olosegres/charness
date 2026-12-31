@@ -54,6 +54,11 @@ describe('a stored prompt is shown without the note about the open questions', (
     }
   });
 
+  it('the note of an older version of the bot, still in the stored conversations', () => {
+    const older = '[Your open questions in this topic; this message may answer one of them:\n- message id 4312, asked 14:05: "Push now?"\nIf it does, act on the answer and call close_question with that id.]';
+    assert.equal(getUserPromptWithoutGlue(buildPrompt('look at the PR', older)), 'look at the PR');
+  });
+
   it('what else the message carried stays', () => {
     const quote = '[In reply to the agent]\n> the build is green';
     assert.equal(getUserPromptWithoutGlue(buildPrompt('then ship it', buildNote(createRecord('a', 'Push now?')), quote)), `${quote}\n\nthen ship it`);

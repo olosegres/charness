@@ -136,7 +136,7 @@ describe('what the agent is told of a withdrawal', () => {
   it('the question with its options, when it was asked and where it stands, how long it stood open, that nobody wrote, and the three ways', () => {
     assert.deepEqual(buildWithdrawnNote([createWithdrawn('1')], context).split('\n'), [
       '[Charness] Nobody answered in time, so these questions of yours are withdrawn:',
-      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id 4312, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
+      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
       ...ending,
     ]);
   });
@@ -186,10 +186,10 @@ describe('what the agent is told of a withdrawal', () => {
     const halfAnswered = createWithdrawn('1', { questions: [region, database, size], answers: [['eu'], null, null] });
     const lines = buildWithdrawnNote([halfAnswered, createWithdrawn('2', { messageId: null, isPostUnconfirmed: true, isSubagent: true })], context).split('\n');
     assert.deepEqual(lines.slice(1, 5), [
-      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id 4312, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
+      '1. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
       '2. "How big?" (1. S 2. L), asked in the same call and never shown to the user',
       '   Answered before that: "Region" → "eu"',
-      '3. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, message id unknown, asked by your sub-agent, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
+      '3. "Which database?" (1. Postgres 2. SQLite), asked 2026-12-29 14:02, asked by your sub-agent, 24 hr without an answer. Nobody has written or tapped in this topic since it was asked.',
     ]);
   });
 

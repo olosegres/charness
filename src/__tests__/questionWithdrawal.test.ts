@@ -251,7 +251,8 @@ describe('a question nobody answered in time', () => {
     assert.deepEqual(world.closes, [{ messageId: asked.messageId, ending: { withdrawnAfterHours: 24 } }]);
     assert.deepEqual(world.unpins, [asked.messageId]);
     assert.equal(world.notes.length, 1);
-    assert.match(world.notes[0].text, new RegExp(`"Which database\\?" .*message id ${asked.messageId}`));
+    assert.match(world.notes[0].text, /"Which database\?" /);
+    assert.doesNotMatch(world.notes[0].text, /message id/, 'nothing it can do about the question needs the id');
 
     await tick();
     await tick();

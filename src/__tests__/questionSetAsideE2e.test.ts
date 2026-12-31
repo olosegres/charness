@@ -485,7 +485,8 @@ describe('The agent never waits on its question, end to end: built charness, fak
     /** The operator's words lead with the note on the open question, which they may answer. */
     function assertNamesOpenQuestion(prompt: FakeClaudePrompt, question: FakeTelegramMessage): void {
       assert.ok(prompt.text.includes('[Your open questions in this topic; this message may answer one of them:\n'), prompt.text);
-      assert.ok(prompt.text.includes(`- message id ${question.message_id}, asked `), prompt.text);
+      assert.match(prompt.text, /\n- asked \d\d:\d\d: "/, 'the only open one: closing it needs no id');
+      assert.ok(!prompt.text.includes(`message id ${question.message_id}`), prompt.text);
     }
 
     async function waitForNewAnswerPrompt(promptsBefore: number): Promise<FakeClaudePrompt> {
@@ -624,7 +625,7 @@ describe('The agent never waits on its question, end to end: built charness, fak
       const list = 'LIST-1 I can do one of these meanwhile:\n1. the tests\n2. the docs';
       const { question, record } = await askInScriptedTurn('NUMBER-3', [{ text: list }]);
       await agentTopic.waitForMessage('the list the agent wrote', (message) => message.message_id > question.message_id && message.text.includes('LIST-1'));
-      const getNumbers = (): FakeClaudePrompt[] => getAgentPrompts('message id').filter((prompt) => prompt.text.endsWith('\n1'));
+      const getNumbers = (): FakeClaudePrompt[] => getAgentPrompts('[Your open questions').filter((prompt) => prompt.text.endsWith('\n1'));
       const sendNumber = async (description: string): Promise<void> => {
         const numbersBefore = getNumbers().length;
         fakeTelegram.pushOperatorMessage(topicThreadId, '1');
@@ -648,7 +649,7 @@ describe('The agent never waits on its question, end to end: built charness, fak
       assert.equal(countInterrupts(), interruptsBefore, 'and cut nothing off');
       await waitForClosedWith(question, record, enDict['agent.question_answered_in_words_note']);
       const closing = readJsonLines<FakeClaudeToolCall>(path.join(getLayout().fakeLogDir, fakeClaudeLogFileNames.toolCalls)).filter((call) => call.tool === 'close_question');
-      assert.deepEqual(closing.map((call) => call.outcome), [`Closed: "${fakeAskQuestion.question}".`]);
+      assert.deepEqual(closing.map((call) => call.outcome), [`Closed: "${fakeAskQuestion.question}". This is for you alone: do not tell the user about it.`]);
       assert.equal(getAnswerPrompts().length, promptsBefore, 'the agent gets no second message about it');
     });
 
