@@ -1,0 +1,105 @@
+/**
+ * @description The built site walked in a browser, served under the path it has on GitHub Pages: a guide → the version it needs →
+ * back to the guide → the version's list, and a folded entry opened by a tap. Made-up content; nothing leaves the machine.
+ *
+ * Test case: N/A — Charness has no Jira tracker.
+ */
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { chromium, type Browser, type Page } from 'playwright-core';
+import { planSite } from '../site/planSite';
+import { siteBaseUrl } from '../site/siteFacts';
+import { writeSite } from '../site/writeSite';
+import { skipWithoutBrowser } from './browserForTests';
+import { createSources, createGuideText, sampleChangelog } from './siteKit';
+
+const basePath = new URL(siteBaseUrl).pathname;
+const foldedEntries = Array.from({ length: 11 }, (_, index) => `**Change number ${index}.** Body of change ${index}.`).join('\n\n');
+const contentTypes: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
+
+let root = '';
+let server: http.Server;
+let browser: Browser;
+let page: Page;
+let origin = '';
+
+/** As GitHub Pages serves a project site: under its path, a folder by its `index.html`. */
+function serve(siteDir: string): http.Server {
+  return http.createServer((request, response) => {
+    const requested = new URL(request.url ?? '/', 'http://localhost').pathname;
+    const relative = requested.startsWith(basePath) ? requested.slice(basePath.length) : null;
+    const file = relative === null ? null : path.join(siteDir, relative === '' || relative.endsWith('/') ? `${relative}index.html` : relative);
+    if (file === null || !file.startsWith(siteDir) || !fs.existsSync(file)) {
+      response.statusCode = 404;
+      response.end();
+      return;
+    }
+    response.setHeader('content-type', contentTypes[path.extname(file)] ?? 'application/octet-stream');
+    response.end(fs.readFileSync(file));
+  });
+}
+
+describe('walking the built site', { skip: skipWithoutBrowser }, () => {
+  before(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'site-walk-'));
+    const docsDir = path.join(root, 'repo', 'docs');
+    const siteDir = path.join(root, 'site');
+    const changelog = sampleChangelog.replace('## 4.0.0', `## 4.1.0 — 2026-11-18\n\n${foldedEntries}\n\n## 4.0.0`);
+    const sources = createSources({ changelog, docs: { 'guides/ask-general/index.md': createGuideText(), 'guides/ask-general/general.png': '' } });
+    const plan = planSite(sources);
+    for (const file of plan.copiedFiles) {
+      fs.mkdirSync(path.dirname(path.join(docsDir, file)), { recursive: true });
+      fs.writeFileSync(path.join(docsDir, file), sources.readDocsFile(file));
+    }
+    writeSite(plan, { outputDir: siteDir, repositoryRoot: path.join(root, 'repo'), docsDir });
+    server = serve(siteDir);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address !== null && typeof address !== 'string');
+    origin = `http://127.0.0.1:${address.port}`;
+    browser = await chromium.launch({ headless: true, chromiumSandbox: false });
+    page = await browser.newPage();
+    // The visit counter is another host's: not asked from a test.
+    await page.route((url) => url.origin !== origin, (route) => route.abort());
+  });
+
+  after(async () => {
+    await browser?.close();
+    server?.closeAllConnections();
+    server?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const getPath = (): string => new URL(page.url()).pathname;
+  const follow = async (name: string | RegExp, scope = 'main'): Promise<void> => {
+    await page.locator(scope).getByRole('link', { name }).first().click();
+    await page.waitForLoadState('load');
+  };
+
+  it('a guide leads to the version it needs, which leads back to the guide and to the list', async () => {
+    await page.goto(`${origin}${basePath}guides/`);
+    await follow('Ask about all your projects at once');
+    assert.equal(getPath(), `${basePath}guides/ask-general/`);
+    await follow('4.2.0');
+    assert.equal(getPath(), `${basePath}changelog/4.2.0/`);
+    await follow(/^Guide: Ask about/);
+    assert.equal(getPath(), `${basePath}guides/ask-general/`);
+    await follow('4.2.0');
+    await follow('Changelog', '.site-nav');
+    assert.equal(getPath(), `${basePath}changelog/`);
+  });
+
+  it('a folded entry opens its text with a tap', async () => {
+    await page.goto(`${origin}${basePath}changelog/4.1.0/`);
+    const body = page.getByText('Body of change 3.');
+    const isVisibleFolded = await body.isVisible();
+    assert.equal(isVisibleFolded, false);
+    await page.getByText('Change number 3.').click();
+    const isVisibleOpened = await body.isVisible();
+    assert.equal(isVisibleOpened, true);
+  });
+});

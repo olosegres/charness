@@ -24,3 +24,4 @@ opencode.jsonc
 # Python bytecode of the sidecar and its tests
 __pycache__/
 *.pyc
+_site/

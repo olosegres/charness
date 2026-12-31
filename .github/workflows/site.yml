@@ -1,0 +1,78 @@
+name: Site
+
+# Builds the site (`yarn site build`, src/site/README.md) and publishes it to GitHub Pages — only while the repository's Pages source is
+# «GitHub Actions». With the source on `main` `/docs` this workflow builds and deploys nothing, and `docs/` as it stands in git is what
+# visitors see.
+#
+# A release pushes `main` with GITHUB_TOKEN, which starts no `push` run, hence `workflow_run`. It fires whatever the release's result: a
+# release that went red after its push still gets its page, and a day without one rebuilds the same site. Every run builds `main` as it
+# stands, not the commit that started it, and the runs are one group: the later one always builds the later `main`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'CHANGELOG.md'
+      - 'src/site/**'
+      - 'src/changelogEntries.ts'
+      - '.github/workflows/site.yml'
+  workflow_run:
+    workflows: ['Release to npm']
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read # where the Pages source is
+    outputs:
+      pagesSource: ${{ steps.pages.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - run: corepack enable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # The lockfile only, and no package's install script: the generator needs none.
+      - run: yarn install --immutable --mode=skip-build
+      - run: yarn site build
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+      # `workflow` = «GitHub Actions», `legacy` = a branch.
+      - name: Where the Pages source is
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Assigned first, so that a failed question fails the run: inside `echo` it would pass for «not Actions» and deploy nothing.
+        run: |
+          source="$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type)"
+          echo "source=${source}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.pagesSource == 'workflow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment

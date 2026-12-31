@@ -126,10 +126,12 @@ export interface SlotChainTimings {
  * of about 10, four compactions of five parts each): every restore landed as [1, 2, 3, 4, 5]; the CLI took consecutive parts
  * 16 to 236 ms apart (median 46), once 784 ms where a slot itself started late, and the last part 1.1–1.3 s after the first
  * hook started. So no settle pause: once the previous slot's process is gone the CLI already holds its output, and this
- * slot's own print and exit come later still. Three seconds per missing step leave room for a slot that starts slowly, and
- * twenty in all stay inside the 30-second hook timeout (`skillsRestoreHookTimeoutSeconds`).
+ * slot's own print and exit come later still. A step's bound is for a slot that will never come, so it is generous: the 24
+ * processes start at once, and on a loaded machine one of them may be seconds behind the next (with 3 s, the parts of a restore
+ * landed as [2, 1, …] under a full test run). Ten seconds per missing step, twenty in all, stay inside the 30-second hook
+ * timeout (`skillsRestoreHookTimeoutSeconds`); only a broken slot makes the compaction wait that long.
  */
-export const skillsRestoreSlotChainTimings: SlotChainTimings = { slotWaitMs: 3_000, chainCapMs: 20_000, settleMs: 0, pollMs: 20 };
+export const skillsRestoreSlotChainTimings: SlotChainTimings = { slotWaitMs: 10_000, chainCapMs: 20_000, settleMs: 0, pollMs: 20 };
 
 /** How old a marker must be before the first slot of a later compaction deletes it: far past any chain. */
 export const skillsRestoreMarkerMaxAgeMs = 10 * 60 * 1000;

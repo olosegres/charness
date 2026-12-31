@@ -3,7 +3,7 @@
  * the reason and its short usage), of `help` (0, stdout) and of no arguments at all (2, stderr); the deprecation line every call prints, and the calls it
  * refuses before anything is sent; what a missing, invalid or empty `runners.json` says (125, naming the file and its fields, never a value); and the
  * usage of `charness runners` (the words of a command, the exit codes, jobs beside each other). Nothing here reaches a runner: the commands that do are the
- * flows `remoteRunCommandsE2e.test.ts`, `remoteRunE2e.test.ts` and `remoteRunLifecycle*E2e.test.ts`.
+ * flows `remoteRunCommandsE2e.test.ts`, `remoteRunE2e.test.ts`, `remoteRunJobsE2e.test.ts` and `remoteRunLifecycle*E2e.test.ts`.
  *
  * Test case: N/A — Charness has no Jira tracker.
  */

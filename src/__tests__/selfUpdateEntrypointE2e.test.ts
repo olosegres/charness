@@ -21,7 +21,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
-import { createCheckoutFixture, writePatchedDockerScripts, writeImageInstallStamp, writeYarnStandIn, type CheckoutFixture, type PatchedDockerScripts } from './e2e/checkoutFixture';
+import { createCheckoutFixture, writePatchedDockerScripts, writeImageInstallStamp, writeYarnStandIn, type CheckoutFixture, type PatchedDockerScripts, fixtureCompileTimeoutMs, hotBootTimeoutMs } from './e2e/checkoutFixture';
 import {
   createIsolatedInstanceLayout,
   exitOnSignal,
@@ -47,11 +47,9 @@ const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 
 /** The supervisor compiles the whole tree once before it starts its first worker. */
-const hotBootTimeoutMs = 3 * 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
 /** A pull, `tsc -w`'s rebuild, nodemon's reload and the new worker's boot. */
 const reloadTimeoutMs = 4 * 60 * 1000;
-const tscTimeoutMs = 5 * 60 * 1000;
 const restartScriptTimeoutMs = 30 * 1000;
 /** Short, so a supervisor that EXITS (instead of re-executing) shows at once as the entrypoint's "restarting in 2 s", not as a hang. */
 const entrypointRestartDelaySeconds = 2;
@@ -117,7 +115,7 @@ describe('Automatic updates, Docker image: the entrypoint loop and the superviso
 
     fixture = createCheckoutFixture(getLayout().testRoot, getLayout().instanceHome, { isolatedNodeModules: true });
     // `dist/` as `tsc` itself writes it for THIS tree, so the watcher's first emit changes nothing the supervisor has hashed.
-    const compiled = spawnSync(process.execPath, [path.join('node_modules', 'typescript', 'bin', 'tsc')], { cwd: fixture.checkoutDir, encoding: 'utf8', timeout: tscTimeoutMs });
+    const compiled = spawnSync(process.execPath, [path.join('node_modules', 'typescript', 'bin', 'tsc')], { cwd: fixture.checkoutDir, encoding: 'utf8', timeout: fixtureCompileTimeoutMs });
     assert.equal(compiled.status, 0, `the checkout compiles: ${compiled.stdout}${compiled.stderr}`);
     writeImageInstallStamp(fixture.checkoutDir);
     writeYarnStandIn(getLayout().binDir);
@@ -176,7 +174,7 @@ describe('Automatic updates, Docker image: the entrypoint loop and the superviso
     await flow.tap(`upd_go_${supervisorCommit}`);
 
     // The reload brings the first new worker; its record check then re-executes the supervisor, whose new worker is the second.
-    await getCharness().waitFor('two more boots: the reloaded worker and the one of the re-executed supervisor', reloadTimeoutMs, () => flow.countBoots() >= bootsBefore + 2);
+    await getCharness().waitFor('two more boots: the reloaded worker and the one of the re-executed supervisor', reloadTimeoutMs + hotBootTimeoutMs, () => flow.countBoots() >= bootsBefore + 2);
     assert.ok(getCharness().output.includes('charness hot: re-executing the supervisor (a file it loaded changed)'));
     await flow.waitForGeneralMessage('the "Updated" message', replyTimeoutMs, (message) => message.text.startsWith(`🔄 Charness updated: ${firstCommit} → ${supervisorCommit}`));
 
@@ -194,7 +192,7 @@ describe('Automatic updates, Docker image: the entrypoint loop and the superviso
     assert.equal(restart.status, 0, restart.output);
     assert.ok(restart.output.includes('the bot is stopping'), restart.output);
 
-    await getCharness().waitFor('the entrypoint to start a new supervisor', reloadTimeoutMs, () => flow.countBoots() > bootsBefore && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
+    await getCharness().waitFor('the entrypoint to start a new supervisor', hotBootTimeoutMs, () => flow.countBoots() > bootsBefore && fakeTelegram.listCalls('getUpdates').length > pollsBefore);
     assert.ok(getCharness().output.includes(entrypointRestartingLine), 'the entrypoint took the restart marker, not the crash path');
     assert.ok(!getCharness().output.includes(entrypointExitedLine), 'the stop was not taken for a crash');
     const newSupervisorPid = readSupervisorPid();

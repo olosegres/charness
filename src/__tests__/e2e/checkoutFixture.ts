@@ -15,6 +15,15 @@ const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const copiedEntries = ['src', 'scripts', 'stt', 'package.json', 'tsconfig.json', 'nodemon.json', 'yarn.lock', 'CHANGELOG.md', 'LICENSE'];
 const gitTimeoutMs = 2 * 60 * 1000;
 
+/** How long a full `tsc` of a fixture's checkout may take. */
+export const fixtureCompileTimeoutMs = 5 * 60 * 1000;
+
+/**
+ * How long a `charness hot` of a checkout may take to be up: its supervisor's `tsc -w` compiles everything before the first worker starts — 172 s was measured
+ * with the flow files all running side by side on a loaded 8-core machine — and the worker boots after that.
+ */
+export const hotBootTimeoutMs = fixtureCompileTimeoutMs + 60 * 1000;
+
 export interface CheckoutFixture {
   /** The checkout the bot runs from. */
   checkoutDir: string;

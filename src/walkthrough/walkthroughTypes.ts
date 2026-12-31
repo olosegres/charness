@@ -27,6 +27,9 @@ export type RecordedMessage = z.infer<typeof recordedMessageSchema>;
 
 const eventBase = { atMs: z.number() };
 
+/** The env variable naming the `cli.js` of the published package a flow is recorded on (`--package`); unset, the checkout's build. */
+export const walkthroughCliPathEnvName = 'WALKTHROUGH_CLI_PATH';
+
 /** What the walkthrough records, in the order it happened (`atMs` from the start of the run). */
 export const walkthroughEventSchema = z.discriminatedUnion('kind', [
   z.object({ ...eventBase, kind: z.literal('step'), index: z.number(), name: z.string(), phase: z.enum(['start', 'pass', 'fail']), error: z.string().optional() }),
@@ -66,7 +69,7 @@ export const walkthroughConfigSchema = z.object({
 
 export type WalkthroughConfig = z.infer<typeof walkthroughConfigSchema>;
 
-/** One phone-size screenshot: the first state of the chat in which a message of `thread` matches. */
+/** One screenshot: the first state of the chat in which a message of `thread` matches. A phone screen with the topic's name and a caption, or with `cutWidth` the messages alone. */
 export const walkthroughShotSchema = z.object({
   /** The file name, without `.png`. */
   name: z.string(),
@@ -77,12 +80,16 @@ export const walkthroughShotSchema = z.object({
   keyboardMatch: z.string().optional(),
   /** The operator's message instead of the bot's. */
   isOperatorMessage: z.boolean().optional(),
-  topicName: z.string(),
+  topicName: z.string().optional(),
   /** The grey word beside the topic's name (a language, a state). */
   subtitle: z.string().optional(),
-  caption: z.string(),
+  caption: z.string().optional(),
+  /** The picture is this wide (CSS pixels) and as tall as its messages, with no name and no caption bar: a picture for a text (a guide). */
+  cutWidth: z.number().int().positive().optional(),
   /** How many messages of the topic before the match are shown with it (default 2). */
   before: z.number().int().nonnegative().optional(),
+}).refine((shot) => shot.cutWidth !== undefined || (shot.topicName !== undefined && shot.caption !== undefined), {
+  message: 'a phone screenshot needs topicName and caption (or cutWidth, for the messages alone)',
 });
 
 export type WalkthroughShot = z.infer<typeof walkthroughShotSchema>;

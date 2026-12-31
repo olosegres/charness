@@ -133,16 +133,24 @@ export function buildFramePageHtml(input: { timedFrame: TimedFrame; columns: rea
 </body></html>`;
 }
 
-/** @description One phone-size screenshot as a page of `phoneWidthPx` × `phoneHeightPx`: the topic's name on top, `messages` above the caption. */
+/**
+ * @description One screenshot as a page: `phoneWidthPx` × `phoneHeightPx` with the topic's name on top and the caption below `messages`, or,
+ * with `shot.cutWidth`, the messages alone, that wide and as tall as they are.
+ */
 export function buildShotPageHtml(input: { shot: WalkthroughShot; messages: readonly RecordedMessage[] }): string {
   const { shot, messages } = input;
   const bubbles = messages.map((message) => renderBubble(message, null, true)).join('');
+  if (shot.cutWidth !== undefined) {
+    return `<html><head><meta charset="utf-8"><style>${sharedCss}
+body{width:${shot.cutWidth}px;display:flex;flex-direction:column;padding:10px 12px}
+</style></head><body>${bubbles}</body></html>`;
+  }
   return `<html><head><meta charset="utf-8"><style>${sharedCss}
 body{width:${phoneWidthPx}px;height:${phoneHeightPx}px;display:flex;flex-direction:column;background:#0e1621}
 .head{height:58px;background:#17212b;display:flex;align-items:center;padding:0 16px;font-size:18px;font-weight:600;border-bottom:1px solid #0a1017}
 .head small{font-weight:400;color:#8fa3b8;margin-left:10px;font-size:13px}
 .chat{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding:10px 12px;background:linear-gradient(#0e1621,#0b121a)}
 .caption{padding:8px 14px;font-size:13px;color:#8fa3b8;background:#17212b;border-top:1px solid #0a1017}
-</style></head><body><div class="head">${escapeHtmlText(shot.topicName)}<small>${escapeHtmlText(shot.subtitle ?? '')}</small></div>
-<div class="chat">${bubbles}</div><div class="caption">${escapeHtmlText(shot.caption)}</div></body></html>`;
+</style></head><body><div class="head">${escapeHtmlText(shot.topicName ?? '')}<small>${escapeHtmlText(shot.subtitle ?? '')}</small></div>
+<div class="chat">${bubbles}</div><div class="caption">${escapeHtmlText(shot.caption ?? '')}</div></body></html>`;
 }

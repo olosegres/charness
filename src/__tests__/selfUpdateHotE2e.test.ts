@@ -39,7 +39,7 @@ import { FakeTelegram, generalTopicThreadId } from './telegramE2e/fakeTelegram';
 import { TopicDriver } from './telegramE2e/topicDriver';
 import { FakeOpenCodeServer, writeFakeOpenCodeBinary } from './openCodeE2e/fakeOpenCodeServer';
 import { OpenCodeV2Flow } from './openCodeE2e/openCodeV2FlowKit';
-import { createCheckoutFixture, writeYarnStandIn, type CheckoutFixture } from './e2e/checkoutFixture';
+import { createCheckoutFixture, writeYarnStandIn, type CheckoutFixture, fixtureCompileTimeoutMs, hotBootTimeoutMs } from './e2e/checkoutFixture';
 import {
   createIsolatedInstanceLayout,
   exitOnSignal,
@@ -67,11 +67,9 @@ const botUser = { id: 7000000001, is_bot: true, first_name: 'Fake bot', username
 const fakeBotToken = '1000000001:fake-token-for-the-loopback-bot-api';
 
 /** The supervisor compiles the whole tree once before it starts its first worker. */
-const hotBootTimeoutMs = 3 * 60 * 1000;
 const replyTimeoutMs = 20 * 1000;
 /** A pull, `tsc -w`'s rebuild, nodemon's reload and the new worker's boot. */
 const reloadTimeoutMs = 4 * 60 * 1000;
-const tscTimeoutMs = 5 * 60 * 1000;
 /** The guard's windows, shortened through the timing seam (production: 30 s and 1 min). */
 const guardCheckIntervalMs = 1000;
 const guardStaleGraceMs = 5000;
@@ -116,7 +114,7 @@ function listServePids(): number[] {
 function createCompiledCheckout(instance: IsolatedInstanceLayout): CheckoutFixture {
   if (!fs.existsSync(path.join(__dirname, '..', '..', 'dist', 'cli.js'))) throw new Error('Built CLI is missing. Run `yarn build` before `yarn test`.');
   const checkout = createCheckoutFixture(instance.testRoot, instance.instanceHome);
-  const compiled = spawnSync(process.execPath, [path.join('node_modules', 'typescript', 'bin', 'tsc')], { cwd: checkout.checkoutDir, encoding: 'utf8', timeout: tscTimeoutMs });
+  const compiled = spawnSync(process.execPath, [path.join('node_modules', 'typescript', 'bin', 'tsc')], { cwd: checkout.checkoutDir, encoding: 'utf8', timeout: fixtureCompileTimeoutMs });
   assert.equal(compiled.status, 0, `the checkout compiles: ${compiled.stdout}${compiled.stderr}`);
   return checkout;
 }
@@ -271,7 +269,7 @@ describe('Automatic updates, git checkout (hot mode): the real supervisor, tsc -
     await flow.tap(`upd_go_${supervisorCommit}`);
 
     // The reload brings the first new worker; its record check then re-executes the supervisor, whose new worker is the second.
-    await getCharness().waitFor('two more boots: the reloaded worker and the one of the re-executed supervisor', reloadTimeoutMs, () => flow.countBoots() >= bootsBefore + 2);
+    await getCharness().waitFor('two more boots: the reloaded worker and the one of the re-executed supervisor', reloadTimeoutMs + hotBootTimeoutMs, () => flow.countBoots() >= bootsBefore + 2);
     assert.ok(getCharness().output.includes('charness hot: re-executing the supervisor (a file it loaded changed)'));
     assert.equal(getCharness().pid, supervisorPid, 'the same pid');
     assert.equal(getProcessStartTicks(supervisorPid), supervisorStartTicks, 'the same process, not a new one that reuses the pid');

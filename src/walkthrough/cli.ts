@@ -2,8 +2,9 @@
  * `yarn walkthrough`: record a flow's passing run and draw its walkthrough — an H.264 video and phone-size screenshots — for a person to
  * judge a user-visible change by looking (DEVELOPMENT.md § Walkthrough videos and screenshots). Run with `tsx src/walkthrough/cli.ts`.
  *
- *   record <flow file> [--out <dir>] [--config <file>] [--shots <file>] [--layout-prefix <p>] [--browser <path>] [--no-video]
- *       run the flow (`yarn build` first: a flow runs the built bot) with the recorder, then draw what it recorded
+ *   record <flow file> [--out <dir>] [--config <file>] [--shots <file>] [--layout-prefix <p>] [--browser <path>] [--no-video] [--package <version>]
+ *       run the flow (`yarn build` first: a flow runs the built bot) with the recorder, then draw what it recorded; `--package` runs it on
+ *       the published package of that version instead of the checkout's build
  *   render <recording file> [--out <dir>] [--config <file>] [--shots <file>] [--browser <path>] [--no-video]
  *       draw a recording again (another config, other shots) without running the flow
  *
@@ -13,11 +14,14 @@
  */
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { z } from 'zod';
+import { installPackage, PackageVersionError } from './installPackage';
 import { renderWalkthroughScreenshots, renderWalkthroughVideo } from './renderWalkthrough';
 import {
+  walkthroughCliPathEnvName,
   walkthroughConfigSchema,
   walkthroughLayoutPrefixEnvName,
   walkthroughOutEnvName,
@@ -36,11 +40,11 @@ const recorderPath = path.join(__dirname, 'recorder.ts');
 /** A flow's own limit (`yarn test:flows`: 20 min per file); the recorder adds nothing to it. */
 const flowTimeoutMs = 20 * 60 * 1000;
 const flowProcessGraceMs = 60 * 1000;
-const flowFileSuffix = /\.test\.ts$/;
+const flowFileSuffix = /(\.test)?\.ts$/;
 const layoutPrefixPattern = /createIsolatedInstanceLayout\(\s*'([^']+)'/;
 
 const usage = `usage:
-  yarn walkthrough record <flow file> [--out <dir>] [--config <file>] [--shots <file>] [--layout-prefix <prefix>] [--browser <path>] [--no-video]
+  yarn walkthrough record <flow file> [--out <dir>] [--config <file>] [--shots <file>] [--layout-prefix <prefix>] [--browser <path>] [--no-video] [--package <version>]
   yarn walkthrough render <recording file> [--out <dir>] [--config <file>] [--shots <file>] [--browser <path>] [--no-video]`;
 
 class UsageError extends Error {}
@@ -55,6 +59,35 @@ function readLayoutPrefix(flowFile: string): string {
   const match = layoutPrefixPattern.exec(fs.readFileSync(flowFile, 'utf8'));
   if (match === null) throw new UsageError(`${flowFile} has no createIsolatedInstanceLayout('<prefix>', …): not a process-level flow? Name the prefix with --layout-prefix`);
   return match[1];
+}
+
+/** Run the flow with the recorder, on the checkout's build or on a published package; `false` when the flow did not pass. */
+function runFlow(input: { flowFile: string; recordingPath: string; layoutPrefix: string; packageVersion: string | undefined }): boolean {
+  const installDir = input.packageVersion === undefined ? null : dataDirFs.mkdtempSync(path.join(os.tmpdir(), 'walkthrough-package-'));
+  try {
+    const cliPath = installDir === null || input.packageVersion === undefined ? undefined : installPackage(input.packageVersion, installDir);
+    const flow = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', '--import', globalTestSetupPath, '--import', recorderPath, '--test', `--test-timeout=${flowTimeoutMs}`, input.flowFile],
+      {
+        cwd: repositoryRoot,
+        stdio: 'inherit',
+        timeout: flowTimeoutMs + flowProcessGraceMs,
+        env: {
+          ...process.env,
+          [walkthroughOutEnvName]: input.recordingPath,
+          [walkthroughLayoutPrefixEnvName]: input.layoutPrefix,
+          ...(cliPath === undefined ? {} : { [walkthroughCliPathEnvName]: cliPath }),
+        },
+      },
+    );
+    if (flow.status === 0) return true;
+    process.stderr.write(`the flow did not pass (exit ${flow.status ?? flow.signal}): nothing is drawn; what it recorded is ${input.recordingPath}\n`);
+    process.exitCode = flow.status ?? 1;
+    return false;
+  } finally {
+    if (installDir !== null) dataDirFs.rmSync(installDir, { recursive: true, force: true });
+  }
 }
 
 async function drawWalkthrough(input: {
@@ -90,6 +123,7 @@ async function main(): Promise<void> {
       'layout-prefix': { type: 'string' },
       browser: { type: 'string' },
       'no-video': { type: 'boolean', default: false },
+      package: { type: 'string' },
     },
   });
   const [subcommand, inputFile] = positionals;
@@ -104,21 +138,8 @@ async function main(): Promise<void> {
   let recordingPath = inputPath;
   if (subcommand === 'record') {
     recordingPath = path.join(outputDir, `${baseName}.recording.json`);
-    const flow = spawnSync(
-      process.execPath,
-      ['--import', 'tsx', '--import', globalTestSetupPath, '--import', recorderPath, '--test', `--test-timeout=${flowTimeoutMs}`, inputPath],
-      {
-        cwd: repositoryRoot,
-        stdio: 'inherit',
-        timeout: flowTimeoutMs + flowProcessGraceMs,
-        env: { ...process.env, [walkthroughOutEnvName]: recordingPath, [walkthroughLayoutPrefixEnvName]: values['layout-prefix'] ?? readLayoutPrefix(inputPath) },
-      },
-    );
-    if (flow.status !== 0) {
-      process.stderr.write(`the flow did not pass (exit ${flow.status ?? flow.signal}): nothing is drawn; what it recorded is ${recordingPath}\n`);
-      process.exitCode = flow.status ?? 1;
-      return;
-    }
+    const isPassed = runFlow({ flowFile: inputPath, recordingPath, layoutPrefix: values['layout-prefix'] ?? readLayoutPrefix(inputPath), packageVersion: values.package });
+    if (!isPassed) return;
   }
   const recording = readJsonFile(recordingPath, walkthroughRecordingSchema);
   await drawWalkthrough({ recording, config, shots, outputDir, baseName, isVideoWanted: !values['no-video'], browserPath: values.browser });
@@ -126,5 +147,5 @@ async function main(): Promise<void> {
 
 main().catch((error) => {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = error instanceof UsageError ? 2 : 1;
+  process.exitCode = error instanceof UsageError || error instanceof PackageVersionError ? 2 : 1;
 });
