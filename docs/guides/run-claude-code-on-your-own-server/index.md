@@ -80,7 +80,7 @@ as a terminal would.
 
    The file needs two lines:
 
-   ```
+   ```ini
    TELEGRAM_BOT_TOKEN=<your token>
    OWNER_USER_ID=<your id>
    ```
