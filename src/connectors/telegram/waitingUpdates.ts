@@ -17,7 +17,7 @@ import type { Message, Update } from 'telegraf/typings/core/types/typegram';
 import type { UpdateType } from 'telegraf/typings/telegram-types';
 import { keyToString, type SessionKey } from '../../sessionKey';
 import type { LostInputRecord } from '../../utils/lostInputs';
-import { checkIsTelegramForward, checkIsWrittenMessage, getTelegramReplyTargetId } from './inbound';
+import { checkIsCommandForAnotherBot, checkIsTelegramForward, checkIsWrittenMessage, getTelegramReplyTargetId, type TelegramBotIdentity } from './inbound';
 import { getWaitingInputs } from './waitingInputs';
 
 /** A `forum_topic_edited` service message that carries a new name (an icon-only edit has none). */
@@ -90,13 +90,15 @@ export interface WaitingUpdateSorting {
   checkIsQuestionMessage: (key: SessionKey, messageId: number) => boolean;
   /** Whether the data of a tapped button names such a question: the bot may never have learnt which message carries it. */
   checkIsQuestionButton: (key: SessionKey, data: string) => boolean;
+  /** This bot, to tell a command for another one of the group from its own. */
+  botIdentity: TelegramBotIdentity;
 }
 
 /** Something a person wrote or tapped that reaches nobody. Whether the bot listens to them at all is not looked at. */
 export interface MissedUpdate {
   key: SessionKey;
   senderId: number;
-  /** The message to be sent again; `null` for what nobody would: a tap, whose button is still there, a sticker. */
+  /** The message to be sent again; `null` for what nobody would: a tap, whose button is still there, a sticker, a command for another bot. */
   input: Pick<LostInputRecord, 'kind'> & { messageId: number } | null;
 }
 
@@ -127,7 +129,7 @@ function getPersonId(update: Update): number | null {
 }
 
 /** @description Tell apart what a cold start still takes of the updates that waited. */
-export function sortWaitingUpdates(updates: readonly Update[], { getKey, checkIsQuestionMessage, checkIsQuestionButton }: WaitingUpdateSorting): SortedWaitingUpdates {
+export function sortWaitingUpdates(updates: readonly Update[], { getKey, checkIsQuestionMessage, checkIsQuestionButton, botIdentity }: WaitingUpdateSorting): SortedWaitingUpdates {
   const sorted: SortedWaitingUpdates = { renames: [], answers: [], missed: [] };
   for (const update of updates) {
     const rename = getWaitingTopicRename(update);
@@ -141,12 +143,13 @@ export function sortWaitingUpdates(updates: readonly Update[], { getKey, checkIs
     const answeredMessageId = getAnsweredMessageId(update);
     const isQuestionButton = 'callback_query' in update && 'data' in update.callback_query && checkIsQuestionButton(key, update.callback_query.data);
     if (isQuestionButton || (answeredMessageId !== null && checkIsQuestionMessage(key, answeredMessageId))) sorted.answers.push(update);
-    else sorted.missed.push({ key, senderId, input: getInputToSendAgain(update) });
+    else sorted.missed.push({ key, senderId, input: getInputToSendAgain(update, botIdentity) });
   }
   return sorted;
 }
 
-function getInputToSendAgain(update: Update): MissedUpdate['input'] {
+function getInputToSendAgain(update: Update, botIdentity: TelegramBotIdentity): MissedUpdate['input'] {
+  if ('message' in update && 'text' in update.message && checkIsCommandForAnotherBot(update.message, botIdentity)) return null;
   const [input] = getWaitingInputs([update]);
   return input === undefined ? null : { kind: input.kind, messageId: input.messageId };
 }

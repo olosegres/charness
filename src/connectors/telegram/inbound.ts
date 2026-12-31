@@ -204,6 +204,24 @@ export function getNormalizedAttachments(message: Message): NormalizedAttachment
   ];
 }
 
+/** The command a message begins with, and whom it names; `null` without one. A FORWARDED message has none: see {@link getTelegramCommand}. */
+function getCommandToken(message: Message.TextMessage): { command: string; addressee: string | undefined; rest: string } | null {
+  if (checkIsTelegramForward(message)) return null;
+  const commandEntity = message.entities?.[0];
+  if (commandEntity?.type !== 'bot_command' || commandEntity.offset > 0) return null;
+  const [command, addressee] = message.text.slice(0, commandEntity.length).split('@');
+  return { command, addressee, rest: message.text.slice(commandEntity.length) };
+}
+
+function checkIsAnotherBot(addressee: string | undefined, identity: TelegramBotIdentity): boolean {
+  return Boolean(addressee) && addressee?.toLowerCase() !== identity.username?.toLowerCase();
+}
+
+/** @description Whether the message is a command for another bot of the group (`/status@OtherBot`). */
+export function checkIsCommandForAnotherBot(message: Message.TextMessage, identity: TelegramBotIdentity): boolean {
+  return checkIsAnotherBot(getCommandToken(message)?.addressee, identity);
+}
+
 /**
  * @description Recognise Telegram's command syntax in a text message.
  *
@@ -226,15 +244,11 @@ export function getTelegramCommand(
   message: Message.TextMessage,
   identity: TelegramBotIdentity,
 ): InboundCommand | null {
-  if (checkIsTelegramForward(message)) return null;
-  const commandEntity = message.entities?.[0];
-  if (commandEntity?.type !== 'bot_command' || commandEntity.offset > 0) return null;
-  const [commandPart, addressee] = message.text.slice(0, commandEntity.length).split('@');
-  if (!commandPart) return null;
-  if (addressee && addressee.toLowerCase() !== identity.username?.toLowerCase()) return null;
-  const name = commandPart.slice(1).toLowerCase();
+  const token = getCommandToken(message);
+  if (token === null || checkIsAnotherBot(token.addressee, identity)) return null;
+  const name = token.command.slice(1).toLowerCase();
   if (!name) return null;
-  return { name, ...splitCommandArgs(message.text.slice(commandEntity.length)) };
+  return { name, ...splitCommandArgs(token.rest) };
 }
 
 function getInboundAuthor(user: User | undefined): InboundAuthor {

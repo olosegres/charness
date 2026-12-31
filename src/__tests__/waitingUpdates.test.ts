@@ -103,6 +103,7 @@ describe('sortWaitingUpdates', () => {
     getKey: topicOfUpdate,
     checkIsQuestionMessage: (key, messageId) => getTelegramThreadId(key) === 11 && messageId === questionMessageId,
     checkIsQuestionButton: (key, data) => getTelegramThreadId(key) === 11 && data === 'qs_unconfirmed_0',
+    botIdentity: { username: 'ExampleBot' },
   });
   const inTopic = { chat, from: operator, date: 7, message_thread_id: 11, is_topic_message: true as const };
   const question = { ...inTopic, message_id: questionMessageId, text: 'Which database?' };
@@ -155,6 +156,19 @@ describe('sortWaitingUpdates', () => {
     assert.deepEqual(missed.map(({ input }) => input), [
       { kind: 'text', messageId: 1 }, { kind: 'text', messageId: 2 }, { kind: 'voice', messageId: 3 }, { kind: 'file', messageId: 4 }, null, null,
     ]);
+  });
+
+  it('a command for another bot of the group is not to be sent again: a running bot does not answer it; one for this bot, in any letters, or for none is', () => {
+    const commandUpdate = (updateId: number, command: string, words = '', fields: object = {}): Update =>
+      replyUpdate(updateId, { text: `${command}${words}`, entities: [{ type: 'bot_command', offset: 0, length: command.length }], reply_to_message: undefined, ...fields });
+    const { missed } = sort([
+      commandUpdate(1, '/status@OtherBot'), commandUpdate(2, '/model@OtherBot', ' opus'),
+      commandUpdate(3, '/status@examplebot'), commandUpdate(4, '/status'),
+      // Words for the agent, not a command.
+      commandUpdate(5, '/status@OtherBot', '', { forward_origin: { type: 'hidden_user', sender_user_name: 'x', date: 1 }, forward_date: 1 }),
+      replyUpdate(6, { text: 'ask /status@OtherBot', entities: [{ type: 'bot_command', offset: 4, length: 16 }], reply_to_message: undefined }),
+    ]);
+    assert.deepEqual(missed.map(({ input }) => input?.messageId ?? null), [null, null, 3, 4, 5, 6]);
   });
 });
 

@@ -18063,6 +18063,7 @@ async function handleUpdatesThatWaitedForColdStart(): Promise<boolean> {
     getKey: (update) => (topicIsolationGate.checkIsUpdateActive(update) ? getThreadKey(new Context<Update>(update, bot.telegram, botInfo)) : null),
     checkIsQuestionMessage,
     checkIsQuestionButton,
+    botIdentity: { username: botInfo.username },
   });
   state.noteWordsMissedTill(Date.now());
   for (const { key, senderId } of missed) {

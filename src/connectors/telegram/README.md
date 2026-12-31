@@ -65,7 +65,8 @@ for with the later photos alone the agent gets a part of the album. A line that 
 Telegram may be there already: it is sent once more and then struck off (`unansweredSendCount`, counted ahead of the answer, which a stop
 may not live to see). A **start after more than a minute** puts on the same list what it leaves out of what waited (`waitingUpdates.ts`
 `listMissedInputs`): per topic only the newest message of somebody the bot listens to there, with `isBotOff`, so the topic gets one silent
-line for all of it (`message.missedWhileOff`). Not for a tap, a sticker or an answer that was taken.
+line for all of it (`message.missedWhileOff`). Not for a tap, a sticker, a command for
+another bot (`/status@OtherBot`) or an answer that was taken.
 
 A tap on a message Telegram no longer hands over (`InaccessibleMessage`: `date` 0, chat and message id only) does not name its topic
 (`updateLocation.ts`, `messageOfUnknownTopic`). A missing thread id means General everywhere else, so such a tap never reaches a handler:
