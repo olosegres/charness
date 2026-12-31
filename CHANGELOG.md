@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**On a busy machine the skills restored after a compaction stay in order.** Claude Code agents get a long restore in numbered parts. When the hook of one part started more than 3 seconds late, the next part no longer waited and came first. It now waits up to 10 seconds, 20 in all; only a part that never comes makes the compaction wait that long.
+
 **Licence 2.1: a copy shown or shared under another name must say next to it that it is based on Charness, with a link (LICENSE 2.8).** Nothing else changes.
 
 ## 4.17.1 — 2026-12-30

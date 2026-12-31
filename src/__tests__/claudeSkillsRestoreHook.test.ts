@@ -22,6 +22,7 @@ import {
   skillsRestoreMarkerMaxAgeMs,
   sweepStaleSlotMarkers,
   waitForPreviousSlot,
+  skillsRestoreSlotChainTimings,
   writeSlotMarker,
   type SkillsRestoreHookArguments,
   type SlotChainTimings,
@@ -248,6 +249,18 @@ test('the chain: slot 1 never waits; the previous slot done (marker there, its p
   const startedAt = Date.now();
   assert.equal(await waitForPreviousSlot({ orderDir, eventId, slot: 2, timings: testTimings }), 'afterPrevious');
   assert.ok(Date.now() - startedAt < testTimings.slotWaitMs, `no wait for a slot that is done: ${Date.now() - startedAt} ms`);
+});
+
+test('the chain, as a launch runs it: a previous slot that starts seconds late, as on a loaded machine, is still waited for', async () => {
+  const orderDir = createOrderDir();
+  const gonePid = getGonePid();
+  const lateSlotMs = 5_000;
+  const late = setTimeout(() => { writeSlotMarker(orderDir, eventId, 1, { pid: gonePid, parentPid: gonePid }); }, lateSlotMs);
+  try {
+    assert.equal(await waitForPreviousSlot({ orderDir, eventId, slot: 2, timings: skillsRestoreSlotChainTimings }), 'afterPrevious');
+  } finally {
+    clearTimeout(late);
+  }
 });
 
 test('the chain: no marker of the previous slot → this one goes after the bound, never waits for ever', async () => {

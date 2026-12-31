@@ -200,7 +200,7 @@ next model request whole, and the CLI keeps them in the transcript (`hook_additi
 them again. The CLI runs the hooks in parallel and takes each one's output when its process ends, so unchained parts landed
 shuffled (2.1.323: [5, 2, 1, 3, 4]); the slots form a CHAIN instead: slot i prints only once slot i-1 has left its
 done-marker in `DATA_DIR/skills-restore-order/` (named after the compaction: a hash of the transcript's last epoch, so an
-earlier compaction's marker never counts) and its process is gone — 3 s per missing step, 20 s at most, so a broken slot
+earlier compaction's marker never counts) and its process is gone — 10 s per missing step, 20 s at most, so a broken slot
 never holds the rest — and the slot with the last part clears the compaction's markers (a slot with no part leaves none: no
 slot waits on it, and one written after the chain ended would stay behind). Live: every part in order, the last
 one 1.1–1.3 s after the first hook started. Each kind of launch has its own settings file, so concurrent launches never read each
