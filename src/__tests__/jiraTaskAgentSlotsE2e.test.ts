@@ -48,6 +48,7 @@ import {
   answerTimeoutMs,
   bootJiraOnly,
   countAssigneeChanges,
+  countClosedRequestsOf,
   createIssue,
   fakeJira,
   getCharness,
@@ -335,6 +336,8 @@ describe('The cap on task agents on a Jira-only instance: built charness, fake J
     releaseHeldTurn();
     await waitFor('PROJ-11 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-11').assignee?.accountId === requester.accountId);
     await waitFor('PROJ-10 answered and handed back', answerTimeoutMs, () => fakeJira.getIssue('PROJ-10').assignee?.accountId === requester.accountId);
+    // The hand-back is delivered BEFORE the ledger closes the request and writes `requests.jsonl` (`answerRequest`): the history read waits for it.
+    await waitFor('the three requests in the history', answerTimeoutMs, () => ['PROJ-9', 'PROJ-10', 'PROJ-11'].every((issueKey) => countClosedRequestsOf(issueKey) >= 1));
     const [ninth, medium, raised] = ['PROJ-9', 'PROJ-10', 'PROJ-11'].map(getRequestOf);
     assert.ok(raised.createdAt >= ninth.closedAt, 'PROJ-11 took the slot PROJ-9 gave back');
     assert.ok(medium.createdAt >= raised.closedAt, 'PROJ-10, queued first, waited behind the raised PROJ-11 (PROJ-2 still holds the other slot)');
