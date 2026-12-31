@@ -25,8 +25,11 @@ p.meta { margin: 0.25rem 0 1.25rem; }
 .jump { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; margin: 1.25rem 0 0; padding: 0; }
 .jump li { margin: 0; }
 
-.entry { margin: 1.5rem 0 0; font-size: 1.05rem; line-height: 1.4; }
-.group + .entry { margin-top: 0.75rem; }
+.entry, .entry-plain { margin: 1.5rem 0 0; }
+.entry { font-size: 1.05rem; line-height: 1.4; }
+.entry-plain > :first-child { margin-top: 0; }
+.entry-plain > :last-child { margin-bottom: 0; }
+.group + .entry, .group + .entry-plain { margin-top: 0.75rem; }
 .entry + p { margin: 0.25rem 0 0; }
 .guide-link { margin: 0.25rem 0 0; }
 :has(+ .guide-link) { margin-bottom: 0; }
@@ -42,6 +45,8 @@ p.fold { margin: 0; padding: 0.6rem 0 0.6rem 1.2rem; line-height: 1.4; }
 details.fold > :not(summary) { margin-left: 1.2rem; }
 details.fold > :last-child { margin-bottom: 1rem; }
 details.fold > summary + p { margin-top: 0; }
+/* the rule above the untitled group is the first row's line too */
+.group-end + .fold { border-top: 0; }
 /* the guides of a row: right below its headline, or below its text when it is open */
 .fold-guides { margin: 0 0 0.6rem 1.2rem; }
 p.with-guide, .with-guide > summary { padding-bottom: 0; }

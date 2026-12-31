@@ -59,6 +59,7 @@ const measureCodeBlocks = `[...document.querySelectorAll('main pre')].map((block
 }))`;
 const measureSidewaysOverflow = 'document.documentElement.scrollWidth - window.innerWidth';
 const readTextSize = 'getComputedStyle(document.body).fontSize';
+const readFirstRowRule = `getComputedStyle(document.querySelector('.group-end + .fold')).borderTopWidth`;
 const contentTypes: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
 
 let root = '';
@@ -180,6 +181,20 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
       await page.goto(`${origin}${basePath}changelog/4.2.0/`);
       const plainGap = await getGap(page.locator('.entry + p').first(), guideLink.locator('..'));
       assert.deepEqual([foldedGap, openedGap], [plainGap, plainGap]);
+    });
+
+    it('one rule separates the entries under no title from «Upgrading», and entries without a bold sentence stand as far apart as the others', async () => {
+      await page.goto(`${origin}${basePath}changelog/4.1.0/`);
+      const firstRowRule = await page.evaluate<string>(readFirstRowRule);
+      assert.equal(firstRowRule, '0px');
+      const plain = page.locator('.entry-plain');
+      const afterBoldEntry = await getGap(page.locator('.entry + p').first(), plain.nth(0));
+      const betweenPlain = await getGap(plain.nth(0), plain.nth(1));
+      assert.equal(afterBoldEntry, 24);
+      assert.equal(betweenPlain, 24);
+      const groups = page.locator('.group');
+      const belowTitle = await Promise.all([getGap(groups.nth(0), page.locator('.group + .entry')), getGap(groups.nth(1), plain.nth(2))]);
+      assert.deepEqual(belowTitle, [12, 12]);
     });
 
     it('no page scrolls sideways, with the text at its size or twice as large', async () => {
