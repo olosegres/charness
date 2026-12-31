@@ -215,7 +215,7 @@ export const deDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 Ordner: {binding}',
   'whoami.binding_unbound': '(keine Verknüpfung)',
 
   'pair.success': '✅ Gruppe verknüpft. id: {groupId}. Der Bot bedient nun diese Supergroup.',

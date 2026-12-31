@@ -215,7 +215,7 @@ export const uzDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 jild: {binding}',
   'whoami.binding_unbound': '(bog‘lanish yo‘q)',
 
   'pair.success': '✅ Guruh bog‘landi. id: {groupId}. Bot endi bu supergruppaga xizmat qiladi.',

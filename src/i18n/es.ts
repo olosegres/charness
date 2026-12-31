@@ -215,7 +215,7 @@ export const esDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 carpeta: {binding}',
   'whoami.binding_unbound': '(sin vínculo)',
 
   'pair.success': '✅ Grupo emparejado. id: {groupId}. El bot ahora sirve a este supergrupo.',

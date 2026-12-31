@@ -215,7 +215,7 @@ export const ptDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 pasta: {binding}',
   'whoami.binding_unbound': '(sem vínculo)',
 
   'pair.success': '✅ Grupo emparelhado. id: {groupId}. O bot agora serve este supergrupo.',

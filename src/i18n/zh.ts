@@ -215,7 +215,7 @@ export const zhDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 文件夹: {binding}',
   'whoami.binding_unbound': '（无绑定）',
 
   'pair.success': '✅ 群组已配对。id: {groupId}。Bot 现在为此超级群组服务。',

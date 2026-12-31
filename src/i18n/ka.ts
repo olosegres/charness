@@ -215,7 +215,7 @@ export const kaDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 საქაღალდე: {binding}',
   'whoami.binding_unbound': '(კავშირი არ არის)',
 
   'pair.success': '✅ ჯგუფი დაკავშირდა. id: {groupId}. Bot ახლა ამ სუპერჯგუფს ემსახურება.',

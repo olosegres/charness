@@ -215,7 +215,7 @@ export const frDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user : `{userId}`\n💬 chat : `{chatId}`\n🧵 thread : `{threadId}`\n' +
-    '🔐 allowed : {allowed}\n📁 binding : {binding}',
+    '🔐 allowed : {allowed}\n📁 dossier : {binding}',
   'whoami.binding_unbound': '(aucun lien)',
 
   'pair.success': '✅ Groupe apparié. id : {groupId}. Le bot sert désormais ce super-groupe.',

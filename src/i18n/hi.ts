@@ -215,7 +215,7 @@ export const hiDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 फ़ोल्डर: {binding}',
   'whoami.binding_unbound': '(कोई बाइंडिंग नहीं)',
 
   'pair.success': '✅ ग्रुप जोड़ा गया। id: {groupId}। Bot अब इस सुपरग्रुप को सेवा दे रहा है।',

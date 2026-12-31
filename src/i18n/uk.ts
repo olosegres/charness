@@ -220,7 +220,7 @@ export const ukDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 тека: {binding}',
   'whoami.binding_unbound': '(немає прив\'язки)',
 
   'pair.success': '✅ Групу прив\'язано. id: {groupId}. Бот тепер обслуговує цю супергрупу.',
@@ -530,7 +530,7 @@ export const ukDict: Record<string, string> = {
   'login.cancelled': '✖ Вхід скасовано. Повідомлення знову йдуть агенту.',
   'login.replaced': '✖ Вхід, який чекав тут, скасовано: розпочато новий.',
   'login.endedByQuestion': '✖ Вхід, який чекав тут, скасовано: бот чекає лише на одну відповідь за раз.',
-  'typedText.replaced': '✖ Введення, яке чекало тут, скасовано: бот чекає лише на одну відповідь за раз.',
+  'typedText.replaced': '✖ Тут я більше не чекаю на відповідь: бот чекає лише на одне введення за раз.',
   'agent.workingIndicator': '{glyph} працюю…',
   'terminal.ready': '🖥 Термінал готовий у {subdir}{argsSuffix}\nКожен текст, який ти надішлеш, виконається як команда, а також твої власні голосові та підписи до файлів. /c — Ctrl+C, /up /down — історія, /tab — автодоповнення, /quit — закрити.',
   'terminal.forwardedNotRun': '↩️ Переслані слова не виконано: вони можуть бути чужими. Щоб виконати їх, надішли їх текстом.',
@@ -1159,7 +1159,7 @@ export const ukDict: Record<string, string> = {
   'file.albumLostByStop': '⚠️ Бот зупинився раніше, ніж твій альбом дійшов до агента. Надішли його ще раз.',
   'file.lostByStop': '⚠️ Бот зупинився раніше, ніж твій файл дійшов до агента. Надішли його ще раз.',
   'message.lostByStop': '⚠️ Бот зупинився раніше, ніж опрацював це повідомлення. Надішли його ще раз.',
-  'message.missedWhileOff': '⚠️ Бот був вимкнений і не прийняв того, що тут написали за цей час. Надішли це ще раз.',
+  'message.missedWhileOff': '⚠️ Бот був вимкнений і не отримав того, що тут написали. Надішли ще раз.',
   'file.downloadFailedWithReasonNotice': '📎 Не вдалося завантажити файл. {reason}',
   'file.savedForTerminal': '📎 Збережено:\n{paths}',
   'file.localBotApiFileMissingReason': 'Локальний сервер Telegram Bot API зберігає цей файл на своєму диску, а бот його там не бачить. Зроби робочу папку сервера видимою для бота за тим самим шляхом або запусти сервер без --local.',

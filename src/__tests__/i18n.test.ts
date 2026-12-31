@@ -1835,9 +1835,9 @@ test('the help says of `/question_wait` what it does: when an unanswered questio
   }
 });
 
-test('the help and the check of the setup have no English «binding»', () => {
-  for (const locale of ['ru', 'uk'] as const) {
-    const english = Object.keys(enDict).filter((code) => /^(help|doctor|error)\./.test(code) && /binding/i.test((getKeyInLang(locale, code) ?? '').replaceAll('{bindings}', '')));
+test('the help, the check of the setup and `/whoami` have no English «binding», in every other language', () => {
+  for (const locale of localeCodes.filter((code) => code !== 'en')) {
+    const english = Object.keys(enDict).filter((code) => /^(help|doctor|error|whoami)\./.test(code) && /binding/i.test((getKeyInLang(locale, code) ?? '').replace(/\{bindings?\}/g, '')));
     assert.deepEqual(english, [], locale);
   }
 });

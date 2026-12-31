@@ -215,7 +215,7 @@ export const jaDict: Record<string, string> = {
 
   'whoami.report':
     '👤 user: `{userId}`\n💬 chat: `{chatId}`\n🧵 thread: `{threadId}`\n' +
-    '🔐 allowed: {allowed}\n📁 binding: {binding}',
+    '🔐 allowed: {allowed}\n📁 フォルダ: {binding}',
   'whoami.binding_unbound': '（バインドなし）',
 
   'pair.success': '✅ グループをペアリングしました。id: {groupId}。Bot がこのスーパーグループを提供します。',
