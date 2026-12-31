@@ -35,6 +35,10 @@ guide must not hold back a new version's page.
 | `docs/guides/<slug>/index.md`, `*.png` | a guide and its pictures |
 | `docs/` | copied as it is, without the guides' `.md` and `releases.json`; `docs/site.css` adds to `commercial/commercial.css`. `sitemap.xml` and `robots.txt` are written by the build |
 
+The site's icon is `docs/favicon.svg`, the robot of the hero picture redrawn; `docs/favicon.ico` is the same at 16, 32 and 48 px: replace both together.
+Every page links them but the frozen licence page, where a browser asks for `/favicon.ico` by itself. The home page keeps its own copy of the base
+styles, so a change of `commercial.css` to the frame (top edge, commands, footer) goes into `docs/index.html` too; a test compares them.
+
 **Never edit a released section of `CHANGELOG.md` for the site:** a bot run from a git checkout announces every line a pull added.
 So a guide names its entries (`features`), and the «New» group lives in `releases.json`.
 

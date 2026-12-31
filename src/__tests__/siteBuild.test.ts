@@ -13,6 +13,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { planSite } from '../site/planSite';
 import { findBrokenLinks } from '../site/siteLinks';
+import { siteBaseUrl } from '../site/siteFacts';
 import { docsDir, listDocsFiles } from '../site/siteSources';
 import { createCanonicalLink, createGuideText, createSources } from './siteKit';
 
@@ -46,6 +47,31 @@ test('every link inside the HTML of docs/ as it stands in git leads to a file of
   const files = listDocsFiles();
   const pages = new Map(files.filter((file) => file.endsWith('.html')).map((file) => [file, fs.readFileSync(path.join(docsDir, file), 'utf8')]));
   assert.deepEqual(findBrokenLinks(pages, new Set(files)), []);
+});
+
+/** The licence's page is a frozen legal text: a browser finds its icon at `/favicon.ico` by itself. */
+const frozenPage = 'license/1.0.0/index.html';
+const readIconLinks = (html: string): string[] => [...html.matchAll(/<link rel="icon" href="([^"]*)"/g)].map(([, href]) => href);
+
+test('every page names the site\'s icon, by a path that fits its depth', () => {
+  for (const file of listDocsFiles().filter((path) => path.endsWith('.html') && path !== frozenPage)) {
+    const prefix = '../'.repeat(file.split('/').length - 1);
+    assert.deepEqual(readIconLinks(fs.readFileSync(path.join(docsDir, file), 'utf8')), [`${prefix}favicon.ico`, `${prefix}favicon.svg`], file);
+  }
+  const { pages } = planSite(createSources());
+  assert.deepEqual(readIconLinks(pages.get('changelog/index.html') ?? ''), ['../favicon.ico', '../favicon.svg']);
+  assert.deepEqual(readIconLinks(pages.get('changelog/4.2.0/index.html') ?? ''), ['../../favicon.ico', '../../favicon.svg']);
+});
+
+test('a link to the home page is shown with its title, text and picture', () => {
+  const home = fs.readFileSync(path.join(docsDir, 'index.html'), 'utf8');
+  const getMeta = (key: string): string | undefined => new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)"`).exec(home)?.[1];
+  assert.equal(getMeta('og:title'), /<title>([^<]*)<\/title>/.exec(home)?.[1]);
+  assert.equal(getMeta('og:description'), getMeta('description'));
+  assert.equal(getMeta('og:url'), siteBaseUrl);
+  assert.equal(getMeta('og:type'), 'website');
+  const picture = getMeta('og:image') ?? '';
+  assert.ok(picture.startsWith(siteBaseUrl) && fs.existsSync(path.join(docsDir, picture.slice(siteBaseUrl.length))), picture);
 });
 
 test('the build publishes every old file, and a guide as its page and picture without its source', () => {

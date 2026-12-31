@@ -62,6 +62,8 @@ export function createSources(overrides: Partial<SiteSources> & { docs?: Record<
     CNAME: 'charness.app\n',
     'license/1.0.0/index.html': '<p>The licence, frozen.</p>',
     'images/hero-v2.png': '',
+    'favicon.ico': '',
+    'favicon.svg': '',
     'site.css': '',
     'changelog/releases.json': '{}',
     ...overrides.docs,

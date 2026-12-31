@@ -90,6 +90,8 @@ export function renderPage(page: Page): string {
   <meta property="og:url" content="${address}" />
   <meta property="og:type" content="${page.isSectionList ? 'website' : 'article'}" />
   <meta property="og:image" content="${siteBaseUrl}${heroPicturePath}" />
+  <link rel="icon" href="${rootPrefix}favicon.ico" sizes="48x48" />
+  <link rel="icon" href="${rootPrefix}favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="${rootPrefix}commercial/commercial.css" />
   <link rel="stylesheet" href="${rootPrefix}site.css" />
   ${[createBreadcrumb(page), ...(page.structuredData ?? [])].map(renderStructuredData).join('\n  ')}
