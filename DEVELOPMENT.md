@@ -366,9 +366,9 @@ publish, no tag, no push, the run is red; the next day's run tries again by itse
   npm, and its tag would mislead the next run's plan.
 - **CHANGELOG:** `## Unreleased` becomes `## X.Y.Z — YYYY-MM-DD` (UTC date) with a fresh empty `## Unreleased`
   above; that section is the GitHub Release text and ships inside the package. Every entry of it — a top-level
-  paragraph or `- ` bullet, in any `###` subsection — starts with a bold first sentence (`**…**`); the run fails,
-  quoting the line, otherwise (`changelogFormat.test.ts` fails first on a commit that breaks it). An empty
-  `## Unreleased` is filled with the `feat` / `fix` subjects.
+  paragraph or `- ` bullet, in any `###` subsection — starts with a bold first sentence (`**…**`) and points at no file
+  of `agent/`, which is not published; the run fails, quoting the line, otherwise (`changelogFormat.test.ts` fails first on a
+  commit that breaks it). An empty `## Unreleased` is filled with the `feat` / `fix` subjects.
 - **The licence's fixed tag.** `LICENSE`'s second Required Notice line names the fixed copy of its text,
   `https://github.com/olosegres/charness/blob/license-<version>/LICENSE`, and every copy names its licence by it. Nobody
   tags it by hand: the release creates `license-<version>` on the release commit when GitHub has no such tag yet and

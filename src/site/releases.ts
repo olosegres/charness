@@ -76,7 +76,10 @@ const plainPointerSource = String.raw`\b${pointerStartSource}(?:\*\*${pointerWor
 const pointerSentenceInBracketsSource = String.raw`(?<=^|[.!?](?:\*\*)?)\s*\(${pointerStartSource}\)${fullStopSource}`;
 /** In brackets that end a sentence of the entry: its full stop behind them stays. */
 const pointerInBracketsSource = String.raw`\(${pointerStartSource}(?:${fullStopSource})?\)`;
-/** «See `agent/…` for the full plan.»: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. */
+/**
+ * «See `agent/…` for the full plan.»: a pointer at a plan file no visitor can open. The CHANGELOG keeps it, the site leaves it out. It is
+ * there for the one in 2.1.0: the release refuses a new one (`getUnpublishedPathViolations`), so it needs no more forms.
+ */
 const internalPointerPattern = new RegExp(String.raw`${pointerSentenceInBracketsSource}|\s*(?:${boldPointerSource}|${pointerInBracketsSource}|${plainPointerSource})`, 'g');
 /** The entries of this release end with the step numbers of that same plan, `(S4)` or `(S19/#50)`. */
 const stepLabelledVersion = '2.1.0';

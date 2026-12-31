@@ -29,6 +29,7 @@ import {
   getReleaseDate,
   getReleaseNotes,
   getUnfinishedReleaseVersions,
+  getUnpublishedPathViolations,
   getUnreleasedSection,
   mergeReleaseChangelog,
   requiredPackFiles,
@@ -440,6 +441,40 @@ describe('the CHANGELOG rewrite', () => {
       assert.ok(!error.message.includes('Fine.'));
       return true;
     });
+  });
+
+  test('an entry that points into agent/ fails the run, quoting the line and the path', () => {
+    const broken = '## Unreleased\n\n**Fine.** Entry.\n\n### Fixed\n- **Fixed the build.** It hung on a wrapped\n  line. See `agent/tasks/x.md` for the plan.\n- Not bold at all.\n';
+    assert.throws(() => createChangelogRelease(broken, '3.3.0', '2026-10-23', noFallback), (error: Error) => {
+      assert.ok(error instanceof ReleaseError);
+      assert.match(error.message, /may point into agent\/: .*not published.*\n  - \*\*Fixed the build\.\*\* It hung on a wrapped → agent\/tasks\/x\.md$/);
+      assert.match(error.message, /bold first sentence.*\n  - Not bold at all\.\n/, 'both rules are told at once');
+      assert.ok(!error.message.includes('Fine.') && !error.message.includes('is empty'));
+      return true;
+    });
+  });
+
+  test('a commit title that points into agent/ fails a run with an empty Unreleased, saying where to write instead', () => {
+    const fallback = getChangelogFallback([createCommit('fix: the build hung, see agent/tasks/x.md')]);
+    assert.throws(
+      () => createChangelogRelease('## Unreleased\n\n## 3.2.0 — x\n', '3.2.1', '2026-10-23', fallback),
+      /see agent\/tasks\/x\.md\.\*\* → agent\/tasks\/x\.md\n"## Unreleased" is empty, so these are the commits' titles: write the entries there by hand\.$/,
+    );
+  });
+
+  test('a path into agent/ is found in a command, a link and plain text; the word elsewhere is none', () => {
+    const getPaths = (words: string): string[] => getUnpublishedPathViolations(`- **Big.** ${words}`).map((line) => line.split(' → ')[1]);
+    for (const [words, path] of [
+      ['See `agent/tasks/x.md` for the plan.', 'agent/tasks/x.md'],
+      ['See `agent/tasks/` for the plans.', 'agent/tasks/'],
+      ['See the [plan](./agent/tasks/x.md).', './agent/tasks/x.md'],
+      ['Run `cat agent/tasks/x.md` first.', 'agent/tasks/x.md'],
+      ['The plan (agent/tasks/x.md) says why.', 'agent/tasks/x.md'],
+    ]) assert.deepEqual(getPaths(words), [path], words);
+    for (const words of ['Pick the agent/model of a topic.', 'It moved to `src/agent/start.ts`.', 'See `agent-plugin/README.md`.', 'Any `my-agent/x.md` works.', 'Read https://example.com/agent/x.html.']) {
+      assert.deepEqual(getPaths(words), [], words);
+    }
+    assert.deepEqual(getUnpublishedPathViolations('**`agent/x.md` is gone.**\n\n- **Fine.** Text.\n  - nested `agent/y.md`'), ['**`agent/x.md` is gone.** → agent/x.md', '- **Fine.** Text. → agent/y.md']);
   });
 
   test('violations: paragraphs and top-level bullets in any ### subsection; wrapped lines and sub-bullets are not entries', () => {
