@@ -6,6 +6,8 @@
  *   boot → the topic is bound → `/claude`
  *   → a post Telegram never answers: it is not posted a second time, and its button still answers
  *   → what the agent said before its question stands above it, what it says after goes below, and the question is not put again under that
+ *   → the narration the agent streamed as thinking right before its question (Claude Code's `updates` thinking display): it
+ *     stands in the topic above the question, whole and not deleted, and is still there after the answer
  *   → `/clear_messages` deletes the question's message: it is posted again and pinned, and a reply to the new one answers
  *   → `/esc` leaves the question open; the next tap answers it
  *   → a close whose edit Telegram refuses to apply to the text (too long): the buttons are taken off all the same
@@ -35,6 +37,8 @@ import {
   fakeAskRepeatDescriptions,
   fakeClaudeLogFileNames,
   fakeAskWentOnTurnText,
+  fakeNarrateToken,
+  fakeNarrationText,
   fakeQuestionVariantToken,
   getFakeAskQuestionText,
   type FakeClaudePrompt,
@@ -169,18 +173,21 @@ async function waitForDeliveredAnswer(answer: string, answersBefore: number): Pr
 /** The next variant of the question the fake agent asks: one that repeats a question still open would not be posted. */
 let nextQuestionVariant = 1;
 
-/** Put the question (`ask` mode, or `mode`): resolves its message once it carries the option buttons. */
-async function askQuestion(promptLabel: string, mode: 'ask' | 'ask-long' | 'ask-repeat' = 'ask'): Promise<FakeTelegramMessage> {
+/**
+ * Put the question (`ask` mode, or `mode`): resolves its message once it carries the option buttons. `isNarrated`: the fake first
+ * streams its narration to the user in a thinking block (`fakeNarrateToken`).
+ */
+async function askQuestion(promptLabel: string, mode: 'ask' | 'ask-long' | 'ask-repeat' = 'ask', isNarrated = false): Promise<FakeTelegramMessage> {
   const variant = nextQuestionVariant;
   nextQuestionVariant += 1;
   const questionText = getFakeAskQuestionText(variant);
-  const sentMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, `${promptLabel} [fake:${mode}] ${fakeQuestionVariantToken(variant)} ask me something`);
+  const sentMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, `${promptLabel} [fake:${mode}]${isNarrated ? ` ${fakeNarrateToken}` : ''} ${fakeQuestionVariantToken(variant)} ask me something`);
   return topic.waitForMessage(`the question of ${promptLabel}`, (message) => message.message_id > sentMessageId && message.text.includes(questionText) && getOptionButtons(message).length > 0);
 }
 
 /** Ask, and wait until the question is pinned and the agent went on after it: from here nothing of this turn is on its way. */
-async function askAndGoOn(promptLabel: string, mode: 'ask' | 'ask-long' | 'ask-repeat' = 'ask'): Promise<FakeTelegramMessage> {
-  const question = await askQuestion(promptLabel, mode);
+async function askAndGoOn(promptLabel: string, mode: 'ask' | 'ask-long' | 'ask-repeat' = 'ask', isNarrated = false): Promise<FakeTelegramMessage> {
+  const question = await askQuestion(promptLabel, mode, isNarrated);
   await waitForPinned(question);
   await agentTopic.waitForMessage('the agent going on after its question', (message) => message.message_id > question.message_id && message.text.includes(fakeAskWentOnTurnText));
   return question;
@@ -205,6 +212,11 @@ function readKeptMessage(message: FakeTelegramMessage): FakeTelegramMessage {
   const current = fakeTelegram.getMessage(message.message_id);
   assert.ok(current && !current.isDeleted, `message ${message.message_id} is still in the topic`);
   return current;
+}
+
+/** The topic's messages that carry the narration of a `[fake:narrate]` turn and are still there (a deleted one is not listed). */
+function listNarrationMessages(): FakeTelegramMessage[] {
+  return fakeTelegram.listBotMessages(topicThreadId).filter((message) => message.text.includes(fakeNarrationText));
 }
 
 /** The question stays as asked: header, question and EVERY option, then `note` — and no buttons. */
@@ -302,6 +314,25 @@ describe('The message of a question stays in the topic whatever happens to it, e
     const answersBefore = getDeliveredAnswers().length;
     await tapOption(question, 0);
     await assertEndsAnswered(question, fakeAskQuestion.shortOptionLabel, answersBefore);
+  });
+
+  it('the narration the agent streamed as thinking right before its question stands in the topic above it, whole, and stays after the answer', async () => {
+    // The fake streams `fakeNarrationText` the way the CLI streams the model's narration to the user under the `updates` thinking
+    // display: in a THINKING block. The topic's default thinking display shows thinking only as a «•••» placeholder that is deleted
+    // once the next output lands, so a narration read as thinking would be no message here (`listBotMessages` leaves deleted ones out).
+    const question = await askAndGoOn('KEPTNARRATE-1', 'ask', true);
+    // The narration lands before the question is posted; on failure the topic's messages show what stood there instead.
+    await getCharness().waitFor('the narration to stand in the topic', replyTimeoutMs, () => listNarrationMessages().length > 0).catch((error: unknown) => {
+      const shown = fakeTelegram.listAllMessages().map((message) => `${message.message_id}${message.isDeleted ? ' (deleted)' : ''}: ${message.text.slice(0, 120)}`);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nthe topic's messages:\n${shown.join('\n')}`);
+    });
+    const [narration] = listNarrationMessages();
+    assert.ok(narration.message_id < question.message_id, `the narration (${narration.message_id}) stands above the question (${question.message_id})`);
+
+    const answersBefore = getDeliveredAnswers().length;
+    await tapOption(question, 0);
+    await assertEndsAnswered(question, fakeAskQuestion.shortOptionLabel, answersBefore);
+    assert.ok(readKeptMessage(narration).text.includes(fakeNarrationText), 'the narration is still in the topic after the answer');
   });
 
   it('/clear_messages deletes the question\'s message: the question is posted again, pinned, and a reply to the one on screen answers it', async () => {
