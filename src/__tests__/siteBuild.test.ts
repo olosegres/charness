@@ -14,7 +14,7 @@ import * as path from 'node:path';
 import { planSite } from '../site/planSite';
 import { findBrokenLinks } from '../site/siteLinks';
 import { docsDir, listDocsFiles } from '../site/siteSources';
-import { createGuideText, createSources } from './siteKit';
+import { createCanonicalLink, createGuideText, createSources } from './siteKit';
 
 /** The files behind the addresses the site had before the generator: each must keep answering. A new page is not added here. */
 const legacyFiles = [
@@ -50,7 +50,8 @@ test('every link inside the HTML of docs/ as it stands in git leads to a file of
 
 test('the build publishes every old file, and a guide as its page and picture without its source', () => {
   const samples = createSources();
-  const oldDocs = Object.fromEntries(legacyFiles.filter((file) => !samples.docsFiles.includes(file)).map((file) => [file, file.endsWith('.html') ? emptyPage : '']));
+  const createOldFile = (file: string): string => (file.endsWith('.html') ? `${createCanonicalLink(file)}${emptyPage}` : '');
+  const oldDocs = Object.fromEntries(legacyFiles.filter((file) => !samples.docsFiles.includes(file)).map((file) => [file, createOldFile(file)]));
   const sources = createSources({ docs: { ...oldDocs, 'guides/ask-general/index.md': createGuideText(), 'guides/ask-general/general.png': '' } });
   const plan = planSite(sources);
   const published = new Set([...plan.pages.keys(), ...plan.copiedFiles]);
@@ -79,33 +80,62 @@ test('a link or an anchor that leads nowhere is found, an outside one is not ask
 });
 
 test('a page of docs/ without the menu to patch stops the build', () => {
-  assert.throws(() => planSite(createSources({ docs: { 'other.html': '<p></p>' } })), /docs\/other\.html: no menu/);
+  assert.throws(() => planSite(createSources({ docs: { 'other.html': createCanonicalLink('other.html') } })), /docs\/other\.html: no menu/);
 });
 
 describe('the site\'s address', () => {
-  const createPage = (canonical: string): string => `<head><link rel="canonical" href="${canonical}" /></head>\n${emptyPage}`;
+  const site = 'https://charness.app/';
+  const old = 'https://olosegres.github.io/charness/';
+  const refunds = 'commercial/refunds.html';
+  const address = `${site}${refunds}`;
   const plan = (docs: Record<string, string>) => planSite(createSources({ docs }));
+  const planRefunds = (head: string) => plan({ [refunds]: `<head>${head}</head>\n${emptyPage}` });
+  const refusal = /docs\/commercial\/refunds\.html names .* as its own address, it takes exactly https:\/\/charness\.app\/commercial\/refunds\.html/;
 
   test('the built site keeps the domain file and tells crawlers where the sitemap is', () => {
-    const built = plan({ CNAME: 'charness.app\n' });
+    const built = plan({});
     assert.ok(built.copiedFiles.includes('CNAME'));
     assert.match(built.pages.get('robots.txt') ?? '', /^User-agent: \*\nAllow: \/\n\nSitemap: https:\/\/charness\.app\/sitemap\.xml\n$/);
     assert.match(built.pages.get('sitemap.xml') ?? '', /<loc>https:\/\/charness\.app\/commercial\/<\/loc>/);
     assert.match(built.pages.get('changelog/4.2.0/index.html') ?? '', /<link rel="canonical" href="https:\/\/charness\.app\/changelog\/4\.2\.0\/" \/>[\s\S]*og:url" content="https:\/\/charness\.app\/changelog\/4\.2\.0\/"/);
   });
 
-  test('a domain file that names another host stops the build', () => {
-    assert.throws(() => plan({ CNAME: 'example.com\n' }), /docs\/CNAME names example\.com, the site is built for charness\.app/);
+  test('a domain file that is missing or names another host stops the build', () => {
+    const sources = createSources();
+    assert.throws(() => planSite({ ...sources, docsFiles: sources.docsFiles.filter((file) => file !== 'CNAME') }), /docs\/CNAME is missing/);
+    for (const domain of ['example.com', 'www.charness.app', 'https://charness.app', 'charness.app\nexample.com', '']) {
+      assert.throws(() => plan({ CNAME: domain }), /docs\/CNAME names .*, the site is built for charness\.app/, domain);
+    }
+    assert.doesNotThrow(() => plan({ CNAME: 'Charness.App\r\n' }));
   });
 
-  test('a page of docs/ that names another address as its own stops the build; the frozen licence page keeps its', () => {
-    const old = 'https://olosegres.github.io/charness/';
-    assert.throws(() => plan({ 'commercial/refunds.html': createPage(`${old}commercial/refunds.html`) }), /docs\/commercial\/refunds\.html names .* as its address, it is https:\/\/charness\.app\/commercial\/refunds\.html/);
-    assert.throws(() => plan({ 'commercial/terms.html': createPage('https://charness.app/commercial/') }), /commercial\/terms\.html/);
-    assert.doesNotThrow(() => plan({
-      'commercial/terms.html': createPage('https://charness.app/commercial/terms.html'),
-      'license/1.0.0/index.html': createPage(`${old}license/1.0.0/`),
-    }));
+  test('a page states its address exactly once, however the tag is written', () => {
+    const written = [
+      `<link rel="canonical" href="${address}">`,
+      `<link href="${address}" rel="canonical">`,
+      `<LINK data-x="a>b" HREF='${address}' REL='Canonical' />`,
+      `<link\n  href=${address}\n  rel=canonical>`,
+      `<!-- <link rel="canonical" href="${old}"> --><link rel="canonical" href="${address}"><link rel="stylesheet" href="commercial.css">`,
+    ];
+    for (const head of written) assert.doesNotThrow(() => planRefunds(head), head);
+  });
+
+  test('a stale, a second, a relative or no address at all stops the build; the frozen licence page keeps its own', () => {
+    const good = createCanonicalLink(refunds);
+    const stale = `${old}${refunds}`;
+    const wrong = [
+      '',
+      `<!-- ${good} -->`,
+      `<link rel="canonical" href="${stale}">`,
+      `<link href="${stale}" rel="canonical">`,
+      `<link href='${stale}' rel='alternate canonical'>`,
+      `${good}<link rel="canonical" href="${stale}">`,
+      `${good}${good}`,
+      `<link rel="canonical" href="/${refunds}">`,
+      `<link rel="canonical" href="${site}commercial/">`,
+      '<link rel="canonical">',
+    ];
+    for (const head of wrong) assert.throws(() => planRefunds(head), refusal, head);
+    assert.doesNotThrow(() => plan({ 'license/1.0.0/index.html': `<link rel="canonical" href="${old}license/1.0.0/" />` }));
   });
 });
-

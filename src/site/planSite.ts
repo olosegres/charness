@@ -8,7 +8,7 @@ import { checkGuideReferences, checkIdentifiers, findGuideLine, parseGuide, type
 import { getGuidePagePath, guidesPath, renderGuideIndex, renderGuidePage, type PictureSize } from './guidePages';
 import { addHomeSectionLinks, patchPageLinks } from './patchPages';
 import { createReleases, parseChangelog, parseReleaseRecords, type Release, type ReleaseRecords } from './releases';
-import { findBrokenLinks } from './siteLinks';
+import { findBrokenLinks, getCanonicalAddresses } from './siteLinks';
 import { siteBaseUrl, SiteError } from './siteFacts';
 
 export interface SiteSources {
@@ -39,7 +39,6 @@ const sitemapFileName = 'sitemap.xml';
 const robotsFileName = 'robots.txt';
 /** The custom domain GitHub Pages serves a branch source under. */
 const domainFileName = 'CNAME';
-const canonicalPattern = /<link rel="canonical" href="([^"]*)"/;
 const homeFileName = 'index.html';
 /** The licence's page is its permanent legal address: copied byte for byte, its menu its own. */
 const frozenPrefix = 'license/';
@@ -95,19 +94,22 @@ function getPublicPath(file: string): string {
 }
 
 /**
- * The site's address is stated by `siteBaseUrl`, by the domain file and by each page of `docs/` that names itself: a build where
- * they differ would publish addresses that redirect. The licence's page keeps the address it was published under.
+ * The site's address is stated by `siteBaseUrl`, by the domain file and by each page of `docs/`: a build where they differ, or
+ * one is missing, would publish addresses that redirect or lose the domain on the way back to the branch source. The licence's
+ * page keeps the address it was published under.
  */
 function checkAddresses(sources: SiteSources, pageFiles: readonly string[]): void {
   const { host } = new URL(siteBaseUrl);
-  if (sources.docsFiles.includes(domainFileName)) {
-    const domain = sources.readDocsFile(domainFileName).trim();
-    if (domain !== host) throw new SiteError(`docs/${domainFileName} names ${domain}, the site is built for ${host}: see siteBaseUrl`);
-  }
+  if (!sources.docsFiles.includes(domainFileName)) throw new SiteError(`docs/${domainFileName} is missing: the branch source serves the site under the domain it names`);
+  const domain = sources.readDocsFile(domainFileName).trim();
+  // Quoted as JSON: a file of two lines must not break the message.
+  if (domain.toLowerCase() !== host) throw new SiteError(`docs/${domainFileName} names ${JSON.stringify(domain)}, the site is built for ${host}: see siteBaseUrl`);
   for (const file of pageFiles) {
-    const canonical = canonicalPattern.exec(sources.readDocsFile(file))?.[1];
+    const named = getCanonicalAddresses(sources.readDocsFile(file));
     const address = `${siteBaseUrl}${getPublicPath(file)}`;
-    if (canonical !== undefined && canonical !== address) throw new SiteError(`docs/${file} names ${canonical} as its address, it is ${address}`);
+    if (named.length !== 1 || named[0] !== address) {
+      throw new SiteError(`docs/${file} names ${named.join(' and ') || 'no address'} as its own address, it takes exactly ${address}`);
+    }
   }
 }
 

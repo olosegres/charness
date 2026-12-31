@@ -13,6 +13,29 @@ const scriptPattern = /<script\b[\s\S]*?<\/script>/g;
 const indexFile = 'index.html';
 const siteBase = new URL(siteBaseUrl);
 
+/** Markup a browser does not read as tags. */
+const unreadMarkupPattern = /<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>/gi;
+const linkTagPattern = /<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+const attributePattern = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+/** A tag's attributes by lowercase name, the first of a repeated one, as a browser takes them. */
+function getAttributes(tag: string): Map<string, string> {
+  const attributes = new Map<string, string>();
+  for (const [, name, double, single, bare] of tag.slice('<link'.length).matchAll(attributePattern)) {
+    const key = name.toLowerCase();
+    if (!attributes.has(key)) attributes.set(key, double ?? single ?? bare ?? '');
+  }
+  return attributes;
+}
+
+/** @description The address of every `<link rel="canonical">` of a page, however the tag is written; `''` for one with none. */
+export function getCanonicalAddresses(html: string): string[] {
+  return [...html.replace(unreadMarkupPattern, '').matchAll(linkTagPattern)]
+    .map(([tag]) => getAttributes(tag))
+    .filter((attributes) => attributes.get('rel')?.toLowerCase().split(/\s+/).includes('canonical'))
+    .map((attributes) => attributes.get('href') ?? '');
+}
+
 /** `%20` as a space; a stray `%` stays as written. */
 function decodeAddressPart(part: string): string {
   try {

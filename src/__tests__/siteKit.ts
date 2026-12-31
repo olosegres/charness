@@ -3,6 +3,11 @@ import type { SiteSources } from '../site/planSite';
 
 export const pictureSize = { width: 780, height: 400 };
 
+/** The `<link>` by which the page `docs/<file>` names its own address. */
+export function createCanonicalLink(file: string): string {
+  return `<link rel="canonical" href="https://charness.app/${file.replace(/(^|\/)index\.html$/, '$1')}" />`;
+}
+
 export const sampleChangelog = `# Changelog
 
 ## Unreleased
@@ -49,11 +54,12 @@ Ask once, in General.
 
 export function createSources(overrides: Partial<SiteSources> & { docs?: Record<string, string> } = {}): SiteSources {
   const docs: Record<string, string> = {
-    'index.html': '<nav class="site-nav" aria-label="Site">\n<ul>\n<li><a href="index.html" aria-current="page">Home</a></li>\n</ul>\n</nav>\n<main><h2 id="quick-start">Quick start</h2><h2>Links</h2>\n  <ul>\n  </ul></main>\n<footer class="site-footer">\n<ul>\n<li><a href="index.html">Home</a></li>\n</ul>\n</footer>',
-    'commercial/index.html': '<nav class="site-nav">\n<ul><li><a href="index.html" aria-current="page">Licensing</a></li>\n</ul></nav><footer class="site-footer">\n<ul></ul></footer>',
-    'commercial/refunds.html': '<nav class="site-nav">\n<ul></ul></nav><footer class="site-footer">\n<ul></ul></footer>',
-    'commercial/privacy.html': '<nav class="site-nav">\n<ul></ul></nav><footer class="site-footer">\n<ul></ul></footer>',
+    'index.html': createCanonicalLink('index.html') + '<nav class="site-nav" aria-label="Site">\n<ul>\n<li><a href="index.html" aria-current="page">Home</a></li>\n</ul>\n</nav>\n<main><h2 id="quick-start">Quick start</h2><h2>Links</h2>\n  <ul>\n  </ul></main>\n<footer class="site-footer">\n<ul>\n<li><a href="index.html">Home</a></li>\n</ul>\n</footer>',
+    'commercial/index.html': createCanonicalLink('commercial/index.html') + '<nav class="site-nav">\n<ul><li><a href="index.html" aria-current="page">Licensing</a></li>\n</ul></nav><footer class="site-footer">\n<ul></ul></footer>',
+    'commercial/refunds.html': createCanonicalLink('commercial/refunds.html') + '<nav class="site-nav">\n<ul></ul></nav><footer class="site-footer">\n<ul></ul></footer>',
+    'commercial/privacy.html': createCanonicalLink('commercial/privacy.html') + '<nav class="site-nav">\n<ul></ul></nav><footer class="site-footer">\n<ul></ul></footer>',
     'commercial/commercial.css': '',
+    CNAME: 'charness.app\n',
     'license/1.0.0/index.html': '<p>The licence, frozen.</p>',
     'images/hero-v2.png': '',
     'site.css': '',
