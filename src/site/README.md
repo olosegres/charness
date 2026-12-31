@@ -82,8 +82,14 @@ The front matter takes one `key: value` a line, without quotes or comments:
 
 The site is at `https://charness.app/`, a custom domain of GitHub Pages. The domain is a setting of Pages (a deploy from Actions
 ignores any `CNAME` file) and `docs/CNAME` for the branch source. The build stops unless `docs/CNAME` is there and names the
-host of `siteBaseUrl`, and every page of `docs/` has exactly one canonical address, its own; the licence's page keeps the address
-it was published under. A link that leads nowhere is named at the line it is written on (guide, CHANGELOG or page of `docs/`).
+host of `siteBaseUrl`, and every page of `docs/` has in its head exactly one `<link rel="canonical">`, with its own address; the
+licence's page keeps the address it was published under. A link that leads nowhere is named at the line it is written on (guide,
+CHANGELOG or page of `docs/`).
+
+Pages are read as tags, not as text (`htmlTags.ts`): comments and the content of `script`, `style`, `noscript`, `title` and the
+like hold none, what is in a `<template>` is inert, the head ends where body content begins, and numeric character references
+and the five XML names are decoded (a `rel` with any other reference stops the build). It is not a full HTML parser: it reads
+the markup these pages are written in, not every repair a browser makes of broken markup.
 
 `.github/workflows/site.yml` builds on a push to `main` that touches `docs/**`, `CHANGELOG.md` or `src/site/**`, after every run of
 «Release to npm», and on a dispatch. It deploys only while the repository's Pages source is «GitHub Actions»; with the source on
@@ -93,5 +99,5 @@ it was published under. A link that leads nowhere is named at the line it is wri
 
 `cli.ts` (I/O and commands), `siteSources.ts` (reads the repository), `planSite.ts` (the whole site from those sources),
 `network.ts` (bounded reads), `releases.ts` and `changelogPages.ts`, `guides.ts` and `guidePages.ts`, `renderPage.ts`, `markdown.ts`, `patchPages.ts` (the menu
-put into the copies of the home and commercial pages), `siteLinks.ts`, `checkSite.ts`, `writeSite.ts` (the output folder), `siteFacts.ts` (name, address, menu, groups,
+put into the copies of the home and commercial pages), `siteLinks.ts` and `htmlTags.ts`, `checkSite.ts`, `writeSite.ts` (the output folder), `siteFacts.ts` (name, address, menu, groups,
 layout limits).

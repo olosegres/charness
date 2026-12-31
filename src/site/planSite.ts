@@ -106,8 +106,9 @@ function checkAddresses(sources: SiteSources, pageFiles: readonly string[]): voi
   // Quoted as JSON: a file of two lines must not break the message.
   if (domain.toLowerCase() !== host) throw new SiteError(`docs/${domainFileName} names ${JSON.stringify(domain)}, the site is built for ${host}: see siteBaseUrl`);
   for (const file of pageFiles) {
-    const named = getCanonicalAddresses(sources.readDocsFile(file));
+    const { addresses: named, hasUnreadRelation } = getCanonicalAddresses(sources.readDocsFile(file));
     const address = `${siteBaseUrl}${getPublicPath(file)}`;
+    if (hasUnreadRelation) throw new SiteError(`docs/${file}: the «rel» of a <link> holds a character reference this check cannot read; write it out`);
     if (named.length !== 1 || named[0] !== address) {
       throw new SiteError(`docs/${file} names ${named.join(' and ') || 'no address'} as its own address, it takes exactly ${address}`);
     }

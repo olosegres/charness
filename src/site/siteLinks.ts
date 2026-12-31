@@ -1,4 +1,8 @@
-/** Every link inside the site's HTML leads to a file of the site, and every anchor to an element of its page. Pure. */
+/**
+ * Every link inside the site's HTML leads to a file of the site, and every anchor to an element of its page; and the address a page
+ * names as its own. Both read the page's tags (`htmlTags.ts`), never its text. Pure.
+ */
+import { getHtmlTags } from './htmlTags';
 import { checkIsWebAddress } from './markdown';
 import { siteBaseUrl } from './siteFacts';
 
@@ -7,33 +11,45 @@ export interface BrokenLink {
   href: string;
 }
 
-const linkAttributePattern = /\s(?:href|src|srcset)="([^"]*)"/g;
-const idPattern = /\sid="([^"]*)"/g;
-const scriptPattern = /<script\b[\s\S]*?<\/script>/g;
-const indexFile = 'index.html';
-const siteBase = new URL(siteBaseUrl);
-
-/** Markup a browser does not read as tags. */
-const unreadMarkupPattern = /<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>/gi;
-const linkTagPattern = /<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-const attributePattern = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-
-/** A tag's attributes by lowercase name, the first of a repeated one, as a browser takes them. */
-function getAttributes(tag: string): Map<string, string> {
-  const attributes = new Map<string, string>();
-  for (const [, name, double, single, bare] of tag.slice('<link'.length).matchAll(attributePattern)) {
-    const key = name.toLowerCase();
-    if (!attributes.has(key)) attributes.set(key, double ?? single ?? bare ?? '');
-  }
-  return attributes;
+/** A link of a text or a page: the address a page shows it with, and the line it is written on. */
+export interface LinkPlace {
+  href: string;
+  line: number;
 }
 
-/** @description The address of every `<link rel="canonical">` of a page, however the tag is written; `''` for one with none. */
-export function getCanonicalAddresses(html: string): string[] {
-  return [...html.replace(unreadMarkupPattern, '').matchAll(linkTagPattern)]
-    .map(([tag]) => getAttributes(tag))
-    .filter((attributes) => attributes.get('rel')?.toLowerCase().split(/\s+/).includes('canonical'))
-    .map((attributes) => attributes.get('href') ?? '');
+const indexFile = 'index.html';
+const siteBase = new URL(siteBaseUrl);
+/**
+ * One candidate of a `srcset` as the standard parts them: the address runs to the next white space, commas at its end part it
+ * from the next one, and otherwise its descriptor runs to the next comma.
+ */
+const sourceCandidatePattern = /[\s,]*([^\s]*[^\s,]),*(?:(?<!,)\s+[^,]*)?/g;
+const relationSeparator = /[\t\n\f\r ]+/;
+
+/** @description The links of a page's tags, in their order: `href`, `src` and every address of a `srcset`. */
+export function getHtmlLinks(html: string): LinkPlace[] {
+  return getHtmlTags(html)
+    .filter((tag) => !tag.isInTemplate)
+    .flatMap(({ attributes, line }) => {
+      const sources = [...(attributes.get('srcset') ?? '').matchAll(sourceCandidatePattern)].map(([, address]) => address);
+      const single = [attributes.get('href'), attributes.get('src')];
+      return [...single, ...sources].flatMap((href) => (href === undefined ? [] : [{ href, line }]));
+    });
+}
+
+/**
+ * @description The address of every `<link rel="canonical">` a browser keeps in the head; `hasUnreadRelation`: a `<link>` there
+ * whose `rel` holds a character reference this reader does not decode, so what it says is unknown.
+ */
+export function getCanonicalAddresses(html: string): { addresses: string[]; hasUnreadRelation: boolean } {
+  const links = getHtmlTags(html).filter((tag) => tag.name === 'link' && tag.isInHead);
+  const getRelation = (attributes: ReadonlyMap<string, string>): string => attributes.get('rel') ?? '';
+  return {
+    addresses: links
+      .filter(({ attributes }) => getRelation(attributes).toLowerCase().split(relationSeparator).includes('canonical'))
+      .map(({ attributes }) => attributes.get('href') ?? ''),
+    hasUnreadRelation: links.some(({ attributes }) => getRelation(attributes).includes('&')),
+  };
 }
 
 /** `%20` as a space; a stray `%` stays as written. */
@@ -62,20 +78,14 @@ function getTargetPath(page: string, address: string): string | null | 'broken' 
   return resolved === '' || resolved.endsWith('/') ? `${resolved}${indexFile}` : resolved;
 }
 
-/** An attribute's value as it was before the page escaped it: the address a browser follows, and the one the source holds. */
-function unescapeAttribute(value: string): string {
-  return value.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
-}
-
 /**
- * @description The links of `pages` (path inside the site → HTML) that lead nowhere. `files` names every file of the site, the pages
- * included.
+ * @description The links of `pages` (path inside the site → HTML) that lead nowhere, one for every time a page holds one, in the
+ * page's order. `files` names every file of the site, the pages included.
  */
 export function findBrokenLinks(pages: ReadonlyMap<string, string>, files: ReadonlySet<string>): BrokenLink[] {
-  const ids = new Map([...pages].map(([page, html]) => [page, new Set([...html.matchAll(idPattern)].map((match) => match[1]))]));
+  const ids = new Map([...pages].map(([page, html]) => [page, new Set(getHtmlTags(html).map((tag) => tag.attributes.get('id')))]));
   return [...pages].flatMap(([page, html]) =>
-    [...html.replace(scriptPattern, '').matchAll(linkAttributePattern)].flatMap(([, value]): BrokenLink[] => {
-      const href = unescapeAttribute(value);
+    getHtmlLinks(html).flatMap(({ href }): BrokenLink[] => {
       const [address, anchor] = href.split('#', 2);
       const target = getTargetPath(page, address);
       if (target === null) return [];

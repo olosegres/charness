@@ -138,4 +138,42 @@ describe('the site\'s address', () => {
     for (const head of wrong) assert.throws(() => planRefunds(head), refusal, head);
     assert.doesNotThrow(() => plan({ 'license/1.0.0/index.html': `<link rel="canonical" href="${old}license/1.0.0/" />` }));
   });
+
+  test('only a link a browser keeps in the head counts', () => {
+    const good = createCanonicalLink(refunds);
+    const stale = `<link rel="canonical" href="${old}${refunds}">`;
+    const counted = [
+      `<template>${stale}<template></template>${stale}</template>${good}`,
+      `<noscript>${stale}</noscript><script>document.write('${stale}')</script><style>/* ${stale} */</style><title>${stale}</title>${good}`,
+      `<!--> ${good}`,
+      `<meta content="${stale.replaceAll('"', "'")}">${good}`,
+      `${good}</head>`,
+      `</head> ${good}`,
+      `${good}</head><body>${stale}`,
+      `${good}<div></div>${stale}`,
+    ];
+    for (const head of counted) assert.doesNotThrow(() => planRefunds(head), head);
+    const none = [
+      `<template>${good}</template>`,
+      `<noscript>${good}</noscript>`,
+      `<script>const tag = '${good}';</script>`,
+      `<body>${good}`,
+      `<p>text</p>${good}`,
+      `text ${good}`,
+      `<!-- ${good}`,
+    ];
+    for (const head of none) assert.throws(() => planRefunds(head), refusal, head);
+  });
+
+  test('attributes are read as a browser decodes them; a relation that cannot be read stops the build', () => {
+    const good = createCanonicalLink(refunds);
+    const encoded = address.replace(':', '&#58').replace('.', '&#x2E;');
+    assert.doesNotThrow(() => planRefunds(`<link rel="canonic&#97;l" href="${encoded}">`));
+    assert.throws(() => planRefunds(`${good}<link rel="canonic&#97;l" href="https://example.com/">`), refusal);
+    assert.throws(() => planRefunds(`${good}<link rel="&#x43;ANONICAL" href="https://example.com/">`), refusal);
+    assert.throws(() => planRefunds(`${good}<link rel="alternate&#9;canonical" href="https://example.com/">`), refusal);
+    for (const rel of ['canonical&Tab;x', 'canon&iacute;cal']) {
+      assert.throws(() => planRefunds(`${good}<link rel="${rel}" href="https://example.com/">`), /docs\/commercial\/refunds\.html: the «rel» of a <link> holds a character reference/, rel);
+    }
+  });
 });
