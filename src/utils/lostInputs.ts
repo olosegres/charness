@@ -5,7 +5,8 @@ import type { ArrivingInputKind } from './arrivingInputs';
  * @description The messages of people that a stop of the bot cut off before they reached the agent, for as long as their senders are not
  * told to send them again. The list is saved (`state.json` `lostInputs`) before the first line goes out, and a message is struck off once its
  * line is in the topic: a stop has little time and Telegram may be slow, so what it leaves is told by the next bot. A line whose send got no
- * answer may be there already: it goes out once more, and no more.
+ * answer may be there already: it goes out once more, and no more. On the same list is what a start after more than a minute left out: of each
+ * topic the newest message written while the bot was off (`connectors/telegram/waitingUpdates.ts` `listMissedInputs`).
  */
 
 /** Which message it was: ids only, never its words. */
@@ -18,6 +19,8 @@ export interface LostInputRecord {
   mediaGroupId?: string;
   /** Who sent it, where the bot had not checked yet whether it listens to them. */
   senderId?: number;
+  /** Written while the bot was off, and left out by its start, with everything written there before it: one line for all of it. */
+  isBotOff?: boolean;
   /** How often its line went out and no answer said whether it landed ({@link maxUnansweredSends}). */
   unansweredSendCount?: number;
 }

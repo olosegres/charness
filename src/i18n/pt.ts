@@ -1154,6 +1154,7 @@ export const ptDict: Record<string, string> = {
   'file.albumLostByStop': '⚠️ O bot parou antes de o teu álbum chegar ao agente. Envia-o de novo.',
   'file.lostByStop': '⚠️ O bot parou antes de o teu ficheiro chegar ao agente. Envia-o de novo.',
   'message.lostByStop': '⚠️ O bot parou antes de tratar esta mensagem. Envia-a de novo.',
+  'message.missedWhileOff': '⚠️ O bot estava desligado e não recebeu o que foi escrito aqui entretanto. Envia-o de novo.',
   'file.downloadFailedWithReasonNotice': '📎 Falha ao descarregar o ficheiro. {reason}',
   'file.savedForTerminal': '📎 Guardado:\n{paths}',
   'file.localBotApiFileMissingReason': 'O servidor local da Telegram Bot API guarda este ficheiro no seu próprio disco, e o bot não o vê lá. Torna a pasta de trabalho do servidor visível para o bot no mesmo caminho, ou inicia o servidor sem --local.',

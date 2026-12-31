@@ -1154,6 +1154,7 @@ export const hiDict: Record<string, string> = {
   'file.albumLostByStop': '⚠️ आपका एल्बम एजेंट तक पहुँचने से पहले बॉट बंद हो गया। उसे फिर से भेजें।',
   'file.lostByStop': '⚠️ आपकी फ़ाइल एजेंट तक पहुँचने से पहले बॉट बंद हो गया। उसे फिर से भेजें।',
   'message.lostByStop': '⚠️ इस संदेश पर काम होने से पहले बॉट बंद हो गया। इसे फिर से भेजें।',
+  'message.missedWhileOff': '⚠️ बॉट बंद था, इसलिए इस बीच यहाँ जो लिखा गया वह उसने नहीं लिया। उसे फिर से भेजें।',
   'file.downloadFailedWithReasonNotice': '📎 फ़ाइल डाउनलोड करने में विफल। {reason}',
   'file.savedForTerminal': '📎 सहेजा गया:\n{paths}',
   'file.localBotApiFileMissingReason': 'स्थानीय Telegram Bot API सर्वर यह फ़ाइल अपनी डिस्क पर रखता है, और बॉट उसे वहाँ नहीं देख पाता। सर्वर का कार्य फ़ोल्डर बॉट को उसी पथ पर दिखने योग्य बनाएँ, या सर्वर को --local के बिना चलाएँ।',

@@ -1157,6 +1157,7 @@ export const ruDict: Record<string, string> = {
   'file.albumLostByStop': '⚠️ Бот остановился раньше, чем твой альбом дошёл до агента. Отправь его ещё раз.',
   'file.lostByStop': '⚠️ Бот остановился раньше, чем твой файл дошёл до агента. Отправь его ещё раз.',
   'message.lostByStop': '⚠️ Бот остановился раньше, чем обработал это сообщение. Отправь его ещё раз.',
+  'message.missedWhileOff': '⚠️ Бот был выключен и не принял то, что здесь написали за это время. Отправь это ещё раз.',
   'file.downloadFailedWithReasonNotice': '📎 Не удалось скачать файл. {reason}',
   'file.savedForTerminal': '📎 Сохранено:\n{paths}',
   'file.localBotApiFileMissingReason': 'Локальный сервер Telegram Bot API хранит этот файл на своём диске, а бот его там не видит. Сделай рабочую папку сервера видимой для бота по тому же пути или запусти сервер без --local.',

@@ -4,7 +4,8 @@
  *
  *   • an owner's rename of a topic: the bot would otherwise write the old name plus a mark over it;
  *   • an answer to a question of the agent, given by a reply or a tap: the question would otherwise be withdrawn as if nobody had answered;
- *   • of everything else, that a person wrote or tapped there: the agent whose question is withdrawn is not told that nobody did.
+ *   • of everything else, that a person wrote or tapped there: the agent whose question is withdrawn is not told that nobody did, and the topic
+ *     says once that what was written was not taken ({@link listMissedInputs}).
  *
  * Telegram keeps an unconfirmed update for up to 24 hours and hands out at most 100 per `getUpdates`; reading with `timeout: 0` returns at
  * once and an `offset` past a page confirms it. The read goes on until nothing waits, so everything it read is confirmed, and what is written
@@ -14,8 +15,10 @@
  */
 import type { Message, Update } from 'telegraf/typings/core/types/typegram';
 import type { UpdateType } from 'telegraf/typings/telegram-types';
-import type { SessionKey } from '../../sessionKey';
+import { keyToString, type SessionKey } from '../../sessionKey';
+import type { LostInputRecord } from '../../utils/lostInputs';
 import { checkIsTelegramForward, checkIsWrittenMessage, getTelegramReplyTargetId } from './inbound';
+import { getWaitingInputs } from './waitingInputs';
 
 /** A `forum_topic_edited` service message that carries a new name (an icon-only edit has none). */
 export type WaitingTopicRename = Message.ForumTopicEditedMessage & { forum_topic_edited: { name: string } };
@@ -93,6 +96,8 @@ export interface WaitingUpdateSorting {
 export interface MissedUpdate {
   key: SessionKey;
   senderId: number;
+  /** The message to be sent again; `null` for what nobody would: a tap, whose button is still there, a sticker. */
+  input: Pick<LostInputRecord, 'kind'> & { messageId: number } | null;
 }
 
 /** What the bot does with the updates that waited; each list in the order they came. */
@@ -136,7 +141,29 @@ export function sortWaitingUpdates(updates: readonly Update[], { getKey, checkIs
     const answeredMessageId = getAnsweredMessageId(update);
     const isQuestionButton = 'callback_query' in update && 'data' in update.callback_query && checkIsQuestionButton(key, update.callback_query.data);
     if (isQuestionButton || (answeredMessageId !== null && checkIsQuestionMessage(key, answeredMessageId))) sorted.answers.push(update);
-    else sorted.missed.push({ key, senderId });
+    else sorted.missed.push({ key, senderId, input: getInputToSendAgain(update) });
   }
   return sorted;
+}
+
+function getInputToSendAgain(update: Update): MissedUpdate['input'] {
+  const [input] = getWaitingInputs([update]);
+  return input === undefined ? null : { kind: input.kind, messageId: input.messageId };
+}
+
+/**
+ * @description The lines a cold start owes the topics it took nothing from: one per topic, under the newest message of a person the bot listens
+ * to there. With only such whom it cannot tell yet (`null`: the group's admins could not be read) it stands under theirs, and they are asked
+ * about again before it goes out.
+ */
+export async function listMissedInputs(missed: readonly MissedUpdate[], checkIsSpeaker: (key: SessionKey, senderId: number) => Promise<boolean | null>): Promise<LostInputRecord[]> {
+  const lines = new Map<string, { record: LostInputRecord; isSpeakerKnown: boolean }>();
+  for (const { key, senderId, input } of missed) {
+    if (input === null) continue;
+    const isSpeaker = await checkIsSpeaker(key, senderId);
+    const threadKey = keyToString(key);
+    if (isSpeaker === false || (isSpeaker === null && lines.get(threadKey)?.isSpeakerKnown === true)) continue;
+    lines.set(threadKey, { record: { threadKey, ...input, senderId, isBotOff: true }, isSpeakerKnown: isSpeaker === true });
+  }
+  return [...lines.values()].map(({ record }) => record);
 }

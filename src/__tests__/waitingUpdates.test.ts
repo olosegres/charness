@@ -2,7 +2,7 @@
  * @description What a COLD start reads before the launch drops every waiting update (`connectors/telegram/waitingUpdates.ts`): the read
  * never holds a poll open, goes on by `offset` until nothing waits — which confirms all it read —, stops at the page cap, and — when a call
  * fails — hands back what it has and reports the failure instead of throwing; only a read that got to the end lets the launch keep the rest. Of what it read the bot keeps the topic renames that carry a new name and the answers to
- * the agent's questions (a reply or a tap); of the rest, whose topic a person wrote or tapped in.
+ * the agent's questions (a reply or a tap); of the rest, whose topic a person wrote or tapped in, and which message to say it under.
  */
 
 /** Test case: N/A — Charness has no Jira tracker. */
@@ -12,10 +12,11 @@ import assert from 'node:assert/strict';
 import type { Update } from 'telegraf/typings/core/types/typegram';
 import type { UpdateType } from 'telegraf/typings/telegram-types';
 import { getTelegramThreadId, makeTelegramKey } from '../connectors/telegram/sessionKeyCodec';
-import type { SessionKey } from '../sessionKey';
+import { keyToString, type SessionKey } from '../sessionKey';
 import {
   getWaitingTopicRename,
   readWaitingUpdates,
+  listMissedInputs,
   sortWaitingUpdates,
   waitingUpdatesMaxPages,
   waitingUpdatesPageSize,
@@ -144,5 +145,48 @@ describe('sortWaitingUpdates', () => {
     const joined = { update_id: 1, message: { ...inTopic, message_id: 1, new_chat_members: [operator] } } as Update;
     const ofBot = replyUpdate(2, { text: 'hi', from: { id: 5, is_bot: true, first_name: 'Bot' } });
     assert.deepEqual(sort([joined, ofBot, renameUpdate(3, 11, 'Deploy'), callbackUpdate(4)]).missed, []);
+  });
+
+  it('a missed message is there to be sent again: a text, a command, a voice note, a file; not a tap, nor a sticker', () => {
+    const { missed } = sort([
+      replyUpdate(1, { text: 'hello' }), replyUpdate(2, { text: '/status' }), replyUpdate(3, { voice: { file_id: 'f' } }, { ...question, message_id: 901 }),
+      replyUpdate(4, { document: { file_id: 'f', file_unique_id: 'u' } }), tapUpdate(5, 901), replyUpdate(6, { sticker: { file_id: 'f' } }),
+    ].map((update) => ('message' in update && 'text' in update.message ? { ...update, message: { ...update.message, reply_to_message: undefined } } : update)) as Update[]);
+    assert.deepEqual(missed.map(({ input }) => input), [
+      { kind: 'text', messageId: 1 }, { kind: 'text', messageId: 2 }, { kind: 'voice', messageId: 3 }, { kind: 'file', messageId: 4 }, null, null,
+    ]);
+  });
+});
+
+describe('listMissedInputs: where a cold start says that it took nothing of what was written', () => {
+  const topic = makeTelegramKey(chat.id, 11);
+  const otherTopic = makeTelegramKey(chat.id, 22);
+  const speaker = 1;
+  const stranger = 2;
+  const unknown = 3;
+  const list = (written: Array<[SessionKey, number, number | null]>) => listMissedInputs(
+    written.map(([key, senderId, messageId]) => ({ key, senderId, input: messageId === null ? null : { kind: 'text', messageId } })),
+    async (_key, senderId) => (senderId === unknown ? null : senderId === speaker),
+  );
+
+  it('one line per topic, under the newest message', async () => {
+    assert.deepEqual(await list([[topic, speaker, 5], [otherTopic, speaker, 6], [topic, speaker, 7]]), [
+      { threadKey: keyToString(topic), kind: 'text', messageId: 7, senderId: speaker, isBotOff: true },
+      { threadKey: keyToString(otherTopic), kind: 'text', messageId: 6, senderId: speaker, isBotOff: true },
+    ]);
+  });
+
+  it('only for people the bot listens to there: a stranger who wrote last does not hide them, and alone gets nothing', async () => {
+    const lines = await list([[topic, speaker, 5], [topic, stranger, 6], [otherTopic, stranger, 7]]);
+    assert.deepEqual(lines.map(({ threadKey, messageId }) => [threadKey, messageId]), [[keyToString(topic), 5]]);
+  });
+
+  it('nothing for a tap', async () => {
+    assert.deepEqual(await list([[topic, speaker, null]]), []);
+  });
+
+  it('somebody the bot cannot tell yet is kept for the line, to be asked about again, unless it surely listens to another', async () => {
+    const lines = await list([[topic, speaker, 5], [topic, unknown, 6], [otherTopic, unknown, 7]]);
+    assert.deepEqual(lines.map(({ senderId, messageId }) => [senderId, messageId]), [[speaker, 5], [unknown, 7]]);
   });
 });

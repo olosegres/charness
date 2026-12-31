@@ -1165,6 +1165,7 @@ export const enDict: Record<string, string> = {
   'file.albumLostByStop': '⚠️ The bot stopped before your album reached the agent. Send it again.',
   'file.lostByStop': '⚠️ The bot stopped before your file reached the agent. Send it again.',
   'message.lostByStop': '⚠️ The bot stopped before it handled this message. Send it again.',
+  'message.missedWhileOff': '⚠️ The bot was off and did not take what was written here meanwhile. Send it again.',
   'file.downloadFailedWithReasonNotice': '📎 Failed to download the file. {reason}',
   'file.savedForTerminal': '📎 Saved:\n{paths}',
   'file.localBotApiFileMissingReason': 'The local Telegram Bot API server keeps this file on its own disk, and the bot cannot see it there. Make the server\'s working folder visible to the bot at the same path, or run the server without --local.',

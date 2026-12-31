@@ -84,7 +84,7 @@ import { createWebSearchConsent } from './connectors/telegram/commands/webSearch
 import { getOwnerRenameOutcome, indicatorBootWaveDelayMs, indicatorMinRenameGapMs, indicatorSettleMs, indicatorSweepIntervalMs, resolveTopicStatusPrefs, type TopicStatusInputs } from './utils/topicIndicatorPlan';
 import { createTopicIndicator } from './connectors/telegram/topicIndicator';
 import { installFirstUpdateBatchNote } from './connectors/telegram/firstUpdateBatchNote';
-import { readWaitingUpdates, sortWaitingUpdates, type WaitingTopicRename } from './connectors/telegram/waitingUpdates';
+import { listMissedInputs, readWaitingUpdates, sortWaitingUpdates, type WaitingTopicRename } from './connectors/telegram/waitingUpdates';
 import { getTopicStatusInputs } from './utils/topicIndicatorSources';
 import { getRunningWorkerWatches, type TopicWorkers } from './scheduler/workerWatch';
 import {
@@ -17555,12 +17555,13 @@ const lostInputTeller = createLostInputTeller({
   getRecords: () => state.getLostInputs(),
   saveRecords: (records) => state.setLostInputs(records),
   checkIsSpeaker: checkIsSpeakerInTopic,
-  tell: async ({ threadKey, kind, messageId }, signal) => {
+  tell: async ({ threadKey, kind, messageId, isBotOff }, signal) => {
     const key = tryKeyFromString(threadKey);
     if (key === null) return { kind: 'failed', isRetryable: false };
     // The topic is left to another instance for now (`topicIsolation`).
     if (!checkIsTopicServed(key)) return { kind: 'failed', isRetryable: true };
-    return withThreadLocale(key, () => replyToThreadDetailed(key, t(lostByStopTextKeys[kind]), {}, { replyToMessageId: messageId, signal }));
+    const textKey = isBotOff === true ? 'message.missedWhileOff' : lostByStopTextKeys[kind];
+    return withThreadLocale(key, () => replyToThreadDetailed(key, t(textKey), { disable_notification: isBotOff === true }, { replyToMessageId: messageId, signal }));
   },
 });
 
@@ -18031,9 +18032,10 @@ async function applyOwnerTopicRename(key: SessionKey, newName: string): Promise<
 
 /**
  * @description A COLD start hands nobody the updates that waited while the bot was down. They are read once (`waitingUpdates.ts`): an answer to
- * a question of the agent takes the way of a live message or tap, an owner's rename of a topic is applied, and that anything else was
- * written in a topic with questions is noted, for the agent is told whether somebody was there. Resolves whether all that waited was read:
- * Telegram has none of it left then. Never throws for a read that failed.
+ * a question of the agent takes the way of a live message or tap, an owner's rename of a topic is applied, that anything else was
+ * written in a topic with questions is noted, for the agent is told whether somebody was there, and each topic with messages left out gets one
+ * line that says so ({@link lostInputTeller}). Resolves whether all that waited was read: Telegram has none of it left then. Never throws for a
+ * read that failed.
  */
 async function handleUpdatesThatWaitedForColdStart(): Promise<boolean> {
   const { updates, isComplete } = await readWaitingUpdates(
@@ -18051,6 +18053,7 @@ async function handleUpdatesThatWaitedForColdStart(): Promise<boolean> {
   for (const { key, senderId } of missed) {
     if (await checkIsSpeakerInTopic(keyToString(key), senderId)) state.notePersonWordsMissed(key, Date.now());
   }
+  lostInputTeller.add(await listMissedInputs(missed, (key, senderId) => checkIsSpeakerInTopic(keyToString(key), senderId)));
   for (const update of answers) await bot.handleUpdate(update);
   const appliedCount = await applyTopicRenames(renames, botInfo.id);
   console.log(`Cold start: ${renames.length} topic rename(s) waited while the bot was down, ${appliedCount} applied; ${answers.length} answer(s) to the agents' questions taken; the other updates that waited are left out`);

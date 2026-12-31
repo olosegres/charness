@@ -12,7 +12,7 @@
  *     when its own time is up, and the note says that nobody wrote. Once somebody wrote, the note of the next one says that (V7)
  *   → the time runs out while the bot is off, and the person answered meanwhile: the answer is taken, nothing is withdrawn (V8)
  *   → the bot is off for longer, and its start drops what waited: an answer given by a reply or a tap is taken all the same, and the note
- *     about a question somebody wrote beside says that the words never arrived
+ *     about a question somebody wrote beside says that the words never arrived; the topic says once that they were not taken
  *   → a usage limit holds the note, a tap that was on its way takes the question out of it: the agent gets the answer and never the note
  *     (V10 before the agent was told, V11). Last: the one account stays marked as limited, and no bot wake lands on it
  *
@@ -334,11 +334,13 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     persisted.lastHeartbeatAt = Date.now() - coldStartDowntimeMs;
     fs.writeFileSync(getStatePath(getLayout()), JSON.stringify(persisted));
     fakeTelegram.isPendingDroppedByLaunch = true;
+    let newestLeftOutId: number | undefined;
     try {
       setWithdrawHours(withdrawHours);
       fakeTelegram.pushOperatorMessage(topicThreadId, '1', { replyToMessageId: replied.message_id });
       fakeTelegram.pushCallback(tapped.message_id, `qs_${tappedRecord.id}_0`);
-      fakeTelegram.pushOperatorMessage(topicThreadId, 'LONG-4 I will look at it tomorrow');
+      fakeTelegram.pushOperatorMessage(topicThreadId, 'LONG-6 good morning');
+      newestLeftOutId = fakeTelegram.pushOperatorMessage(topicThreadId, 'LONG-4 I will look at it tomorrow');
       await sleep(withdrawPeriodMs);
       // One read fails on the way, and the call that ends the start is held: a message comes between the two.
       fakeTelegram.failNextCall('getUpdates', 'Bad Gateway', (payload) => payload.timeout === 0, 502);
@@ -364,7 +366,10 @@ describe('A question nobody answers is withdrawn, end to end: built charness, fa
     assert.ok(!note.text.includes(nobodyWrote), note.text);
     const withdrawnIds = getWithdrawnQuestions().map(({ id }) => id);
     assert.deepEqual([repliedRecord.id, tappedRecord.id, ignoredRecord.id].map((id) => withdrawnIds.includes(id)), [false, false, true]);
-    assert.deepEqual(getAgentPrompts('LONG-4'), [], 'the other message is left out, as a cold start always did');
+    assert.deepEqual([...getAgentPrompts('LONG-6'), ...getAgentPrompts('LONG-4')], [], 'the other messages are left out, as a cold start always did');
+    // The restarts of the steps before were short: nothing was left out there, and nothing is said.
+    const lines = topic.listMessages().filter(({ text }) => text === enDict['message.missedWhileOff']);
+    assert.deepEqual(lines.map(({ replyToMessageId, isSilent }) => ({ replyToMessageId, isSilent })), [{ replyToMessageId: newestLeftOutId, isSilent: true }], 'the topic says so once, under the newest');
     setWithdrawHours(neverWithdrawHours);
   });
 

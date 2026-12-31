@@ -63,7 +63,9 @@ deleted topic). The next bot tells the rest, one after another, once it knows wh
 off, it reaches the agent after all. An album is known by its first photo: its line is under that one, and only that one strikes it off,
 for with the later photos alone the agent gets a part of the album. A line that surely did not get into the topic is tried again each minute. One without an answer from
 Telegram may be there already: it is sent once more and then struck off (`unansweredSendCount`, counted ahead of the answer, which a stop
-may not live to see).
+may not live to see). A **start after more than a minute** puts on the same list what it leaves out of what waited (`waitingUpdates.ts`
+`listMissedInputs`): per topic only the newest message of somebody the bot listens to there, with `isBotOff`, so the topic gets one silent
+line for all of it (`message.missedWhileOff`). Not for a tap, a sticker or an answer that was taken.
 
 A tap on a message Telegram no longer hands over (`InaccessibleMessage`: `date` 0, chat and message id only) does not name its topic
 (`updateLocation.ts`, `messageOfUnknownTopic`). A missing thread id means General everywhere else, so such a tap never reaches a handler:
@@ -343,7 +345,7 @@ would wait the whole cap after almost every restart. A COLD start (downtime over
 `allowed_updates` = the bot's whole list `botAllowedUpdates` — Telegram REMEMBERS the list a call names, so a partial one would unsubscribe the rest until the launch's first poll resets it —, pages of 100 until an empty one, whose `offset` confirms all that was read, at most 50 pages; what is
 kept is picked out in code) and `bot.ts` applies only the `forum_topic_edited` messages of BOUND topics by an authorised sender through `applyOwnerTopicRename` — the path of a live rename — and deletes
 the bot's own «renamed» lines. It runs before `start()`, so the gate is no issue there. The same read keeps the answers to the agent's questions — a text or voice reply to an open or withdrawn
-question's message, a tap on one or on a button whose data names it —, which go through `bot.handleUpdate` like live ones; everything else is left out, and noted for the withdrawal (`commands/README.md` § `questionWithdrawal.ts`).
+question's message, a tap on one or on a button whose data names it —, which go through `bot.handleUpdate` like live ones; everything else is left out, told to its topic once (§ «Nobody is passed over») and noted for the withdrawal (`commands/README.md` § `questionWithdrawal.ts`).
 After a read that got to the end the launch does NOT drop, so what is written while the bot starts comes in live; only after one that failed or hit the 50 pages it does (`dropPendingUpdates`).
 
 - **The base is the owner's own name** (`binding.topicName`); a topic whose base the bot does not know is never written. It is learned from `forum_topic_created` / `forum_topic_edited`

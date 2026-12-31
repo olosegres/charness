@@ -20,6 +20,8 @@
 
 **An answer you give while the bot is off now counts, also after hours.** After more than a minute the bot starts without the messages that came meanwhile, and your answer to the agent's question was lost with them. Now a reply to the question, or a tap on its button, reaches the agent once the bot is back. So does a message you write while the bot is starting: it was lost too. Telegram keeps what waits for a bot for a day; when the bot was off longer, the agent is told so and never that nobody wrote.
 
+**A message you write while the bot is off is no longer lost without a word.** After more than a minute the bot starts without the messages that came meanwhile, and nothing told you that they never reached the agent. Now each such topic gets one silent line under your newest message: the bot was off and did not take what was written, send it again. An answer to the agent's question still counts and needs no second sending.
+
 **On OpenCode 2 a tool server's request is always open for 30 minutes.** It used to follow `/question_wait`, which now sets something else. The tool server itself waits for this answer, so the request cannot be answered later.
 
 **What you type goes to the question the bot asked last.** When the bot waited for two things at once, for example a sign-in code and a new name for an account, your text could go to the older question: an account got the code as its name. Now a topic waits for one typed answer at a time. A new question cancels the older one, and the topic says so. A command such as `/model` now also ends a question for an account name, so your next message goes to the agent and no longer becomes the name.
