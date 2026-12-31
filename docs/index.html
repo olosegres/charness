@@ -38,6 +38,10 @@
       font-size: 0.9rem;
       line-height: 1;
     }
+    /* Allow room for /bind with its argument (17 characters) before the shell lines (up to 25). */
+    #quick-start + ol { container-type: inline-size; }
+    @container (min-width: 10rem) { code.short-command { white-space: nowrap; } }
+    @container (min-width: 15rem) { code.shell-command { white-space: nowrap; } }
     ul, ol { padding-left: 1.2rem; }
     li { margin: 0.35rem 0; }
 
@@ -134,10 +138,10 @@ So you use a familiar interface, but underneath are agents instead of humans.</p
 
   <h2 id="quick-start">Quick start</h2>
   <ol>
-    <li><code>npm install -g charness</code> (needs Node ≥ 22.12).</li>
+    <li><code class="shell-command">npm install -g charness</code> (needs Node ≥ 22.12).</li>
     <li>Put your bot token (from <a href="https://t.me/BotFather">@BotFather</a>) into <code>~/.config/charness/.env</code> as <code>TELEGRAM_BOT_TOKEN=…</code>.</li>
-    <li>Run <code>charness</code> from the folder that holds your projects: <code>cd ~/projects &amp;&amp; charness</code>.</li>
-    <li>In your Telegram group (or the bot's DM): <code>/bind &lt;subfolder&gt;</code> in a topic, then <code>/claude</code> or <code>/opencode</code> and talk to the agent — text or voice.</li>
+    <li>Run <code>charness</code> from the folder that holds your projects: <code class="shell-command">cd ~/projects &amp;&amp; charness</code>.</li>
+    <li>In your Telegram group (or the bot's DM): <code class="short-command">/bind &lt;subfolder&gt;</code> in a topic, then <code>/claude</code> or <code>/opencode</code> and talk to the agent — text or voice.</li>
   </ol>
   <p>Full setup — Telegram, Jira, environment, updating: <a href="https://github.com/olosegres/charness/blob/main/SETUP.md">SETUP.md</a></p>
 

@@ -64,7 +64,8 @@ const measureSidewaysOverflow = 'document.documentElement.scrollWidth - window.i
 const readTextSize = 'getComputedStyle(document.body).fontSize';
 const readFrame = `(() => {
   const footer = document.querySelector('.site-footer');
-  const codeStyle = getComputedStyle(document.querySelector('main').appendChild(document.createElement('code')));
+  const main = document.querySelector('main');
+  const codeStyle = getComputedStyle(main.querySelector('code') ?? main.appendChild(document.createElement('code')));
   return {
     menuTop: document.querySelector('.site-nav').getBoundingClientRect().top,
     footerOpacity: getComputedStyle(footer).opacity,
@@ -182,6 +183,23 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
     }
   });
 
+  it('Quick start keeps a command and its arguments together when they fit on a fresh line', async () => {
+    await page.goto(`${origin}${basePath}`);
+    // Measure the text itself: a single box can hold several lines.
+    const readSplitCommands = `[...document.querySelectorAll('#quick-start + ol code')].filter(code => {
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      return new Set([...range.getClientRects()].map(rect => rect.top)).size !== 1;
+    }).map(code => code.textContent)`;
+    const commands = await page.locator('#quick-start + ol code').allTextContents();
+    assert.ok(commands.includes('/bind <subfolder>') && commands.includes('cd ~/projects && charness'));
+    for (const width of [440, phone.width]) {
+      await page.setViewportSize({ ...phone, width });
+      const splitCommands = await page.evaluate<string[]>(readSplitCommands);
+      assert.deepEqual(splitCommands, [], `Quick start at ${width}px: ${splitCommands.join(', ')}`);
+    }
+  });
+
   describe('on a phone', () => {
     const getBox = async (locator: Locator): Promise<{ top: number; bottom: number }> => {
       const box = await locator.boundingBox();
@@ -248,6 +266,16 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
         }
         const textSize = await largePage.evaluate<string>(readTextSize);
         assert.equal(textSize, `${doubledTextPx}px`, 'the text really was doubled');
+        // Just above the full-width button layout, the mail link has to shrink as a flex item.
+        await largePage.setViewportSize({ ...phone, width: 481 });
+        await largePage.goto(`${origin}${basePath}commercial/`);
+        const buttons = largePage.locator('.buttons');
+        const row = await buttons.boundingBox();
+        const mail = await buttons.locator('a[href^="mailto:"]').boundingBox();
+        assert.ok(row && mail);
+        assert.ok(mail.x >= row.x && mail.x + mail.width <= row.x + row.width, 'the mail button fits its row');
+        const overflow = await largePage.evaluate<number>(measureSidewaysOverflow);
+        assert.equal(overflow, 0, 'Licensing above the phone breakpoint');
       } finally {
         await largeText.close();
       }

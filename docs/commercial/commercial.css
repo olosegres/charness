@@ -42,6 +42,8 @@ blockquote { margin: 1rem 0; padding: 0.1rem 1rem; border-left: 4px solid #d0d7d
 .buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.5rem 0 0.5rem; }
 .button {
   display: inline-block;
+  /* Let the flex item shrink below the width of the address even before buttons stack. */
+  overflow-wrap: anywhere;
   min-height: 2.75rem;
   box-sizing: border-box;
   padding: 0.65rem 1.1rem;
