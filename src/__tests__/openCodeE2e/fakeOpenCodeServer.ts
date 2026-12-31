@@ -353,6 +353,8 @@ export class FakeOpenCodeServer {
   private readonly openTexts = new Map<string, string>();
   /** While set, a prompt is taken and stored, and the bot never hears so. */
   isPromptAnswerWithheld = false;
+  /** Refuse all history reads for these sessions, including background reads between a flow's retries. */
+  readonly unreadableHistories = new Set<string>();
   /** The requests a flow holds: each is let go (or refused) by the first request that matches it, once. */
   private readonly requestHolds: Array<{ method: string; pathPattern: RegExp; outcome: Promise<number | null> }> = [];
 
@@ -900,7 +902,10 @@ export class FakeOpenCodeServer {
       if (childParentId !== undefined && method === 'GET' && action === '') return reply({ id: sessionMatch[1], parentID: childParentId });
       // A session the server does not know: the bot may ask about any it hears of.
       if (!session && childParentId === undefined && method === 'GET' && action === '') return reply({ name: 'NotFoundError' }, notFoundStatus);
-      if (session && method === 'GET' && action === '/message') return reply(this.buildStoredMessages(session));
+      if (session && method === 'GET' && action === '/message') {
+        if (this.unreadableHistories.has(session.id)) return reply({ error: 'Conversation history unavailable' }, 500);
+        return reply(this.buildStoredMessages(session));
+      }
       if (session && method === 'PATCH' && action === '') {
         const title = (record.body as { title?: string } | null)?.title;
         if (typeof title === 'string') session.title = title;
