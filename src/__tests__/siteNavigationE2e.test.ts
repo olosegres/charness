@@ -11,7 +11,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import { planSite } from '../site/planSite';
 import { siteBaseUrl } from '../site/siteFacts';
 import { docsDir as realDocsDir } from '../site/siteSources';
@@ -145,6 +145,17 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
   });
 
   describe('on a phone', () => {
+    const getBox = async (locator: Locator): Promise<{ top: number; bottom: number }> => {
+      const box = await locator.boundingBox();
+      assert.ok(box, 'the element is on the page');
+      return { top: box.y, bottom: box.y + box.height };
+    };
+    const getGap = async (upper: Locator, lower: Locator): Promise<number> => {
+      const upperBox = await getBox(upper);
+      const lowerBox = await getBox(lower);
+      return Math.round(lowerBox.top - upperBox.bottom);
+    };
+
     before(async () => {
       await page.setViewportSize(phone);
     });
@@ -155,6 +166,20 @@ describe('walking the built site', { skip: skipWithoutBrowser }, () => {
       assert.equal(commands.isScrolled, true);
       assert.ok(commands.lineCount <= 2, `two commands stand on ${commands.lineCount} lines`);
       assert.equal(prompt.isScrolled, false);
+    });
+
+    it('the guide of a folded entry is seen before and after a tap, as close to the text above it as elsewhere', async () => {
+      await page.goto(`${origin}${basePath}changelog/4.1.0/`);
+      const row = page.locator('#change-number-3');
+      const guideLink = page.getByRole('link', { name: /^Guide: Ask about/ });
+      const isVisibleFolded = await guideLink.isVisible();
+      assert.equal(isVisibleFolded, true);
+      const foldedGap = await getGap(row.locator('summary'), guideLink.locator('..'));
+      await row.locator('summary').click();
+      const openedGap = await getGap(row.locator('p').last(), guideLink.locator('..'));
+      await page.goto(`${origin}${basePath}changelog/4.2.0/`);
+      const plainGap = await getGap(page.locator('.entry + p').first(), guideLink.locator('..'));
+      assert.deepEqual([foldedGap, openedGap], [plainGap, plainGap]);
     });
 
     it('no page scrolls sideways, with the text at its size or twice as large', async () => {

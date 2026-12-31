@@ -27,7 +27,9 @@ p.meta { margin: 0.25rem 0 1.25rem; }
 
 .entry { margin: 1.5rem 0 0; font-size: 1.05rem; line-height: 1.4; }
 .group + .entry { margin-top: 0.75rem; }
-.entry + p, .entry + p + p { margin: 0.25rem 0 0; }
+.entry + p { margin: 0.25rem 0 0; }
+.guide-link { margin: 0.25rem 0 0; }
+:has(+ .guide-link) { margin-bottom: 0; }
 .fold { border-top: 1px solid #d0d7de; }
 p.fold { margin: 0; padding: 0.6rem 0 0.6rem 1.2rem; line-height: 1.4; }
 .fold summary { position: relative; padding: 0.6rem 0 0.6rem 1.2rem; line-height: 1.4; cursor: pointer; list-style: none; }
@@ -40,6 +42,11 @@ p.fold { margin: 0; padding: 0.6rem 0 0.6rem 1.2rem; line-height: 1.4; }
 details.fold > :not(summary) { margin-left: 1.2rem; }
 details.fold > :last-child { margin-bottom: 1rem; }
 details.fold > summary + p { margin-top: 0; }
+/* the guides of a row: right below its headline, or below its text when it is open */
+.fold-guides { margin: 0 0 0.6rem 1.2rem; }
+p.with-guide, .with-guide > summary { padding-bottom: 0; }
+.with-guide[open] > summary { padding-bottom: 0.6rem; }
+details.with-guide > :last-child { margin-bottom: 0; }
 
 .shot { display: block; box-sizing: border-box; width: 100%; max-width: 390px; height: auto; margin: 0.75rem 0; border: 1px solid #d0d7de; border-radius: 10px; }
 .note code { padding: 0; background: none; }

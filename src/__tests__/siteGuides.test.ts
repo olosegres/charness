@@ -82,6 +82,14 @@ describe('a guide on the built site', () => {
   });
 });
 
+test('the guide of a folded entry is linked in plain view, under its headline', () => {
+  const others = Array.from({ length: 10 }, (_, index) => `**Change number ${index}.** Text.`).join('\n\n');
+  const changelog = `## 4.2.0 — 2026-11-20\n\n**General is now a chat with an agent too.** It starts there.\n\n${others}`;
+  const page = planSite(createSourcesWithGuide(createGuideText(), { changelog })).pages.get('changelog/4.2.0/index.html') ?? '';
+  assert.match(page, /<details class="fold with-guide" id="general-is-now-a-chat-with-an-agent"><summary>[^<]*<\/summary><p>It starts there\.<\/p>\s*<\/details><div class="fold-guides"><p class="guide-link"><a [^>]*>Guide: Ask about/);
+  assert.equal(page.split('class="fold with-guide"').length, 2, 'the others have none');
+});
+
 test('a command in a sentence breaks across lines at its spaces only', () => {
   const page = build(replaced('send `/claude`.', 'send `journalctl --user -u charness -f`, `charness-orchestration`, `/bind .` or `/claude`.')).pages.get('guides/ask-general/index.html') ?? '';
   assert.match(page, /<code>journalctl <span class="unbroken">--user<\/span> <span class="unbroken">-u<\/span> charness <span class="unbroken">-f<\/span><\/code>/);

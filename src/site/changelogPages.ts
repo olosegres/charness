@@ -52,7 +52,7 @@ export function createEntryLinkResolver(version: string, getFileAnchors: Changel
 }
 
 function renderGuideLinks(guides: readonly GuideLink[], rootPrefix: string): string {
-  return guides.map((guide) => `<p><a href="${rootPrefix}guides/${guide.slug}/">Guide: ${escapeHtml(guide.title)}</a></p>`).join('');
+  return guides.map((guide) => `<p class="guide-link"><a href="${rootPrefix}guides/${guide.slug}/">Guide: ${escapeHtml(guide.title)}</a></p>`).join('');
 }
 
 /** The guides of any entry of a version, each once. */
@@ -67,11 +67,14 @@ function renderOpenEntry(entry: ReleaseEntry, markdown: MarkdownRenderer, headin
   return `<${tag} class="entry" id="${entry.address}">${markdown.renderInline(entry.lead)}</${tag}>${markdown.renderBlocks(entry.body)}${guides}`;
 }
 
-/** The headline; a tap opens the rest, when there is any. */
+/** The headline; a tap opens the rest, when there is any. The guides stand below it in plain view, folded or not. */
 function renderFoldedEntry(entry: ReleaseEntry, markdown: MarkdownRenderer, guides: string): string {
   const headline = markdown.renderInline(entry.firstSentence);
-  if (entry.rest.trim() === '' && guides === '') return `<p class="fold" id="${entry.address}">${headline}</p>`;
-  return `<details class="fold" id="${entry.address}"><summary>${headline}</summary>${markdown.renderBlocks(entry.rest)}${guides}</details>`;
+  const attributes = `class="${guides === '' ? 'fold' : 'fold with-guide'}" id="${entry.address}"`;
+  const row = entry.rest.trim() === ''
+    ? `<p ${attributes}>${headline}</p>`
+    : `<details ${attributes}><summary>${headline}</summary>${markdown.renderBlocks(entry.rest)}</details>`;
+  return guides === '' ? row : `${row}<div class="fold-guides">${guides}</div>`;
 }
 
 function renderEntryGroups(release: Release, sources: ChangelogSources, rootPrefix: string): string {
