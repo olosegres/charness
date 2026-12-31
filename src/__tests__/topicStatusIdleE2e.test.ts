@@ -41,6 +41,7 @@ import {
   readJsonLines,
   removeIsolatedInstanceSync,
   writeFakeClaudeLauncher,
+  writeFakeClaudeScriptedAnswers,
   writeInstanceEnvFile,
   type IsolatedInstanceLayout,
 } from './e2e/isolatedCharness';
@@ -255,8 +256,12 @@ describe('The idle stop shows as 💤 in the topic name, end to end: built charn
 
   it('a short reply wakes it: the process comes back and stays up — the name goes back to 🟢, and no ⏳ was written for a turn that ended inside the settle time', async () => {
     const renamesBefore = listRenamedTo().length;
-    const wakeMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, 'WAKE-1 [fake:answer] are you there?');
-    await topic.waitForMessage('the answer of the woken agent', (message) => message.message_id > wakeMessageId && message.text.includes('WAKE-1'));
+    // The general fake turn loads the reminder and MCP modules and runs a tool. This turn needs only a short text.
+    const prompt = 'WAKE-1 are you there?';
+    const answer = 'WAKE-1 I am here.';
+    writeFakeClaudeScriptedAnswers(getLayout(), [{ prompt, answer }]);
+    const wakeMessageId = fakeTelegram.pushOperatorMessage(topicThreadId, prompt);
+    await topic.waitForMessage('the answer of the woken agent', (message) => message.message_id > wakeMessageId && message.text.includes(answer));
     await waitForTopicName(`${deployBase} 🟢`);
     assert.deepEqual(listRenamedTo().slice(renamesBefore), [`${deployBase} 🟢`], 'straight from 💤 to 🟢, nothing on the way');
   });
