@@ -1,7 +1,10 @@
 /** What `tsc -w` turns into files under `dist/` — and so into a worker reload by nodemon (which watches nothing else). */
 const emittedSourceRoot = 'src/';
-/** The `src/` directories `tsconfig.json` excludes (`emittedSource.test.ts` keeps this list equal to its `exclude`). */
-export const unemittedSourcePrefixes = ['src/__tests__/', 'src/release/', 'src/walkthrough/'];
+/**
+ * The `src/` directories `tsconfig.json` excludes (`emittedSource.test.ts` keeps this list equal to its `exclude`): tests and
+ * dev tooling, so neither compiled nor shipped (the release planner reads this same list).
+ */
+export const unemittedSourcePrefixes = ['src/__tests__/', 'src/release/', 'src/site/', 'src/walkthrough/'];
 const emittedSourceExtension = '.ts';
 const declarationFileExtension = '.d.ts';
 

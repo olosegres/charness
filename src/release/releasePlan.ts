@@ -6,6 +6,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { checkHasBoldLead, getChangelogEntries } from '../changelogEntries';
+import { unemittedSourcePrefixes } from '../selfUpdate/emittedSource';
 
 export const releaseTimeZone = 'UTC';
 export const unreleasedHeading = '## Unreleased';
@@ -36,7 +37,6 @@ const droppedManifestMarkers = ['was invalid and removed', 'auto-corrected some 
 
 const shippedSourceRoot = 'src/';
 const shippedSourceExtension = '.ts';
-const unshippedSourcePrefixes = ['src/__tests__/', 'src/release/', 'src/site/', 'src/walkthrough/'];
 /**
  * Files that ship besides the compiled source: the speech sidecar, the shrinkwrap — a change to it changes what an install gets — and the
  * license text with its machine-readable twin: a change to the terms a copy is under is a change to what an install gets, and without it a license-only commit would
@@ -119,7 +119,7 @@ export function checkIsShippedPath(filePath: string): boolean {
   if (shippedExtraPaths.includes(filePath)) return true;
   if (shippedExtraPrefixes.some((prefix) => filePath.startsWith(prefix))) return true;
   if (!filePath.startsWith(shippedSourceRoot) || !filePath.endsWith(shippedSourceExtension)) return false;
-  return !unshippedSourcePrefixes.some((prefix) => filePath.startsWith(prefix));
+  return !unemittedSourcePrefixes.some((prefix) => filePath.startsWith(prefix));
 }
 
 /** @description Whether `package.json` differs in a field that changes what an installer gets. */
