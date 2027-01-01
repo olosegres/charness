@@ -160,6 +160,8 @@ kill -0 <pid> 2>/dev/null || { echo "worker <pid> exited (<run-dir>)"; exit 1; }
   is not an answer.
 - The passing-run video of a new e2e test → `send_file_to_user` (H.264 `.mp4`, sent as a video). Several
   separate items, e.g. one per finished scope → `send_messages_to_user`.
+- A file the user will likely want to read — a worker's report, a research, a plan, a review — → `send_file_to_user` with
+  your summary of it, never only its path: a path on this machine is out of the user's reach.
 - Work the user wants later → `schedule_create` with `onceAt` and a prompt that stands on its own.
 - Never say “I'm watching” or promise a reminder until `schedule_create` succeeds.
 - Write for a non-technical reader: the status, then the next steps as a short numbered list of who does what.
@@ -202,6 +204,8 @@ arguments only mark it as a worker watch.
   answer; a requester's comment you leave unanswered still is — and its task-agent slot taken for as long as the job lives.
 - A screenshot or the passing-run video goes into the answer itself: its path in `answer_request`'s `files` (an H.264
   `.mp4` plays in the comment); `send_file_to_user` posts files in a comment of their own.
+- A file the user will likely want to read (a report, a research, a plan, a review) goes into the answer the same way,
+  attached to the issue through `files`.
 
 ## Closing a task that ran on a runner
 
